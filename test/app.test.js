@@ -124,7 +124,7 @@ test('Codex 어댑터 + 실제 기본 팀(조사→정리→분석→빌드) 흐
   const log = t.fakeLog();
   const codexRun = log.find((l) => l.cli === 'codex' && l.args?.[0] === 'exec');
   const codexArgs = codexRun.args;
-  assert.ok(codexArgs.includes('-m') && codexArgs.includes('gpt-6.1-sol'));
+  assert.ok(!codexArgs.includes('-m'), '기본 정리 담당은 모델을 정하지 않는다(Codex 가 정한 기본 모델을 쓴다)');
   assert.ok(codexArgs.includes('sandbox_mode="read-only"'));
   assert.match(codexRun.prompt, /\[이전 단계 결과\]/);
   assert.match(codexRun.prompt, /읽기 전용이야/, '권한 안내가 지침에 들어감');

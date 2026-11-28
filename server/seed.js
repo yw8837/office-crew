@@ -58,7 +58,8 @@ export function seedData() {
     },
     {
       id: 'organizer', name: tr('정리왕'), role: tr('정리'), emoji: '🗂️', provider: 'codex',
-      model: 'gpt-6.1-sol', effort: 'medium', permission: 'plan', light: false,
+      // 모델을 비워 Codex 가 스스로 정한 기본 모델을 쓴다(이름을 박아 두면 Codex 가 새 모델로 넘어간 뒤 옛 모델로 돌아 설명을 못 찾는 대체 정보로 돈다)
+      model: '', effort: 'medium', permission: 'plan', light: false,
       systemPrompt: tr('너는 정리 담당이야. 앞 단계 결과를 중복 없이 구조화해서 표·목록으로 정리해.'),
       skills: [], connectors: [], avatar: av('#e8b996', '#5a3825', 'short', '#10a37f'),
     },

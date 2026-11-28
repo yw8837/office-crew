@@ -35,7 +35,7 @@ import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIME
 import { buildReport, reportText, reportLocal } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
-import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes } from './savings.js';
+import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight } from './savings.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
@@ -4278,8 +4278,11 @@ export class Orchestrator {
         const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, bc ? bmode : false);
         // 역할 노트 파일이 깨져서 못 읽었으면 노트 없이 하고, 이 답에 한 번 알린다(파일은 그대로 둔다)
         if (sys.notesError && !notesWarned) { notesWarned = true; this.#notice(s, msg, `📒 ${tr('역할 노트 파일을 읽지 못해서 이번 실행은 역할 노트 없이 했어.')}`); }
+        // 절약 프로필의 가벼운 모드(결정 0026 개정): 글만 쓰는 한 번 실행이면 CLI 에만 light 를 켜서 넘긴다(저장된 에이전트·시스템 지시·라우팅·이어받기 고르기는 그대로).
+        // 이어받는 AI 도 여기서 다시 정한다(가벼운 모드를 모르는 AI 면 끈다)
+        const light = leanLight({ settings, once, agent: ag, prov: pv, connectors });
         const base = {
-          agent: ag, cwd, settings, connectors, tmpDir: this.dirs.tmp, addDirs, extraDirs,
+          agent: light ? { ...ag, light: true } : ag, cwd, settings, connectors, tmpDir: this.dirs.tmp, addDirs, extraDirs,
           system: sys.text, images: pv.caps.images && !teamRun ? atts.filter((a) => a.mime?.startsWith('image/')).map((a) => a.path) : [], // 팀 초안에는 그림을 넘기지 않는다(그림 속 글도 남이 쓴 것, 결정 0024)
           mcpConfigPath, history: !once && ag.provider === 'openai' ? this.#history(s, msg, agentId, ag.provider) : [],
         };
@@ -4341,9 +4344,11 @@ export class Orchestrator {
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null };
+        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null, light };
       };
       cur = prepare(agent);
+      // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
+      if (msg.route && cur.light) msg.route.light = 'lean';
       // CLI 호출 하나(결정 0034): 그 호출 바로 앞에서 브라우저 방식을 다시 정하고(설정·잠금·설치를 그때 본다) 진짜 브라우저면 앱 전용 프로필을 잡고, 호출이 끝나면 놓는다.
       // 방식이 바뀌었으면 그 방식으로 다시 준비한다(커넥터·앞머리 줄). 내려간 까닭은 앞 알림과 다를 때만 조용한 알림으로
       let told = '';
@@ -4411,6 +4416,7 @@ export class Orchestrator {
         if (msg.route) {
           msg.route.ran = aiOf(next);
           for (const w of ['takeover', ...(fo.paced ? ['daily-pace'] : [])]) if (!msg.route.why.includes(w)) msg.route.why.push(w);
+          if (cur.light) msg.route.light = 'lean'; else delete msg.route.light; // 이어받은 AI 기준(가벼운 모드를 모르는 AI 면 지운다)
         }
         this.bus.emit('messageMeta', { sessionId: s.id, messageId: msg.id, model: next.model, provider: next.provider, effort: next.effort, ...(msg.route ? { route: msg.route } : {}) });
         if (roleKind(agent.role) === 'review' || once?.phase === 'review') this.#flagSameAi(ctx, stageIdx, msg, next);

@@ -349,11 +349,12 @@ function Defaults() {
       </div>
       <div class="field" style="margin-top:14px"><label id="savings-label">${t('넘겨주는 글의 양')}</label>
         <div class="seg" role="group" aria-labelledby="savings-label" style="align-self:flex-start"><button class=${s.savings !== 'lean' ? 'on' : ''} aria-pressed=${s.savings !== 'lean'} onClick=${() => saveSettings({ savings: 'normal' })}>${t('보통')}</button><button class=${s.savings === 'lean' ? 'on' : ''} aria-pressed=${s.savings === 'lean'} onClick=${() => saveSettings({ savings: 'lean' })}>${t('절약')}</button></div>
-        <div class="hint">${t('보통은 지금대로 넘겨. 절약을 고르면 아래 셋이 한 번에 바뀌어:')}
+        <div class="hint">${t('보통은 지금대로 넘겨. 절약을 고르면 아래 넷이 한 번에 바뀌어:')}
           <ul class="small" style="margin:4px 0">
             <li>${t('에이전트에게 주는 최근 대화를 위 설정의 절반(올림, 최소 1)만: 기억 못 하는 모델에는 매번, 대화를 이어 가는 모델(Claude·Codex)에는 처음 맡을 때')}</li>
             <li>${t('목표의 조사 노트는 파일로 두고, 파일을 읽을 수 있는 AI 에는 질문마다 첫 줄과 파일 경로만(파일을 못 읽는 AI 에는 지금처럼 전문)')}</li>
             <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 끝부분 {n}자만', { n: (1500).toLocaleString(locale()) })}</li>
+            <li>${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의·팀 초안)는 Claude·Codex 의 가벼운 모드로: 이 PC 의 CLI 에 깔린 플러그인·훅 같은 것을 싣지 않아(커넥터가 붙은 실행은 빼)')}</li>
           </ul>
           ${t('기준 판정(검수) 자료는 줄이지 않아. 줄인 곳은 에이전트에게 한 줄로 알려. 넘겨받는 글이 줄어서 답의 질이 떨어질 수 있어.')}</div></div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.autoHandoff === true} onChange=${(v) => saveSettings({ autoHandoff: v })} title=${t('인수인계 메모 자동 작성')} /><b>${t('인수인계 메모 자동 작성')}</b></div>

@@ -13,6 +13,22 @@ import { researchNote, answerFlags, dropInstructionLines, missText, Q_MAX } from
 export const LEAN = Object.freeze({ prevTail: 1500, noteFirst: 160, noteMax: 2000 });
 export const isLean = (settings) => settings?.savings === 'lean';
 
+// 절약 프로필의 가벼운 모드(결정 0026 개정 2026-11-28): 한 번만 도는 읽기 전용 차례 가운데 표식 안의 글만 읽고 글로 답하는 것(prep.kind)만
+// 그 실행을 CLI 의 가벼운 모드(Claude --safe-mode, Codex --disable <기능>)로 돌린다: 두 갈래 요약(fork)·진행자 답(lead)·작은 회의(meet)·문서로 팀 짜기 초안(team).
+// 도구로 바깥·작업 폴더를 읽는 차례(훑어보기·조사 질문·조사·계획·기준 판정)와 회의 차례는 뺀다(Claude 의 --safe-mode 는 CLAUDE.md·스킬·플러그인·훅·MCP 서버를 싣지 않는다. Claude Code 문서).
+// 한 번 실행은 늘 새 대화라 같은 대화 안에서 모드가 바뀌지 않는다(캐시가 깨지지 않는다)
+export const LIGHT_KINDS = Object.freeze(['fork', 'lead', 'meet', 'team']);
+// 가벼운 모드를 아는 AI(에이전트 편집기의 "가벼운 모드" 스위치와 같은 둘. 추가 ChatGPT 계정은 base 가 codex)
+const LIGHT_AIS = ['claude', 'codex'];
+// agent: 라우팅·읽기 전용 처리까지 한 그 실행의 에이전트, prov: 그 AI, connectors: 그 실행에 붙는 커넥터.
+// 원래 가벼운 모드인 에이전트는 false(앱이 켠 것이 아니다. 그대로 간다). 커넥터가 붙은 실행은 뺀다(Claude Code 문서: --safe-mode 에서는 MCP 서버가 실리지 않는다)
+export function leanLight({ settings, once, agent, prov, connectors = [] } = {}) {
+  if (!isLean(settings) || !LIGHT_KINDS.includes(once?.prep?.kind)) return false;
+  if (!agent || agent.light || agent.permission !== 'plan') return false;
+  if (!LIGHT_AIS.includes(prov?.base || agent.provider)) return false;
+  return !connectors?.length;
+}
+
 // 처음 맡는 에이전트에게 주는 [이전 대화] 수: 설정 값(historyTurns)의 절반(올림, 최소 1). 0 은 앞 대화를 넘기지 않는다는 뜻이라 0 그대로
 export function leanTurns(turns) {
   const n = Math.max(0, Math.floor(Number(turns) || 0));

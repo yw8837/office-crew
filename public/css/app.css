@@ -122,6 +122,7 @@ a { color: var(--link); }
 .switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(16px); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 99px; background: var(--panel-3); font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; border: 1px solid transparent; }
 .chip.btnish { cursor: pointer; border-color: var(--border); background: var(--panel); }
 .chip.btnish:hover { background: var(--panel-3); }
@@ -182,7 +183,7 @@ a { color: var(--link); }
 .msg-foot { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
 .msg-foot .act { opacity: 0; transition: opacity .15s; }
 .msg:hover .msg-foot .act { opacity: 1; }
-.msg-err { margin-top: 6px; padding: 8px 12px; border-radius: 9px; background: var(--err-soft); color: var(--err); font-size: 13px; white-space: pre-wrap; }
+.msg-err { margin-top: 6px; padding: 8px 12px; border-radius: 9px; background: var(--err-soft); color: var(--err); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .blocks { display: flex; flex-direction: column; gap: 5px; margin: 4px 0 8px; }
 .blk { border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); font-size: 12.5px; overflow: hidden; }
 .blk > summary { list-style: none; cursor: pointer; padding: 6px 10px; display: flex; align-items: center; gap: 7px; color: var(--text-2); }
@@ -265,12 +266,17 @@ a { color: var(--link); }
 .popup .it .d { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .popup .hd { font-size: 11.5px; color: var(--faint); font-weight: 700; padding: 6px 9px 3px; }
 .target-pick { position: relative; }
+/* 세션 윗줄의 팀 고르기: 휴대폰 폭에서 윗줄이 화면보다 넓어지지 않게 이름이 줄어든다(말줄임). 넓은 창은 그대로 */
+.team-pick > .chip { max-width: 100%; }
+.team-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) { .top .team-pick { min-width: 0; } }
 .mode-chip { font-size: 12px; }
 .kbd { font-size: 11px; color: var(--faint); }
 
 /* 오른쪽 패널 */
 .right { grid-column: 3; grid-row: 1; width: 330px; border-left: 1px solid var(--border); background: var(--panel-2); display: flex; flex-direction: column; min-height: 0; }
 .right-tabs { display: flex; gap: 2px; padding: 10px 10px 6px; }
+.right-close { display: none; }
 .right-body { flex: 1; overflow: auto; padding: 4px 12px 16px; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; }
 .card h4 { margin: 0 0 8px; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
@@ -322,7 +328,7 @@ a { color: var(--link); }
 .page-inner { max-width: 1060px; margin: 0 auto; padding: 24px 26px 60px; }
 .page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 .page-head h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
-.page-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.page-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .page-head .grow { flex: 1; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
 .gcard { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: border-color .12s, transform .12s, box-shadow .12s; position: relative; }
@@ -361,9 +367,14 @@ a { color: var(--link); }
 .plogo { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-weight: 900; font-size: 16px; }
 .pipeline-editor .stage-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); margin-bottom: 8px; align-items: start; }
 .stage-num { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+/* 팀 편집의 단계 이름·담당 칸, 에이전트 편집의 입력·미리보기 칸: 좁은 창에서는 한 줄로 쌓는다(휴대폰 폭에서 옆으로 넘치지 않게) */
+.grid2.stage-fields { grid-template-columns: 180px 1fr; }
+.agent-edit-grid { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 22px; }
+@media (max-width: 700px) { .grid2.stage-fields, .agent-edit-grid { grid-template-columns: minmax(0, 1fr); } }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick .chip { cursor: pointer; border: 1px solid var(--border); background: var(--panel); }
 .skill-list { border: 1px solid var(--border); border-radius: 10px; max-height: 300px; overflow: auto; background: var(--panel); }
+.skill-pick .seg { flex-wrap: wrap; max-width: 100%; } /* 휴대폰 폭에서 스킬 보기 탭이 편집 창보다 넓어지지 않게 */
 .skill-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; font-weight: 400; }
 .skill-row:last-child { border-bottom: 0; }
 .skill-row:hover { background: var(--panel-2, var(--panel-3)); }
@@ -381,20 +392,20 @@ a { color: var(--link); }
 .preview-av svg { width: 100%; height: 100%; }
 .warnbox { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--text-2); font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
 .infobox { padding: 10px 12px; border-radius: 10px; background: var(--info-soft); color: var(--text-2); font-size: 12.5px; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
 .tabs button { border: 0; background: none; padding: 8px 12px; cursor: pointer; font-weight: 700; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; font-size: 12px; overflow: auto; max-height: 280px; white-space: pre-wrap; }
 
 /* 모달·토스트 */
 .backdrop { position: fixed; inset: 0; background: rgba(15, 12, 8, .38); z-index: 80; display: grid; place-items: center; padding: 20px; animation: fade .15s; }
-.modal { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow-lg); width: min(760px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; animation: pop .16s ease-out; }
+.modal { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow-lg); width: min(760px, 100%); min-width: 0; max-height: calc(100vh - 40px); display: flex; flex-direction: column; animation: pop .16s ease-out; }
 .modal.wide { width: min(980px, 100%); }
 .modal.full { width: min(1200px, 100%); height: calc(100vh - 40px); }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .modal-head h3 { margin: 0; font-size: 16px; flex: 1; }
 .modal-body { padding: 18px; overflow: auto; flex: 1; }
-.modal-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.modal-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
 .toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 100; pointer-events: none; }
 .toast { background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 13px; font-weight: 600; animation: pop .18s; max-width: 520px; }
 .toast.error { background: var(--err); color: #fff; }
@@ -412,6 +423,8 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 /* 좁은 화면 */
 @media (max-width: 1180px) {
   .right { position: fixed; right: 0; top: 0; bottom: 0; z-index: 50; box-shadow: var(--shadow-lg); }
+  /* 패널이 윗줄의 열기·닫기 단추를 덮으니 패널 안에 닫기 단추를 둔다 */
+  .right .right-close { display: inline-grid; align-self: flex-end; margin: 8px 10px -6px; }
 }
 @media (max-width: 860px) {
   .app { grid-template-columns: 0 minmax(0, 1fr) auto; }

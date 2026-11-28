@@ -1017,6 +1017,7 @@ export function RightPanel({ s }) {
   // 한도가 풀리길 기다리는 에이전트(상태 paused)는 아직 실행 전이라 상세 창의 건너뛰기가 안 보여서 카드에 둔다
   const skipWait = (e, id) => { e.stopPropagation(); post(`/api/sessions/${s.id}/control`, { action: 'skip', agentId: id }).then((r) => { if (r && r.ok === false && r.reason) toast(r.reason, 'error'); }).catch((er) => toast(er.message, 'error')); };
   return html`<aside class="right">
+    <button class="icon-btn right-close" title=${t('닫기')} aria-label=${t('닫기')} onClick=${() => { state.ui.right = false; localStorage.setItem('ui.right', '0'); changed(); }}><${Icon} name="x" /></button>
     <div class="right-tabs seg" style="margin:10px 10px 4px">
       <button class=${tab === 'team' ? 'on' : ''} onClick=${() => setTab('team')}>${t('팀 현황')}</button>
       <button class=${tab === 'usage' ? 'on' : ''} onClick=${() => setTab('usage')}>${t('사용량·한도')}</button>
@@ -1138,9 +1139,9 @@ function TopBar({ s }) {
   return html`<div class="top">
     <button class="icon-btn" title=${t('사이드바')} aria-label=${t('사이드바')} onClick=${() => { state.ui.side = !state.ui.side; changed(); }}><${Icon} name="sidebar" /></button>
     <input class="top-title" value=${title} onInput=${(e) => setTitle(e.target.value)} onBlur=${save} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} aria-label=${t('세션 제목')} />
-    <div class="target-pick">
+    <div class="target-pick team-pick">
       <button class="chip btnish" onClick=${() => setPick(!pick)} title=${t('이 세션에서 일할 팀(배치) 또는 에이전트')}>
-        ${team ? html`<${Icon} name="users" size=${14} /> ${team.name}` : html`<${Icon} name="bot" size=${14} /> ${agent?.name || t('에이전트 선택')}`} <${Icon} name="down" size=${13} />
+        ${team ? html`<${Icon} name="users" size=${14} /> <span class="team-pick-name">${team.name}</span>` : html`<${Icon} name="bot" size=${14} /> <span class="team-pick-name">${agent?.name || t('에이전트 선택')}</span>`} <${Icon} name="down" size=${13} />
       </button>
       ${pick && html`<div class="popup" style="top:calc(100% + 6px);bottom:auto;left:0;width:340px" onMouseLeave=${() => setPick(false)}>
         <div class="hd">${t('팀 배치 (파이프라인)')}</div>

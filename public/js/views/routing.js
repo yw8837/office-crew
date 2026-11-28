@@ -199,8 +199,8 @@ export function RoutingFields({ a, set, setMany }) {
       </div>`
     : html`
       <div class="field"><label>AI</label>
-        <div class="pick">${ready.map((p) => html`<span class=${`chip${a.provider === p.id ? ' on' : ''}`} title=${p.sub} onClick=${() => pickProvider(p.id)}>
-          <span class="pdot-inline" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${t('로그인 필요')})` : ''}</span>`)}</div>
+        <div class="pick">${ready.map((p) => html`<button type="button" class=${`chip${a.provider === p.id ? ' on' : ''}`} aria-pressed=${a.provider === p.id} title=${p.sub} onClick=${() => pickProvider(p.id)}>
+          <span class="pdot-inline" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${t('로그인 필요')})` : ''}</button>`)}</div>
       </div>
       <div class="grid2">
         <div class="field"><label>${t('모델')}</label>

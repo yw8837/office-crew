@@ -14,4 +14,5 @@
 .bshot-thumb .bshot-gone { line-height: 1.4; width: 180px; }
 .bshot-big img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; }
 .bshot-big + .bshot-url { margin-top: 8px; }
-.bswitch.off { opacity: .55; }
+/* 못 받는 AI 면 스위치와 제목만 흐리게 한다. 왜 못 받는지 적은 안내 글은 그대로 읽히게 둔다 */
+.bswitch.off > .switch, .bswitch.off b { opacity: .55; }

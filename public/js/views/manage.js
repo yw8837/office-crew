@@ -157,7 +157,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
       <div class="small muted grow">${t('에이전트는 모든 세션이 같이 써. 여기서 바꾸면 이 에이전트를 쓰는 다른 세션에도 적용돼.')}</div>
       <button type="button" class="btn sm" style="flex:none" onClick=${toNotes}>📒 ${t('역할 노트로')}</button>
     </div>`}
-    <div style="display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:22px">
+    <div class="agent-edit-grid">
       <div>
         <div class="grid3">
           <div class="field"><label>${t('이름')}</label><input class="input" value=${a.name} onInput=${(e) => set('name', e.target.value)} placeholder=${t('예: 빌더')} /></div>
@@ -177,7 +177,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
             ${profiles.map((p) => html`<option value=${p.id}>${p.name}${p.apiKey ? ' ✓' : ''}</option>`)}
           </select><div class="hint">${t('키는 설정 → API 키에서 넣어. OpenRouter로 Hermes·Grok 등 수백 개 모델을 쓸 수 있어.')}</div></div>`}
         ${prov?.caps?.permissions !== false && html`<div class="field"><label>${t('권한')}</label>
-          <div class="pick">${Object.entries(PERM_LABEL).map(([k, [l, d]]) => html`<span class=${`chip${a.permission === k ? ' on' : ''}`} title=${d} onClick=${() => set('permission', k)}>${l}</span>`)}</div>
+          <div class="pick">${Object.entries(PERM_LABEL).map(([k, [l, d]]) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} aria-pressed=${a.permission === k} title=${d} onClick=${() => set('permission', k)}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
@@ -191,7 +191,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 본문 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
         </div>
         ${prov?.caps?.connectors && html`<div class="field"><label>${t('커넥터 (MCP 서버)')}</label>
-          <div class="pick">${state.connectors.map((c) => html`<span class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}>🔌 ${c.name}</span>`)}</div>
+          <div class="pick">${state.connectors.map((c) => html`<button type="button" class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} aria-pressed=${a.connectors.includes(c.id)} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}>🔌 ${c.name}</button>`)}</div>
           <div class="hint">${state.connectors.length ? t('CLI에 이미 등록된 커넥터는 자동으로 같이 쓰여.') : t('앱 커넥터가 없어 — 커넥터 메뉴에서 추가해. (CLI에 이미 등록된 커넥터는 자동 사용)')}</div></div>`}
         ${['claude', 'codex'].includes(prov?.base || a.provider) && html`<div class="field"><div class="row"><${Toggle} checked=${a.light} title=${t('가벼운 모드')} onChange=${(v) => set('light', v)} /><div><b>${t('가벼운 모드')}</b><div class="hint">${a.provider === 'claude' ? t('CLI의 개인 설정·플러그인·훅·CLAUDE.md를 끄고 실행(--safe-mode). 빠르고 토큰을 덜 써.') : t('로그인·모델 설정은 그대로 두고 플러그인·앱·브라우저·컴퓨터 사용·이미지 생성 등 무거운 기능만 꺼서 실행. 매번 붙는 설명이 줄어 토큰을 크게 아껴.')}</div></div></div></div>`}
         <${BrowserSwitch} a=${a} set=${set} />
@@ -313,10 +313,10 @@ function TeamEditor({ team, onClose }) {
       ${tm.stages.map((st, i) => html`<div class="stage-row">
         <div class="stage-num">${i + 1}</div>
         <div>
-          <div class="grid2" style="grid-template-columns:180px 1fr">
+          <div class="grid2 stage-fields">
             <div class="field" style="margin-bottom:8px"><label>${t('단계 이름')}</label><input class="input" value=${st.label} onInput=${(e) => setStage(i, 'label', e.target.value)} /></div>
             <div class="field" style="margin-bottom:8px"><label>${t('담당 에이전트')} ${st.agentIds.length > 1 ? html`<span class="chip accent">${st.meeting ? t('회의 {n}명', { n: st.agentIds.length }) : t('병렬 {n}명', { n: st.agentIds.length })}</span>` : ''}</label>
-              <div class="pick">${state.agents.map((a) => html`<span class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}>${a.emoji} ${a.name}<span class="muted">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></span>`)}</div>
+              <div class="pick">${state.agents.map((a) => html`<button type="button" class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} aria-pressed=${st.agentIds.includes(a.id)} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}>${a.emoji} ${a.name}<span class="muted">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></button>`)}</div>
             </div>
           </div>
           <div class="field" style="margin-bottom:6px"><label>${t('이 단계 지시 (선택)')}</label><input class="input" value=${st.instruction} onInput=${(e) => setStage(i, 'instruction', e.target.value)} placeholder=${t('예: 출처 링크를 꼭 붙여')} /></div>

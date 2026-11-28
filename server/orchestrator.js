@@ -1171,9 +1171,10 @@ export class Orchestrator {
           this.#missionAt(ctx, { ...ctx.mission.at, stageIndex: i, working: [], wait: null });
           continue;
         }
+        // 실패를 종류로 진행 기록에(결정 0022). 끊긴 자리보다 먼저 적는다: 이어서 할 때(fromCut)는 이 줄을 다시 적지 않으니 끊긴 자리와 같은 저장에 들어가야 한다
+        if (work && !fromCut) this.#failLines(ctx, i, failed);
         // 목표 일 실행(결정 0016): 끊기면 호출 없이 같은 질문을 다시 띄울 수 있게, 실패한 사람과 오류 문구를 끊긴 자리에 적는다(성공한 사람의 답은 finished 에 있다)
         if (work) this.#missionAt(ctx, { ...ctx.mission.at, stageIndex: i, working: [], wait: { reason: 'error', failed: failed.map((f) => ({ agentId: String(f.agent?.id || ''), error: [...String(f.error || '')].slice(0, 600).join('') })) } });
-        if (work && !fromCut) this.#failLines(ctx, i, failed); // 실패를 종류로 진행 기록에(결정 0022)
         const d = await this.#hold(ctx, 'waiting', { reason: 'error', stageIndex: i, message: failed.map((f) => `${f.agent?.name || ''}: ${f.error}`).join('\n').slice(0, 600) });
         if (d.action === 'retry' && work && st.mission === 'cards') {
           // 일 카드(결정 0018): 오류 난 카드만 다시(끝낸 카드는 그대로). 다시 하기도 카드 시작 수에 들어가 되풀이 상한을 본다

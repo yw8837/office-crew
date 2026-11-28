@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { startTestApp } from './helpers.js';
 import { noteWeekly, dayBudget, lowerEffort, nextMidnight } from '../server/budget.js';
 import { unsafeWorkdir } from '../server/config.js';
@@ -38,7 +38,10 @@ const runOnce = async (agent, text = '해줘') => {
 const lastArgs = (cli) => t.fakeLog().filter((l) => l.cli === cli && l.args).at(-1).args;
 const week = (pct) => ({ pct, resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400 });
 const sleeper = () => spawn(process.execPath, ['-e', 'setTimeout(()=>{},120000)'], { stdio: 'ignore', windowsHide: true });
-const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
+// 살아 있지 않은 PID. 방금 끝낸 프로세스의 번호는 바쁜 PC 에서 몇 초 안에 다른 프로세스가 다시 받을 수 있어서(그러면 "죽은 앱" 기록을 건너뛰거나
+// "이미 끝남" 기록으로 남의 node 를 끌 수 있다) 실제로 쓰이지 않는 아주 큰 번호를 쓴다(리눅스 PID 상한 4194304, 맥 99999)
+let lastDead = 2147483648;
+const deadPid = () => (lastDead -= 4);
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test('읽기 전용 Claude 는 작업 폴더 설정을 안 읽고, 수정 권한이면 그대로 읽는다', async () => {
@@ -368,14 +371,37 @@ test('죽은 앱이 남긴 CLI는 끄고, 시작 시각이 다르면(PID 재사�
   ]));
   const aliveFile = path.join(dir, `${process.pid}.json`);
   fs.writeFileSync(aliveFile, JSON.stringify([{ pid: mine.pid, name: 'node', at: Date.now() }]));
-  // 느린 PC(CI 의 Windows)에서는 첫 프로세스 조회가 제한 시간을 넘겨 빈 값이 올 수 있어서, 읽힐 때까지 다시 본다
-  await t.waitFor(() => procInfo(left.pid)?.cmd.toLowerCase().includes('node'), 60000, '프로세스 정보를 읽는다');
-  assert.equal(reapLeftovers(dir), 1);
+  // 느린 PC(CI 의 Windows)에서는 첫 프로세스 조회가 제한 시간을 넘겨 빈 값이 올 수 있어서, 읽힐 때까지 다시 본다.
+  // 떨어지면 원인을 가를 수 있게 호출마다 걸린 시간과 돌려준 값을 남긴다(procInfo 는 시간 제한 15초를 넘기거나 PowerShell 이 실패하면 null)
+  const tries = [];
+  const read = (pid) => { const t0 = Date.now(); const v = procInfo(pid); tries.push(`${pid === left.pid ? 'left' : pid === other.pid ? 'other' : pid === mine.pid ? 'mine' : pid} ${Date.now() - t0}ms ${v ? JSON.stringify(v).slice(0, 100) : 'null'}`); return v; };
+  const seen = () => `procInfo ${tries.length}번(마지막 10번): ${tries.slice(-10).join(' | ')}`;
+  await t.waitFor(() => read(left.pid)?.cmd.toLowerCase().includes('node'), 60000, '프로세스 정보를 읽는다').catch((e) => { throw new Error(`${e.message}. ${seen()}`); });
+  assert.equal(reapLeftovers(dir, { info: read }), 1, seen());
   await t.waitFor(() => !running(left.pid), 10000, '남은 CLI 종료');
   assert.ok(running(other.pid), '시작 시각이 다른 프로그램은 그대로');
   assert.ok(running(mine.pid), '이름이 다른 프로그램은 그대로');
   assert.ok(!fs.existsSync(path.join(dir, `${owner}.json`)), '처리한 기록은 지운다');
   assert.ok(fs.existsSync(aliveFile), '살아 있는 앱의 기록은 그대로');
+});
+
+// 프로세스 정보 읽기(윈도우는 PowerShell)가 시간 제한을 넘기거나 실패하면 procInfo 는 null 이다. 그때는 끄지 않되 그 기록은 남겨서 다음 시작 때 다시 본다
+test('남은 CLI 의 프로세스 정보를 못 읽으면 끄지 않고, 못 읽은 기록만 남겨 다음 시작 때 다시 본다', async (c) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-procs-'));
+  const left = sleeper();
+  c.after(() => { try { left.kill(); } catch { /* 이미 끝남 */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  const file = path.join(dir, `${deadPid()}.json`);
+  const rec = [{ pid: left.pid, name: 'node', at: Date.now() }, { pid: deadPid(), name: 'node', at: Date.now() }];
+  fs.writeFileSync(file, JSON.stringify(rec));
+  const killed = [];
+  assert.equal(reapLeftovers(dir, { info: () => null, kill: (pid) => killed.push(pid) }), 0);
+  assert.deepEqual(killed, [], '못 읽으면 끄지 않는다');
+  assert.ok(fs.existsSync(file), '못 읽은 기록은 지우지 않는다');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [rec[0]], '이미 끝난 것은 빼고 못 읽은 것만 남긴다');
+  // 다음 시작: 이번엔 읽혀서 시작 시각과 이름이 맞으면 끄고 기록을 지운다
+  assert.equal(reapLeftovers(dir, { info: () => ({ startedAt: rec[0].at, cmd: `"${process.execPath}" -e ...` }), kill: (pid) => killed.push(pid) }), 1);
+  assert.deepEqual(killed, [left.pid]);
+  assert.ok(!fs.existsSync(file), '처리한 기록은 지운다');
 });
 
 test('실행 중인 CLI를 기록하고 끝나면 지운다', async (c) => {

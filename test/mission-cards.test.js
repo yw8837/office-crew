@@ -895,3 +895,37 @@ test('23. 끊김·이어서와 진행 기록(결정 0022): 막힘 대기·오류
   await h2.api('POST', `/api/sessions/${e1}/control`, { action: 'stop' });
   await done(e1, h2.S, h2.idle);
 });
+
+// 이어서 할 때는 끊긴 자리(at.wait)를 보고 대기 앞의 진행 기록 줄을 다시 적지 않는다(오류 대기는 fromCut, 막힘 대기는 seen). 그래서 대기를 띄우는 순간
+// 바로 저장한 디스크본에 그 줄이 같이 있어야 한다(늦춘 저장 전에 앱이 꺼지면 그 줄은 영영 빠진다). 대기를 알리는 'run' 사건이 나가는 바로 그때 디스크를 읽는다
+test('24. 끊긴 자리와 진행 기록(결정 0016·0022): 오류 대기·막힘 대기를 띄우는 순간 디스크의 진행 기록이 메모리와 같다(원인 모름·막힘·묻는 줄이 끊긴 자리와 같이 저장)', async () => {
+  await app();
+  const { tm } = await team3('저장순서');
+  const h = await reopen();
+  const line = (x) => `${x.kind}|${x.fail || ''}|${x.text}`;
+  const seen = new Map(); // "세션 id|대기 이유/종류" → 대기를 알린 순간의 디스크와 메모리
+  const off = h.app.bus.on((type, data) => {
+    const hold = type === 'run' && data.run?.hold;
+    const key = hold && `${data.sessionId}|${hold.reason}/${hold.kind || ''}`;
+    if (!hold || seen.has(key)) return;
+    let disk = null;
+    try { disk = JSON.parse(fs.readFileSync(path.join(h.app.store.dirs.sessions, `${data.sessionId}.json`), 'utf8')).mission; } catch { /* 아래에서 null 로 떨어진다 */ }
+    seen.set(key, { wait: disk?.at?.wait || null, disk: (disk?.log || []).map(line), mem: h.S(data.sessionId).mission.log.map(line) });
+  });
+  try {
+    const e1 = await goal(tm.id, 'CARDFAIL', { h });
+    const e = await t.waitFor(() => seen.get(`${e1}|error/`), 30000, '오류 대기');
+    assert.equal(e.wait?.reason, 'error', JSON.stringify(e.wait));
+    assert.equal(e.mem.filter((x) => x.startsWith('error|unknown|')).length, 1, JSON.stringify(e.mem));
+    assert.deepEqual(e.disk, e.mem, '오류 대기: 원인 모름 줄이 끊긴 자리와 같은 저장에 있다');
+    await h.api('POST', `/api/sessions/${e1}/control`, { action: 'stop' });
+    await done(e1, h.S, h.idle);
+    const b1 = await goal(tm.id, 'CARDBLOCK', { h });
+    const b = await t.waitFor(() => seen.get(`${b1}|mission/blocked`), 30000, '막힘 대기');
+    assert.equal(b.wait?.kind, 'blocked', JSON.stringify(b.wait));
+    assert.ok(b.mem.some((x) => x.startsWith('blocked|blocked|')) && b.mem.some((x) => x.startsWith('ask|')), JSON.stringify(b.mem));
+    assert.deepEqual(b.disk, b.mem, '막힘 대기: 막힘 줄·묻는 줄이 끊긴 자리와 같은 저장에 있다');
+    await h.api('POST', `/api/sessions/${b1}/control`, { action: 'stop' });
+    await done(b1, h.S, h.idle);
+  } finally { off(); }
+});

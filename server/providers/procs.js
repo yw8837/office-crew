@@ -67,7 +67,8 @@ function killPid(pid) {
   } catch { /* 이미 끝남 */ }
 }
 
-// 죽은 앱이 남긴 기록을 보고, 아직 도는 CLI를 끈다. 시작 시각과 이름이 둘 다 맞을 때만 끈다(PID 재사용으로 남의 프로그램을 끄지 않게). 끈 개수를 돌려준다
+// 죽은 앱이 남긴 기록을 보고, 아직 도는 CLI를 끈다. 시작 시각과 이름이 둘 다 맞을 때만 끈다(PID 재사용으로 남의 프로그램을 끄지 않게). 끈 개수를 돌려준다.
+// 살아 있는데 프로세스 정보를 못 읽은 것(시간 제한·PowerShell 실패)은 끄지 않고 기록에 남겨 다음 시작 때 다시 본다
 export function reapLeftovers(d, { info = procInfo, kill = killPid } = {}) {
   let files = [];
   try { files = fs.readdirSync(d).filter((f) => /^\d+\.json$/.test(f)); } catch { return 0; }
@@ -78,15 +79,18 @@ export function reapLeftovers(d, { info = procInfo, kill = killPid } = {}) {
     const file = path.join(d, f);
     let list = [];
     try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 깨진 기록은 지운다 */ }
+    const unread = [];
     for (const p of Array.isArray(list) ? list : []) {
       if (!Number.isInteger(p?.pid) || !isAlive(p.pid)) continue;
       const cur = info(p.pid);
-      if (!cur || Math.abs(cur.startedAt - p.at) > SAME_START_MS) continue;
+      if (!cur) { unread.push(p); continue; }
+      if (Math.abs(cur.startedAt - p.at) > SAME_START_MS) continue;
       if (!String(cur.cmd).toLowerCase().includes(String(p.name).toLowerCase())) continue;
       kill(p.pid);
       killed++;
     }
-    fs.rmSync(file, { force: true });
+    if (!unread.length) fs.rmSync(file, { force: true });
+    else { try { fs.writeFileSync(file, JSON.stringify(unread)); } catch { /* 못 남기면 다음 시작에도 못 본다(앱 시작은 막지 않는다) */ } }
   }
   return killed;
 }

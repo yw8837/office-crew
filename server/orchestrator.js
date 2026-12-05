@@ -36,7 +36,7 @@ import { buildReport, reportText, reportLocal } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes } from './savings.js';
-import { BrowserShots, browserUse, browserConnector, browserHead } from './browser.js';
+import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, pickBrowserMode, ProfileLock, BROWSER_ENV, BROWSER_CHANNELS } from './browser.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
 const FORCE_END_MS = 5000; // 멈춘 CLI를 끄라고 한 뒤 이만큼 기다려도 안 끝나면 강제로 끝낸다
@@ -103,8 +103,10 @@ const knownReset = (limit, threshold) => {
 };
 
 export class Orchestrator {
-  constructor({ store, bus, usage, catalog, dirs, providers = null, memory = null, notes = null }) {
+  constructor({ store, bus, usage, catalog, dirs, providers = null, memory = null, notes = null, browserEnv = null }) {
     Object.assign(this, { store, bus, usage, catalog, dirs, providers, memory, notes });
+    this.browserEnv = { ...BROWSER_ENV, ...(browserEnv || {}) }; // 브라우저 방식의 설치 찾기·띄우기·명령 찾기(결정 0034, 시험이 바꿔 끼운다)
+    this.profileLock = new ProfileLock(); // 앱 전용 프로필을 쓰는 실행(한 번에 하나, 결정 0034)
     this.ctx = new Map(); // sessionId → 실행 컨텍스트
     this.live = new Map(); // `${sessionId}:${agentId}` → 마지막 상태
     this.throttle = new Map();
@@ -4143,10 +4145,16 @@ export class Orchestrator {
     const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])] } : null;
     // 웹 브라우저 쓰기(결정 0029): 이번 실행에 내장 커넥터를 붙이는가. 이어받는 AI 가 못 받으면 prepare 가 그 AI 에는 붙이지 않는다
     const browse = !!agent && !!prov && browserUse({ agent, prov, settings: this.store.settings, once, override: !!s.agentOverride });
+    // 브라우저 방식(결정 0034): 진짜 브라우저(앱 전용 프로필)·빈 브라우저·Aside. 앱 전용 프로필은 한 번에 한 실행만 쓴다(같은 프로필 폴더는 브라우저 하나만 연다):
+    // 다른 실행이나 로그인용 창이 쓰는 중이면 빈 브라우저로 붙이고 조용한 알림을 남긴다. 설치된 브라우저가 없거나 Aside 를 못 붙이는 경우도 내려가고 알린다.
+    // 여기서 아래 try 의 프로필 잡기까지는 기다림(await)이 없어서 그사이 다른 실행이 끼어들지 않는다. 잡은 프로필은 그 try 의 finally 에서 푼다
+    const benv = this.browserEnv;
+    const bset = this.store.settings;
+    const bpick = browse ? pickBrowserMode({ settings: bset, agent, found: benv.find(BROWSER_CHANNELS.includes(bset.browserChannel) ? bset.browserChannel : 'auto'), busy: this.profileLock.busy, asideOk: !!benv.resolve('aside') }) : null;
     const msg = {
       id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: run.stages[stageIdx].label,
       text: '', blocks: [], status: 'streaming', provider: agent?.provider, model: agent?.model, effort: agent?.effort,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true } : {}),
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode } : {}),
     };
     const meet = ctx.meet?.get(agentId);
     if (meet) msg.meeting = { phase: meet.phase, round: meet.round || null, rounds: meet.rounds, ...(meet.opposer ? { opposer: true } : {}) };
@@ -4225,6 +4233,9 @@ export class Orchestrator {
       // 준비 단계(폴더 만들기·스킬 읽기·설정 파일 쓰기)도 실패하면 메시지가 '작성 중'으로 굳지 않게 같은 try 안에서
       const cwd = this.cwdOf(s);
       const settings = this.store.settings;
+      // 브라우저 방식(위에서 고름, 결정 0034): 앱 전용 프로필을 잡고(고를 때 비어 있었다), 내려간 까닭은 조용한 알림으로
+      if (bpick?.mode === 'profile') this.profileLock.take(msg.id);
+      for (const n of bpick?.notes || []) this.#notice(s, msg, n, true);
       const atts = ctx.userMsg.attachments || [];
       // 사용자에게 물어도 되는 실행인지: 사람이 안 보는 예약 실행, 회의, 인수인계 메모 쓰기, 한 번 실행(기준 판정)에서는 묻지 않는다
       const askOk = settings.agentAsks !== false && !s.scheduleId && !ctx.userMsg?.handoffAsk && !meet && !s.agentOverride && !once;
@@ -4239,13 +4250,16 @@ export class Orchestrator {
       const talk = !!once && !!meet && meet.phase !== 'research';
       const prepare = (ag) => {
         const pv = PROVIDERS[ag.provider];
-        // 내장 브라우저 커넥터(결정 0029)는 저장된 커넥터 뒤에 붙인다(같은 이름의 저장된 커넥터는 뺀다). 받을 수 없는 AI 가 이어받았으면 붙이지 않는다
-        const box = msg.browser && pv.caps.browser ? this.browser.box(s.id, agentId) : null;
-        const bc = box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd }) : null;
+        // 내장 브라우저 커넥터(결정 0029)는 저장된 커넥터 뒤에 붙인다(같은 이름의 저장된 커넥터는 뺀다). 받을 수 없는 AI 가 이어받았으면 붙이지 않는다.
+        // 방식(결정 0034): Aside 는 출력 폴더 없이 aside mcp, 진짜 브라우저는 앱 전용 프로필 폴더와 찾은 채널, 그 밖은 지금처럼 빈 브라우저
+        const aside = bpick?.mode === 'aside';
+        const box = msg.browser && pv.caps.browser && !aside ? this.browser.box(s.id, agentId) : null;
+        const bc = msg.browser && pv.caps.browser && aside ? asideConnector(settings)
+          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bpick?.mode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null }) : null;
         const connectors = [...(pv.caps.connectors ? this.catalog.connectorsFor(ag) : []).filter((c) => !bc || c.key !== bc.key), ...(bc ? [bc] : [])];
         const mcpConfigPath = ag.provider === 'claude' ? this.catalog.writeClaudeMcpConfig(connectors) : null;
         if (mcpConfigPath) cfgFiles.push(mcpConfigPath);
-        const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, !!bc);
+        const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, bc ? bpick.mode : false);
         // 역할 노트 파일이 깨져서 못 읽었으면 노트 없이 하고, 이 답에 한 번 알린다(파일은 그대로 둔다)
         if (sys.notesError && !notesWarned) { notesWarned = true; this.#notice(s, msg, `📒 ${tr('역할 노트 파일을 읽지 못해서 이번 실행은 역할 노트 없이 했어.')}`); }
         const base = {
@@ -4467,6 +4481,8 @@ ${lead.reply}`;
     } catch (e) {
       res = { error: e.code === 'ENOENT' ? e.message : tr('실행 실패: {msg}', { msg: e.message }) };
     } finally {
+      // 앱 전용 프로필을 잡았으면 맨 먼저 푼다(성공·오류·중지·멈춤·앱 종료 모두 여기를 지난다. 아래 정리가 실패해도 남지 않게, 결정 0034)
+      if (bpick?.mode === 'profile') this.profileLock.drop(msg.id);
       ctx.handles.delete(agentId);
       ctx.waitNotes.delete(agentId); // 기다리는 동안 받은 지시는 이번 실행에만 넣는다
       // 토큰이 들어갈 수 있는 임시 MCP 설정 파일은 실행이 끝나면 지운다
@@ -4613,9 +4629,9 @@ ${lead.reply}`;
   // 규칙 파일 읽기 줄도 넣지 않는다(차례마다 파일을 읽는 비용, 결정 0017·0023)
   // 읽기 전용을 글 지시로만 묶는 AI(caps.permissions 가 false: Hermes·API·내 PC 모델)의 그 실행만 읽기 전용인 차례는 예전처럼 시스템 지시의 권한 문장을 읽기 전용 문장으로 바꾼다.
   // 그런 AI 에게는 글이 막는 장치의 전부라 "고칠 수 있어"와 부딪히는 문장을 같이 주지 않는다(이 AI 들만 그 차례의 시스템 지시가 달라진다. 결정 0023)
-  // → { text: 시스템 지시, head: 새 대화의 첫 프롬프트 앞머리(없으면 ''), headKeys·headParts: 앞머리 가운데 이어 가는 대화에 따로 붙일 수 있는 줄('rules' 규칙 파일 읽기, 'ask' 묻기 안내, 'browser' 브라우저 줄),
+  // → { text: 시스템 지시, head: 새 대화의 첫 프롬프트 앞머리(없으면 ''), headKeys·headParts: 앞머리 가운데 이어 가는 대화에 따로 붙일 수 있는 줄('rules' 규칙 파일 읽기, 'ask' 묻기 안내, 'browser'·'browserProfile'·'browserAside' 브라우저 방식별 줄),
   //     notes: { text: 시스템 지시에 넣은 노트 글, refs: 참고 블록, rules·refItems: 이번에 고른 항목, ids: 고른 항목 id }, notesHash: 역할 노트 전체의 해시(이어 가는 대화에 다시 줄지 정할 때), notesError: 역할 노트 파일을 못 읽어서 노트 없이 만듦 }
-  // browser: 이번 호출에 내장 브라우저 커넥터가 붙는다(결정 0029). 화면 찍기와 웹 페이지 글을 자료로 볼 것을 앞머리 한 줄로
+  // browser: 이번 호출에 붙는 내장 브라우저 커넥터의 방식('profile'·'isolated'·'aside', 결정 0029·0034. 안 붙으면 false). 화면 찍기와 웹 페이지 글을 자료로 볼 것을 앞머리 한 줄로
   #system(agent, cwd, canAsk = false, request = '', talk = false, browser = false) {
     // 비대화형 실행에선 권한 요청이 자동 거부되므로, 할 수 있는 일을 미리 알려 헛시도·빈 답을 막는다(실측)
     // 목표의 조사·회의 차례(결정 0017, readOnlyRun): 그 AI가 읽기 전용을 실제로 막는지(caps.permissions: CLI 인자나 앱이 막는다), 도구만 있고 못 막는지, 도구가 없는지.
@@ -4656,9 +4672,12 @@ ${lead.reply}`;
       // 그 실행만 읽기 전용으로 내린 조사·회의 차례에는 붙이지 않는다(차례마다 파일을 읽는 비용, 결정 0017)
       rules: agent.permission === 'plan' && !agent.readOnlyRun && !talk && caps?.tools ? tr('작업 폴더에 CLAUDE.md·AGENTS.md 같은 프로젝트 규칙 파일이 있으면 먼저 읽어.') : '',
       ask: canAsk ? askNote() : '',
-      browser: browser ? browserHead() : '',
+      // 브라우저 방식마다 다른 줄(결정 0034). 방식이 바뀐 이어 가는 대화가 새 방식의 줄을 받게 열쇠도 다르다(빈 브라우저는 예전 열쇠 'browser' 그대로)
+      browser: browser === true || browser === 'isolated' ? browserHead('isolated') : '',
+      browserProfile: browser === 'profile' ? browserHead('profile') : '',
+      browserAside: browser === 'aside' ? browserHead('aside') : '',
     };
-    const head = [agent.readOnlyRun && !textOnly ? roPerm(agent.readOnlyRun, caps) : '', headParts.rules, headParts.ask, headParts.browser, notes.refs];
+    const head = [agent.readOnlyRun && !textOnly ? roPerm(agent.readOnlyRun, caps) : '', headParts.rules, headParts.ask, headParts.browser, headParts.browserProfile, headParts.browserAside, notes.refs];
     return {
       text: parts.filter(Boolean).join('\n'), head: head.filter(Boolean).join('\n'), headParts, headKeys: Object.keys(headParts).filter((k) => headParts[k]),
       notes: { text: notes.text, refs: notes.refs, rules: notes.rules, refItems: notes.refItems, ids: notes.ids }, notesHash: notesHash(notes.key), notesError: !!notes.error,

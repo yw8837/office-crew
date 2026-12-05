@@ -4,6 +4,10 @@
 - Date: 2026-11-26 (security review the same day: file paths, file writes, permission levels, per-tool allow list)
 - Related: [0001](0001-no-runtime-dependencies.md) (no runtime dependencies), [0017](0017-goal-mode-research-and-meeting-first.md) (read-only goal turns), [0021](0021-no-demo-team.md) (the simulated AI), [0023](0023-prompt-assembly-for-cache-and-fresh-meeting-turns.md) (per-call lines at the front of the prompt), [0024](0024-team-proposal-from-a-document.md) (team drafts), `server/browser.js`, `server/orchestrator.js` (`#runAgent`, `#system`, `#onEvent`), `server/providers/claude.js`, `server/providers/codex.js` (`caps.browser`, `caps.mcpCwd`), `server/index.js` (`cleanAgent`, `PUT /api/settings`, `GET /api/browser/…`), `server/store.js` (`onDelete`), `server/catalog.js` (`importPlugin`), `public/js/views/browser.js`, `test/browser-tool.test.js`, `test/fake-cli/fake-claude.js`, `test/fake-cli/fake-codex.js`
 
+## Revision (2026-12-05): browser modes, point 6 changed by 0034
+
+[0034](0034-browser-modes-real-profile-and-aside.md) adds a choice of browser. Without a setting, an installed Chrome or Edge is now used with a window and an app-only profile kept on disk in the data folder (`--browser <channel> --user-data-dir <data folder>/browser-profile` instead of `--isolated --headless`), so sign-ins made in that profile are used; the old throwaway browser of this record is the `isolated` mode and the fallback when no browser is found or another run holds the profile; an Aside mode exists for Allow all only. Point 6's "the user's own browser sign-ins are never used" still holds for the user's everyday browser profile, not for the app-only one. Everything else here (tools, `filename` rules, output folder, screenshots, which runs get it) applies to both Playwright modes unchanged.
+
 ## Revision (2026-11-27): checked once with real CLIs on Windows
 
 Real calls in a separate data folder (Claude Code with Claude Sonnet 5.5, Codex with GPT-6.1 Sol), one of each with the switch on and the "Allow file edits" permission, asked to open a page and take a screenshot.

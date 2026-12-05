@@ -15,3 +15,9 @@
 .bshot-big img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; }
 .bshot-big + .bshot-url { margin-top: 8px; }
 .bswitch.off { opacity: .55; }
+/* 브라우저 방식(결정 0034): 설정 카드의 방식 고르기와 앱 전용 프로필 상태. 360px 폭에서 단추가 다음 줄로 넘어가게 */
+.bmode { display: flex; flex-direction: column; gap: 8px; }
+.bmode-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.bprofile { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 0; }
+.bprofile-btns { flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.bprofile-ask { margin-top: 4px; }

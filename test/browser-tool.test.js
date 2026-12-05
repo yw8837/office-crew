@@ -68,6 +68,8 @@ test('도구 이름과 주소·제목 읽기: Claude 글, Codex 의 JSON 글, �
   assert.ok(!isBrowserTool('mcp__files__read_file'));
   assert.ok(isBrowserTool('↳ mcp__crew-browser__browser_take_screenshot'), 'Claude 하위 에이전트의 도구 이름');
   assert.ok(!isBrowserTool('↳ Read'));
+  assert.ok(isBrowserTool('mcp__crew-aside__exec'), 'Aside 커넥터의 도구도(결정 0034)');
+  assert.ok(!isBrowserTool('mcp__crew-browser__exec'), 'Playwright MCP 키는 browser_ 도구만');
   const claude = { name: 'mcp__crew-browser__browser_navigate', input: { url: 'https://a.example/x' }, output: '### Ran Playwright code\nawait page.goto()\n### Page\n- Page URL: https://a.example/x\n- Page Title: A page\n### Snapshot\n- link' };
   assert.deepEqual(pageInfo(claude), { url: 'https://a.example/x', title: 'A page' });
   const codex = { name: 'mcp:crew-browser.browser_take_screenshot', input: {}, output: JSON.stringify({ content: [{ type: 'text', text: '### Result\nok\n### Page\n- Page URL: https://b.example/\n- Page Title: B "quoted"\n' }] }) };
@@ -121,6 +123,7 @@ test('Claude: 스위치를 켠 에이전트는 내장 커넥터·허용·차단 
   const { sid, log, msg } = await runOnce(on, 'BROWSE 예시 페이지 열어 봐');
   assert.equal(msg.status, 'done', msg.error);
   assert.equal(msg.browser, true);
+  assert.equal(msg.browserMode, 'isolated', '설치된 크롬·엣지를 못 찾으면(시험 기본) 빈 브라우저(결정 0034)');
   const args = log.find((l) => l.cli === 'claude' && l.args).args;
   const mcp = log.find((l) => l.cli === 'claude' && l.mcp).mcp;
   const srv = mcp.mcpServers[BROWSER_KEY];

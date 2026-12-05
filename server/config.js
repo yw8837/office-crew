@@ -24,6 +24,7 @@ export function dataDirs(home = homeDir()) {
     tmp: path.join(home, 'tmp'),
     handoff: path.join(home, 'handoff'), // 다른 AI에게 건네는 대화 전체 파일(세션별 폴더)
     browser: path.join(home, 'browser'), // 브라우저 MCP 의 출력 폴더(세션/에이전트별, 결정 0029)
+    browserProfile: path.join(home, 'browser-profile'), // 진짜 브라우저 방식의 앱 전용 프로필(한 번에 한 실행만, 결정 0034)
   };
 }
 

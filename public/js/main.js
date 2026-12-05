@@ -100,7 +100,7 @@ function Sidebar() {
   return html`<aside class="side">
     <div class="side-head"><div class="logo"><img src="/icon.svg" alt="" />${t('오피스 크루')}</div></div>
     <div class="side-actions">
-      <button class="btn primary side-new" onClick=${() => newSession()}><${Icon} name="plus" /> ${t('새 세션')} <span class="kbd" style="color:#fff;opacity:.75;margin-left:auto">Ctrl+Shift+O</span></button>
+      <button class="btn primary side-new" onClick=${() => newSession()}><${Icon} name="plus" /> ${t('새 세션')} <span class="kbd" style="color:inherit;opacity:.75;margin-left:auto">Ctrl+Shift+O</span></button>
       <button class="btn" title=${t('Claude Code·Codex에서 하던 세션 불러오기')} aria-label=${t('Claude Code·Codex에서 하던 세션 불러오기')} onClick=${openImport}><${Icon} name="download" /></button>
     </div>
     <div class="side-search"><input placeholder=${t('세션 검색')} value=${state.ui.search} onInput=${(e) => { state.ui.search = e.target.value; changed(); }} aria-label=${t('세션 검색')} /></div>
@@ -144,6 +144,12 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); newSession(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); state.ui.right = !state.ui.right; changed(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); state.ui.side = !state.ui.side; changed(); }
+      // 좁은 창에서 본문을 덮은 사이드바: Esc 로 닫고, 초점이 그 안에 있었으면 윗줄의 사이드바 단추로 돌려준다(창이 떠 있으면 창이 먼저)
+      else if (e.key === 'Escape' && state.ui.side !== false && matchMedia('(max-width: 860px)').matches && !document.querySelector('.backdrop')) {
+        const inSide = document.activeElement?.closest?.('.side');
+        state.ui.side = false; changed();
+        if (inSide) document.querySelector('.main .top .side-toggle')?.focus();
+      }
       else if (e.key === 'Escape' && state.ui.inspector && !document.querySelector('.backdrop')) { state.ui.inspector = null; changed(); }
       // 설정·라우팅 같은 다른 화면에서 Esc: 보던 세션으로 돌아간다(창이 떠 있거나 글을 쓰는 중이면 그쪽이 먼저)
       else if (e.key === 'Escape' && state.route.view !== 'session' && lastSession() && !document.querySelector('.backdrop')
@@ -179,7 +185,7 @@ function App() {
     <${Sidebar} />
     <div class="side-scrim" onClick=${() => { state.ui.side = false; changed(); }}></div>
     <main class="main">
-      ${v !== 'session' && html`<div class="top" style="min-height:48px"><button class="icon-btn" title=${t('사이드바')} onClick=${() => { state.ui.side = !sideOpen; changed(); }}><${Icon} name="sidebar" /></button>${back && html`<button class="btn sm back-to-session" title=${t('보던 세션으로 돌아가기 (Esc)')} onClick=${() => go('session', back.id)}>← ${t('세션으로 돌아가기')}<span class="bts-title">${back.title}</span><span class="kbd">Esc</span></button>`}</div>`}
+      ${v !== 'session' && html`<div class="top" style="min-height:48px"><button class="icon-btn side-toggle" title=${t('사이드바')} onClick=${() => { state.ui.side = !sideOpen; changed(); }}><${Icon} name="sidebar" /></button>${back && html`<button class="btn sm back-to-session" title=${t('보던 세션으로 돌아가기 (Esc)')} onClick=${() => go('session', back.id)}>← ${t('세션으로 돌아가기')}<span class="bts-title">${back.title}</span><span class="kbd">Esc</span></button>`}</div>`}
       ${main}
     </main>
     ${v === 'session' && s && state.ui.right && html`<${RightPanel} s=${s} />`}

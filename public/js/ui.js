@@ -1,6 +1,6 @@
 // 공용 UI 부품: 아이콘, 모달, 토글, 아바타, 숫자 포맷, 라벨
 import { h } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import htm from 'htm';
 import { changed } from './state.js';
 import { t, tmap, locale } from './i18n/index.js';
@@ -65,14 +65,36 @@ export function Icon({ name, size }) {
   return html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style=${size ? `width:${size}px;height:${size}px` : ''} aria-hidden="true"><path d=${P[name] || P.info} /></svg>`;
 }
 
+// 창 안에서 초점을 받을 수 있는 것(숨은 것·꺼진 것 빼고)
+const FOCUSABLE = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 export function Modal({ title, onClose, children, foot, size = '' }) {
+  const box = useRef(null);
+  // 창을 연 단추는 처음 그릴 때 기억한다(안쪽 내용이 제 칸으로 초점을 먼저 옮길 수 있어서 효과 안에서는 늦다)
+  const opener = useRef(undefined);
+  if (opener.current === undefined) opener.current = document.activeElement;
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape') onClose?.(); };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [onClose]);
+  // 열리면 초점을 창 안으로(본문의 첫 조작 요소, 없으면 창 자체). 내용이 이미 제 칸에 초점을 줬으면 그대로 둔다.
+  // 닫히면 창을 연 단추로 되돌린다(그 단추가 아직 화면에 있고, 초점이 다른 데로 가 있지 않을 때만)
+  useEffect(() => {
+    const from = opener.current;
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) {
+      const first = [...(el.querySelector('.modal-body')?.querySelectorAll(FOCUSABLE) || [])].find((x) => x.getClientRects().length > 0);
+      (first || el).focus();
+    }
+    return () => {
+      if (!from || from === document.body || !from.isConnected) return;
+      const now = document.activeElement;
+      if (!now || now === document.body || el?.contains(now)) from.focus();
+    };
+  }, []);
   return html`<div class="backdrop" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-    <div class=${`modal ${size}`} role="dialog" aria-modal="true" aria-label=${title}>
+    <div class=${`modal ${size}`} role="dialog" aria-modal="true" aria-label=${title} tabindex="-1" ref=${box}>
       <div class="modal-head"><h3>${title}</h3><button class="icon-btn" title=${t('닫기')} aria-label=${t('닫기')} onClick=${onClose}><${Icon} name="x" /></button></div>
       <div class="modal-body">${children}</div>
       ${foot && html`<div class="modal-foot">${foot}</div>`}

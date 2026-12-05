@@ -3,6 +3,8 @@
   --bg: #f6f5f2; --panel: #ffffff; --panel-2: #faf9f6; --panel-3: #f1efea; --border: #e6e2db; --border-2: #d9d4cb;
   --text: #1f1e1c; --text-2: #3d3b37; --muted: #75716a; --faint: #a39e95;
   --accent: #d9693a; --accent-2: #c2582c; --accent-soft: #fbeee7; --link: #2f6fed;
+  /* 주 단추: 글자 대비 4.5:1 이상(흰 글자에 --accent 는 약 3.5:1 이라 바탕만 조금 진하게) */
+  --primary: #bd5429; --primary-hover: #a94a23; --on-primary: #fff;
   --ok: #1f9d55; --ok-soft: #e6f6ec; --warn: #c98a07; --warn-soft: #fdf5e2; --err: #d14343; --err-soft: #fdecec; --info-soft: #eaf1fe;
   --shadow: 0 1px 2px rgba(30, 25, 15, .06), 0 4px 16px rgba(30, 25, 15, .06);
   --shadow-lg: 0 10px 40px rgba(30, 25, 15, .18);
@@ -14,6 +16,8 @@
   --bg: #161618; --panel: #1e1e21; --panel-2: #232327; --panel-3: #2a2a2f; --border: #313137; --border-2: #3d3d44;
   --text: #ecebe8; --text-2: #d6d4cf; --muted: #9d9a94; --faint: #6f6c67;
   --accent: #ff8a57; --accent-2: #ff9e72; --accent-soft: #3a2a22; --link: #7aa7ff;
+  /* 주 단추: 밝은 주황 바탕은 그대로 두고 글자를 어둡게(흰 글자는 약 2.3:1) */
+  --primary: #ff8a57; --primary-hover: #ff9e72; --on-primary: #1f1208;
   --ok: #3ccf7d; --ok-soft: #173525; --warn: #f0b429; --warn-soft: #3a3016; --err: #ff6b6b; --err-soft: #3a1d1d; --info-soft: #1d2a40;
   --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .25);
   --shadow-lg: 0 10px 40px rgba(0, 0, 0, .5);
@@ -93,8 +97,8 @@ a { color: var(--link); }
 .btn:hover { background: var(--panel-3); }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.primary:hover { background: var(--accent-2); }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.btn.primary:hover { background: var(--primary-hover); }
 .btn.danger { color: var(--err); }
 .btn.danger.solid { background: var(--err); border-color: var(--err); color: #fff; }
 .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
@@ -400,6 +404,7 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 /* 모달·토스트 */
 .backdrop { position: fixed; inset: 0; background: rgba(15, 12, 8, .38); z-index: 80; display: grid; place-items: center; padding: 20px; animation: fade .15s; }
 .modal { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow-lg); width: min(760px, 100%); min-width: 0; max-height: calc(100vh - 40px); display: flex; flex-direction: column; animation: pop .16s ease-out; }
+.modal:focus { outline: none; } /* 조작 요소가 없는 창은 창 자체가 초점을 받는다(테두리는 안 그림) */
 .modal.wide { width: min(980px, 100%); }
 .modal.full { width: min(1200px, 100%); height: calc(100vh - 40px); }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }

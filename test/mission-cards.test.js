@@ -929,3 +929,43 @@ test('24. 끊긴 자리와 진행 기록(결정 0016·0022): 오류 대기·막�
     await done(b1, h.S, h.idle);
   } finally { off(); }
 });
+
+// 카드 단계가 끝나면 카드 줄(#cardsAfter)과 다음 자리를 같은 저장에 넣는다. 바꾼 파일 대조(git, 결정 0025)를 기다리는 사이에 늦춘 저장(50ms)만 디스크에 닿고
+// 그 틈에 앱이 꺼지면, 이어서 할 때 끝낸 카드를 다시 판정해 카드 요약 줄이 두 번 적혔다. 그 틈에 닿는 늦춘 저장은 대조가 작업 폴더를 물을 때(cwdOf) 바로 저장해서
+// 흉내 내고(저장은 언제 일어나도 디스크가 이어서 하기에 맞아야 한다), 카드 요약 줄이 처음 디스크에 닿은 저장 바로 뒤에 앱이 꺼진 것으로 한다(그 뒤 저장은 막는다)
+test('25. 끊긴 자리와 카드 줄(결정 0016·0022·0025): 카드 단계 뒤 바꾼 파일 대조를 기다리는 사이에 꺼졌다 이어서 해도 카드 요약 줄은 한 번', async (c) => {
+  let git = true;
+  try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { git = false; }
+  if (!git) { c.skip('git 이 없어 바꾼 파일 대조가 돌지 않음'); return; }
+  await app();
+  const { tm } = await team3('대조틈');
+  const cwd = path.join(t.root, 'repo-gap');
+  fs.mkdirSync(cwd, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd });
+  fs.writeFileSync(path.join(cwd, 'README.md'), 'x');
+  const h = await reopen();
+  const summary = (m) => (m?.log || []).filter((x) => x.kind === 'card' && /^".+" 카드: /.test(x.text)).map((x) => x.text);
+  let cut = null; // 카드 요약 줄이 처음 닿은 디스크본의 목표
+  const save = h.app.store.saveSessionNow.bind(h.app.store);
+  h.app.store.saveSessionNow = (s) => {
+    save(s);
+    if (cut || h.app.store.closed) return;
+    let disk = null;
+    try { disk = JSON.parse(fs.readFileSync(path.join(h.app.store.dirs.sessions, `${s.id}.json`), 'utf8')).mission; } catch { return; }
+    if (summary(disk).length) { cut = disk; h.app.store.closed = true; } // 꺼짐: 이 뒤 저장은 디스크에 닿지 않는다
+  };
+  const cwdOf = h.app.orch.cwdOf.bind(h.app.orch);
+  h.app.orch.cwdOf = (s) => { if (!h.app.store.closed) h.app.store.saveSessionNow(s); return cwdOf(s); };
+  const sid = await goal(tm.id, '', { h, cwd });
+  await t.waitFor(() => cut, 60000, '카드 요약 줄이 디스크에 닿음');
+  const k = h.S(sid).runs.at(-1).stages.findIndex((x) => x.mission === 'cards');
+  h.app.store.close = () => {};
+  await h.app.close();
+  const h2 = await reopen();
+  assert.equal((await h2.resume(sid, h2.S(sid).mission.id)).status, 200);
+  await done(sid, h2.S, h2.idle);
+  assert.equal(summary(cut).length, 1, JSON.stringify(summary(cut)));
+  assert.deepEqual(summary(h2.S(sid).mission), summary(cut), '이어서 해도 카드 요약 줄을 다시 적지 않았다');
+  assert.ok(k >= 0 && cut.at.stageIndex > k, `카드 요약 줄과 같은 저장의 끊긴 자리는 카드 단계(${k})를 지났다: ${JSON.stringify(cut.at)}`);
+  assert.equal(h2.S(sid).mission.status, 'done');
+});

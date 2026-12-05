@@ -94,15 +94,21 @@ export class Store {
   #migrate() {
     let dirty = false;
     for (const a of this.cols.agents) {
-      // 지원을 끝낸 프로바이더(안티그래비티)를 쓰던 에이전트는 자동 라우팅으로 바꾼다
+      // 없앤 옛 `antigravity` 프로바이더 id 를 쓰던 에이전트는 자동 라우팅으로 바꾼다(지금의 안티그래비티 CLI 는 ACP 프리셋이라 이 id 를 쓰지 않는다. 결정 0033)
       if (a.provider === 'antigravity') { a.provider = 'claude'; a.model = ''; a.routing = 'auto'; a.routingProfile ||= 'balanced'; dirty = true; }
       if (!a.routing) { a.routing = 'manual'; dirty = true; }
     }
     if (dirty) this.#saveCol('agents');
-    const team = this.get('teams', 'team-default');
-    if (team && /안티그래비티/.test(team.description || '')) {
-      team.description = seedData().teams.find((x) => x.id === 'team-default').description;
-      this.#saveCol('teams');
+    // 옛 시드의 기본 팀 설명(옛 안티그래비티 에이전트를 소개)은 한 번만 시드 문구로 바꾼다. 안티그래비티 CLI 를 다시 지원하니(결정 0033)
+    // 그 뒤 사용자가 쓴 '안티그래비티' 설명은 건드리지 않는다(antigravityNoteFixed: 이 정리를 한 번 했다는 내부 표시)
+    if (!this.settings.antigravityNoteFixed) {
+      const team = this.get('teams', 'team-default');
+      if (team && /안티그래비티/.test(team.description || '')) {
+        team.description = seedData().teams.find((x) => x.id === 'team-default').description;
+        this.#saveCol('teams');
+      }
+      this.settings.antigravityNoteFixed = true;
+      this.saveSettings();
     }
     this.#dropDemo();
   }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { startTestApp } from './helpers.js';
-import { allowedPath } from '../server/providers/acp.js';
+import { allowedPath, writesOutside } from '../server/providers/acp.js';
 
 let t, work;
 before(async () => {
@@ -17,8 +17,8 @@ before(async () => {
 });
 after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } });
 
-const run = async (permission, text) => {
-  const a = (await t.api('POST', '/api/agents', { name: `ACP-${permission}`, role: '조사', provider: 'acp', model: 'fake', permission })).json;
+const run = async (permission, text, model = 'fake') => {
+  const a = (await t.api('POST', '/api/agents', { name: `ACP-${permission}`, role: '조사', provider: 'acp', model, permission })).json;
   const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: a.id, cwd: work })).json;
   await t.api('POST', `/api/sessions/${s.id}/messages`, { text });
   return { a, sid: s.id };
@@ -114,4 +114,279 @@ test('ACP 경로: 짧은 이름 표시(~)가 없으면 글자로 작업 폴더 �
     fs.lstatSync = lstat;
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('ACP 프리셋: 공식 CLI 가 직접 ACP 를 지원하는 것만 넣고, 안티그래비티 CLI 는 agy acp 로만 붙인다(결정 0033)', async () => {
+  const presets = (await t.api('GET', '/api/acp/presets')).json;
+  assert.ok(presets.length >= 6);
+  assert.deepEqual(presets.filter((p) => p.id === 'antigravity').map((p) => [p.command, ...p.args]), [['agy', 'acp']]);
+  assert.ok(presets.every((p) => p.command !== 'npx'), '공식 CLI 가 직접 ACP 를 지원하는 것만');
+});
+
+// ── 권한 표·모드 맞추기·경로 검사(가짜 ACP 의 환경변수로 흉내) ──
+const useFake = () => t.api('PUT', '/api/settings', { acpAgents: [{ id: 'fake', name: '가짜 ACP', command: 'fake-acp', args: '' }] });
+const withEnv = async (vars, fn) => {
+  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+};
+// 실행 하나를 끝까지(오류로 결정 대기에 들어가도) 기다리고, 마지막 답과 그 실행 동안의 가짜 ACP 기록을 준다.
+// 결정 대기로 남은 실행은 멈춰서 끝낸다: 도는 세션은 메모리에 고정되는데, 고정된 세션이 세션 캐시(12개)를 넘게 쌓이면 새로 만든 세션이 곧바로 메모리에서 내려가 시험이 옛 사본을 본다
+const runOnce = (permission, text, env = {}, model = 'fake') => withEnv(env, async () => {
+  const from = acpLog().length;
+  const { sid } = await run(permission, text, model);
+  await t.waitFor(() => { const r = t.app.store.getSession(sid).runs.at(-1); return r?.endedAt || r?.hold; }, 10000, '실행 종료');
+  const m = structuredClone(t.app.store.getSession(sid).messages.filter((x) => x.role === 'agent').at(-1));
+  const log = acpLog().slice(from);
+  if (!t.app.store.getSession(sid).runs.at(-1)?.endedAt) {
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' });
+    await waitEnd(sid);
+  }
+  return { m, log };
+});
+const answersOf = (m) => Object.fromEntries((String(m.text).split('[답] ')[1] || '').trim().split(/\s+/).filter(Boolean).map((x) => x.split('=')));
+const notices = (m) => m.blocks.filter((b) => b.kind === 'notice').map((b) => b.text);
+const MODES = (cur, ids = ['default', 'accept-edits', 'auto', 'plan']) => JSON.stringify({ currentModeId: cur, availableModes: ids.map((id) => ({ id, name: id })) });
+
+test('권한 단계별 허락·거부 표: 경로가 없는 요청은 kind 로만 답한다(plan·edit·auto)', async () => {
+  await useFake();
+  const kinds = ['execute', 'delete', 'other', 'none', 'switch_mode', 'edit', 'move', 'read'];
+  const row = (allow) => Object.fromEntries(kinds.map((k) => [k, allow.includes(k) ? 'a1' : 'r1']));
+  const want = { plan: row(['read']), edit: row(['edit', 'move', 'read']), auto: row(kinds) };
+  for (const [perm, table] of Object.entries(want)) {
+    const { m } = await runOnce(perm, '권한 표', { FAKE_ACP_KINDS: kinds.join(',') });
+    assert.equal(m.status, 'done', `${perm}: ${m.error}`);
+    assert.deepEqual(answersOf(m), table, `${perm} 권한의 표`);
+  }
+});
+
+test('파일 변경 요청의 경로(locations): 파일 편집 허용은 전부 작업 폴더 안일 때만 허락, 읽기 전용은 전부 거부, auto 는 전부 허락', async () => {
+  await useFake();
+  const labels = ['in', 'out', 'mixed', 'slash', 'url-in', 'url-out', 'rel', 'dotdot', 'none', 'move-in', 'move-out', 'delete-in'];
+  const row = (allow) => Object.fromEntries(labels.map((k) => [k, allow.includes(k) ? 'a1' : 'r1']));
+  const want = {
+    // 정방향 슬래시 윈도우 경로·앞에 '/'가 붙은 꼴·file:// 주소도 풀어서 본다. 경로가 없으면(none) kind 로만. 삭제는 편집 권한으로도 거부
+    edit: row(['in', 'slash', 'url-in', 'none', 'move-in']),
+    plan: row([]),
+    auto: row(labels),
+  };
+  for (const [perm, table] of Object.entries(want)) {
+    const { m } = await runOnce(perm, 'ACPLOCS 고쳐');
+    assert.equal(m.status, 'done', `${perm}: ${m.error}`);
+    assert.deepEqual(answersOf(m), table, `${perm} 권한의 표`);
+    if (perm === 'edit') assert.ok(notices(m).some((x) => /작업 폴더 밖 경로라 거부/.test(x)), '밖 경로라 거부했다고 알린다');
+  }
+});
+
+test('모드 맞추기: 읽기 전용이면 plan 으로 바꾸고, 바뀌었다는 알림으로는 멈추지 않는다', async () => {
+  await useFake();
+  for (const perm of ['plan', 'default']) {
+    const { m, log } = await runOnce(perm, '모드', { FAKE_ACP_MODES: MODES('default') });
+    assert.equal(m.status, 'done', `${perm}: ${m.error}`);
+    assert.deepEqual(log.filter((l) => l.method === 'session/set_mode').map((l) => [l.sessionId, l.modeId]), [['acp-sess-1', 'plan']], perm);
+    assert.equal(log.find((l) => l.method === 'session/prompt').mode, 'plan', '프롬프트 전에 바뀐다');
+    assert.ok(!log.some((l) => l.method === 'session/cancel'), '우리가 바꾼 plan 알림은 취소 사유가 아니다');
+  }
+  // 이미 plan 이면 보내지 않는다
+  const same = await runOnce('plan', '모드', { FAKE_ACP_MODES: MODES('plan') });
+  assert.equal(same.m.status, 'done', same.m.error);
+  assert.ok(!same.log.some((l) => l.method === 'session/set_mode'));
+});
+
+test('모드 맞추기: 묻지 않는 모드로 시작하면 파일 편집 허용은 default 로 바꾸고, auto 권한과 모드를 안 알려 주는 에이전트는 그대로 둔다', async () => {
+  await useFake();
+  for (const cur of ['auto', 'accept-edits']) {
+    const { m, log } = await runOnce('edit', '모드', { FAKE_ACP_MODES: MODES(cur) });
+    assert.equal(m.status, 'done', `${cur}: ${m.error}`);
+    assert.deepEqual(log.filter((l) => l.method === 'session/set_mode').map((l) => l.modeId), ['default'], cur);
+    assert.equal(log.find((l) => l.method === 'session/prompt').mode, 'default');
+  }
+  for (const [perm, env] of [['auto', { FAKE_ACP_MODES: MODES('auto') }], ['edit', { FAKE_ACP_MODES: MODES('default') }], ['edit', {}]]) {
+    const { m, log } = await runOnce(perm, '모드', env);
+    assert.equal(m.status, 'done', `${perm}: ${m.error}`);
+    assert.ok(!log.some((l) => l.method === 'session/set_mode'), `${perm} ${JSON.stringify(env)}: 모드를 바꾸지 않는다`);
+  }
+});
+
+test('모드 맞추기(안티그래비티가 아닌 에이전트): 바꿀 모드가 없거나 바꾸기에 실패하면 보이는 알림을 남기고 예전처럼 계속한다', async () => {
+  await useFake();
+  // 다른 CLI 의 모드 이름 규칙은 확인하지 못했다(auto 라는 이름의 묻는 모드일 수도 있다)
+  const cases = [
+    ['edit', { FAKE_ACP_MODES: MODES('auto', ['auto', 'plan']) }, /auto 모드로 시작했는데 바꿀 default 모드가 없어서 그대로 계속해/, 'auto'],
+    ['plan', { FAKE_ACP_MODES: MODES('yolo', ['yolo']) }, /yolo 모드로 시작했는데 바꿀 default 모드가 없어서 그대로 계속해/, 'yolo'],
+    ['plan', { FAKE_ACP_MODES: MODES('default'), FAKE_ACP_SETMODE_FAIL: '1' }, /plan 모드로 바꾸지 못했지만.*지금 모드로 계속해/, 'default'],
+    ['edit', { FAKE_ACP_MODES: MODES('accept-edits'), FAKE_ACP_SETMODE_FAIL: '1' }, /default 모드로 바꾸지 못했지만.*지금 모드로 계속해/, 'accept-edits'],
+  ];
+  for (const [perm, env, re, mode] of cases) {
+    const { m, log } = await runOnce(perm, '모드', env);
+    assert.equal(m.status, 'done', `${perm} ${JSON.stringify(env)}: ${m.error}`);
+    const loud = m.blocks.filter((b) => b.kind === 'notice' && !b.quiet).map((b) => b.text);
+    assert.ok(loud.some((x) => re.test(x)), `보이는 알림: ${JSON.stringify(loud)}`);
+    assert.equal(log.find((l) => l.method === 'session/prompt')?.mode, mode, '프롬프트를 보낸다(지금 모드 그대로)');
+    assert.ok(!log.some((l) => l.method === 'session/cancel'), '받아들인 모드를 다시 알려도 멈추지 않는다');
+  }
+});
+
+test('모드 맞추기: 읽기 전용 목표 모드는 plan 이 없으면 read-only 를 찾는다(안티그래비티가 아닌 에이전트)', async () => {
+  await useFake();
+  const { m, log } = await runOnce('plan', '모드', { FAKE_ACP_MODES: MODES('default', ['default', 'read-only']) });
+  assert.equal(m.status, 'done', m.error);
+  assert.deepEqual(log.filter((l) => l.method === 'session/set_mode').map((l) => l.modeId), ['read-only']);
+  assert.equal(log.find((l) => l.method === 'session/prompt').mode, 'read-only');
+});
+
+test('모드 맞추기(안티그래비티로 판별된 에이전트): plan 을 못 맞추면 실행하지 않고 오류', async () => {
+  await useFake();
+  const agy = { FAKE_ACP_META_AGY: '1' };
+  const cases = [
+    ['plan', { ...agy, FAKE_ACP_MODES: MODES('default'), FAKE_ACP_SETMODE_FAIL: '1' }, /plan 모드로 바꾸지 못해서 실행하지 않았어/],
+    // 모드를 알려 주지 않거나 plan 이 없으면 읽기 전용을 지킬 수 없다(read-only 같은 다른 이름은 이 CLI 에서 확인하지 못했다)
+    ['plan', { ...agy }, /모드 목록에 plan 이 없어서 실행하지 않았어/],
+    ['default', { ...agy, FAKE_ACP_MODES: MODES('default', ['default', 'auto', 'read-only']) }, /모드 목록에 plan 이 없어서 실행하지 않았어/],
+  ];
+  for (const [perm, env, re] of cases) {
+    const { m, log } = await runOnce(perm, '모드', env);
+    assert.equal(m.status, 'error', `${perm} ${JSON.stringify(env)}`);
+    assert.match(m.error, re);
+    assert.ok(log.some((l) => l.method === 'session/new'), '세션까지는 만든다(모드 목록은 session/new 의 답에 온다)');
+    assert.ok(!log.some((l) => l.method === 'session/prompt'), '프롬프트를 보내지 않는다');
+  }
+  // plan 이 있으면 맞추고 돈다. auto 권한은 plan 없이도 돈다
+  const ok = await runOnce('plan', '모드', { ...agy, FAKE_ACP_MODES: MODES('default') });
+  assert.equal(ok.m.status, 'done', ok.m.error);
+  assert.equal(ok.log.find((l) => l.method === 'session/prompt').mode, 'plan');
+  const auto = await runOnce('auto', '모드', { ...agy });
+  assert.equal(auto.m.status, 'done', auto.m.error);
+});
+
+test('실행 중에 묻지 않는 모드로 바뀌면 취소하고 오류로 끝낸다(auto 권한은 계속)', async () => {
+  await useFake();
+  const from = acpLog().length;
+  const bad = await runOnce('edit', '모드', { FAKE_ACP_SWITCH: 'auto' });
+  assert.equal(bad.m.status, 'error');
+  assert.match(bad.m.error, /실행 중에 묻지 않고 실행하는 모드\(auto\)로 바뀌어서 멈췄어/);
+  await t.waitFor(() => acpLog().slice(from).some((l) => l.method === 'session/cancel'), 5000, '표준 취소');
+  const ok = await runOnce('auto', '모드', { FAKE_ACP_SWITCH: 'auto' });
+  assert.equal(ok.m.status, 'done', ok.m.error);
+});
+
+test('안티그래비티는 "파일 편집 허용" 권한으로는 실행하지 않는다(작업 폴더 밖을 묻지 않고 쓰는 CLI, 결정 0033)', async () => {
+  await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'antigravity', name: 'Antigravity CLI', command: 'fake-acp', args: '' }] });
+  try {
+    const { m, log } = await runOnce('edit', '안녕', {}, 'antigravity');
+    assert.equal(m.status, 'error');
+    assert.match(m.error, /파일 편집 허용/);
+    assert.equal(log.length, 0, 'CLI 를 띄우지 않는다');
+    // 읽기 전용은 plan 모드로 돈다(실제 CLI 처럼 모드를 알려 줄 때), auto 는 모드와 상관없이 돈다
+    for (const [perm, env] of [['plan', { FAKE_ACP_MODES: MODES('default') }], ['auto', {}]]) {
+      const r = await runOnce(perm, '안녕', env, 'antigravity');
+      assert.equal(r.m.status, 'done', `${perm}: ${r.m.error}`);
+    }
+  } finally { await useFake(); }
+});
+
+test('안티그래비티 판별(writesOutside): 프리셋 id 이거나 명령 이름이 agy 면 같은 취급', () => {
+  assert.equal(writesOutside({ id: 'antigravity', command: 'npx' }), true, '프리셋 id');
+  for (const command of ['agy', 'agy.exe', 'AGY.cmd', path.join(os.tmpdir(), 'tools', 'agy')]) {
+    assert.equal(writesOutside({ id: 'my-cli', command }), true, command);
+  }
+  for (const command of ['fake-acp', 'agyx', 'gemini', path.join('agy', 'other'), '']) {
+    assert.equal(writesOutside({ id: 'my-cli', command }), false, command);
+  }
+});
+
+test('안티그래비티 판별: id 는 달라도 명령이 agy 로 끝나면 편집 권한은 띄우지 않고, 읽기 전용은 plan 이 있어야 돈다', async () => {
+  // 시험 임시 폴더 안에 agy 라는 이름의 가짜 ACP 래퍼를 만들고 절대 경로로 가리킨다(PATH 의 진짜 agy 는 쓰지 않는다)
+  const dir = path.join(t.root, 'agy-bin');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of ['fake-acp.js', 'package.json']) fs.copyFileSync(path.join(t.root, 'bin', f), path.join(dir, f));
+  if (process.platform === 'win32') fs.writeFileSync(path.join(dir, 'agy.cmd'), '@ECHO off\r\nnode "%~dp0\\fake-acp.js" %*\r\n');
+  else { fs.writeFileSync(path.join(dir, 'agy'), '#!/bin/sh\nexec node "$(dirname "$0")/fake-acp.js" "$@"\n'); fs.chmodSync(path.join(dir, 'agy'), 0o755); }
+  await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'my-cli', name: '내 CLI', command: path.join(dir, 'agy'), args: '' }] });
+  try {
+    const edit = await runOnce('edit', '안녕', {}, 'my-cli');
+    assert.equal(edit.m.status, 'error');
+    assert.match(edit.m.error, /파일 편집 허용/);
+    assert.equal(edit.log.length, 0, '띄우기 전에 거절');
+    const noPlan = await runOnce('plan', '안녕', {}, 'my-cli');
+    assert.equal(noPlan.m.status, 'error');
+    assert.match(noPlan.m.error, /모드 목록에 plan 이 없어서/);
+    assert.ok(noPlan.log.some((l) => l.method === 'initialize'), 'agy 라는 이름으로 가짜 ACP 가 떴다');
+    const ok = await runOnce('plan', '안녕', { FAKE_ACP_MODES: MODES('default') }, 'my-cli');
+    assert.equal(ok.m.status, 'done', ok.m.error);
+    assert.equal(ok.log.find((l) => l.method === 'session/prompt').mode, 'plan');
+  } finally { await useFake(); }
+});
+
+test('안티그래비티 판별: 명령 이름이 달라도 initialize 응답(_meta.antigravity·agentInfo.name)이 안티그래비티면 편집 권한은 세션을 만들기 전에 거절', async () => {
+  await useFake();
+  for (const env of [{ FAKE_ACP_META_AGY: '1' }, { FAKE_ACP_AGENT_NAME: 'Antigravity CLI' }]) {
+    const { m, log } = await runOnce('edit', '안녕', env);
+    assert.equal(m.status, 'error', JSON.stringify(env));
+    assert.match(m.error, /파일 편집 허용/);
+    assert.ok(log.some((l) => l.method === 'initialize'));
+    assert.ok(!log.some((l) => l.method === 'session/new'), 'session/new 를 보내지 않는다');
+  }
+  // 다른 이름의 에이전트는 그대로 편집 권한으로 돈다
+  const other = await runOnce('edit', '안녕', { FAKE_ACP_AGENT_NAME: 'Some Other Agent' });
+  assert.equal(other.m.status, 'done', other.m.error);
+});
+
+test('읽기 전용으로 plan 을 맞춘 실행에서 실행 중에 plan 이 아닌 모드로 바뀌면 취소하고 오류로 끝낸다', async () => {
+  await useFake();
+  const from = acpLog().length;
+  const bad = await runOnce('plan', '모드', { FAKE_ACP_MODES: MODES('default'), FAKE_ACP_SWITCH: 'default' });
+  assert.equal(bad.m.status, 'error');
+  assert.match(bad.m.error, /읽기 전용 모드\(plan\)에서 default 모드로 바뀌어서 멈췄어/);
+  assert.equal(bad.log.find((l) => l.method === 'session/prompt').mode, 'plan', '프롬프트는 plan 에서 보냈다');
+  await t.waitFor(() => acpLog().slice(from).some((l) => l.method === 'session/cancel'), 5000, '표준 취소');
+  // 같은 plan 을 다시 알리는 것은 바뀐 게 아니다
+  const same = await runOnce('plan', '모드', { FAKE_ACP_MODES: MODES('default'), FAKE_ACP_SWITCH: 'plan' });
+  assert.equal(same.m.status, 'done', same.m.error);
+});
+
+test('모드를 정한 뒤 프롬프트를 보내기 직전에, 그 사이 온 모드 알림을 한 번 더 본다', async () => {
+  await useFake();
+  // set_mode 의 답·확인 알림 바로 뒤(같은 덩어리)에 다른 모드로 바뀌었다는 알림이 온다
+  const cases = [
+    ['plan', { FAKE_ACP_MODES: MODES('default'), FAKE_ACP_AFTER_SET: 'default' }, /읽기 전용 모드\(plan\)에서 default 모드로 바뀌어서 멈췄어/],
+    ['edit', { FAKE_ACP_MODES: MODES('accept-edits'), FAKE_ACP_AFTER_SET: 'auto' }, /묻지 않고 실행하는 모드\(auto\)로 바뀌어서 멈췄어/],
+  ];
+  for (const [perm, env, re] of cases) {
+    const { m, log } = await runOnce(perm, '모드', env);
+    assert.equal(m.status, 'error', `${perm} ${JSON.stringify(env)}`);
+    assert.match(m.error, re);
+    assert.ok(log.some((l) => l.method === 'session/set_mode'));
+    assert.ok(!log.some((l) => l.method === 'session/prompt'), '프롬프트를 보내지 않는다');
+  }
+});
+
+test('끝난 뒤 온 출력·요청은 버린다: 파일을 쓰지 않고, 끝난 답에 글·알림이 붙지 않는다', async () => {
+  await useFake();
+  const late = path.join(work, 'late.txt');
+  const { m, log } = await runOnce('edit', '늦은 요청', { FAKE_ACP_LATE: 'finish' });
+  assert.ok(log.some((l) => l.method === 'late-sent'), '가짜 ACP 가 끝난 뒤의 줄을 보냈다');
+  assert.equal(m.status, 'error');
+  assert.match(m.error, /묻지 않고 실행하는 모드\(auto\)로 바뀌어서 멈췄어/);
+  assert.doesNotMatch(m.text, /LATE/, '끝난 뒤의 글은 붙지 않는다');
+  assert.ok(!m.blocks.some((b) => b.kind === 'notice' && /늦은/.test(b.text)), `끝난 뒤의 알림: ${JSON.stringify(notices(m))}`);
+  assert.ok(!fs.existsSync(late), '끝난 뒤의 파일 쓰기는 하지 않는다');
+});
+
+test('멈춘 뒤 온 요청: 권한 요청은 cancelled 로 답하고 파일은 읽고 쓰지 않는다', async () => {
+  await useFake();
+  await withEnv({ FAKE_ACP_LATE: 'stop' }, async () => {
+    const from = acpLog().length;
+    const { sid } = await run('edit', 'ACPSLOW 늦은 요청');
+    await t.waitFor(() => acpLog().slice(from).some((l) => l.method === 'slow'), 8000, '기다리는 중');
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' });
+    await waitEnd(sid);
+    // 앱은 멈춤을 누르면 실행을 바로 끝낸다. 가짜 ACP 가 취소를 받은 뒤 보낸 요청의 답을 기록할 때까지 기다린다
+    const l = await t.waitFor(() => acpLog().slice(from).find((x) => x.method === 'late'), 8000, '멈춘 뒤 요청의 답');
+    const m = t.app.store.getSession(sid).messages.filter((x) => x.role === 'agent').at(-1);
+    assert.equal(m.status, 'stopped');
+    assert.deepEqual({ permission: l?.permission, writeError: l?.writeError, readError: l?.readError }, { permission: 'cancelled', writeError: true, readError: true });
+    assert.ok(!fs.existsSync(path.join(work, 'late-stop.txt')), '멈춘 뒤의 파일 쓰기는 하지 않는다');
+    assert.ok(!m.blocks.some((b) => b.kind === 'notice' && /늦은/.test(b.text)), '멈춘 뒤의 알림이 붙지 않는다');
+  });
 });

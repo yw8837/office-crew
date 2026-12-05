@@ -782,7 +782,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('PUT', '/api/settings', async (req) => {
     const b = await readJson(req);
-    delete b.codexAccounts; delete b.claudeSeen; delete b.demoDropped; // 서버가 적는 내부 표시(demoDropped: 데모 이전 처리를 한 번 했다. 결정 0021)
+    delete b.codexAccounts; delete b.claudeSeen; delete b.demoDropped; delete b.antigravityNoteFixed; // 서버가 적는 내부 표시(demoDropped: 데모 이전 처리를 한 번 했다. 결정 0021. antigravityNoteFixed: 옛 기본 팀 설명 정리를 한 번 했다. 결정 0033)
     const cur = store.settings;
     const keep = (nv, ov) => (typeof nv === 'string' && nv.startsWith(MASK) ? ov : nv);
     // 일부 키만 보내도 나머지 키는 그대로 둔다

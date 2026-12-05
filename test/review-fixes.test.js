@@ -162,14 +162,12 @@ test('#13 경로로 준 명령도 찾는다 + #18 불러온 세션의 원래 폴
   assert.ok(!fs.existsSync(gone), '원래 경로를 다시 만들지 않음');
 });
 
-test('라우팅 미리보기도 실제 실행처럼 한도 임박 AI를 빼고 보여준다 + ACP 프리셋엔 제3자 어댑터가 없다', async () => {
+test('라우팅 미리보기도 실제 실행처럼 한도 임박 AI를 빼고 보여준다', async () => {
   const pv = async () => (await t.api('POST', '/api/routing/preview', { items: [{ key: 'o', role: '정리', profile: 'balanced' }] })).json[0].route.provider;
   assert.equal(await pv(), 'codex');
   t.app.store.usage.limits = { codex: { windows: { seven_day: { pct: 99, resetsAt: later() } }, observedAt: Date.now() } };
   assert.equal(await pv(), 'claude');
-  const presets = (await t.api('GET', '/api/acp/presets')).json;
-  assert.ok(presets.length >= 5);
-  assert.ok(presets.every((p) => p.command !== 'npx'), '공식 CLI 가 직접 ACP 를 지원하는 것만');
+  // ACP 프리셋 명령줄 검사는 test/acp.test.js 로 옮겼다
 });
 
 test('재검증 N2 이어받을 AI를 고르는 사이에 건너뛰기를 누르면 대체 AI를 실행하지 않는다', async () => {

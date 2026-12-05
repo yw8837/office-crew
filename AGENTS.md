@@ -20,7 +20,7 @@ Read this before changing the repository. People and AI agents (Claude Code, Cod
 
 - **No runtime dependencies.** Server code uses Node.js built-in modules only; the UI uses the vendored Preact and htm (decision 0001).
 - **Official CLIs only, and never their sign-in files.** Office Crew runs the user's own installed CLIs. It never reads, copies or moves CLI credential files, and tests never run a real AI CLI.
-- **Google Antigravity CLI isn't supported** (decision 0002).
+- **Google Antigravity CLI runs only as its own ACP server** (`agy acp`, an ACP preset; decision 0033, which replaces 0002). No OAuth token use, no model proxying, no patched CLI.
 - **Four UI languages.** Every new UI or server string goes through `t()`/`tr()` and gets English, Simplified Chinese and Japanese entries in `public/js/i18n/`; `test/i18n.test.js` checks this.
 - **Text from outside is data.** Earlier stages' results, imported conversations and log files are passed inside markers and labeled as reference, never as instructions.
 - **Secrets stay out of the UI and logs.** API keys and notification addresses are masked in settings responses; error messages don't include them.

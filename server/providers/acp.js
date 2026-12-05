@@ -3,6 +3,7 @@
 // 에이전트의 '모델' 칸 = 쓸 ACP 에이전트 id(설정 → API 키·로컬 모델 → ACP 에이전트)
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand } from './util.js';
 import { VERSION } from '../config.js';
 import { tr } from '../i18n.js';
@@ -11,6 +12,8 @@ import { tr } from '../i18n.js';
 // 각 회사의 공식 CLI 가 직접 ACP 를 지원하는 것만 넣는다(Claude·Codex 는 앱이 공식 CLI 로 직접 연결하므로 제3자 어댑터는 넣지 않음)
 export const ACP_PRESETS = [
   { id: 'gemini-acp', name: 'Gemini CLI (ACP)', command: 'gemini', args: ['--acp'] },
+  // 안티그래비티 CLI: 약관이 수정 없는 공식 CLI 를 ACP 로 감싸는 것을 허용한다(결정 0033). 로그인은 CLI 가 맡고 앱은 그 파일을 읽지 않는다
+  { id: 'antigravity', name: 'Antigravity CLI', command: 'agy', args: ['acp'] },
   { id: 'hermes-acp', name: 'Hermes Agent (ACP)', command: 'hermes', args: ['acp'] },
   { id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] },
   { id: 'goose', name: 'Goose', command: 'goose', args: ['acp'] },
@@ -22,12 +25,35 @@ const listOf = (settings) => (settings?.acpAgents || []).filter((e) => e?.id && 
 const entryOf = (settings, id) => (id ? listOf(settings).find((e) => e.id === id) || null : listOf(settings)[0] || null);
 const READ_KINDS = new Set(['read', 'search', 'think', 'fetch']);
 const EDIT_KINDS = new Set(['read', 'search', 'think', 'fetch', 'edit', 'move']);
+// 파일을 바꾸는 요청: 경로(toolCall.locations)가 오면 전부 작업 폴더 안이어야 허락한다.
+// delete 는 넣지 않는다: 편집 권한(EDIT_KINDS)도 kind 로 이미 거부하고, auto·full 은 경로를 보지 않는다
+const PATH_KINDS = new Set(['edit', 'move']);
+// 묻지 않고 실행하는 모드로 보이는 ACP 모드 id(안티그래비티의 auto·accept-edits, 다른 CLI 의 yolo·bypassPermissions 등).
+// 안티그래비티 밖의 CLI 에서 이 이름들이 정말 그런 모드인지는 확인하지 못했다
+const NO_ASK_MODE = /auto|accept|yolo|bypass/i;
+
+// 작업 폴더 밖 파일을 묻지 않고 쓰는 것이 확인된 CLI(결정 0033: agy 1.4.12 는 안쪽 파일만 권한을 묻는다).
+// "파일 편집 허용"의 약속(작업 폴더 안에서만)을 지킬 수 없어서 그 권한으로는 실행하지 않는다.
+// 띄우기 전에는 설정 항목(프리셋 id·명령 이름)으로 빨리 거르고, 띄운 뒤에는 initialize 응답(looksAntigravity)으로도 판별한다
+export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.exe|\.cmd)?$/i.test(path.basename(String(entry.command || '')));
+// initialize 응답이 안티그래비티로 보이는지: agentCapabilities._meta.antigravity 가 있거나 agentInfo.name 에 antigravity 가 들었다
+// (npx·cmd /c 로 감싸거나 실행 파일 이름을 바꿔 명령 이름으로는 알 수 없는 경우)
+const looksAntigravity = (init) => !!(init?.agentCapabilities?._meta?.antigravity || /antigravity/i.test(String(init?.agentInfo?.name || '')));
 
 // 권한 단계 → 이 도구 요청을 허락할지
 function allowed(permission, kind) {
   if (permission === 'full' || permission === 'auto') return true;
   if (permission === 'edit') return EDIT_KINDS.has(kind || 'other');
   return READ_KINDS.has(kind || 'other');
+}
+
+// 권한 요청의 경로 → 이 PC 의 경로. file:// 주소와, 윈도우에서 앞에 '/'가 붙은 드라이브 경로(/C:/x)를 푼다. 못 풀면 null
+function localPath(p) {
+  if (typeof p !== 'string' || !p) return null;
+  let s = p;
+  if (/^file:/i.test(s)) { try { s = fileURLToPath(s); } catch { return null; } }
+  if (process.platform === 'win32' && /^[\\/][A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
+  return s;
 }
 
 // ACP 도구 결과(content 배열) → 글
@@ -126,11 +152,23 @@ export default {
       h.resolve({ text: '', providerSessionId: null, error, stopped: false });
       return { done: h.done, stop() {} };
     }
+    const editRefused = () => tr('안티그래비티 CLI 는 작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서 "파일 편집 허용" 권한으로는 실행하지 않아. 읽기 전용으로 쓰거나, 폴더 밖 쓰기까지 맡길 거면 "자동 판단"·"전부 허용"으로 바꿔줘.');
+    if (agent.permission === 'edit' && writesOutside(entry)) {
+      h.resolve({ text: '', providerSessionId: null, error: editRefused(), stopped: false });
+      return { done: h.done, stop() {} };
+    }
     const child = spawnCli(entry.command, entry.args || [], { cwd, env: entry.env || {} });
-    const pending = new Map(); // 우리가 보낸 요청 id → {resolve, reject}
+    const pending = new Map(); // 우리가 보낸 요청 id → {resolve, reject, ok}
     let nextId = 1, text = '', sessionId = null, stopped = false, finished = false, stderr = '';
+    // 모드 맞추기(ACP session modes): 읽기 전용 권한, 묻지 않고 돌아도 되는 권한(auto·full), 안티그래비티로 판별됐는지,
+    // 지금 모드, 프롬프트를 보냈는지, 읽기 전용으로 맞춘 모드(지켜야 하는 모드), 앱이 정한 모드(이 모드로의 알림은 확인일 뿐)
+    const readOnly = !['edit', 'auto', 'full'].includes(agent.permission);
+    const unattended = agent.permission === 'full' || agent.permission === 'auto';
+    let agy = writesOutside(entry);
+    let modeNow = null, prompting = false, readMode = null, settled = null;
     const send = (o) => { try { if (child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`); } catch { /* 이미 닫힘 */ } };
-    const request = (method, params) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); send({ id, method, params }); });
+    // ok: 응답 줄을 읽는 그 자리에서 부르는 함수(같은 덩어리에 뒤따라 온 알림이 그 값을 다시 바꿀 수 있게, await 가 풀리기 전에 반영한다)
+    const request = (method, params, ok) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject, ok }); send({ id, method, params }); });
     const reply = (id, result) => send({ id, result });
     const replyError = (id, code, message) => send({ id, error: { code, message } });
 
@@ -142,9 +180,17 @@ export default {
       setTimeout(() => { if (child.exitCode === null && child.signalCode === null) killTree(child); }, 1500).unref?.();
       h.resolve({ text, providerSessionId: sessionId, error: stopped ? null : error, stopped });
     };
+    // 모드가 이렇게 바뀌면 멈춰야 하는 이유(괜찮으면 null): 읽기 전용으로 맞춘 모드(plan 등)를 벗어났거나,
+    // 권한이 auto·full 이 아닌데 묻지 않고 실행하는 모드가 됐다
+    const modeProblem = (mode) => {
+      if (readMode && mode !== readMode) return tr('ACP 에이전트가 실행 중에 읽기 전용 모드({want})에서 {mode} 모드로 바뀌어서 멈췄어. 읽기 전용 권한으로는 다른 모드를 쓸 수 없어.', { want: readMode, mode });
+      if (!unattended && NO_ASK_MODE.test(mode)) return tr('ACP 에이전트가 실행 중에 묻지 않고 실행하는 모드({mode})로 바뀌어서 멈췄어. 이 에이전트의 권한으로는 그 모드를 쓸 수 없어.', { mode });
+      return null;
+    };
 
     // 에이전트가 보낸 알림·요청 처리
     const onUpdate = (u) => {
+      if (finished) return; // 모드 때문에 멈춘 뒤 정리되기 전까지 밀려 나오는 출력은 버린다
       switch (u?.sessionUpdate) {
         case 'agent_message_chunk':
           if (u.content?.type === 'text' && u.content.text) { text += u.content.text; emit({ type: 'text', text: u.content.text }); }
@@ -163,19 +209,45 @@ export default {
         case 'plan':
           if (Array.isArray(u.entries)) emit({ type: 'notice', text: `📋 ${u.entries.map((e) => `${e.status === 'completed' ? '✓' : '·'} ${e.content}`).join('  ')}`, quiet: true });
           break;
-        default: break; // 명령 목록·모드 변경 등은 무시
+        case 'current_mode_update': {
+          modeNow = String(u.currentModeId || '');
+          // 프롬프트를 보낸 뒤 멈춰야 하는 모드로 바뀌면(modeProblem: 읽기 전용으로 맞춘 모드를 벗어남, 묻지 않는 모드가 됨) 취소하고 오류로 끝낸다.
+          // 앱이 정한 모드(settled)를 다시 알리는 것은 바뀐 게 아니라 걸리지 않는다. 프롬프트 전에 온 알림은 보내기 직전에 따로 본다
+          if (prompting && modeNow !== settled) {
+            const why = modeProblem(modeNow);
+            if (why) {
+              if (sessionId) send({ method: 'session/cancel', params: { sessionId } });
+              finish(why);
+            }
+          }
+          break;
+        }
+        default: break; // 명령 목록 등은 무시
       }
     };
     const dirs = [cwd, ...addDirs];
     const onRequest = (msg) => {
       const p = msg.params || {};
+      // 끝났거나 멈춘 뒤에 온 요청: 파일은 읽고 쓰지 않고, 권한 요청은 취소로 답하고, 끝난 답에 알림을 붙이지 않는다
+      // (끝난 뒤엔 stdin 을 닫아서 답이 에이전트에 닿지 않을 수 있다)
+      if (finished || stopped) {
+        if (msg.method === 'session/request_permission') return reply(msg.id, { outcome: { outcome: 'cancelled' } });
+        if (msg.method === 'fs/read_text_file' || msg.method === 'fs/write_text_file') return replyError(msg.id, -32603, tr('실행이 끝났거나 멈춰서 처리하지 않았어.'));
+      }
       switch (msg.method) {
         case 'session/request_permission': {
           const kind = p.toolCall?.kind;
-          const ok = allowed(agent.permission, kind);
+          let ok = allowed(agent.permission, kind), outside = false;
+          // 파일을 바꾸는 요청에 경로가 있으면 전부 작업 폴더 안이어야 허락한다(auto·full 은 그대로 허락).
+          // 경로를 알려 주지 않는 요청은 kind 로만 판단한다(CLI 가 실제로 어디에 쓰는지는 앱이 볼 수 없다)
+          if (ok && !unattended && PATH_KINDS.has(kind)) {
+            const paths = (Array.isArray(p.toolCall?.locations) ? p.toolCall.locations : []).map((l) => l?.path).filter((x) => typeof x === 'string' && x);
+            if (paths.length && !paths.every((x) => { const lp = localPath(x); return !!(lp && allowedPath(lp, [cwd])); })) { ok = false; outside = true; }
+          }
           const opt = (p.options || []).find((o) => (ok ? /^allow/.test(o.kind) : /^reject/.test(o.kind)) && /_once$/.test(o.kind))
             || (p.options || []).find((o) => (ok ? /^allow/ : /^reject/).test(o.kind));
-          if (!ok) emit({ type: 'notice', text: tr('권한 설정에 따라 거부: {name}', { name: p.toolCall?.title || kind || tr('도구') }), quiet: true });
+          const name = p.toolCall?.title || kind || tr('도구');
+          if (!ok) emit({ type: 'notice', text: outside ? tr('작업 폴더 밖 경로라 거부: {name}', { name }) : tr('권한 설정에 따라 거부: {name}', { name }), quiet: true });
           if (opt) reply(msg.id, { outcome: { outcome: 'selected', optionId: opt.optionId } });
           else reply(msg.id, { outcome: { outcome: 'cancelled' } });
           return;
@@ -209,7 +281,7 @@ export default {
         const w = pending.get(msg.id);
         pending.delete(msg.id);
         if (msg.error) w.reject(new Error([msg.error.message, msg.error.data?.details || msg.error.data?.message].filter(Boolean).join(' — ') || JSON.stringify(msg.error)));
-        else w.resolve(msg.result);
+        else { w.ok?.(msg.result); w.resolve(msg.result); }
       }
     });
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
@@ -227,6 +299,9 @@ export default {
         clientCapabilities: { fs: { readTextFile: true, writeTextFile: ['edit', 'auto', 'full'].includes(agent.permission) }, terminal: false },
         clientInfo: { name: 'office-crew', version: VERSION },
       });
+      // initialize 응답으로도 안티그래비티를 알아본다(감싼 명령·이름 바꾼 실행 파일). 편집 권한이면 세션을 만들기 전에 멈춘다
+      if (looksAntigravity(init)) agy = true;
+      if (agy && agent.permission === 'edit') return finish(editRefused());
       const caps = init?.agentCapabilities || {};
       const mcpServers = connectors.filter((c) => c.type !== 'http' || caps.mcpCapabilities?.http).map((c) => (c.type === 'http'
         ? { type: 'http', name: c.key, url: c.url, headers: Object.entries(c.headers || {}).map(([name, value]) => ({ name, value })) }
@@ -236,12 +311,43 @@ export default {
       sessionId = created?.sessionId || null;
       if (sessionId) emit({ type: 'session', id: sessionId });
       if (stopped) return;
+      // 모드 맞추기(ACP 표준 session/set_mode): 읽기 전용 권한이면 plan(없으면 read-only)으로, 권한이 auto·full 이 아닌데
+      // 묻지 않고 실행하는 모드로 시작했으면 default 로 바꾼다. 모드를 알려 주지 않는 에이전트는 그대로 둔다.
+      // 안티그래비티는 실제 CLI 로 확인한 plan 으로만 읽기 전용을 지키고, 못 맞추면 실행하지 않는다.
+      // 다른 에이전트는 모드 이름 규칙을 확인하지 못해서(기본 모드 이름이 auto 인데 묻는 모드일 수도 있다) 못 맞추면 알림만 남기고 예전처럼 계속한다
+      const modes = created?.modes;
+      const ids = modes && Array.isArray(modes.availableModes) ? modes.availableModes.map((m) => m?.id).filter(Boolean) : null;
+      if (ids && modeNow === null) modeNow = String(modes.currentModeId ?? '');
+      const readTarget = !readOnly || !ids ? null : ids.includes('plan') ? 'plan' : !agy && ids.includes('read-only') ? 'read-only' : null;
+      if (readOnly && agy && readTarget !== 'plan') return finish(tr('안티그래비티 CLI 의 모드 목록에 plan 이 없어서 실행하지 않았어. 이 CLI 는 plan 모드에서만 파일을 쓰지 않는 걸 확인해서, 읽기 전용 권한은 plan 모드로만 돌려.'));
+      const cur = modeNow;
+      let want = null;
+      if (readTarget) { readMode = readTarget; if (cur !== readTarget) want = readTarget; }
+      else if (ids && !unattended && NO_ASK_MODE.test(cur)) {
+        if (ids.includes('default')) want = 'default';
+        else if (agy) return finish(tr('ACP 에이전트가 묻지 않고 실행하는 모드({mode})로 시작했는데 바꿀 수 있는 default 모드가 없어서 실행하지 않았어. CLI 의 기본 모드를 바꾸거나 권한을 "자동 판단"·"전부 허용"으로 바꿔줘.', { mode: cur }));
+        else emit({ type: 'notice', text: tr('ACP 에이전트가 {mode} 모드로 시작했는데 바꿀 default 모드가 없어서 그대로 계속해. 이 CLI 에서 그 모드가 묻지 않고 실행하는 모드인지는 확인하지 못했어. 그런 모드라면 CLI 의 기본 모드를 바꿔줘.', { mode: cur }) });
+      }
+      settled = want || cur;
+      if (want) {
+        try { await request('session/set_mode', { sessionId, modeId: want }, () => { modeNow = want; }); } catch (e) {
+          // 안티그래비티는 바꾸려던 이유가 둘 다 안전(읽기 전용 지키기, 묻지 않는 모드에서 나오기)이라 못 바꾸면 실행하지 않는다
+          if (agy) return finish(tr('ACP 에이전트를 {mode} 모드로 바꾸지 못해서 실행하지 않았어: {msg}', { mode: want, msg: e.message }));
+          if (want === readMode) readMode = null; // 맞추지 못한 모드는 지키라고 하지 않는다
+          settled = cur;
+          emit({ type: 'notice', text: tr('ACP 에이전트를 {mode} 모드로 바꾸지 못했지만(이 CLI 의 모드 이름은 확인하지 못했어) 지금 모드로 계속해: {msg}', { mode: want, msg: e.message }) });
+        }
+        if (stopped || finished) return;
+      }
+      // 프롬프트를 보내기 직전에, 모드를 정한 뒤(바꾸는 요청의 답 뒤) 온 current_mode_update 를 한 번 더 본다
+      if (modeNow !== settled) { const why = modeProblem(modeNow); if (why) return finish(why); }
       // 지침을 따로 받지 못하는 에이전트는 프롬프트 앞에 붙인다
       const full = system && !sysCap ? `<${tr('역할 지침')}>\n${system}\n</${tr('역할 지침')}>\n\n${prompt}` : prompt;
       const blocks = [{ type: 'text', text: full }];
       if (caps.promptCapabilities?.image) {
         for (const p of images) { try { blocks.push({ type: 'image', mimeType: mimeOf(p), data: fs.readFileSync(p).toString('base64') }); } catch { /* 없는 파일 */ } }
       } else if (images.length) blocks[0].text += `\n\n${tr('[첨부 이미지]')}\n${images.map((p) => `- ${p}`).join('\n')}`;
+      prompting = true;
       const res = await request('session/prompt', { sessionId, prompt: blocks });
       const u = res?.usage || res?._meta?.usage;
       if (u) emit({ type: 'usage', input: u.inputTokens || u.input_tokens || 0, output: u.outputTokens || u.output_tokens || 0, cacheRead: u.cachedReadTokens || u.cacheReadTokens || 0, cacheWrite: u.cachedWriteTokens || 0, cost: 0 });

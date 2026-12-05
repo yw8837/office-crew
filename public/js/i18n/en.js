@@ -826,6 +826,10 @@ export default {
   "ACP 에이전트가 응답 없이 끝났어 (종료 코드 {code})": "The ACP agent exited without a response (exit code {code})",
   "에이전트가 요청을 거절했어.": "The agent refused the request.",
   "ACP 에이전트 로그인이 필요해: {msg}": "The ACP agent needs you to sign in: {msg}",
+  "작업 폴더 밖 경로라 거부: {name}": "Denied, the path is outside the work folder: {name}",
+  "ACP 에이전트가 실행 중에 묻지 않고 실행하는 모드({mode})로 바뀌어서 멈췄어. 이 에이전트의 권한으로는 그 모드를 쓸 수 없어.": "The ACP agent switched to a mode that runs without asking ({mode}) during the run, so it was stopped. This agent's permission doesn't allow that mode.",
+  "ACP 에이전트가 묻지 않고 실행하는 모드({mode})로 시작했는데 바꿀 수 있는 default 모드가 없어서 실행하지 않았어. CLI 의 기본 모드를 바꾸거나 권한을 \"자동 판단\"·\"전부 허용\"으로 바꿔줘.": "The ACP agent started in a mode that runs without asking ({mode}) and offers no default mode to switch to, so it wasn't run. Change the CLI's default mode, or set the permission to \"Auto decide\" or \"Allow all\".",
+  "ACP 에이전트를 {mode} 모드로 바꾸지 못해서 실행하지 않았어: {msg}": "Couldn't switch the ACP agent to the {mode} mode, so it wasn't run: {msg}",
   // ── ACP 프리셋 npx ──
   "처음 실행할 때 npx가 내려받아": "npx downloads it the first time it runs",
   // ── 계정 사용 원칙 (settings.js·main.js) ──
@@ -2843,4 +2847,5 @@ export default {
   "둘째 검수자를 찾을 수 없어(지워진 에이전트).": "The second reviewer can't be found (the agent was deleted).",
   "둘째 검수자({name})가 첫째 검수자와 같은 사람이야.": "The second reviewer ({name}) is the same agent as the first.",
   "호출 상한까지 남은 호출이 {left}번이라 두 검수자가 형식을 다시 받는 경우({worst}번)까지는 모자라(상한 {cap}번).": "{left} calls are left before the cap, not enough for the case where both reviewers are asked again for the format ({worst} calls; cap {cap}).",
+  "안티그래비티 CLI 는 작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서 \"파일 편집 허용\" 권한으로는 실행하지 않아. 읽기 전용으로 쓰거나, 폴더 밖 쓰기까지 맡길 거면 \"자동 판단\"·\"전부 허용\"으로 바꿔줘.": "Antigravity CLI can write files outside the work folder without asking, so it doesn't run with the \"Allow file edits\" permission. Use Read-only, or switch to \"Auto decide\" or \"Allow all\" if you also accept writes outside the folder.",
 };

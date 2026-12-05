@@ -72,7 +72,7 @@
 - **자동 이어받기:** 작업 중 한 AI가 사용량 한도에 걸리면, 여유 있는 다른 AI가 같은 역할로 이어받아 멈춘 곳부터 끝냅니다. 원래 요청과 지금까지 쓴 내용, 그리고 서버가 도구 기록에서 뽑은 인계서(쓴 도구·손댄 파일·마지막 명령. 명령은 프로그램·잘 알려진 하위 명령·평범한 파일 이름만 남기고, 토큰·비밀번호가 들어가기 쉬운 나머지 인자는 뺌)를 함께 넘겨받고, 지금 상태부터 확인하라는 안내를 받습니다. 한도에 걸린 CLI(Claude Code·Codex·Gemini CLI·Hermes)는 사용량 정보의 초기화 시각까지, 그 정보가 없으면 오류 문구에 적힌 시각까지 쉽니다(둘 다 없으면 30분). 쉬는 중이거나 사용률이 기준(기본 95%)을 넘은 AI는 실행 전에 미리 피합니다. 라우팅 화면에서 끄거나, 기준을 바꾸거나, 쉬는 AI를 바로 풀 수 있습니다.
 - **AI별 결제 방식:** Claude Code와 Codex를 내 구독으로 쓸지, 공식 API 키(사용한 만큼 과금)로 쓸지 고릅니다. 구독 모드에서는 PC에 깔린 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`(Claude)·`CODEX_API_KEY` 환경변수를 무시해서 뜻밖의 과금을 막습니다. API 키 모드에서 앱에 키를 넣지 않으면 PC 환경변수의 키나 게이트웨이 토큰을 그대로 씁니다.
 - **ChatGPT 계정 여러 개:** 설정 → AI 계정에서 ChatGPT 계정을 더 붙일 수 있습니다. 계정마다 Codex 폴더를 따로 써서 각자 로그인하고, 사용량 한도도 따로인 AI로 동작합니다. 한 계정이 한도에 걸리면 자동 이어받기가 다음 계정으로 넘깁니다.
-- **ACP 에이전트:** [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트(Gemini CLI, Hermes, OpenCode, Goose, Qwen Code 등)를 그대로 붙입니다. 도구 권한 요청은 에이전트의 권한 단계에 맞춰 자동으로 답합니다. 에이전트가 오피스 크루에 맡기는 파일 읽기·쓰기는 작업 폴더 안으로 제한하고(읽기는 첨부 폴더도), 에이전트 자체 도구는 그 에이전트의 샌드박스와 권한 단계를 따릅니다.
+- **ACP 에이전트:** [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트(Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code 등)를 그대로 붙입니다. 도구 권한 요청은 에이전트의 권한 단계에 맞춰 자동으로 답합니다. 에이전트가 오피스 크루에 맡기는 파일 읽기·쓰기는 작업 폴더 안으로 제한하고(읽기는 첨부 폴더도), 에이전트 자체 도구는 그 에이전트의 샌드박스와 권한 단계를 따릅니다.
 - **웹 브라우저 쓰기:** Claude·Codex 에이전트에 켜면 Microsoft 의 Playwright MCP 서버로 페이지를 열고, 누르고, 입력하고, 화면을 찍어(사용자의 CLI 가 `npx` 로 띄움, 버전 고정, 메모리에만 두는 프로필, 임의 코드 실행 도구는 뺌). 찍은 화면은 채팅 옆 "브라우저" 탭에 보여. 실시간 영상은 아니고, 진짜 CLI 로는 아직 확인하지 않았어([결정 0029](docs/decisions/0029-browser-tool-as-a-built-in-connector.md)).
 
 | 자동 이어받기가 있는 라우팅 보드 | Claude Code·Codex 세션 불러오기 |
@@ -164,7 +164,7 @@ npm start
 | **OpenAI Codex CLI** | 공식 CLI, 내 ChatGPT 계정 또는 OpenAI API 키 | Codex CLI | `codex login` |
 | **Gemini CLI** | 공식 CLI + Gemini API 키 | `npm i -g @google/gemini-cli` | 설정 → API 키·로컬 모델 → Gemini CLI 키 |
 | **Nous Hermes Agent** | 공식 CLI | Hermes Agent | `hermes model` |
-| **ACP 에이전트** | Agent Client Protocol (stdio) | Gemini CLI, Hermes, OpenCode, Goose, Qwen Code 등 | 설정 → API 키·로컬 모델 → ACP 에이전트(프리셋 버튼) |
+| **ACP 에이전트** | Agent Client Protocol (stdio) | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code 등 | 설정 → API 키·로컬 모델 → ACP 에이전트(프리셋 버튼) |
 | **OpenAI 호환 API** | HTTPS API | 없음 | 설정 → API 키·로컬 모델: OpenAI, OpenRouter, Nous Portal, xAI, Gemini API |
 | **로컬 모델** | 내 PC의 HTTP 서버 | Ollama, LM Studio, llama.cpp, vLLM, Jan 중 하나 | 필요 없음. 서버가 켜져 있으면 자동으로 찾고, 다른 주소는 설정에서 추가 |
 
@@ -212,7 +212,7 @@ flowchart LR
 - **로그인은 CLI에 그대로.** 오피스 크루는 CLI 로그인 토큰(예: `~/.claude/.credentials.json`, `~/.codex/auth.json`)을 읽거나, 복사하거나, 저장하거나, 중계하지 않습니다. `~/.claude.json`에서는 MCP 서버 목록만 가져다 씁니다. 로그인은 언제나 터미널 창에서 각 회사의 CLI로 합니다(오피스 크루가 창을 열어 줄 수 있습니다).
 - **한 사람, 한 PC.** 구독 로그인은 내 PC에서 나 혼자 쓰는 용도입니다. 오피스 크루로 계정을 나눠 쓰거나 다른 사람에게 서비스로 제공하지 마세요.
 - **제품·팀·무인 실행은 API 키로.** 다른 사람을 위한 제품을 만들거나, 회사에서 쓰거나, 사람 없이 돌린다면 Claude Code와 Codex의 결제 방식을 **API 키**로 바꾸세요(설정 → AI 계정 → 결제 방식). Anthropic은 승인 없이 제3자 제품이 claude.ai 로그인이나 구독 한도를 제공하지 않도록 요청하고, OpenAI는 프로그램에서 Codex를 쓸 때 API 키를 권장합니다.
-- **Google:** Gemini CLI의 개인 Google 로그인(Gemini Code Assist for individuals)은 2026-06-18에 끝나서(유료 API 키는 계속 쓸 수 있습니다), 오피스 크루는 Gemini API 키를 씁니다. 안티그래비티 CLI는 ACP 에이전트로 추가할 수 있습니다(설정 → API 키·로컬 모델 → ACP 에이전트). 오피스 크루는 그 CLI에서 직접 한 로그인 그대로, 수정하지 않은 `agy acp`를 띄우며(약관이 허용하는 방식), 로그인 토큰 자체는 쓰지 않습니다.
+- **Google:** Gemini CLI의 개인 Google 로그인(Gemini Code Assist for individuals)은 2026-06-18에 끝나서(유료 API 키는 계속 쓸 수 있습니다), 오피스 크루는 Gemini API 키를 씁니다. 안티그래비티 CLI는 ACP 에이전트로 추가할 수 있습니다(설정 → API 키·로컬 모델 → ACP 에이전트). 오피스 크루는 그 CLI에서 직접 한 로그인 그대로, 수정하지 않은 `agy acp`를 띄우며(약관이 허용하는 방식), 로그인 토큰 자체는 쓰지 않습니다. 이 CLI는 작업 폴더 밖 파일을 묻지 않고 쓰기 때문에, 읽기 전용·자동 판단·전부 허용 권한에서만 실행하고 파일 편집 허용 권한으로는 실행하지 않습니다.
 - **Hermes:** Hermes의 제공자로 Anthropic을 고르면 Hermes가 Claude Code 로그인 토큰을 가져다 쓸 수 있습니다. 대신 Anthropic API 키나 다른 제공자를 지정하세요.
 - 오피스 크루는 Anthropic, OpenAI, Google, Nous Research와 관련이 없습니다.
 

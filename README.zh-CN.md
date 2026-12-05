@@ -72,7 +72,7 @@ Office Crew 是一个在本地同时运行多个 AI 智能体的工作台。它�
 - **自动接力：** 某个 AI 在任务中途达到用量上限时，由仍有余量的其他 AI 以相同角色接手，从中断处继续完成。它会收到原始请求、到目前为止写好的全部内容，以及服务器从工具记录中提取的交接单（用过的工具、改动过的文件、最后的命令；命令只保留程序名、常见子命令和普通文件名，容易带有令牌、密码的其他参数会被去掉），并被要求先检查当前状态。达到上限的 CLI（Claude Code、Codex、Gemini CLI、Hermes）会休息到用量数据中的重置时间；没有该数据时，以错误信息里写明的时间为准（都没有时休息 30 分钟）。正在休息或用量超过阈值（默认 95%）的 AI 会在运行前提前避开。可以在路由面板中关闭、修改阈值，或立即解除某个 AI 的休息状态。
 - **按 AI 选择计费方式：** Claude Code 和 Codex 可以使用你的订阅，也可以使用官方 API 密钥（按用量计费）。在订阅模式下会忽略电脑上的 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`（Claude）和 `CODEX_API_KEY` 环境变量，避免意外计费。API 密钥模式下若未在应用中填写密钥，则原样使用电脑环境变量中的密钥或网关令牌。
 - **多个 ChatGPT 账号：** 在 设置 → AI 账号 中添加更多 ChatGPT 账号。每个账号使用单独的 Codex 文件夹登录，作为拥有独立用量上限的 AI 运行；一个账号达到上限时，自动接力会转到下一个账号。
-- **ACP 智能体：** 直接接入支持 [Agent Client Protocol](https://agentclientprotocol.com) 的智能体，例如 Gemini CLI、Hermes、OpenCode、Goose、Qwen Code。工具权限请求会按智能体的权限级别自动回复。智能体请 Office Crew 代为读写的文件仅限工作文件夹内（读取也可访问附件文件夹）；智能体自带的工具遵循其自身的沙箱和你设置的权限级别。
+- **ACP 智能体：** 直接接入支持 [Agent Client Protocol](https://agentclientprotocol.com) 的智能体，例如 Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code。工具权限请求会按智能体的权限级别自动回复。智能体请 Office Crew 代为读写的文件仅限工作文件夹内（读取也可访问附件文件夹）；智能体自带的工具遵循其自身的沙箱和你设置的权限级别。
 - **使用网页浏览器：** 给 Claude 或 Codex 代理打开后，它会通过 Microsoft 的 Playwright MCP 服务器打开页面、点击、输入并截图（由你的 CLI 用 `npx` 启动，固定版本，配置文件只放在内存里，去掉了执行任意代码的工具）。截图显示在聊天旁边的"浏览器"标签里。不是实时画面，也还没有用真实 CLI 验证（[决定 0029](docs/decisions/0029-browser-tool-as-a-built-in-connector.md)）。
 
 | 带自动接力的路由面板 | 导入 Claude Code 或 Codex 会话 |
@@ -164,7 +164,7 @@ npm start
 | **OpenAI Codex CLI** | 官方 CLI，使用你的 ChatGPT 账号或 OpenAI API 密钥 | Codex CLI | `codex login` |
 | **Gemini CLI** | 官方 CLI + Gemini API 密钥 | `npm i -g @google/gemini-cli` | 设置 → API 密钥·本地模型 → Gemini CLI 密钥 |
 | **Nous Hermes Agent** | 官方 CLI | Hermes Agent | `hermes model` |
-| **ACP 智能体** | Agent Client Protocol（stdio） | Gemini CLI、Hermes、OpenCode、Goose、Qwen Code 等 | 设置 → API 密钥·本地模型 → ACP 智能体（预设按钮） |
+| **ACP 智能体** | Agent Client Protocol（stdio） | Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code 等 | 设置 → API 密钥·本地模型 → ACP 智能体（预设按钮） |
 | **OpenAI 兼容 API** | HTTPS API | 无 | 设置 → API 密钥·本地模型：OpenAI、OpenRouter、Nous Portal、xAI、Gemini API |
 | **本地模型** | 本机 HTTP 服务 | Ollama、LM Studio、llama.cpp、vLLM 或 Jan | 无需登录。服务运行时自动检测，其他地址可在设置中添加 |
 
@@ -212,7 +212,7 @@ Office Crew 的设计目标是在各服务商的规则范围内使用。简而�
 - **登录信息留在 CLI 里。** Office Crew 从不读取、复制、保存或转发 CLI 的登录令牌（例如 `~/.claude/.credentials.json`、`~/.codex/auth.json`）。从 `~/.claude.json` 中只使用 MCP 服务器列表。登录始终在终端窗口里通过各厂商的 CLI 完成（Office Crew 可以帮你打开终端）。
 - **一人一机。** 订阅登录仅供你本人在自己的电脑上使用。不要通过 Office Crew 共享账号，也不要把它作为服务提供给他人。
 - **产品、团队和无人值守运行请用 API 密钥。** 如果你要为他人构建产品、在公司中使用或无人值守运行，请把 Claude Code 和 Codex 的计费方式切换为 **API 密钥**（设置 → AI 账号 → 计费方式）。Anthropic 要求第三方产品在未获批准时不得提供 claude.ai 登录或订阅额度，OpenAI 也建议以编程方式使用 Codex 时采用 API 密钥。
-- **Google：** Gemini CLI 的个人 Google 登录（Gemini Code Assist for individuals）已于 2026-06-18 结束（付费 API 密钥仍可使用），因此 Office Crew 使用 Gemini API 密钥。Antigravity CLI 可以作为 ACP 智能体添加（设置 → API 密钥与本地模型 → ACP 智能体）。Office Crew 会沿用你在该 CLI 中完成的登录，启动未经修改的 `agy acp`（其条款允许的方式），不会使用登录令牌本身。
+- **Google：** Gemini CLI 的个人 Google 登录（Gemini Code Assist for individuals）已于 2026-06-18 结束（付费 API 密钥仍可使用），因此 Office Crew 使用 Gemini API 密钥。Antigravity CLI 可以作为 ACP 智能体添加（设置 → API 密钥·本地模型 → ACP 智能体）。Office Crew 会沿用你在该 CLI 中完成的登录，启动未经修改的 `agy acp`（其条款允许的方式），不会使用登录令牌本身。该 CLI 会不经询问就写入工作文件夹之外的文件，因此只在只读、自动判断或全部允许权限下运行，不会以允许编辑文件权限运行。
 - **Hermes：** 如果把 Hermes 的服务商设为 Anthropic，Hermes 可能会复用 Claude Code 的登录令牌。请改为给 Hermes 配置 Anthropic API 密钥或其他服务商。
 - Office Crew 与 Anthropic、OpenAI、Google、Nous Research 没有任何关联。
 

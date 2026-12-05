@@ -7,7 +7,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | No. | Decision | Status |
 |---|---|---|
 | [0001](0001-no-runtime-dependencies.md) | No runtime dependencies | Accepted |
-| [0002](0002-no-antigravity-cli.md) | Google Antigravity CLI isn't supported | Accepted |
+| [0002](0002-no-antigravity-cli.md) | Google Antigravity CLI isn't supported | Replaced by 0033 |
 | [0003](0003-dual-license.md) | AGPL-3.0 or a commercial license | Accepted |
 | [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030) |
 | [0005](0005-meeting-stage.md) | A team stage can be a meeting with fixed rounds and a chair | Accepted (its flow from round 2 is replaced by 0010; revised by 0023) |
@@ -38,4 +38,5 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0030](0030-goal-run-records-retry-and-flow-map.md) | Goal mode remembers repeated failures, retries a temporary outage once, exports a run as one file and draws a read-only flow map | Accepted |
 | [0031](0031-two-options-and-asking-the-lead.md) | A goal meeting split between two options lets the user pick from one-page summaries, and a task card can ask the lead, who can ask the user or request a small meeting | Accepted |
 | [0032](0032-goal-mode-criteria-check-and-cross-review.md) | Goal mode checks each confirmed criterion with a fresh reviewer, can add a second red-team reviewer whose verdict the code merges, returns the work, then asks (replaces 0015) | Accepted |
+| [0033](0033-antigravity-cli-over-acp.md) | Google Antigravity CLI is supported as an ACP preset that starts the unmodified `agy acp` | Accepted |
 | [0034](0034-browser-modes-real-profile-and-aside.md) | The browser switch can use the installed Chrome or Edge with an app-only profile, the old throwaway browser, or the Aside browser; one CLI call holds the profile at a time | Accepted |

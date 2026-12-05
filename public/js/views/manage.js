@@ -180,6 +180,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           <div class="pick">${Object.entries(PERM_LABEL).map(([k, [l, d]]) => html`<span class=${`chip${a.permission === k ? ' on' : ''}`} title=${d} onClick=${() => set('permission', k)}>${l}</span>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
+          ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}
         <div class="field"><label>${t('역할 지침 (시스템 프롬프트)')}</label>
           <textarea class="textarea" style="min-height:110px" value=${a.systemPrompt} onInput=${(e) => set('systemPrompt', e.target.value)} placeholder=${t('이 에이전트가 늘 지킬 규칙·말투·산출물 형식')}></textarea></div>

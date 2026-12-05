@@ -173,7 +173,7 @@ test('저사양: 세션 본문은 최근 12개만 메모리에, 나머지는 필
   st.unpin(ids[1]);
 });
 
-test('빠진 프로바이더(안티그래비티)를 쓰던 옛 데이터는 자동 라우팅으로 바뀐다', () => {
+test('옛 `antigravity` 프로바이더 id 를 쓰던 에이전트는 자동 라우팅으로 바뀌고, 옛 기본 팀 설명은 한 번만 시드 문구로 바뀐다', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mig-'));
   try {
     const dirs = dataDirs(home);
@@ -186,7 +186,29 @@ test('빠진 프로바이더(안티그래비티)를 쓰던 옛 데이터는 자�
     assert.doesNotMatch(store.get('teams', 'team-default').description, /안티그래비티/);
     const saved = JSON.parse(fs.readFileSync(path.join(home, 'agents.json'), 'utf8'));
     assert.equal(saved[0].provider, 'claude', '파일에도 저장');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).antigravityNoteFixed, true, '한 번 했다는 표시가 설정 파일에 남는다');
     store.close?.();
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('사용자가 나중에 쓴 \'안티그래비티\' 팀 설명은 앱을 다시 켜도 바뀌지 않는다(안티그래비티 CLI 지원, 결정 0033)', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mig-'));
+  try {
+    const dirs = dataDirs(home);
+    ensureDirs(dirs);
+    fs.writeFileSync(path.join(home, 'teams.json'), JSON.stringify([{ id: 'team-default', name: '기본 팀', description: '조사(안티그래비티) → 정리(솔)', stages: [] }]));
+    const first = new Store(dirs).init(); // 옛 설명 정리는 여기서 한 번
+    first.close?.();
+    const mine = '조사(안티그래비티 CLI) → 정리';
+    const teams = JSON.parse(fs.readFileSync(path.join(home, 'teams.json'), 'utf8'));
+    teams.find((x) => x.id === 'team-default').description = mine;
+    fs.writeFileSync(path.join(home, 'teams.json'), JSON.stringify(teams));
+    for (let i = 0; i < 2; i++) {
+      const store = new Store(dirs).init();
+      assert.equal(store.get('teams', 'team-default').description, mine, `${i + 2}번째 켤 때도 사용자 글 그대로`);
+      store.close?.();
+    }
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'teams.json'), 'utf8')).find((x) => x.id === 'team-default').description, mine, '파일도 그대로');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

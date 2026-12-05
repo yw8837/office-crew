@@ -72,7 +72,7 @@ Office Crew は、複数の AI エージェントをまとめて動かすため�
 - **自動引き継ぎ：** 作業中にある AI が使用量の上限に達すると、余裕のある別の AI が同じ役割で引き継ぎ、止まったところから仕上げます。元のリクエスト、ここまでに書かれた内容、そしてサーバーがツールの記録から取り出した引き継ぎメモ（使ったツール、変更したファイル、最後のコマンド。コマンドはプログラム名・よく知られたサブコマンド・普通のファイル名だけを残し、トークンやパスワードが入りやすいその他の引数は省きます）をまとめて受け取り、まず現在の状態を確認するよう指示されます。上限に達した CLI（Claude Code、Codex、Gemini CLI、Hermes）は、使用量データのリセット時刻まで休みます。そのデータがなければエラーメッセージに書かれた時刻まで休みます（どちらもなければ 30 分）。休止中の AI や、使用率が基準（既定 95%）を超えた AI は実行前に避けます。ルーティング画面でオフにしたり、基準を変えたり、休止中の AI をすぐに戻したりできます。
 - **AI ごとの課金方式：** Claude Code と Codex を、ご自身のサブスクリプションで使うか、公式 API キー（従量課金）で使うかを選べます。サブスクリプションモードでは PC にある `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`（Claude）・`CODEX_API_KEY` 環境変数を無視するので、思わぬ課金を防げます。API キーモードでアプリにキーを入れていない場合は、PC の環境変数のキーやゲートウェイトークンをそのまま使います。
 - **ChatGPT アカウントを複数：** 設定 → AI アカウントで ChatGPT アカウントを追加できます。アカウントごとに別の Codex フォルダーでログインし、使用量の上限もそれぞれ別の AI として動きます。1 つのアカウントが上限に達すると、自動引き継ぎが次のアカウントに回します。
-- **ACP エージェント：** [Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェント（Gemini CLI、Hermes、OpenCode、Goose、Qwen Code など）をそのまま接続できます。ツールの権限リクエストにはエージェントの権限レベルに合わせて自動で応答します。エージェントが Office Crew に頼むファイルの読み書きは作業フォルダー内に限り（読み取りは添付フォルダーも）、エージェント自身のツールはそのエージェントのサンドボックスと権限レベルに従います。
+- **ACP エージェント：** [Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェント（Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code など）をそのまま接続できます。ツールの権限リクエストにはエージェントの権限レベルに合わせて自動で応答します。エージェントが Office Crew に頼むファイルの読み書きは作業フォルダー内に限り（読み取りは添付フォルダーも）、エージェント自身のツールはそのエージェントのサンドボックスと権限レベルに従います。
 - **Webブラウザを使う：** Claude・Codex のエージェントでオンにすると、Microsoft の Playwright MCP サーバーでページを開き、クリックし、入力し、画面を撮る（あなたの CLI が `npx` で起動、バージョン固定、任意のコードを実行するツールは外す）。設定 → 既定値 でブラウザを選ぶ：PCにインストールされたChromeかEdge＋前もってサイトにログインしておけるアプリ専用プロファイル（見つかれば既定）、ウィンドウなしの使い捨てブラウザ、Aside AIブラウザ（「すべて許可」のみ）。自動化を隠すコードはないのでサイトに止められることがある。ログインや人間確認が出たら止まり、設定 → デフォルト → ログイン用にブラウザを開く でログインしてからもう一度頼むようあなたに伝えるとエージェントに指示する（強制ではない）。人が見ていない実行（予約実行、使用量の上限の後にタイマーが再開した実行はあなたが操作するまで）には使い捨てブラウザが付く。本物のブラウザで知っておくこと：プロファイルは1つで、すべてのエージェントとセッションが共有する。プロファイルのファイル（ログインCookie・トークン）はデータフォルダに残り、ファイルを読めるエージェントは読める（Claudeの読み取りツールは止め、Codexは止められない）。そのプロファイルに入れた拡張機能はログイン用ウィンドウで有効になる。macOS・Linuxではそのウィンドウでのログインがエージェント実行に引き継がれないことがある（確認していない）。アプリを再起動するとアプリ内のロックは消え、残ったウィンドウはChromeのロックファイルで見分ける。2つのアプリが同じデータフォルダを使うと互いのロックを知らない。撮った画面はチャットの横の「ブラウザ」タブに出る（Asideは除く）。ライブ映像ではない。Windows で本物の CLI で確認したこと：Claude Code・Codex が本物のブラウザでページを開いて画面を撮る、リクエスト詳細ツールは出てこない、Claude Code の Aside 方式では `exec`・`browser_profiles` だけが見える。残り（Edge・macOS・Linux・ログイン用ウィンドウ・Codex の Aside など）は決定 0034 に未確認として書いてある（[決定 0029](docs/decisions/0029-browser-tool-as-a-built-in-connector.md)、[決定 0034](docs/decisions/0034-browser-modes-real-profile-and-aside.md)）。
 
 | 自動引き継ぎ付きのルーティングボード | Claude Code・Codex のセッションを読み込む |
@@ -164,7 +164,7 @@ npm start
 | **OpenAI Codex CLI** | 公式 CLI、ご自身の ChatGPT アカウントまたは OpenAI API キー | Codex CLI | `codex login` |
 | **Gemini CLI** | 公式 CLI + Gemini API キー | `npm i -g @google/gemini-cli` | 設定 → API キー・ローカルモデル → Gemini CLI のキー |
 | **Nous Hermes Agent** | 公式 CLI | Hermes Agent | `hermes model` |
-| **ACP エージェント** | Agent Client Protocol（stdio） | Gemini CLI、Hermes、OpenCode、Goose、Qwen Code など | 設定 → API キー・ローカルモデル → ACP エージェント（プリセットボタン） |
+| **ACP エージェント** | Agent Client Protocol（stdio） | Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code など | 設定 → API キー・ローカルモデル → ACP エージェント（プリセットボタン） |
 | **OpenAI 互換 API** | HTTPS API | 不要 | 設定 → API キー・ローカルモデル：OpenAI、OpenRouter、Nous Portal、xAI、Gemini API |
 | **ローカルモデル** | 手元の HTTP サーバー | Ollama、LM Studio、llama.cpp、vLLM、Jan のいずれか | 不要。サーバーが動いていれば自動検出し、別のアドレスは設定で追加できます |
 
@@ -212,7 +212,7 @@ Office Crew は、各サービスのルールの範囲内で使えるように�
 - **サインイン情報は CLI のまま。** Office Crew は CLI のサインイントークン（例：`~/.claude/.credentials.json`、`~/.codex/auth.json`）を読み取ったり、コピー・保存・中継したりしません。`~/.claude.json` からは MCP サーバーの一覧だけを使います。サインインは常にターミナルウィンドウで各社の CLI を使って行います（Office Crew がウィンドウを開くこともできます）。
 - **1 人、1 台の PC。** サブスクリプションでのサインインは、ご自身の PC でご自身が使うためのものです。Office Crew でアカウントを共有したり、他の人へのサービスとして提供したりしないでください。
 - **製品・チーム・無人実行には API キーを。** 他の人向けの製品を作る、会社で使う、無人で動かす場合は、Claude Code と Codex の課金方式を **API キー** に切り替えてください（設定 → AI アカウント → 課金方式）。Anthropic は、承認なしにサードパーティ製品が claude.ai のサインインやサブスクリプションの上限を提供しないよう求めており、OpenAI もプログラムから Codex を使う場合は API キーを推奨しています。
-- **Google：** Gemini CLI の個人向け Google サインイン（Gemini Code Assist for individuals）は2026-06-18 に終了したため（有料の API キーは引き続き使えます）、Office Crew は Gemini API キーを使います。Antigravity は個人アカウントの規約上、サードパーティ製ツールからの利用が認められていないため対応していません。
+- **Google：** Gemini CLI の個人向け Google サインイン（Gemini Code Assist for individuals）は2026-06-18 に終了したため（有料の API キーは引き続き使えます）、Office Crew は Gemini API キーを使います。Antigravity CLI は ACP エージェントとして追加できます（設定 → API キー・ローカルモデル → ACP エージェント）。Office Crew は、その CLI でご自身が行ったサインインのまま、改変していない `agy acp` を起動します（規約で認められた方法）。サインイントークン自体は使いません。この CLI は作業フォルダーの外のファイルを確認なしで書き込むため、読み取り専用・デフォルト（どちらもその CLI の plan モードで読み取り専用として動きます）・自動判断・すべて許可の権限でのみ実行し、ファイル編集を許可の権限では実行しません。
 - **Hermes：** Hermes のプロバイダーに Anthropic を選ぶと、Hermes が Claude Code のサインイントークンを流用することがあります。代わりに Anthropic API キーか別のプロバイダーを設定してください。
 - Office Crew は Anthropic、OpenAI、Google、Nous Research とは一切関係ありません。
 

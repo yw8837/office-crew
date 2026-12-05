@@ -58,7 +58,8 @@ export const ASIDE_PERMS = ['full'];
 
 // 설치된 크롬·엣지 찾기: 실행하지 않고 그 자리에 보통 파일이 있는지만 본다(절대 경로만). → { channel: 'chrome'|'msedge', file } 또는 null.
 // 윈도우: Program Files·Program Files (x86)·LocalAppData 아래, 맥: /Applications 의 앱 안 실행 파일,
-// 리눅스: Playwright 의 채널이 쓰는 고정 경로(/opt/google/chrome/chrome, /opt/microsoft/msedge/msedge) 먼저, 그다음 PATH 의 google-chrome·google-chrome-stable·microsoft-edge
+// 리눅스: Playwright 의 채널이 쓰는 고정 경로(/opt/google/chrome/chrome, /opt/microsoft/msedge/msedge)만. Playwright 가 --browser <채널> 로 띄우는 것도 그 자리라,
+// PATH 에서 따로 찾은 브라우저로 "찾음"이라 하거나 로그인용 창을 띄우면 에이전트 실행과 서로 다른 브라우저가 된다
 const fileOk = (f) => fs.statSync(f).isFile();
 export function findBrowser(channel = 'auto', { platform = process.platform, env = process.env, isFile = fileOk } = {}) {
   const want = channel === 'chrome' || channel === 'msedge' ? [channel] : ['chrome', 'msedge'];
@@ -69,10 +70,7 @@ export function findBrowser(channel = 'auto', { platform = process.platform, env
       return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter((b) => typeof b === 'string' && P.isAbsolute(b)).map((b) => P.join(b, ...rel));
     }
     if (platform === 'darwin') return [ch === 'chrome' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'];
-    const fixed = ch === 'chrome' ? '/opt/google/chrome/chrome' : '/opt/microsoft/msedge/msedge';
-    const names = ch === 'chrome' ? ['google-chrome', 'google-chrome-stable'] : ['microsoft-edge'];
-    const dirs = String(env.PATH || '').split(':').filter((d) => P.isAbsolute(d));
-    return [fixed, ...names.flatMap((n) => dirs.map((d) => P.join(d, n)))];
+    return [ch === 'chrome' ? '/opt/google/chrome/chrome' : '/opt/microsoft/msedge/msedge'];
   };
   for (const ch of want) {
     const file = cands(ch).find((f) => { try { return P.isAbsolute(f) && isFile(f) === true; } catch { return false; } });
@@ -91,18 +89,22 @@ export function launchBrowser(file, args) {
   return child;
 }
 
-// 시험이 바꿔 끼우는 것: 설치 찾기, 띄우기, 명령 찾기(aside). 앱은 이 기본값을 쓴다.
+// 시험이 바꿔 끼우는 것: 설치 찾기, 띄우기, 명령 찾기(aside), 잠금 파일이 없어지길 기다리는 최대 시간(settleMs)과 그 사이 쉬기(pause). 앱은 이 기본값을 쓴다.
 // 가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)에서는 설치 찾기가 늘 "없음"이다(createApp 을 바로 부르는 시험이 이 PC 의 브라우저에 따라 달라지지 않게)
-export const BROWSER_ENV = { find: (ch) => (fakeOnlyDir() === null ? findBrowser(ch) : null), launch: launchBrowser, resolve: (name) => resolveCommand(name) };
+export const BROWSER_ENV = {
+  find: (ch) => (fakeOnlyDir() === null ? findBrowser(ch) : null), launch: launchBrowser, resolve: (name) => resolveCommand(name),
+  settleMs: 5000, pause: (ms) => new Promise((r) => { setTimeout(r, ms); }),
+};
 
 // 앱 전용 프로필 폴더를 지금 쓰는 쪽(앱 안). 같은 프로필 폴더는 브라우저 하나만 쓸 수 있어서 한 번에 하나(에이전트 실행의 CLI 호출 하나, 또는 로그인용 창 하나).
-// who: 에이전트는 답 id, 로그인용 창은 창마다 'login:<무작위>'(늦게 온 다른 창의 끝남 신호가 지금 창의 잠금을 풀지 않게)
+// who: 에이전트는 답 id, 로그인용 창은 창마다 'login:<무작위>'(늦게 온 다른 창의 끝남 신호가 지금 창의 잠금을 풀지 않게).
+// freed: 에이전트 호출이 프로필을 쓰고 놓은 시각(그 브라우저가 닫히는 중일 수 있다). stamp: false 면 찍지 않는다(브라우저를 띄우지 않고 놓을 때)
 export class ProfileLock {
   constructor() { this.by = null; this.freed = 0; }
   take(who) { const w = String(who); if (this.by) return this.by === w; this.by = w; return true; }
-  drop(who) {
+  drop(who, { stamp = true } = {}) {
     if (this.by !== String(who)) return;
-    if (!this.by.startsWith('login:')) this.freed = Date.now(); // 에이전트가 놓은 시각(그 브라우저가 닫히는 중일 수 있다)
+    if (stamp && !this.by.startsWith('login:')) this.freed = Date.now();
     this.by = null;
   }
   justFreed(ms = 15000) { return Date.now() - this.freed < ms; }
@@ -122,7 +124,7 @@ const modeName = (m) => (m === 'profile' ? tr('진짜 브라우저(앱 전용 �
 const chName = (c) => (c === 'msedge' ? tr('엣지') : tr('크롬'));
 
 // 이번 CLI 호출의 방식. 설정 browserMode 가 없거나 auto 면 설치된 크롬·엣지를 찾았을 때 profile, 못 찾았으면 isolated.
-// 내려가기: 예약 실행(사람이 안 보는 실행)이면 빈 브라우저로, Aside 를 골랐는데 권한이 전부 허용이 아니거나 aside 명령이 없으면 기본 방식으로,
+// 내려가기: 사람이 안 보는 실행(unattended: 예약 실행, 한도가 풀린 뒤 저절로 이어 간 실행)이면 빈 브라우저로, Aside 를 골랐는데 권한이 전부 허용이 아니거나 aside 명령이 없으면 기본 방식으로,
 // 진짜 브라우저인데 설치된 브라우저가 없거나·프로필 폴더가 링크 등이거나(dirOk)·프로필을 다른 쪽이 쓰는 중이면(busy: agent·login·browser) 빈 브라우저로.
 // 최종 방식을 정한 뒤 까닭을 모아 알림 하나로. other: 고른 채널을 못 찾았을 때 이 PC 에 있는 다른 채널. → { mode, channel, note(없으면 '') }
 export function pickBrowserMode({ settings = {}, agent = {}, found = null, other = null, busy = null, asideOk = false, unattended = false, dirOk = true }) {
@@ -130,7 +132,7 @@ export function pickBrowserMode({ settings = {}, agent = {}, found = null, other
   const fallback = found ? 'profile' : 'isolated';
   const ch = BROWSER_CHANNELS.includes(settings.browserChannel) ? settings.browserChannel : 'auto';
   let mode = BROWSER_MODES.includes(settings.browserMode) ? settings.browserMode : fallback;
-  if (unattended && mode !== 'isolated') { mode = 'isolated'; why.push(tr('예약 실행(사람이 안 보는 실행)에는 로그인이 남는 브라우저나 Aside 를 붙이지 않아')); }
+  if (unattended && mode !== 'isolated') { mode = 'isolated'; why.push(tr('사람이 안 보는 실행(예약 실행이나 한도가 풀린 뒤 저절로 이어 간 실행)에는 로그인이 남는 브라우저나 Aside 를 붙이지 않아')); }
   if (mode === 'aside') {
     if (!ASIDE_PERMS.includes(agent.permission)) { mode = fallback; why.push(tr('Aside 브라우저는 권한이 "전부 허용"일 때만 붙어')); }
     else if (!asideOk) { mode = fallback; why.push(tr('이 PC 에서 aside 명령을 찾지 못했어')); }
@@ -165,8 +167,9 @@ export function previewBrowser({ settings, agent, env, lock, dirs, unattended = 
 
 // CLI 호출 하나를 띄우기 바로 앞에서 방식을 정하고(설정·잠금·설치를 그때 다시 본다), 진짜 브라우저면 프로필을 잡는다(결정 0034).
 // 고르기와 잡기 사이에 기다림이 없어 다른 실행이 끼어들지 않는다. 방금 앱의 다른 호출이 프로필을 놓았는데 잠금 파일이 남아 있으면(그 브라우저가 닫히는 중일 수 있다)
-// 잡은 채로 wait 까지 기다리고, 그래도 남아 있으면 놓고 빈 브라우저로. → pickBrowserMode 의 결과 + held(잡았나)
-export async function claimBrowser({ settings, agent, env, lock, dirs, unattended = false, token, wait = 5000 }) {
+// 잡은 채로 env.settleMs 까지 기다린다. 그래도 남아 있으면 닫히는 중이 아니라고 보고 놓은 시각을 지워(다음 호출은 기다리지 않는다) 빈 브라우저로.
+// 기다리는 동안 aborted() 가 참이면(중지·건너뛰기) 바로 놓고 aborted 를 단다. → pickBrowserMode 의 결과 + held(잡았나) + aborted
+export async function claimBrowser({ settings, agent, env, lock, dirs, unattended = false, token, aborted = () => false }) {
   const i = pickInputs({ settings, env, dirs });
   const settling = i.locked && !lock.busy && lock.justFreed();
   const pick = (busy) => pickBrowserMode({ settings, agent, ...i, busy, unattended });
@@ -174,9 +177,19 @@ export async function claimBrowser({ settings, agent, env, lock, dirs, unattende
   if (first.mode !== 'profile') return { ...first, held: false };
   if (!lock.take(token)) return { ...pick(lock.busy || 'agent'), held: false };
   if (settling) {
-    const until = Date.now() + wait;
-    while (profileLocked(dirs.browserProfile) && Date.now() < until) await new Promise((r) => { setTimeout(r, 200); });
-    if (profileLocked(dirs.browserProfile)) { lock.drop(token); return { ...pick('browser'), held: false }; }
+    const seen = lock.freed; // 기다리는 사이 다른 호출이 새로 놓았으면 그 시각은 그대로 둔다
+    const until = Date.now() + (Number(env.settleMs) >= 0 ? Number(env.settleMs) : 5000);
+    const pause = env.pause || BROWSER_ENV.pause;
+    for (;;) {
+      if (aborted()) { lock.drop(token, { stamp: false }); return { ...first, held: false, aborted: true }; }
+      if (!profileLocked(dirs.browserProfile) || Date.now() >= until) break;
+      await pause(200);
+    }
+    if (profileLocked(dirs.browserProfile)) {
+      lock.drop(token, { stamp: false });
+      if (lock.freed === seen) lock.freed = 0;
+      return { ...pick('browser'), held: false };
+    }
   }
   return { ...first, held: true };
 }
@@ -200,19 +213,25 @@ export function browserUse({ agent, prov, settings = {}, once = null, override =
   return !override;
 }
 
+// 앱 자신의 주소: 서버가 받는 Host 와 같은 셋(server/index.js 의 allowedHosts). 포트를 모르면(아직 듣지 않음) 없다
+export const appOrigins = (port) => (Number.isInteger(port) && port > 0 && port < 65536 ? [`http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://[::1]:${port}`] : []);
+
 // 내장 커넥터(저장된 커넥터 목록에는 넣지 않는다). tools: 허용·차단 목록과 거부할 인자(프로바이더가 자기 CLI 의 규칙으로 바꾼다).
 // confine: 서버 프로세스의 작업 폴더를 정할 수 있는 CLI(Codex 의 mcp_servers.<키>.cwd). 출력 폴더를 cwd 로 주고 --ignore-roots 로 클라이언트가 알려 주는 루트 대신
 // cwd 를 작업 루트로 쓰게 한다(README: "use the current working directory as the workspace root instead"). 그러면 filename 으로 쓰는 파일과 파일 접근이 출력 폴더 안으로 묶인다.
 // Claude 의 --mcp-config 항목이 cwd 를 받는지는 공식 문서로 확인 못 해서 Claude 에는 쓰지 않는다(그 대신 filename 인자를 거부 규칙으로 막는다)
 // profile: 진짜 브라우저 방식(결정 0034)의 { channel: 'chrome'|'msedge', dir: 앱 전용 프로필 폴더 }. 주면 --isolated·--headless 대신 --browser <채널> --user-data-dir <폴더>
 // (창이 보이는 설치된 브라우저, 디스크에 남는 프로필). 출력 폴더·허용 도메인·가두기는 두 방식이 같고, 도구 규칙은 진짜 브라우저 방식에서 요청 자세히 보기(BROWSER_PROFILE_BLOCKED)를 더 막는다
-export function browserConnector(dir, settings = {}, { confine = false, profile = null } = {}) {
+// appPort: 앱이 듣는 포트(알면). 앱 자신의 주소(appOrigins: 토큰이 든 화면을 주는 곳)를 --blocked-origins 로 준다. README 0.0.86: 보안 경계가 아니고 리디렉트에는 듣지 않는다
+export function browserConnector(dir, settings = {}, { confine = false, profile = null, appPort = null } = {}) {
   const ch = profile && ['chrome', 'msedge'].includes(profile.channel) ? profile.channel : null;
   const real = !!(ch && profile.dir);
   const how = real ? ['--browser', ch, '--user-data-dir', profile.dir] : ['--isolated', '--headless'];
   const allow = real ? BROWSER_TOOLS.filter((n) => !BROWSER_PROFILE_BLOCKED.includes(n)) : [...BROWSER_TOOLS];
   const deny = real ? [...BROWSER_BLOCKED, ...BROWSER_PROFILE_BLOCKED] : [...BROWSER_BLOCKED];
   const args = ['-y', `${BROWSER_MCP}@${BROWSER_MCP_VERSION}`, ...how, ...(confine ? ['--ignore-roots'] : []), '--output-dir', dir];
+  const self = appOrigins(appPort);
+  if (self.length) args.push('--blocked-origins', self.join(';'));
   // 저장된 값도 http(s) 주소 꼴만 쓴다(설정 파일을 손으로 고쳐 "--init-script=…" 같은 값을 넣어도 인자가 되지 않게, 결정 0034)
   const origins = Array.isArray(settings.browserOrigins) ? settings.browserOrigins.filter((o) => typeof o === 'string' && /^https?:\/\/[^\s;]+$/i.test(o)) : [];
   if (origins.length) args.push('--allowed-origins', origins.join(';'));
@@ -506,14 +525,18 @@ export async function profileStatus({ dirs, store, lock, env }) {
 const lockedError = () => fail(409, tr('다른 브라우저 창이 이 프로필을 쓰고 있어(프로필 폴더에 잠금 파일이 있어). 그 창을 닫고 다시 해 줘. 정말 닫혀 있으면 "잠금 풀기"를 눌러.'));
 
 // 잠금 풀기: 프로필 폴더의 크롬 잠금 파일만 지운다(폴더 지우기와 따로). 맥·리눅스의 SingletonLock 은 "호스트-프로세스번호"를 가리키는 링크라,
-// 이 PC 의 살아 있는 프로세스를 가리키면 풀지 않는다. 윈도우의 lockfile 은 크롬이 열고 있으면 지워지지 않는다(그때도 풀지 않는다)
+// 이 PC(호스트 이름이 같음)의 끝난 프로세스를 가리킬 때만 푼다: 살아 있는 프로세스, 다른 호스트(같은 폴더를 다른 PC 가 쓰는 중일 수 있다), 모르는 형식이면 풀지 않는다.
+// 윈도우의 lockfile 은 크롬이 열고 있으면 지워지지 않는다(그때도 풀지 않는다)
 function unlockProfile(dir) {
-  try {
-    const m = String(fs.readlinkSync(path.join(dir, 'SingletonLock'))).match(/^(.+)-(\d+)$/);
-    if (m && m[1] === os.hostname()) {
-      try { process.kill(Number(m[2]), 0); return false; } catch (e) { if (e.code === 'EPERM') return false; }
-    }
-  } catch { /* 링크가 아니거나 없다 */ }
+  const sl = path.join(dir, 'SingletonLock');
+  let there = true;
+  try { fs.lstatSync(sl); } catch { there = false; }
+  if (there) {
+    let m = null;
+    try { m = String(fs.readlinkSync(sl)).match(/^(.+)-(\d+)$/); } catch { return false; } // 링크가 아니다(모르는 형식)
+    if (!m || m[1] !== os.hostname()) return false;
+    try { process.kill(Number(m[2]), 0); return false; } catch (e) { if (e.code !== 'ESRCH') return false; } // 살아 있거나(EPERM 포함) 알 수 없으면 풀지 않는다
+  }
   for (const n of UNLOCK_FILES) {
     const p = path.join(dir, n);
     let st;

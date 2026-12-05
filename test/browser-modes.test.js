@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
   BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_PROFILE_BLOCKED, BROWSER_FILENAME_TOOLS, ASIDE_KEY, ASIDE_TOOLS, ASIDE_BLOCKED, BROWSER_MODES, BROWSER_ENV,
-  findBrowser, pickBrowserMode, browserConnector, asideConnector, browserUse, isBrowserTool, cleanBrowserSettings, browserHead, BrowserShots, launchBrowser, ProfileLock,
+  findBrowser, pickBrowserMode, browserConnector, asideConnector, browserUse, isBrowserTool, cleanBrowserSettings, browserHead, BrowserShots, launchBrowser, ProfileLock, appOrigins,
 } from '../server/browser.js';
 import { createApp } from '../server/index.js';
 import { startTestApp } from './helpers.js';
@@ -21,6 +21,7 @@ const PROFILE_TOOLS = BROWSER_TOOLS.filter((n) => !BROWSER_PROFILE_BLOCKED.inclu
 const NOTE = (mode, why) => `🌐 이번에는 ${mode}로 붙였어. 까닭: ${why}.`;
 const ISO = '빈 브라우저(창 없음·로그인 없음)';
 const REAL = '진짜 브라우저(앱 전용 프로필)';
+const UNATT = '사람이 안 보는 실행(예약 실행이나 한도가 풀린 뒤 저절로 이어 간 실행)에는 로그인이 남는 브라우저나 Aside 를 붙이지 않아';
 
 // ── 순수 함수 ──
 test('설치 찾기: 절대 경로의 보통 파일만 본다. 윈도우·맥·리눅스 자리(리눅스는 Playwright 고정 경로 먼저), auto 는 크롬 먼저, 채널을 고르면 그것만', () => {
@@ -48,14 +49,15 @@ test('설치 찾기: 절대 경로의 보통 파일만 본다. 윈도우·맥·�
   const mac = (ch, isFile) => findBrowser(ch, { platform: 'darwin', env: {}, isFile });
   assert.deepEqual(mac('auto', has('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge')), { channel: 'msedge', file: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge' });
   assert.equal(mac('auto', has('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')).channel, 'chrome');
+  // 리눅스: Playwright 의 채널이 쓰는 고정 경로만(PATH 의 google-chrome 등은 "찾음"으로 보지 않는다. 그 브라우저로는 에이전트 실행이 뜨지 않으니 로그인용 창도 같게)
   const linux = (ch, isFile, PATH = '/usr/local/bin:/usr/bin') => findBrowser(ch, { platform: 'linux', env: { PATH }, isFile });
-  assert.deepEqual(linux('auto', has('/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge')), { channel: 'chrome', file: '/usr/bin/google-chrome-stable' });
-  assert.deepEqual(linux('auto', has('/usr/local/bin/microsoft-edge')), { channel: 'msedge', file: '/usr/local/bin/microsoft-edge' });
-  assert.deepEqual(linux('auto', has('/opt/google/chrome/chrome', '/usr/bin/google-chrome')), { channel: 'chrome', file: '/opt/google/chrome/chrome' }, 'Playwright 의 고정 경로 먼저');
-  assert.deepEqual(linux('msedge', has('/opt/microsoft/msedge/msedge')), { channel: 'msedge', file: '/opt/microsoft/msedge/msedge' });
+  assert.equal(linux('auto', has('/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/local/bin/google-chrome')), null, 'PATH 에만 있으면 못 찾음');
+  assert.deepEqual(linux('auto', has('/opt/google/chrome/chrome', '/usr/bin/google-chrome')), { channel: 'chrome', file: '/opt/google/chrome/chrome' });
+  assert.deepEqual(linux('auto', has('/opt/microsoft/msedge/msedge')), { channel: 'msedge', file: '/opt/microsoft/msedge/msedge' });
+  assert.deepEqual(linux('msedge', has('/opt/microsoft/msedge/msedge', '/opt/google/chrome/chrome')), { channel: 'msedge', file: '/opt/microsoft/msedge/msedge' });
   const lseen = [];
-  linux('chrome', (f) => { lseen.push(f); return false; }, '.:bin::/usr/bin');
-  assert.deepEqual(lseen, ['/opt/google/chrome/chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'], 'PATH 의 상대 폴더는 건너뛴다');
+  linux('auto', (f) => { lseen.push(f); return false; });
+  assert.deepEqual(lseen, ['/opt/google/chrome/chrome', '/opt/microsoft/msedge/msedge'], '리눅스에서 보는 자리 둘');
   assert.equal(linux('auto', () => { throw new Error('권한 없음'); }), null, '확인하다 오류가 나면 없는 것으로');
 });
 
@@ -94,7 +96,7 @@ test('방식 고르기: 기본값(auto 포함), 최종 방식을 정한 뒤 까�
   assert.equal(p({ busy: 'login' }).note, NOTE(ISO, '로그인용으로 연 브라우저 창이 앱 전용 프로필을 쓰는 중이야. 그 창을 닫으면 다음 실행부터 진짜 브라우저로 붙어'));
   assert.equal(p({ busy: 'browser' }).note, NOTE(ISO, '다른 브라우저 창이 앱 전용 프로필을 쓰는 중이야(프로필 폴더에 잠금 파일이 있어). 그 창을 닫거나, 정말 닫혀 있으면 설정에서 잠금을 풀어 줘'));
   // 예약 실행(사람이 안 보는 실행): 진짜 브라우저·Aside 를 주지 않는다. 빈 브라우저면 알릴 것도 없다
-  assert.deepEqual(p({ unattended: true }), { mode: 'isolated', channel: null, note: NOTE(ISO, '예약 실행(사람이 안 보는 실행)에는 로그인이 남는 브라우저나 Aside 를 붙이지 않아') });
+  assert.deepEqual(p({ unattended: true }), { mode: 'isolated', channel: null, note: NOTE(ISO, UNATT) });
   assert.equal(p({ settings: { browserMode: 'aside' }, agent: full, asideOk: true, unattended: true }).mode, 'isolated');
   assert.deepEqual(p({ settings: { browserMode: 'isolated' }, unattended: true }), { mode: 'isolated', channel: null, note: '' });
   // Aside: 전부 허용이고 aside 명령이 있을 때만. 아니면 기본 방식으로, 그 방식이 잡혀 있으면 한 번 더 내려가고 알림은 하나(까닭 둘)
@@ -143,6 +145,11 @@ test('커넥터 인자: 진짜 브라우저는 --isolated·--headless 대신 --b
   const odd = browserConnector('/d', {}, { profile: { channel: 'firefox --init-script x', dir: '/p' } });
   assert.deepEqual(odd.args, ['-y', PKG, '--isolated', '--headless', '--output-dir', '/d']);
   assert.deepEqual(odd.tools, iso.tools);
+  // 앱이 듣는 포트를 알면 앱 자신의 주소(서버가 받는 Host 셋)를 막는다(두 방식 모두, 허용 도메인보다 앞). 포트가 이상하면 없다
+  const self = 'http://127.0.0.1:4317;http://localhost:4317;http://[::1]:4317';
+  assert.deepEqual(browserConnector('/d', {}, { appPort: 4317 }).args, ['-y', PKG, '--isolated', '--headless', '--output-dir', '/d', '--blocked-origins', self]);
+  assert.deepEqual(browserConnector('/d', { browserOrigins: ['https://example.com'] }, { profile: prof, appPort: 4317 }).args.slice(-4), ['--blocked-origins', self, '--allowed-origins', 'https://example.com']);
+  for (const bad of [null, 0, -1, 70000, '4317', 4317.5, NaN]) assert.deepEqual(appOrigins(bad), [], String(bad));
 });
 
 test('Aside 커넥터: aside mcp --incognito, 로그인 계정 설정을 켜야 --incognito 를 뺀다. exec·browser_profiles 만 허용, repl·memory_search 차단', () => {
@@ -202,7 +209,7 @@ test('설정 검증: browserMode(auto 포함)·browserChannel 은 정한 값만,
 });
 
 test('인자 허용 목록: 어떤 설정 조합으로도 커넥터 인자의 플래그는 정한 것뿐(--user-agent·--init-script·--storage-state·--extension·--cdp-endpoint·--executable-path·--caps 등은 끼지 않는다)', () => {
-  const PW_FLAGS = ['-y', '--browser', '--user-data-dir', '--isolated', '--headless', '--ignore-roots', '--output-dir', '--allowed-origins'];
+  const PW_FLAGS = ['-y', '--browser', '--user-data-dir', '--isolated', '--headless', '--ignore-roots', '--output-dir', '--blocked-origins', '--allowed-origins'];
   const ASIDE_FLAGS = ['--incognito'];
   const hostile = ['--init-script=/tmp/x.js', '--user-agent=Mozilla', '--cdp-endpoint=http://127.0.0.1:9222', '--extension', '--storage-state=s.json', '--executable-path=/tmp/evil', '--executable-path', '--caps=storage'];
   const settingsList = [
@@ -215,16 +222,18 @@ test('인자 허용 목록: 어떤 설정 조합으로도 커넥터 인자의 �
     for (const mode of ['profile', 'isolated', 'aside']) {
       for (const channel of ['chrome', 'msedge', '--cdp-endpoint=x', '--executable-path=/x', '--user-agent']) {
         for (const confine of [false, true]) {
-          const c = mode === 'aside' ? asideConnector(s) : browserConnector('/out', s, { confine, profile: mode === 'profile' ? { channel, dir: '/p' } : null });
-          const ok = mode === 'aside' ? ASIDE_FLAGS : PW_FLAGS;
-          const bad = c.args.filter((a) => String(a).startsWith('-') && !ok.includes(a));
-          assert.deepEqual(bad, [], `${mode} ${channel} ${confine} ${JSON.stringify(s)}`);
-          n++;
+          for (const appPort of [null, 4317, '--cdp-endpoint=x']) {
+            const c = mode === 'aside' ? asideConnector(s) : browserConnector('/out', s, { confine, profile: mode === 'profile' ? { channel, dir: '/p' } : null, appPort });
+            const ok = mode === 'aside' ? ASIDE_FLAGS : PW_FLAGS;
+            const bad = c.args.filter((a) => String(a).startsWith('-') && !ok.includes(a));
+            assert.deepEqual(bad, [], `${mode} ${channel} ${confine} ${appPort} ${JSON.stringify(s)}`);
+            n++;
+          }
         }
       }
     }
   }
-  assert.equal(n, settingsList.length * 3 * 5 * 2);
+  assert.equal(n, settingsList.length * 3 * 5 * 2 * 3);
   assert.deepEqual(browserConnector('/out', { browserOrigins: hostile }).args, ['-y', PKG, '--isolated', '--headless', '--output-dir', '/out'], 'http(s) 가 아닌 저장 값은 버린다');
 });
 
@@ -248,6 +257,7 @@ let launched = [];
 let launchFails = false; // 다음 띄우기가 오류로 끝나는가(실행 파일이 없어짐 등)
 const fakeChrome = () => ({ channel: 'chrome', file: path.join(t.root, 'fake-browser', 'chrome.exe') }); // 시험 폴더 안(가짜 전용 검사를 지난다). 띄우기도 바꿔 끼운다
 const env = () => t.app.orch.browserEnv;
+const SELF = () => ['--blocked-origins', appOrigins(t.port).join(';')]; // 시험 앱 자신의 주소를 막는 인자(앱이 듣는 포트)
 before(async () => {
   // 띄우기 흉내: 진짜 프로세스처럼 다음 차례에 spawn(또는 error)을 알린다
   t = await startTestApp({ browserEnv: { launch: (file, args) => {
@@ -284,7 +294,7 @@ const claudeMcp = (log) => log.find((l) => l.cli === 'claude' && l.mcp)?.mcp?.mc
 const notices = (msg) => msg.blocks.filter((b) => b.kind === 'notice').map((b) => ({ text: b.text, quiet: !!b.quiet }));
 const codexVal = (args, key, k) => { const i = args.findIndex((x, j) => args[j - 1] === '-c' && x.startsWith(`mcp_servers.${key}.${k}=`)); return i < 0 ? null : args[i].slice(args[i].indexOf('=') + 1); };
 const setEnv = (patch) => Object.assign(env(), patch);
-const resetEnv = () => setEnv({ find: () => null, resolve: () => null });
+const resetEnv = () => setEnv({ find: () => null, resolve: () => null, settleMs: BROWSER_ENV.settleMs, pause: BROWSER_ENV.pause });
 const put = (b) => t.api('PUT', '/api/settings', b);
 const resetSettings = async () => {
   for (const k of ['browserMode', 'browserChannel', 'asideSignedIn', 'browserOrigins']) delete t.app.store.settings[k];
@@ -302,7 +312,7 @@ test('Claude·진짜 브라우저: 기본값(설치된 크롬을 찾음)이면 -
     assert.equal(msg.browserMode, 'profile');
     const srv = claudeMcp(log)[BROWSER_KEY];
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(srv.args, ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--output-dir', out]);
+    assert.deepEqual(srv.args, ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--output-dir', out, ...SELF()]);
     assert.equal(t.app.dirs.browserProfile, path.join(t.app.dirs.home, 'browser-profile'), '프로필 폴더는 데이터 폴더 안');
     const args = claudeArgs(log);
     const at = args.indexOf('--allowedTools');
@@ -334,7 +344,7 @@ test('Codex·진짜 브라우저: -c 로 받은 인자에 --browser msedge(채�
     const args = log.find((l) => l.cli === 'codex').args;
     const val = (k) => codexVal(args, BROWSER_KEY, k);
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(JSON.parse(val('args')), ['-y', PKG, '--browser', 'msedge', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out]);
+    assert.deepEqual(JSON.parse(val('args')), ['-y', PKG, '--browser', 'msedge', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out, ...SELF()]);
     assert.equal(JSON.parse(val('cwd')), out);
     assert.deepEqual(JSON.parse(val('enabled_tools')), PROFILE_TOOLS);
     assert.deepEqual(JSON.parse(val('disabled_tools')), [...BROWSER_BLOCKED, 'browser_network_request']);
@@ -466,7 +476,7 @@ test('예약 실행(사람이 안 보는 실행): 진짜 브라우저·Aside 를
     let r = await runOnce(a, 'BROWSE 열어 봐', { schedule: 'sch-test' });
     assert.equal(r.msg.browserMode, 'isolated');
     assert.deepEqual(claudeMcp(r.log)[BROWSER_KEY].args.slice(2, 4), ['--isolated', '--headless']);
-    assert.deepEqual(notices(r.msg), [{ text: NOTE(ISO, '예약 실행(사람이 안 보는 실행)에는 로그인이 남는 브라우저나 Aside 를 붙이지 않아'), quiet: true }]);
+    assert.deepEqual(notices(r.msg), [{ text: NOTE(ISO, UNATT), quiet: true }]);
     assert.equal(lock().busy, null);
     await put({ browserMode: 'aside' });
     const f = await mk('예약어사이드봇', { permission: 'full' });
@@ -539,6 +549,13 @@ test('잠금 파일: 프로필 폴더에 크롬 잠금 파일이 있으면 쓰�
       st = (await t.api('GET', '/api/browser/profile')).json;
       assert.equal(st.busy, 'browser', '끊긴 링크도 잠금으로 본다');
       assert.equal((await t.api('POST', '/api/browser/profile/unlock')).status, 409, '살아 있는 프로세스');
+      // 다른 호스트(같은 폴더를 다른 PC 가 쓰는 중일 수 있다)·모르는 형식이면 지우지 않고 거절한다
+      for (const target of [`other-${os.hostname()}-host-${spawnSync(process.execPath, ['-e', '0']).pid}`, 'garbage', `${os.hostname()}-abc`]) {
+        fs.rmSync(sl);
+        fs.symlinkSync(target, sl);
+        assert.equal((await t.api('POST', '/api/browser/profile/unlock')).status, 409, target);
+        assert.ok(fs.lstatSync(sl).isSymbolicLink(), `${target}: 그대로 남는다`);
+      }
       fs.rmSync(sl);
       fs.symlinkSync(`${os.hostname()}-${spawnSync(process.execPath, ['-e', '0']).pid}`, sl);
       assert.equal((await t.api('POST', '/api/browser/profile/unlock')).status, 200, '끝난 프로세스');
@@ -573,6 +590,148 @@ test('잠금 파일: 방금 앱의 실행이 프로필을 놓았는데 잠금 �
     assert.equal(msg.browserMode, 'profile');
     assert.deepEqual(notices(msg), []);
   } finally { fs.rmSync(lf, { force: true }); await resetSettings(); }
+});
+
+// 잠금 파일 기다림을 만들어 두고(방금 놓은 것처럼 + 잠금 파일) 그 실행이 잡고 기다리기 시작할 때까지 간다. 기다림은 길게(끊기지 않으면 시험이 CLI 를 본다)
+async function waitingRun(name, settleMs = 10000) {
+  const dir = t.app.dirs.browserProfile;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lockfile'), '');
+  setEnv({ find: () => fakeChrome(), settleMs });
+  lock().freed = Date.now();
+  const a = await mk(name);
+  const from = t.fakeLog().length;
+  const sid = await send(a, 'BROWSE 열어 봐');
+  await t.waitFor(() => lock().busy === 'agent', 10000, '잡고 기다림');
+  return { a, sid, from, lf: path.join(dir, 'lockfile') };
+}
+
+test('잠금 파일 기다림 중에 중지하면: 기다림을 끊고 잡은 것을 놓고 CLI 를 띄우지 않는다(놓은 시각도 찍지 않는다)', async () => {
+  const { sid, from, lf } = await waitingRun('기다림중지봇');
+  try {
+    const stamp = lock().freed;
+    assert.equal((await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' })).json.ok, true);
+    await t.waitFor(() => !t.app.orch.ctx.has(sid), 10000, '실행 정리');
+    const msg = S(sid).messages.filter((m) => m.role === 'agent').at(-1);
+    assert.equal(msg.status, 'stopped');
+    assert.equal(t.fakeLog().slice(from).filter((l) => l.cli === 'claude' && l.args).length, 0, 'CLI 를 띄우지 않았다');
+    assert.equal(lock().busy, null);
+    assert.equal(lock().freed, stamp, '브라우저를 띄우지 않았으니 놓은 시각을 새로 찍지 않는다');
+  } finally { fs.rmSync(lf, { force: true }); await resetSettings(); }
+});
+
+test('잠금 파일 기다림 중에 그 에이전트를 건너뛰면: 기다림을 끊고 CLI 를 띄우지 않고 건너뜀으로 끝난다', async () => {
+  const { a, sid, from, lf } = await waitingRun('기다림건너뛰기봇');
+  try {
+    const r = await t.api('POST', `/api/sessions/${sid}/control`, { action: 'skip', agentId: a.id });
+    assert.equal(r.json.ok, true, r.text);
+    await ended(sid);
+    const msg = S(sid).messages.filter((m) => m.role === 'agent').at(-1);
+    assert.equal(msg.status, 'stopped');
+    assert.equal(t.fakeLog().slice(from).filter((l) => l.cli === 'claude' && l.args).length, 0, 'CLI 를 띄우지 않았다');
+    assert.equal(lock().busy, null);
+  } finally { fs.rmSync(lf, { force: true }); await resetSettings(); }
+});
+
+test('잠금 파일 기다림이 실패하면(시간 안에 안 없어짐) 빈 브라우저로, 놓은 시각을 지워서 다음 호출은 기다리지 않는다', async () => {
+  const dir = t.app.dirs.browserProfile;
+  fs.mkdirSync(dir, { recursive: true });
+  const lf = path.join(dir, 'lockfile');
+  let pauses = 0;
+  // 기다리는 시간은 짧게, 쉬기는 세기만 하고 다음 차례로 넘긴다(고정 시간 잠자기 없음)
+  setEnv({ find: () => fakeChrome(), settleMs: 150, pause: () => { pauses++; return new Promise((r) => { setImmediate(r); }); } });
+  try {
+    fs.writeFileSync(lf, '');
+    lock().freed = Date.now();
+    const a = await mk('기다림실패봇');
+    const first = await runOnce(a, 'BROWSE 열어 봐');
+    assert.ok(pauses > 0, '기다렸다');
+    assert.equal(first.msg.browserMode, 'isolated');
+    assert.deepEqual(notices(first.msg), [{ text: NOTE(ISO, '다른 브라우저 창이 앱 전용 프로필을 쓰는 중이야(프로필 폴더에 잠금 파일이 있어). 그 창을 닫거나, 정말 닫혀 있으면 설정에서 잠금을 풀어 줘'), quiet: true }]);
+    assert.equal(lock().freed, 0, '닫히는 중인 브라우저가 아니었다: 놓은 시각을 지운다(다시 찍지 않는다)');
+    const before = pauses;
+    const second = await runOnce(a, 'BROWSE 열어 봐');
+    assert.equal(pauses, before, '다음 호출은 기다리지 않는다');
+    assert.equal(second.msg.browserMode, 'isolated');
+  } finally { fs.rmSync(lf, { force: true }); await resetSettings(); }
+});
+
+test('사람이 안 보는 실행(한도가 풀리길 기다렸다가 저절로 시작): 빈 브라우저 + 알림, 사용자가 질문에 답한 뒤 이어 쓴 호출부터는 다시 진짜 브라우저', async () => {
+  const reg = t.app.providers;
+  const st = t.app.store.settings;
+  const saved = { detected: reg.detected, modelCache: reg.modelCache, failover: st.failover, wait: st.waitForResetMin };
+  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+  reg.modelCache = {
+    claude: { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top' }, { id: 'sonnet', label: 'Sonnet', tier: 'balanced' }] },
+    codex: { at: Date.now(), version: '', list: [{ id: 'gpt-6-astra', label: 'GPT-6 Astra', tier: 'top', efforts: ['low', 'medium', 'high', 'xhigh'] }, { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', tier: 'balanced', efforts: ['low', 'medium', 'high'] }] },
+  };
+  st.failover = true;
+  st.waitForResetMin = 5;
+  // Claude 의 한도가 곧(1.5초 뒤) 풀린다: 다른 AI 로 넘기지 않고 기다렸다가 같은 AI 로 저절로 시작한다(failover-app 시험과 같은 꼴)
+  t.app.store.usage.limits = { claude: { windows: { five_hour: { pct: 97, resetsAt: (Date.now() + 1500) / 1000 } }, observedAt: Date.now() } };
+  setEnv({ find: () => fakeChrome() });
+  try {
+    const a = await mk('한도기다림봇', { model: 'opus' });
+    const from = t.fakeLog().length;
+    const sid = await send(a, 'BROWSE ASKME 열어 봐');
+    const reply = () => S(sid).messages.findLast((m) => m.role === 'agent');
+    const ask = await t.waitFor(() => reply()?.asks?.find((x) => x.status === 'open'), 20000, '질문');
+    assert.ok(reply().blocks.some((b) => b.kind === 'notice' && b.text.startsWith('⏳')), '기다렸다가 같은 AI 로 시작했다');
+    assert.equal(reply().browserMode, 'isolated');
+    assert.deepEqual(notices(reply()).filter((n) => n.text.startsWith('🌐')), [{ text: NOTE(ISO, UNATT), quiet: true }]);
+    assert.equal((await t.api('POST', `/api/sessions/${sid}/control`, { action: 'answer', askId: ask.id, answers: [{ picked: [0] }, { picked: [0] }] })).json.ok, true);
+    await ended(sid);
+    assert.equal(reply().status, 'done', reply().error);
+    assert.equal(reply().browserMode, 'profile', '사람이 답한 뒤의 호출은 보통');
+    const resumedPid = t.fakeLog().slice(from).find((l) => l.cli === 'claude' && l.args?.includes('--resume'))?.pid;
+    assert.ok(claudeMcp(t.fakeLog().slice(from).filter((l) => l.pid === resumedPid))[BROWSER_KEY].args.includes('--user-data-dir'));
+  } finally {
+    Object.assign(reg, { detected: saved.detected, modelCache: saved.modelCache });
+    st.failover = saved.failover;
+    st.waitForResetMin = saved.wait;
+    t.app.orch.cooldown.map.clear();
+    t.app.store.usage.limits = {};
+    await resetSettings();
+  }
+});
+
+test('사람이 안 보는 실행(목표 한도 대기에서 "초기화 뒤 이어서"를 골라 타이머가 다시 시작): 다시 도는 일 단계는 빈 브라우저 + 알림', async () => {
+  const lift = (on) => { const f = `${process.env.FAKE_LOG}.lift`; if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); };
+  setEnv({ find: () => fakeChrome() });
+  lift(false);
+  try {
+    const x = await mk('한도정리', { role: '정리' });
+    const y = await mk('한도검수', { role: '검수' });
+    const tm = (await t.api('POST', '/api/teams', { name: '브라우저 한도팀', stages: [{ label: '정리', agentIds: [x.id] }, { label: '검수', agentIds: [y.id] }] })).json;
+    const s = (await t.api('POST', '/api/sessions', { teamId: tm.id })).json;
+    assert.equal((await t.api('PATCH', `/api/sessions/${s.id}`, { goalMode: true })).status, 200);
+    await t.api('POST', `/api/sessions/${s.id}/messages`, { text: '정리해 줘' });
+    await t.waitFor(() => S(s.id).mission?.status === 'draft' && !t.app.orch.ctx.has(s.id), 20000, '목표 카드');
+    const c = S(s.id).messages.findLast((m) => m.role === 'proposal' && m.kind === 'goal');
+    const shown = { goal: c.goal, criteria: c.criteria, outOfScope: c.outOfScope, userDecides: c.userDecides, ...(c.checks ? { checks: c.checks } : {}), ...(c.keep ? { keep: c.keep } : {}) };
+    const review = { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) };
+    // WORKQUOTA: 일 단계가 한도에 걸린다(초기화 시각 있음)
+    const ok = await t.api('POST', `/api/sessions/${s.id}/mission/confirm`, { missionId: S(s.id).mission.id, expected: shown, review, work: 'stages', edited: { ...shown, goal: 'WORKQUOTA 목표' } });
+    assert.equal(ok.status, 200, ok.text);
+    await t.waitFor(() => S(s.id).runs.at(-1)?.hold?.reason === 'quota', 30000, '한도 대기');
+    const firstTry = S(s.id).messages.filter((m) => m.role === 'agent' && m.agentId === x.id).at(-1);
+    assert.equal(firstTry.browserMode, 'profile', '사람이 확인하고 시작한 첫 시도는 보통');
+    lift(true);
+    process.env.OFFICE_CREW_QUOTA_RESUME_MS = '100'; // 자동 이어서 타이머를 짧게(가짜 전용 시험에서만 듣는 값)
+    try { assert.equal((await t.api('POST', `/api/sessions/${s.id}/control`, { action: 'later' })).json.ok, true); } finally { delete process.env.OFFICE_CREW_QUOTA_RESUME_MS; }
+    await t.waitFor(() => !t.app.orch.ctx.has(s.id) && !['active', 'waiting'].includes(S(s.id).mission.status), 60000, '목표 끝');
+    const again = S(s.id).messages.filter((m) => m.role === 'agent' && m.agentId === x.id && m.createdAt > firstTry.createdAt && !m.review).at(-1);
+    assert.ok(again, '타이머가 일 단계를 다시 돌렸다');
+    assert.equal(again.browserMode, 'isolated');
+    assert.deepEqual(notices(again).filter((n) => n.text.startsWith('🌐')), [{ text: NOTE(ISO, UNATT), quiet: true }]);
+    assert.ok(S(s.id).mission.log.some((l) => /자동으로 이어서 해/.test(l.text)));
+    assert.equal(lock().busy, null);
+  } finally {
+    lift(false);
+    t.app.orch.cooldown.map.clear(); // 한도에 걸린 Claude 의 쉬는 중 표시와 한도 기록을 지운다(뒤 시험이 Claude 로 돌게)
+    t.app.store.usage.limits = {};
+    await resetSettings();
+  }
 });
 
 test('내려가기: 진짜 브라우저를 골랐는데 설치된 브라우저가 없으면 빈 브라우저 + 알림. 크롬을 골랐는데 엣지만 있으면 그렇다고 알린다', async () => {
@@ -711,7 +870,7 @@ test('이어받기: Claude 가 한도에 걸려 Codex 가 이어받으면 커넥
     assert.ok(claudeMcp(log)[BROWSER_KEY].args.includes('--user-data-dir'), 'Claude 호출');
     const cargs = log.find((l) => l.cli === 'codex').args;
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'args')), ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out], 'Codex 규칙(가두기)으로 다시 만들었다');
+    assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'args')), ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out, ...SELF()], 'Codex 규칙(가두기)으로 다시 만들었다');
     assert.equal(JSON.parse(codexVal(cargs, BROWSER_KEY, 'cwd')), out);
     assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'enabled_tools')), PROFILE_TOOLS);
     assert.equal(lock().busy, null);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots,
+  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots, appOrigins,
 } from '../server/browser.js';
 import { startTestApp } from './helpers.js';
 
@@ -129,7 +129,7 @@ test('Claude: 스위치를 켠 에이전트는 내장 커넥터·허용·차단 
   const srv = mcp.mcpServers[BROWSER_KEY];
   assert.equal(srv.command, 'npx');
   const dir = path.join(t.app.dirs.browser, sid, a.id);
-  assert.deepEqual(srv.args, ['-y', `@playwright/mcp@${BROWSER_MCP_VERSION}`, '--isolated', '--headless', '--output-dir', dir]);
+  assert.deepEqual(srv.args, ['-y', `@playwright/mcp@${BROWSER_MCP_VERSION}`, '--isolated', '--headless', '--output-dir', dir, '--blocked-origins', appOrigins(t.port).join(';')]); // 앱 자신의 주소는 막는다(결정 0034)
   assert.equal(srv.cwd, undefined, 'Claude 의 --mcp-config stdio 항목에 cwd 가 있는지는 문서로 확인 못 해서 넣지 않는다');
   // 허용: 도구 이름마다(서버 통째 아님)
   const at = args.indexOf('--allowedTools');
@@ -193,7 +193,7 @@ test('Codex: 내장 커넥터를 -c mcp_servers 로 받고, 허용 목록·차�
   const dir = path.join(t.app.dirs.browser, sid, a.id);
   assert.equal(val('command'), '"npx"');
   // 서버 작업 폴더를 출력 폴더로(mcp_servers.<키>.cwd) 두고, 클라이언트 루트 대신 그 폴더를 작업 루트로(--ignore-roots): filename 인자로 쓰는 파일이 그 안에만 생기게
-  assert.deepEqual(JSON.parse(val('args')), ['-y', `@playwright/mcp@${BROWSER_MCP_VERSION}`, '--isolated', '--headless', '--ignore-roots', '--output-dir', dir]);
+  assert.deepEqual(JSON.parse(val('args')), ['-y', `@playwright/mcp@${BROWSER_MCP_VERSION}`, '--isolated', '--headless', '--ignore-roots', '--output-dir', dir, '--blocked-origins', appOrigins(t.port).join(';')]);
   assert.equal(JSON.parse(val('cwd')), dir);
   assert.deepEqual(JSON.parse(val('enabled_tools')), BROWSER_TOOLS);
   assert.ok(!JSON.parse(val('enabled_tools')).includes('browser_drop'));

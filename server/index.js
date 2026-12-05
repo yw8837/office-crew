@@ -1075,6 +1075,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
         server.once('error', reject);
         server.listen(p, host, () => {
           actualPort = server.address().port;
+          orch.appPort = actualPort; // 내장 브라우저가 앱 자신의 주소(토큰이 든 화면)를 열지 못하게 막을 때 쓴다(결정 0034)
           orch.recover(); // 포트를 잡은 뒤에 한다: 이미 켜진 오피스 크루가 있으면 여기까지 오지 않아, 그쪽이 돌리는 세션 파일을 건드리지 않는다
           if (detect) {
             providers.refresh().then((list) => bus.emit('providers', list)).catch(() => {});

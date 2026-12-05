@@ -109,6 +109,7 @@ export class Orchestrator {
     Object.assign(this, { store, bus, usage, catalog, dirs, providers, memory, notes });
     this.browserEnv = { ...BROWSER_ENV, ...(browserEnv || {}) }; // 브라우저 방식의 설치 찾기·띄우기·명령 찾기(결정 0034, 시험이 바꿔 끼운다)
     this.profileLock = new ProfileLock(); // 앱 전용 프로필을 쓰는 실행(한 번에 하나, 결정 0034)
+    this.appPort = null; // 앱이 듣는 포트(server/index.js 의 listen 이 적는다). 내장 브라우저가 앱 자신의 주소를 열지 못하게 막는 데 쓴다(결정 0034)
     this.ctx = new Map(); // sessionId → 실행 컨텍스트
     this.live = new Map(); // `${sessionId}:${agentId}` → 마지막 상태
     this.throttle = new Map();
@@ -193,6 +194,7 @@ export class Orchestrator {
       }
     }
     let ctx = this.ctx.get(sessionId);
+    if (ctx && !(handoff && auto)) ctx.humanAt = Date.now(); // 도는 실행에 사람이 말을 걸었다(결정 0034 의 사람이 안 보는 실행 판정)
     // 문서로 팀 짜기(결정 0024): 채팅에서 글 문서를 붙여 "이걸로 팀 짜 줘"라고 하면(낱말 규칙) 보통 실행 대신 팀 초안을 쓴다. 목표 모드·영입 감지보다 먼저, 도는 실행이 없을 때만
     if (detect && !ctx && !mention && !handoff && detectTeamDoc(text, attachments)) return this.#teamDoc(s, text, attachments);
     // 목표 모드(결정 0014): @이름 지목·인수인계·예약 실행이 아닌 말은 지금 끼어들기·영입 감지보다 먼저 본다.
@@ -2482,6 +2484,7 @@ export class Orchestrator {
         }
         // 그만 말고 다른 걸 골랐으면 그 AI 의 한도는 이미 물었다: 이 목표에서 구독 한도 상한(결정 0026)으로 다시 묻지 않는다(한 한도에 두 번 묻지 않게)
         for (const w of who) if (w.provider && !(m.capOk ||= []).includes(w.provider)) m.capOk.push(w.provider);
+        if (d.auto) ctx.autoAt = Date.now(); // 타이머가 다시 시작한다: 사람이 손대기 전까지는 사람이 안 보는 실행(결정 0034)
         if (d.action === 'later') {
           const wait = quotaDelay(until);
           autoAt = Date.now() + wait;
@@ -2611,6 +2614,7 @@ export class Orchestrator {
             if (p.action === 'stop' || ctx.stopped) { ctx.stopped = true; return false; }
           }
           auto = !!d.auto;
+          if (d.auto) ctx.autoAt = Date.now(); // 타이머가 다시 본다: 사람이 손대기 전까지는 사람이 안 보는 실행(결정 0034)
           m.status = 'active';
           this.emitMission(ctx.s);
           break; // 바깥 고리에서 지금 기록으로 다시 본다
@@ -4149,8 +4153,12 @@ export class Orchestrator {
     const browse = !!agent && !!prov && browserUse({ agent, prov, settings: this.store.settings, once, override: !!s.agentOverride });
     // 브라우저 방식(결정 0034): 진짜 브라우저(앱 전용 프로필)·빈 브라우저·Aside. 여기서는 미리 보기만 한다(답의 browserMode 와 첫 준비).
     // 실제로 정하고 앱 전용 프로필을 잡는 것은 CLI 호출마다 그 호출 바로 앞(아래 callCli)이고, 호출이 끝나면 놓는다: 질문 창·진행자 답을 기다리는 동안에는 프로필이 풀려 있다.
-    // 같은 프로필 폴더는 브라우저 하나만 열 수 있어서 다른 실행·로그인용 창·잠금 파일이 쓰는 중이면 빈 브라우저로 붙이고 조용한 알림을 남긴다. 예약 실행(사람이 안 보는 실행)도 빈 브라우저
-    const bopts = (ag) => ({ settings: this.store.settings, agent: ag, env: this.browserEnv, lock: this.profileLock, dirs: this.dirs, unattended: !!s.scheduleId });
+    // 같은 프로필 폴더는 브라우저 하나만 열 수 있어서 다른 실행·로그인용 창·잠금 파일이 쓰는 중이면 빈 브라우저로 붙이고 조용한 알림을 남긴다.
+    // 사람이 안 보는 실행도 빈 브라우저: 예약 실행, 그리고 사람이 손대지 않은 채 타이머가 다시 시작한 실행(목표 한도 대기·구독 한도 상한의 자동 이어서 ctx.autoAt,
+    // 이 실행이 한도가 풀리길 기다렸다가 저절로 시작함 waitedAt). 그 뒤 사용자가 이 실행에 손을 대면(답하기·추가 지시·단추, ctx.humanAt) 다음 호출부터 다시 보통
+    const waitedAt = routed.why?.includes('wait-reset') ? Date.now() : 0;
+    const unattended = () => !!s.scheduleId || Math.max(ctx.autoAt || 0, waitedAt) > (ctx.humanAt || 0);
+    const bopts = (ag) => ({ settings: this.store.settings, agent: ag, env: this.browserEnv, lock: this.profileLock, dirs: this.dirs, unattended: unattended() });
     let bpick = browse ? previewBrowser(bopts(agent)) : null;
     const msg = {
       id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: run.stages[stageIdx].label,
@@ -4212,7 +4220,8 @@ export class Orchestrator {
     let res;
     let cur = { agent, prov }; // 지금 일하는 AI(한도로 이어받으면 바뀜)
     let held = false; // 지금 CLI 호출이 앱 전용 프로필을 잡고 있나(결정 0034)
-    const release = () => { if (held) { held = false; this.profileLock.drop(msg.id); } };
+    // stamp: 놓은 시각을 찍는다(그 호출의 브라우저가 닫히는 중일 수 있다). CLI 를 띄우지 않고 놓을 때는 찍지 않는다
+    const release = (stamp = true) => { if (held) { held = false; this.profileLock.drop(msg.id, { stamp }); } };
     let sentBKey = null; // 이 답의 CLI 대화가 마지막으로 받은 브라우저 방식 줄의 열쇠(한 번 실행이 이어 가는 대화에서 방식이 바뀌었는지 볼 때)
     const cfgFiles = [];
     // 이어갈 대화 id 는 그 대화를 만든 AI 와 짝으로 기억한다(다른 AI 에 엉뚱한 id 를 넘기지 않게)
@@ -4257,7 +4266,7 @@ export class Orchestrator {
         const aside = bmode === 'aside';
         const box = msg.browser && pv.caps.browser && !aside ? this.browser.box(s.id, agentId) : null;
         const bc = msg.browser && pv.caps.browser && aside ? asideConnector(settings)
-          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bmode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null }) : null;
+          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bmode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null, appPort: this.appPort }) : null;
         const connectors = [...(pv.caps.connectors ? this.catalog.connectorsFor(ag) : []).filter((c) => !bc || c.key !== bc.key), ...(bc ? [bc] : [])];
         const mcpConfigPath = ag.provider === 'claude' ? this.catalog.writeClaudeMcpConfig(connectors) : null;
         if (mcpConfigPath) cfgFiles.push(mcpConfigPath);
@@ -4335,8 +4344,13 @@ export class Orchestrator {
       let told = '';
       const callCli = async (p, rid) => {
         if (msg.browser && cur.prov.caps.browser) {
-          bpick = await claimBrowser({ ...bopts(cur.agent), token: msg.id });
+          // 잠금 파일이 없어지길 기다리는 동안에도 중지·건너뛰기를 받게 빈 핸들을 둔다(질문 창을 기다릴 때와 같다). 기다림이 끊겼거나 그사이 중지·건너뛰기가 왔으면
+          // 잡은 것을 놓고(놓은 시각은 찍지 않는다) CLI 를 띄우지 않는다
+          const gone = () => ctx.stopped || ctx.skipped.has(agentId);
+          ctx.handles.set(agentId, { handle: { stop() {}, steer: () => false }, msg, agent: cur.agent, prov: cur.prov, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
+          bpick = await claimBrowser({ ...bopts(cur.agent), token: msg.id, aborted: gone });
           held = bpick.held;
+          if (bpick.aborted || gone()) { release(false); return { stopped: true, text: '' }; }
           msg.browserMode = bpick.mode;
           if (bpick.note && bpick.note !== told) this.#notice(s, msg, bpick.note, true);
           told = bpick.note;
@@ -5608,6 +5622,7 @@ ${lead.reply}`;
   control(sessionId, { action, agentId = null, text = '', askId = null, answers = null, skip = false, to = null, pick = null, hash = null, msgId = null, round = null, picks = null }) {
     const ctx = this.ctx.get(sessionId);
     if (!ctx) throw Object.assign(new Error(tr('진행 중인 작업이 없어.')), { status: 409 });
+    ctx.humanAt = Date.now(); // 사람이 이 실행에 손을 댔다(타이머가 다시 시작한 실행도 다음 호출부터 사람이 보는 실행, 결정 0034)
     const { s } = ctx;
     // 대기 사유마다 받을 수 있는 동작만 통과시킨다(예: 승인 대기 중 '건너뛰기'가 승인으로 처리되면 안 됨)
     // 목표(결정 0015): 판정 뒤에 묻는 대기(mission)와 호출 상한 대기(cap)

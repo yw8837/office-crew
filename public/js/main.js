@@ -16,6 +16,11 @@ import { MemoryPage } from './views/memory.js';
 import { ImportModal } from './views/import.js';
 import { t, setLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
+import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
+import { closeRightPanel } from './views/session.js';
+
+// 사이드바가 본문을 덮는 폭(app.css 와 같은 값)
+const narrow = () => matchMedia(NARROW_SIDE).matches;
 
 const NAV = () => [
   ['agents', 'bot', t('에이전트')], ['board', 'board', t('칸반 보드')], ['routing', 'spark', t('라우팅')], ['teams', 'users', t('팀 배치')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
@@ -27,7 +32,7 @@ export async function newSession(extra = {}) {
     const s = await post('/api/sessions', extra);
     state.sessions = [{ ...s, messageCount: 0, preview: '' }, ...state.sessions.filter((x) => x.id !== s.id)];
     go('session', s.id);
-    if (innerWidth < 860) state.ui.side = false;
+    if (narrow()) state.ui.side = false;
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -56,7 +61,8 @@ function attentionList(sessions) {
 
 function AttentionItem({ s }) {
   const [icon, label] = ATTN()[s.attention.kind] || ['•', ''];
-  return html`<div class="sess attn" onClick=${() => { markSeen(s.attention); go('session', s.id); if (innerWidth < 860) { state.ui.side = false; changed(); } }} title=${s.preview}>
+  const open = () => { markSeen(s.attention); go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
+  return html`<div class="sess attn" role="button" tabindex="0" onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
     <span class="attn-ic" aria-hidden="true">${icon}</span>
     <span class="t">${s.title}<small>${label}</small></span>
     <span class="small muted">${ago(s.attention.since)}</span>
@@ -75,15 +81,18 @@ function SessionItem({ s }) {
     if (!confirm(t("'{title}' 세션을 삭제할까? 대화 기록이 지워져.", { title: s.title }))) return;
     await del(`/api/sessions/${s.id}`).catch((e) => toast(e.message, 'error'));
   };
-  return html`<div class=${`sess${on ? ' on' : ''}`} onClick=${() => { go('session', s.id); if (innerWidth < 860) { state.ui.side = false; changed(); } }} title=${s.preview}>
+  const open = () => { go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
+  // 더보기 메뉴: 항목은 단추. Esc 는 메뉴만 닫고 더보기 단추로 초점을 돌린다(사이드바까지 닫지 않게 전파를 막는다)
+  const menuKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(false); e.currentTarget.parentElement?.querySelector('.more')?.focus(); } };
+  return html`<div class=${`sess${on ? ' on' : ''}`} role="button" tabindex="0" aria-current=${on ? 'page' : undefined} onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
     ${running ? html`<span class="dot" title=${t('작업 중')}></span>` : s.pinned ? '📌' : ''}
     <span class="t">${s.title}</span>
     <span class="small muted">${ago(s.updatedAt)}</span>
-    <button class="icon-btn more" style="width:24px;height:24px" title=${t('더보기')} onClick=${(e) => { e.stopPropagation(); setMenu(!menu); }}><${Icon} name="more" /></button>
-    ${menu && html`<div class="popup" style="top:100%;bottom:auto;left:auto;right:0;width:150px" onMouseLeave=${() => setMenu(false)} onClick=${(e) => e.stopPropagation()}>
-      <div class="it" onClick=${() => { setMenu(false); rename(); }}><${Icon} name="edit" /> ${t('이름 바꾸기')}</div>
-      <div class="it" onClick=${() => { setMenu(false); patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }); }}><${Icon} name="pin" /> ${s.pinned ? t('고정 해제') : t('고정')}</div>
-      <div class="it" style="color:var(--err)" onClick=${() => { setMenu(false); remove(); }}><${Icon} name="trash" /> ${t('삭제')}</div>
+    <button class="icon-btn more" style="width:24px;height:24px" title=${t('더보기')} aria-label=${t('더보기')} aria-haspopup="menu" aria-expanded=${menu ? 'true' : 'false'} onClick=${(e) => { e.stopPropagation(); setMenu(!menu); }}><${Icon} name="more" /></button>
+    ${menu && html`<div class="popup" role="menu" style="top:100%;bottom:auto;left:auto;right:0;width:150px" onMouseLeave=${() => setMenu(false)} onClick=${(e) => e.stopPropagation()} onKeyDown=${menuKey}>
+      <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); rename(); }}><${Icon} name="edit" /> ${t('이름 바꾸기')}</button>
+      <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }); }}><${Icon} name="pin" /> ${s.pinned ? t('고정 해제') : t('고정')}</button>
+      <button type="button" class="it" role="menuitem" style="color:var(--err)" onClick=${() => { setMenu(false); remove(); }}><${Icon} name="trash" /> ${t('삭제')}</button>
     </div>`}
   </div>`;
 }
@@ -100,7 +109,7 @@ function Sidebar() {
   return html`<aside class="side">
     <div class="side-head"><div class="logo"><img src="/icon.svg" alt="" />${t('오피스 크루')}</div></div>
     <div class="side-actions">
-      <button class="btn primary side-new" onClick=${() => newSession()}><${Icon} name="plus" /> ${t('새 세션')} <span class="kbd" style="color:inherit;opacity:.75;margin-left:auto">Ctrl+Shift+O</span></button>
+      <button class="btn primary side-new" onClick=${() => newSession()}><${Icon} name="plus" /> ${t('새 세션')} <span class="kbd" style="color:inherit;margin-left:auto">Ctrl+Shift+O</span></button>
       <button class="btn" title=${t('Claude Code·Codex에서 하던 세션 불러오기')} aria-label=${t('Claude Code·Codex에서 하던 세션 불러오기')} onClick=${openImport}><${Icon} name="download" /></button>
     </div>
     <div class="side-search"><input placeholder=${t('세션 검색')} value=${state.ui.search} onInput=${(e) => { state.ui.search = e.target.value; changed(); }} aria-label=${t('세션 검색')} /></div>
@@ -112,10 +121,10 @@ function Sidebar() {
       ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('검색 결과 없음') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
     </div>
     <div class="side-nav">
-      ${NAV().map(([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (innerWidth < 860) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`)}
+      ${NAV().map(([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`)}
     </div>
     <div class="side-foot">
-      ${state.providers.map((p) => html`<span class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${`${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</span>`)}
+      ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
       <span class="small" style="width:100%">${t('{n}개 CLI 사용 가능', { n: okCount })}</span>
     </div>
   </aside>`;
@@ -144,16 +153,24 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); newSession(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); state.ui.right = !state.ui.right; changed(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); state.ui.side = !state.ui.side; changed(); }
-      // 좁은 창에서 본문을 덮은 사이드바: Esc 로 닫고, 초점이 그 안에 있었으면 윗줄의 사이드바 단추로 돌려준다(창이 떠 있으면 창이 먼저)
-      else if (e.key === 'Escape' && state.ui.side !== false && matchMedia('(max-width: 860px)').matches && !document.querySelector('.backdrop')) {
-        const inSide = document.activeElement?.closest?.('.side');
-        state.ui.side = false; changed();
-        if (inSide) document.querySelector('.main .top .side-toggle')?.focus();
+      // Esc 는 한 번에 한 층만 닫는다(순서는 a11y.js 의 escTarget): 창은 창이 스스로, 그다음 덮는 오른쪽 패널 → 덮는 사이드바 → 상세 창 → 다른 화면에서 보던 세션으로
+      else if (e.key === 'Escape') {
+        const what = escTarget({
+          composing: e.isComposing, handled: e.defaultPrevented, modal: !!document.querySelector('.backdrop'),
+          right: state.route.view === 'session' && !!currentSession() && !!state.ui.right && matchMedia(NARROW_RIGHT).matches,
+          side: state.ui.side !== false && narrow(), inspector: !!state.ui.inspector,
+          back: state.route.view !== 'session' && !!lastSession(), typing: /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || ''),
+        });
+        if (what === 'right') { e.preventDefault(); closeRightPanel(); }
+        else if (what === 'side') {
+          // 초점이 사이드바 안에 있었으면 윗줄의 사이드바 단추로(없으면 초점을 뺀다: 숨은 사이드바에 남지 않게)
+          e.preventDefault();
+          const inSide = document.activeElement?.closest?.('.side');
+          state.ui.side = false; changed();
+          if (inSide) { const b = document.querySelector('.main .top .side-toggle'); if (b) b.focus(); else document.activeElement?.blur?.(); }
+        } else if (what === 'inspector') { e.preventDefault(); state.ui.inspector = null; changed(); }
+        else if (what === 'back') { e.preventDefault(); go('session', lastSession().id); }
       }
-      else if (e.key === 'Escape' && state.ui.inspector && !document.querySelector('.backdrop')) { state.ui.inspector = null; changed(); }
-      // 설정·라우팅 같은 다른 화면에서 Esc: 보던 세션으로 돌아간다(창이 떠 있거나 글을 쓰는 중이면 그쪽이 먼저)
-      else if (e.key === 'Escape' && state.route.view !== 'session' && lastSession() && !document.querySelector('.backdrop')
-        && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) { go('session', lastSession().id); }
     };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
@@ -185,7 +202,7 @@ function App() {
     <${Sidebar} />
     <div class="side-scrim" onClick=${() => { state.ui.side = false; changed(); }}></div>
     <main class="main">
-      ${v !== 'session' && html`<div class="top" style="min-height:48px"><button class="icon-btn side-toggle" title=${t('사이드바')} onClick=${() => { state.ui.side = !sideOpen; changed(); }}><${Icon} name="sidebar" /></button>${back && html`<button class="btn sm back-to-session" title=${t('보던 세션으로 돌아가기 (Esc)')} onClick=${() => go('session', back.id)}>← ${t('세션으로 돌아가기')}<span class="bts-title">${back.title}</span><span class="kbd">Esc</span></button>`}</div>`}
+      ${(v !== 'session' || !s) && html`<div class="top" style="min-height:48px"><button class="icon-btn side-toggle" title=${t('사이드바')} aria-label=${t('사이드바')} aria-expanded=${sideOpen ? 'true' : 'false'} onClick=${() => { state.ui.side = !sideOpen; changed(); }}><${Icon} name="sidebar" /></button>${back && html`<button class="btn sm back-to-session" title=${t('보던 세션으로 돌아가기 (Esc)')} onClick=${() => go('session', back.id)}>← ${t('세션으로 돌아가기')}<span class="bts-title">${back.title}</span><span class="kbd">Esc</span></button>`}</div>`}
       ${main}
     </main>
     ${v === 'session' && s && state.ui.right && html`<${RightPanel} s=${s} />`}
@@ -197,7 +214,7 @@ function App() {
   </div>`;
 }
 
-if (innerWidth < 860) state.ui.side = false;
+if (narrow()) state.ui.side = false;
 setLang(navigator.language); // 설정을 받기 전(부팅·연결 오류 화면)엔 브라우저 언어
 render(html`<${App} />`, document.getElementById('app'));
 installContextMenu();

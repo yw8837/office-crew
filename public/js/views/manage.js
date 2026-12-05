@@ -1,6 +1,7 @@
 // 관리 화면: 에이전트(라우팅: 모델·노력·권한), 팀 배치(파이프라인), 커넥터(MCP), 스킬, 플러그인
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, Icon, Modal, Toggle, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, officeMod, agentModelText, imageFileToDataURL } from '../ui.js';
+import { html, Icon, Modal, Toggle, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, PROVIDER_SHORT, providerColor, officeMod, agentModelText, imageFileToDataURL, radioKeyDown, radioTab } from '../ui.js';
+import { onActivate } from '../a11y.js';
 import { state, changed, toast, agentById, providerById } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { RoutingFields, routeText, PROFILE_LABEL } from './routing.js';
@@ -35,16 +36,21 @@ export function AgentsPage() {
       <button class="btn primary" onClick=${() => setEdit({})}><${Icon} name="plus" /> ${t('새 에이전트')}</button>
     </${PageHead}>
     <div class="cards">
-      ${state.agents.map((a) => html`<div class="gcard" onClick=${() => setEdit(a)}>
+      ${state.agents.map((a) => html`<div class="gcard" role="button" tabindex="0" onClick=${() => setEdit(a)} onKeyDown=${onActivate(() => setEdit(a))}>
         <div class="hd"><${Avatar} agent=${a} size=${44} /><div style="min-width:0"><div class="nm">${a.emoji} ${a.name} <${DraftChip} agent=${a} /></div><div class="small muted">${a.role || t('역할 없음')}</div></div></div>
         <div class="tags">${a.routing === 'auto' ? html`<span class="chip accent">${agentModelText(a)}</span>` : html`<${ProviderChip} id=${a.provider} /><span class="chip mono">${a.model || t('기본 모델')}</span>${a.effort && html`<span class="chip accent">${EFFORT_LABEL[a.effort] || a.effort}</span>`}`}<span class="chip">${PERM_LABEL[a.permission]?.[0] || a.permission}</span></div>
         <div class="desc">${a.systemPrompt || ''}</div>
         ${(a.skills?.length || a.connectors?.length) ? html`<div class="small muted">${t('스킬 {s} · 커넥터 {c}', { s: a.skills?.length || 0, c: a.connectors?.length || 0 })}</div>` : ''}
       </div>`)}
-      <div class="gcard add" onClick=${() => setEdit({})}><${Icon} name="plus" size=${22} />${t('새 에이전트')}</div>
+      <div class="gcard add" role="button" tabindex="0" onClick=${() => setEdit({})} onKeyDown=${onActivate(() => setEdit({}))}><${Icon} name="plus" size=${22} />${t('새 에이전트')}</div>
     </div>
     ${edit && html`<${AgentEditor} agent=${edit} onClose=${() => setEdit(null)} />`}
   </div></div>`;
+}
+
+// 아바타 색 견본: 하나만 고르는 단추 묶음(화살표로 옆 색을 고른다). 칸 이름은 "색 n", 색 코드는 마우스를 올리면
+function Swatches({ label, colors, value, onPick }) {
+  return html`<div class="swatches" role="radiogroup" aria-label=${label}>${colors.map((c, i) => html`<button type="button" class=${`sw${value === c ? ' on' : ''}`} style=${`background:${c}`} role="radio" aria-checked=${value === c ? 'true' : 'false'} aria-label=${t('색 {n}', { n: i + 1 })} title=${c} tabindex=${radioTab(colors, value, c)} onClick=${() => onPick(c)} onKeyDown=${(e) => radioKeyDown(e, colors, value, onPick)}></button>`)}</div>`;
 }
 
 export function AgentEditor({ agent, onClose, focusNotes = false }) {
@@ -177,7 +183,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
             ${profiles.map((p) => html`<option value=${p.id}>${p.name}${p.apiKey ? ' ✓' : ''}</option>`)}
           </select><div class="hint">${t('키는 설정 → API 키에서 넣어. OpenRouter로 Hermes·Grok 등 수백 개 모델을 쓸 수 있어.')}</div></div>`}
         ${prov?.caps?.permissions !== false && html`<div class="field"><label>${t('권한')}</label>
-          <div class="pick">${Object.entries(PERM_LABEL).map(([k, [l, d]]) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} aria-pressed=${a.permission === k} title=${d} onClick=${() => set('permission', k)}>${l}</button>`)}</div>
+          <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => set('permission', k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, (v) => set('permission', v))}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
@@ -191,7 +197,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 본문 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
         </div>
         ${prov?.caps?.connectors && html`<div class="field"><label>${t('커넥터 (MCP 서버)')}</label>
-          <div class="pick">${state.connectors.map((c) => html`<button type="button" class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} aria-pressed=${a.connectors.includes(c.id)} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}>🔌 ${c.name}</button>`)}</div>
+          <div class="pick" role="group" aria-label=${t('커넥터 (MCP 서버)')}>${state.connectors.map((c) => html`<button type="button" class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} aria-pressed=${a.connectors.includes(c.id) ? 'true' : 'false'} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}><span aria-hidden="true">🔌</span> ${c.name}</button>`)}</div>
           <div class="hint">${state.connectors.length ? t('CLI에 이미 등록된 커넥터는 자동으로 같이 쓰여.') : t('앱 커넥터가 없어 — 커넥터 메뉴에서 추가해. (CLI에 이미 등록된 커넥터는 자동 사용)')}</div></div>`}
         ${['claude', 'codex'].includes(prov?.base || a.provider) && html`<div class="field"><div class="row"><${Toggle} checked=${a.light} title=${t('가벼운 모드')} onChange=${(v) => set('light', v)} /><div><b>${t('가벼운 모드')}</b><div class="hint">${a.provider === 'claude' ? t('CLI의 개인 설정·플러그인·훅·CLAUDE.md를 끄고 실행(--safe-mode). 빠르고 토큰을 덜 써.') : t('로그인·모델 설정은 그대로 두고 플러그인·앱·브라우저·컴퓨터 사용·이미지 생성 등 무거운 기능만 꺼서 실행. 매번 붙는 설명이 줄어 토큰을 크게 아껴.')}</div></div></div></div>`}
         <${BrowserSwitch} a=${a} set=${set} />
@@ -202,10 +208,10 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
         <div class="field"><label>${t('모습')}</label>
           <div class="seg">${KINDS().map(([k, l]) => html`<button class=${kind === k ? 'on' : ''} onClick=${() => setA((x) => ({ ...x, avatar: { ...x.avatar, kind: k, ...(k === 'creature' && !x.avatar.species ? { species: 'puff' } : {}) } }))}>${l}</button>`)}</div></div>
         ${kind === 'person' && html`
-          <div class="field"><label>${t('피부')}</label><div class="swatches">${SKIN_TONES.map((c) => html`<span class=${`sw${a.avatar.skin === c ? ' on' : ''}`} style=${`background:${c}`} onClick=${() => setAv('skin', c)}></span>`)}</div></div>
-          <div class="field"><label>${t('머리 색')}</label><div class="swatches">${HAIR.map((c) => html`<span class=${`sw${a.avatar.hair === c ? ' on' : ''}`} style=${`background:${c}`} onClick=${() => setAv('hair', c)}></span>`)}</div></div>
+          <div class="field"><label>${t('피부')}</label><${Swatches} label=${t('피부')} colors=${SKIN_TONES} value=${a.avatar.skin} onPick=${(c) => setAv('skin', c)} /></div>
+          <div class="field"><label>${t('머리 색')}</label><${Swatches} label=${t('머리 색')} colors=${HAIR} value=${a.avatar.hair} onPick=${(c) => setAv('hair', c)} /></div>
           <div class="field"><label>${t('머리 모양')}</label><select class="select" value=${a.avatar.hairStyle} onChange=${(e) => setAv('hairStyle', e.target.value)}>${STYLES().map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></div>`}
-        ${kind !== 'image' && html`<div class="field"><label>${kind === 'creature' ? t('몸 색') : t('옷 색')}</label><div class="swatches">${OUTFIT.map((c) => html`<span class=${`sw${a.avatar.outfit === c ? ' on' : ''}`} style=${`background:${c}`} onClick=${() => setAv('outfit', c)}></span>`)}</div></div>`}
+        ${kind !== 'image' && html`<div class="field"><label>${kind === 'creature' ? t('몸 색') : t('옷 색')}</label><${Swatches} label=${kind === 'creature' ? t('몸 색') : t('옷 색')} colors=${OUTFIT} value=${a.avatar.outfit} onPick=${(c) => setAv('outfit', c)} /></div>`}
         ${kind === 'person' && html`<div class="field"><label>${t('소품')}</label><select class="select" value=${a.avatar.accessory} onChange=${(e) => setAv('accessory', e.target.value)}>${ACCS().map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></div>`}
         ${kind === 'creature' && html`<div class="field"><label>${t('생김새')}</label><select class="select" value=${a.avatar.species || 'puff'} onChange=${(e) => setAv('species', e.target.value)}>${SPECIES().map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></div>`}
         ${kind === 'image' && html`<div class="field"><label>${t('내 그림')}</label>
@@ -231,18 +237,19 @@ const TEMPLATES = () => [
 
 export function TeamsPage() {
   const [edit, setEdit] = useState(null);
+  const newTeam = () => setEdit({ name: '', description: '', stages: [{ label: t('{n}단계', { n: 1 }), agentIds: [], instruction: '', approve: false }] });
   return html`<div class="page"><div class="page-inner">
     <${PageHead} title=${t('팀 배치')} desc=${t('단계마다 에이전트를 배치해. 한 단계에 여러 명이면 병렬로 일하고, 승인 체크한 단계 뒤엔 사람 확인을 기다려.')}>
       <button class="btn primary" onClick=${() => setEdit({ name: '', description: '', stages: [{ label: t('{n}단계', { n: 1 }), agentIds: [], instruction: '', approve: false }] })}><${Icon} name="plus" /> ${t('새 팀')}</button>
     </${PageHead}>
     <div class="cards">
-      ${state.teams.map((tm) => html`<div class="gcard" onClick=${() => setEdit(tm)}>
+      ${state.teams.map((tm) => html`<div class="gcard" role="button" tabindex="0" onClick=${() => setEdit(tm)} onKeyDown=${onActivate(() => setEdit(tm))}>
         <div class="nm">👥 ${tm.name}</div>
         <div class="desc">${tm.description}</div>
         <div class="row wrap" style="gap:4px">${tm.stages.map((st, i) => html`${i > 0 && html`<span class="stage-arrow">→</span>`}<span class="stage">${st.label}${st.meeting ? ` · ${t('회의')}` : ''}${st.approve ? ' ✋' : ''}</span>`)}</div>
         <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${a.model}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
       </div>`)}
-      <div class="gcard add" onClick=${() => setEdit({ name: '', description: '', stages: [{ label: t('{n}단계', { n: 1 }), agentIds: [], instruction: '', approve: false }] })}><${Icon} name="plus" size=${22} />${t('새 팀')}</div>
+      <div class="gcard add" role="button" tabindex="0" onClick=${newTeam} onKeyDown=${onActivate(newTeam)}><${Icon} name="plus" size=${22} />${t('새 팀')}</div>
     </div>
     <div class="section">📐 ${t('빠른 템플릿')}</div>
     <div class="row wrap">${TEMPLATES().map((tp) => html`<button class="btn" onClick=${() => setEdit(fromTemplate(tp))}>${tp.name}</button>`)}</div>
@@ -316,7 +323,7 @@ function TeamEditor({ team, onClose }) {
           <div class="grid2 stage-fields">
             <div class="field" style="margin-bottom:8px"><label>${t('단계 이름')}</label><input class="input" value=${st.label} onInput=${(e) => setStage(i, 'label', e.target.value)} /></div>
             <div class="field" style="margin-bottom:8px"><label>${t('담당 에이전트')} ${st.agentIds.length > 1 ? html`<span class="chip accent">${st.meeting ? t('회의 {n}명', { n: st.agentIds.length }) : t('병렬 {n}명', { n: st.agentIds.length })}</span>` : ''}</label>
-              <div class="pick">${state.agents.map((a) => html`<button type="button" class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} aria-pressed=${st.agentIds.includes(a.id)} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}>${a.emoji} ${a.name}<span class="muted">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></button>`)}</div>
+              <div class="pick" role="group" aria-label=${t('담당 에이전트')}>${state.agents.map((a) => html`<button type="button" class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} aria-pressed=${st.agentIds.includes(a.id) ? 'true' : 'false'} aria-label=${`${a.name} · ${PROVIDER_SHORT[a.provider] || a.provider}`} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}><span aria-hidden="true">${a.emoji}</span> ${a.name}<span class="muted" aria-hidden="true">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></button>`)}</div>
             </div>
           </div>
           <div class="field" style="margin-bottom:6px"><label>${t('이 단계 지시 (선택)')}</label><input class="input" value=${st.instruction} onInput=${(e) => setStage(i, 'instruction', e.target.value)} placeholder=${t('예: 출처 링크를 꼭 붙여')} /></div>
@@ -343,9 +350,9 @@ function TeamEditor({ team, onClose }) {
           </div>`}
         </div>
         <div style="display:flex;flex-direction:column;gap:2px">
-          <button class="icon-btn" title=${t('위로')} disabled=${i === 0} onClick=${() => move(i, -1)}>▲</button>
-          <button class="icon-btn" title=${t('아래로')} disabled=${i === tm.stages.length - 1} onClick=${() => move(i, 1)}>▼</button>
-          <button class="icon-btn" title=${t('단계 삭제')} onClick=${() => setT({ ...tm, stages: tm.stages.filter((_, j) => j !== i) })}><${Icon} name="trash" /></button>
+          <button class="icon-btn" title=${t('위로')} aria-label=${t('위로')} disabled=${i === 0} onClick=${() => move(i, -1)}>▲</button>
+          <button class="icon-btn" title=${t('아래로')} aria-label=${t('아래로')} disabled=${i === tm.stages.length - 1} onClick=${() => move(i, 1)}>▼</button>
+          <button class="icon-btn" title=${t('단계 삭제')} aria-label=${t('단계 삭제')} onClick=${() => setT({ ...tm, stages: tm.stages.filter((_, j) => j !== i) })}><${Icon} name="trash" /></button>
         </div>
       </div>`)}
       <button class="btn" onClick=${() => setT({ ...tm, stages: [...tm.stages, { label: t('{n}단계', { n: tm.stages.length + 1 }), agentIds: [], instruction: '', approve: false }] })}><${Icon} name="plus" /> ${t('단계 추가')}</button>
@@ -445,8 +452,8 @@ export function SkillsPage() {
       const items = list.filter((k) => k.source === src);
       if (!items.length) return null;
       return html`<div class="section">${label} <span class="chip">${items.length}</span></div>
-        <div class="list">${items.slice(0, 200).map((k) => html`<div class="li-row" style="cursor:pointer" onClick=${() => open(k)}>
-          <span>✨</span><div class="grow"><div class="t">/${k.name}</div><div class="d ellipsis" title=${k.description}>${skillDesc(k)}</div></div>${k.readOnly ? html`<span class="chip">${t('읽기 전용')}</span>` : html`<span class="chip accent">${t('편집')}</span>`}
+        <div class="list">${items.slice(0, 200).map((k) => html`<div class="li-row" style="cursor:pointer" role="button" tabindex="0" onClick=${() => open(k)} onKeyDown=${onActivate(() => open(k))}>
+          <span aria-hidden="true">✨</span><div class="grow"><div class="t">/${k.name}</div><div class="d ellipsis" title=${k.description}>${skillDesc(k)}</div></div>${k.readOnly ? html`<span class="chip">${t('읽기 전용')}</span>` : html`<span class="chip accent">${t('편집')}</span>`}
         </div>`)}</div>`;
     })}
     ${!list.length && html`<div class="empty">${t('스킬이 없어.')}</div>`}
@@ -552,7 +559,7 @@ function ExportModal({ e, onClose }) {
       onClose();
     } catch (err) { toast(err.message, 'error'); }
   };
-  const Sec = (label, k, items) => html`<div class="field"><label>${label}</label><div class="pick">${items.map((it) => html`<span class=${`chip${x[k].includes(it.id) ? ' on' : ''}`} onClick=${() => togg(k, it.id)}>${it.name}</span>`)}</div></div>`;
+  const Sec = (label, k, items) => html`<div class="field"><label>${label}</label><div class="pick" role="group" aria-label=${label}>${items.map((it) => html`<button type="button" class=${`chip${x[k].includes(it.id) ? ' on' : ''}`} aria-pressed=${x[k].includes(it.id) ? 'true' : 'false'} onClick=${() => togg(k, it.id)}>${it.name}</button>`)}</div></div>`;
   return html`<${Modal} title=${t('플러그인으로 내보내기')} onClose=${onClose} size="wide" foot=${html`<button class="btn" onClick=${onClose}>${t('취소')}</button><button class="btn primary" onClick=${go}><${Icon} name="download" /> ${t('.json 저장')}</button>`}>
     <div class="grid2">
       <div class="field"><label>${t('이름')}</label><input class="input" value=${x.name} onInput=${(ev) => setX({ ...x, name: ev.target.value })} placeholder=${t('예: 우리 팀 리서치 세트')} /></div>

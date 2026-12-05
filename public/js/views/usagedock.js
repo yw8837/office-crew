@@ -6,6 +6,7 @@ import { state, go } from '../state.js';
 import { Limits, usageTip } from './session.js';
 import { weighted, livePeak } from '../usage-numbers.js';
 import { t } from '../i18n/index.js';
+import { dockFocus } from '../a11y.js';
 
 const SHORT = { claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: 'local', acp: 'ACP' };
 const shortName = (id) => SHORT[id] || (String(id).startsWith('codex-') ? 'GPT+' : id);
@@ -18,9 +19,10 @@ export function UsageDock() {
   const toggle = (v) => { moved.current = true; setOpen(v); try { localStorage.setItem('ui.dock', v ? '1' : '0'); } catch { /* 저장소가 막혀도 이번 화면에선 동작 */ } };
   // 눌러서 펼치거나 접으면 단추가 바뀌어 초점이 사라지니, 펼치면 접기 단추로·접으면 알약으로 옮긴다(처음 그릴 때는 옮기지 않음)
   useEffect(() => {
-    if (!moved.current) return;
+    const where = dockFocus(moved.current, open);
     moved.current = false;
-    (open ? box.current?.querySelector('.ud-close') : box.current)?.focus();
+    if (where === 'close') box.current?.querySelector('.ud-close')?.focus();
+    else if (where === 'pill') box.current?.focus();
   }, [open]);
   const lim = state.usage?.limits || {};
   const today = Object.fromEntries(Object.entries(state.usage?.today || {}).filter(([p]) => p !== 'mock')); // 가상 AI(mock)는 화면에 보이지 않는다(결정 0021)

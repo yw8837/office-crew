@@ -1,6 +1,6 @@
 // 라우팅 보드: 모든 에이전트의 AI·모델·노력·권한을 한 표에서 드롭다운으로 정한다(기본은 자동, 필요할 때만 직접)
 import { useEffect, useState } from 'preact/hooks';
-import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle } from '../ui.js';
+import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab } from '../ui.js';
 import { state, changed, toast } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { PageHead } from './manage.js';
@@ -199,8 +199,8 @@ export function RoutingFields({ a, set, setMany }) {
       </div>`
     : html`
       <div class="field"><label>AI</label>
-        <div class="pick">${ready.map((p) => html`<button type="button" class=${`chip${a.provider === p.id ? ' on' : ''}`} aria-pressed=${a.provider === p.id} title=${p.sub} onClick=${() => pickProvider(p.id)}>
-          <span class="pdot-inline" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${t('로그인 필요')})` : ''}</button>`)}</div>
+        <div class="pick" role="radiogroup" aria-label="AI">${ready.map((p) => html`<button type="button" class=${`chip${a.provider === p.id ? ' on' : ''}`} role="radio" aria-checked=${a.provider === p.id ? 'true' : 'false'} tabindex=${radioTab(ready.map((x) => x.id), a.provider, p.id)} title=${p.sub} onClick=${() => pickProvider(p.id)} onKeyDown=${(e) => radioKeyDown(e, ready.map((x) => x.id), a.provider, pickProvider)}>
+          <span class="pdot-inline" aria-hidden="true" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${t('로그인 필요')})` : ''}</button>`)}</div>
       </div>
       <div class="grid2">
         <div class="field"><label>${t('모델')}</label>
@@ -305,7 +305,7 @@ function FailoverCard() {
     </div>
     ${rest.length > 0 && html`<div class="row wrap" style="gap:6px;width:100%">
       ${rest.map(([id, c]) => html`<span class="chip warn" title=${c.near ? '' : c.reason || ''}>⏸ ${PROVIDER_SHORT[id] || id} · ${restLabel(c)}
-        <span class="x" role="button" title=${t('지금 다시 쓰기(한도가 풀렸거나 요금제를 올렸을 때)')} onClick=${() => release(id)}>✕</span></span>`)}
+        <button type="button" class="x" title=${t('지금 다시 쓰기(한도가 풀렸거나 요금제를 올렸을 때)')} aria-label=${t('지금 다시 쓰기(한도가 풀렸거나 요금제를 올렸을 때)')} onClick=${() => release(id)}>✕</button></span>`)}
     </div>`}
   </div>`;
 }

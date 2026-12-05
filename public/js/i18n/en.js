@@ -86,6 +86,7 @@ export default {
   '미리보기': 'Preview',
   '피부': 'Skin',
   '머리 색': 'Hair color',
+  '색 {n}': 'Color {n}',
   '머리 모양': 'Hairstyle',
   '옷 색': 'Outfit color',
   '소품': 'Accessory',

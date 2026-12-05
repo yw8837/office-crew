@@ -1177,9 +1177,10 @@ export class Orchestrator {
           this.#missionAt(ctx, { ...ctx.mission.at, stageIndex: i, working: [], wait: null });
           continue;
         }
+        // 실패를 종류로 진행 기록에(결정 0022). 끊긴 자리보다 먼저 적는다: 이어서 할 때(fromCut)는 이 줄을 다시 적지 않으니 끊긴 자리와 같은 저장에 들어가야 한다
+        if (work && !fromCut) this.#failLines(ctx, i, failed);
         // 목표 일 실행(결정 0016): 끊기면 호출 없이 같은 질문을 다시 띄울 수 있게, 실패한 사람과 오류 문구를 끊긴 자리에 적는다(성공한 사람의 답은 finished 에 있다)
         if (work) this.#missionAt(ctx, { ...ctx.mission.at, stageIndex: i, working: [], wait: { reason: 'error', failed: failed.map((f) => ({ agentId: String(f.agent?.id || ''), error: [...String(f.error || '')].slice(0, 600).join('') })) } });
-        if (work && !fromCut) this.#failLines(ctx, i, failed); // 실패를 종류로 진행 기록에(결정 0022)
         const d = await this.#hold(ctx, 'waiting', { reason: 'error', stageIndex: i, message: failed.map((f) => `${f.agent?.name || ''}: ${f.error}`).join('\n').slice(0, 600) });
         if (d.action === 'retry' && work && st.mission === 'cards') {
           // 일 카드(결정 0018): 오류 난 카드만 다시(끝낸 카드는 그대로). 다시 하기도 카드 시작 수에 들어가 되풀이 상한을 본다
@@ -2357,13 +2358,17 @@ export class Orchestrator {
       first = { ids: rerun, keep: (ctx.outputs[i] || []).filter((r) => !again.includes(String(r.agent?.id))).map((r) => ({ ...r, carried: true })) };
       ids = null;
     }
-    await this.#proofCheck(ctx, i, proofBefore); // 만들기·글 카드가 바꿨다고 적은 파일이 실제로 바뀌었는지(경고만, 결정 0025)
-    this.#missionStage(ctx, i, 'end');
     // 다음 자리: 앞으로 가는 중이면 다음 일 단계, 마지막 일 단계를 끝냈거나 되돌림이면 기준 판정(검수자가 없으면 마지막 일 단계 자리)
     const rv = run.stages.findIndex((x) => x.mission === 'review');
     const end = rv >= 0 ? rv : run.stages.length;
     // 되돌림 중이고 바로 뒤가 윗등급에게 넘겨 미룬 카드 단계(결정 0027)면 그 단계의 되돌림이 다음 자리(#missionRun 이 이어서 돌린다)
-    this.#missionAt(ctx, !back && i + 1 < end ? { stageIndex: i + 1 } : back && run.stages[i + 1]?.raised ? { stageIndex: i + 1, back: true } : { stageIndex: rv >= 0 ? rv : end - 1, phase: 'review' });
+    const nextAt = !back && i + 1 < end ? { stageIndex: i + 1 } : back && run.stages[i + 1]?.raised ? { stageIndex: i + 1, back: true } : { stageIndex: rv >= 0 ? rv : end - 1, phase: 'review' };
+    // 카드 줄(#cardsAfter 가 적고 늦춘 저장에 맡긴 줄)과 다음 자리를 같은 저장에 넣는다. 아래 바꾼 파일 대조(git)를 기다리는 사이에 늦춘 저장만 디스크에 닿고
+    // 꺼지면, 이어서 할 때 끝낸 카드를 다시 판정해 카드 줄을 두 번 적는다
+    if (st.mission === 'cards') this.#missionAt(ctx, nextAt);
+    await this.#proofCheck(ctx, i, proofBefore); // 만들기·글 카드가 바꿨다고 적은 파일이 실제로 바뀌었는지(경고만, 결정 0025)
+    this.#missionStage(ctx, i, 'end');
+    this.#missionAt(ctx, nextAt);
     const next = run.stages[i + 1];
     if (next) for (const from of (ids || st.agentIds)) this.bus.emit('handoff', { sessionId: s.id, from, to: next.agentIds[0], label: st.label });
   }

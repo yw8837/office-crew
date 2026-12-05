@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { startTestApp } from './helpers.js';
 import { noteWeekly, dayBudget, lowerEffort, nextMidnight } from '../server/budget.js';
 import { unsafeWorkdir } from '../server/config.js';
-import { reapLeftovers, procInfo, otherAppRunning } from '../server/providers/procs.js';
+import { reapLeftovers, procInfo, procInfos, otherAppRunning } from '../server/providers/procs.js';
 import { spawnCli, killTree } from '../server/providers/util.js';
 
 let t;
@@ -38,7 +38,10 @@ const runOnce = async (agent, text = '해줘') => {
 const lastArgs = (cli) => t.fakeLog().filter((l) => l.cli === cli && l.args).at(-1).args;
 const week = (pct) => ({ pct, resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400 });
 const sleeper = () => spawn(process.execPath, ['-e', 'setTimeout(()=>{},120000)'], { stdio: 'ignore', windowsHide: true });
-const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
+// 살아 있지 않은 PID. 방금 끝낸 프로세스의 번호는 바쁜 PC 에서 몇 초 안에 다른 프로세스가 다시 받을 수 있어서(그러면 "죽은 앱" 기록을 건너뛰거나
+// "이미 끝남" 기록으로 남의 node 를 끌 수 있다) 실제로 쓰이지 않는 아주 큰 번호를 쓴다(리눅스 PID 상한 4194304, 맥 99999)
+let lastDead = 2147483648;
+const deadPid = () => (lastDead -= 4);
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test('읽기 전용 Claude 는 작업 폴더 설정을 안 읽고, 수정 권한이면 그대로 읽는다', async () => {
@@ -368,14 +371,100 @@ test('죽은 앱이 남긴 CLI는 끄고, 시작 시각이 다르면(PID 재사�
   ]));
   const aliveFile = path.join(dir, `${process.pid}.json`);
   fs.writeFileSync(aliveFile, JSON.stringify([{ pid: mine.pid, name: 'node', at: Date.now() }]));
-  // 느린 PC(CI 의 Windows)에서는 첫 프로세스 조회가 제한 시간을 넘겨 빈 값이 올 수 있어서, 읽힐 때까지 다시 본다
-  await t.waitFor(() => procInfo(left.pid)?.cmd.toLowerCase().includes('node'), 60000, '프로세스 정보를 읽는다');
-  assert.equal(reapLeftovers(dir), 1);
-  await t.waitFor(() => !running(left.pid), 10000, '남은 CLI 종료');
-  assert.ok(running(other.pid), '시작 시각이 다른 프로그램은 그대로');
-  assert.ok(running(mine.pid), '이름이 다른 프로그램은 그대로');
-  assert.ok(!fs.existsSync(path.join(dir, `${owner}.json`)), '처리한 기록은 지운다');
-  assert.ok(fs.existsSync(aliveFile), '살아 있는 앱의 기록은 그대로');
+  // 느린 PC(CI 의 Windows)에서는 프로세스 조회가 제한 시간을 넘겨 못 읽음(undefined)이 올 수 있어서, left·other·mine 을 각각 읽힐 때까지 다시 보고 그 값을 캐시한다.
+  // reapLeftovers 안에서는 그 캐시만 써서 PowerShell 을 다시 부르지 않는다. 떨어지면 원인을 가를 수 있게 호출마다 걸린 시간과 돌려준 값을 남긴다
+  const tries = [];
+  const name = (pid) => (pid === left.pid ? 'left' : pid === other.pid ? 'other' : pid === mine.pid ? 'mine' : pid);
+  const read = (pid) => { const t0 = Date.now(); const v = procInfo(pid); tries.push(`${name(pid)} ${Date.now() - t0}ms ${v ? JSON.stringify(v).slice(0, 100) : String(v)}`); return v; };
+  const seen = () => `procInfo ${tries.length}번(마지막 10번): ${tries.slice(-10).join(' | ')}`;
+  const cache = new Map();
+  for (const p of [left, other, mine]) {
+    const v = await t.waitFor(() => { const x = read(p.pid); return x?.cmd.toLowerCase().includes('node') && x; }, 60000, `${name(p.pid)} 프로세스 정보를 읽는다`).catch((e) => { throw new Error(`${e.message}. ${seen()}`); });
+    cache.set(p.pid, v);
+  }
+  assert.equal(reapLeftovers(dir, { info: (pid) => cache.get(pid) }), 1, seen());
+  await t.waitFor(() => !running(left.pid), 10000, '남은 CLI 종료').catch((e) => { throw new Error(`${e.message}. ${seen()}`); });
+  assert.ok(running(other.pid), `시작 시각이 다른 프로그램은 그대로. ${seen()}`);
+  assert.ok(running(mine.pid), `이름이 다른 프로그램은 그대로. ${seen()}`);
+  assert.ok(!fs.existsSync(path.join(dir, `${owner}.json`)), `처리한 기록은 지운다. ${seen()}`);
+  assert.ok(fs.existsSync(aliveFile), `살아 있는 앱의 기록은 그대로. ${seen()}`);
+});
+
+// 프로세스 정보 읽기(윈도우는 PowerShell)가 시간 제한을 넘기거나 실패하면 procInfo 는 undefined(못 읽음), 조회는 됐는데 그 PID 가 없으면 null(끝남)이다.
+// 못 읽은 것은 끄지 않되 그 기록은 모아 두고 다음 시작 때 다시 본다. 끝난 것은 버린다
+test('남은 CLI 의 프로세스 정보를 못 읽으면 끄지 않고 그 기록만 모아 다음 시작 때 다시 보고, 조회에서 없던 것은 버린다', async (c) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-procs-'));
+  const [left, gone] = [sleeper(), sleeper()];
+  c.after(() => { for (const p of [left, gone]) { try { p.kill(); } catch { /* 이미 끝남 */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  const file = path.join(dir, `${deadPid()}.json`);
+  const at = Date.now();
+  const rec = [{ pid: left.pid, name: 'node', at }, { pid: gone.pid, name: 'node', at }, { pid: deadPid(), name: 'node', at }];
+  fs.writeFileSync(file, JSON.stringify(rec));
+  const killed = [];
+  const kill = (pid) => killed.push(pid);
+  const files = () => fs.readdirSync(dir).sort();
+  // gone: 살아 있는 걸 본 뒤 조회 전에 끝나서 조회에 없었다(null)
+  assert.equal(reapLeftovers(dir, { info: (pid) => (pid === left.pid ? undefined : null), kill }), 0);
+  assert.deepEqual(killed, [], '못 읽으면 끄지 않는다');
+  const unread = files().filter((f) => /^unread-[\w-]+\.json$/.test(f));
+  assert.equal(unread.length, 1, files().join(', '));
+  assert.ok(!fs.existsSync(file), '주인 PID 이름의 파일에는 남기지 않는다');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, unread[0]), 'utf8')), [rec[0]], '이미 끝났거나 조회에서 없던 것은 빼고 못 읽은 것만 남긴다');
+  // 동시에 시작한 두 앱이 같은 기록을 각자 옮긴 흉내(같은 기록이 두 파일에)와, 다른 앱이 아직 쓰는 중인 임시 파일
+  fs.copyFileSync(path.join(dir, unread[0]), path.join(dir, 'unread-twin.json'));
+  fs.writeFileSync(path.join(dir, 'unread-half.json.tmp'), '[{"pid":');
+  assert.equal(otherAppRunning(dir), false, `못 읽은 기록·임시 파일은 다른 앱으로 세지 않는다: ${files().join(', ')}`);
+  // 다음 시작: 이번엔 읽혀서 시작 시각과 이름이 맞으면 끄고(같은 기록은 한 번만 본다) 기록을 지운다. 쓰는 중인 임시 파일은 건드리지 않는다
+  const asked = [];
+  assert.equal(reapLeftovers(dir, { info: (pid) => { asked.push(pid); return { startedAt: at, cmd: `"${process.execPath}" -e ...` }; }, kill }), 1);
+  assert.deepEqual(killed, [left.pid]);
+  assert.deepEqual(asked, [left.pid], '두 파일의 같은 기록은 한 번만 본다');
+  assert.deepEqual(files(), ['unread-half.json.tmp'], '처리한 기록은 지운다');
+});
+
+// 못 읽은 기록을 주인 PID 이름의 파일(<pid>.json)에 남겨 두면, 그 번호를 다른 프로그램이 받았을 때 "살아 있는 앱"의 기록으로 보여 계속 건너뛰고
+// otherAppRunning 도 참이 돼 임시 파일 청소를 건너뛴다. PID 재사용 흉내: 첫 시작 뒤에 남은 PID 이름의 파일을 살아 있는 다른 프로그램의 번호로 바꾼다
+test('못 읽은 CLI 기록은 원래 주인 PID 를 다른 프로그램이 받아도 다음 시작에 처리하고, 임시 파일 청소를 막지 않는다', async (c) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-procs-'));
+  const [left, reuser] = [sleeper(), sleeper()];
+  c.after(() => { for (const p of [left, reuser]) { try { p.kill(); } catch { /* 이미 끝남 */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  const rec = { pid: left.pid, name: 'node', at: Date.now() };
+  fs.writeFileSync(path.join(dir, `${deadPid()}.json`), JSON.stringify([rec]));
+  const killed = [];
+  const kill = (pid) => killed.push(pid);
+  const files = () => fs.readdirSync(dir).sort();
+  assert.equal(reapLeftovers(dir, { info: () => undefined, kill }), 0);
+  for (const f of files().filter((x) => /^\d+\.json$/.test(x))) fs.renameSync(path.join(dir, f), path.join(dir, `${reuser.pid}.json`));
+  assert.equal(otherAppRunning(dir), false, `임시 파일 청소를 막지 않는다: ${files().join(', ')}`);
+  assert.equal(reapLeftovers(dir, { info: () => ({ startedAt: rec.at, cmd: `"${process.execPath}" -e ...` }), kill }), 1, files().join(', '));
+  assert.deepEqual(killed, [left.pid]);
+  assert.deepEqual(files(), [], '처리한 기록은 지운다');
+});
+
+// 프로세스 정보 읽기의 결과 형식과 오류 처리(윈도우는 PowerShell 한 번에 여러 PID, 맥·리눅스는 PID 마다 ps): 도는 프로세스는 시작 시각(ms)과 명령줄 전체,
+// 조회는 됐는데 없는 PID 는 null(끝남), 시간 제한을 넘기면 undefined(못 읽음), 잘못된 PID 는 null
+test('프로세스 정보는 여러 PID 를 한 번에 읽고, 없는 PID 는 끝남(null), 시간 초과는 못 읽음(undefined)이다', async (c) => {
+  const t0 = Date.now();
+  const [a, b] = [sleeper(), sleeper()];
+  c.after(() => { for (const p of [a, b]) { try { p.kill(); } catch { /* 이미 끝남 */ } } });
+  const gone = deadPid();
+  const tries = [];
+  const seen = () => `procInfos ${tries.length}번(마지막 5번): ${tries.slice(-5).join(' | ')}`;
+  // 느린 PC 에서는 시간 제한을 넘겨 못 읽음이 올 수 있어서 읽힐 때까지 다시 본다
+  const m = await t.waitFor(() => {
+    const s = Date.now();
+    const r = procInfos([a.pid, b.pid, gone]);
+    tries.push(`${Date.now() - s}ms ${JSON.stringify([...r]).slice(0, 400)}`);
+    return r.get(a.pid) !== undefined && r;
+  }, 60000, '프로세스 정보를 읽는다').catch((e) => { throw new Error(`${e.message}. ${seen()}`); });
+  for (const p of [a, b]) {
+    const v = m.get(p.pid);
+    assert.ok(v && Number.isFinite(v.startedAt) && Math.abs(v.startedAt - t0) < 15000, `${p.pid} 의 시작 시각. ${seen()}`);
+    assert.ok(typeof v.cmd === 'string' && v.cmd.includes('setTimeout(()=>{},120000)'), `${p.pid} 의 명령줄 전체. ${seen()}`);
+  }
+  assert.equal(m.get(gone), null, `없는 PID 는 끝남. ${seen()}`);
+  assert.equal(procInfo(0), null, '잘못된 PID 는 끝남');
+  assert.equal(procInfos([a.pid], { timeout: 1 }).get(a.pid), undefined, '시간 초과는 못 읽음');
 });
 
 test('실행 중인 CLI를 기록하고 끝나면 지운다', async (c) => {

@@ -4,6 +4,11 @@
 //   FAKE_ACP_MODES='{"currentModeId":…,"availableModes":[…]}'  session/new 에 modes 를 돌려준다(받은 session/set_mode 는 기록)
 //   FAKE_ACP_SETMODE_FAIL=1  session/set_mode 에 오류로 답한다
 //   FAKE_ACP_SWITCH=<모드 id>  프롬프트 중에 current_mode_update 로 그 모드로 바뀌었다고 알린다
+//   FAKE_ACP_AFTER_SET=<모드 id>  session/set_mode 의 답·확인 알림 바로 뒤에(한 번에 써서 같은 덩어리로) 그 모드로 바뀌었다고 알린다
+//   FAKE_ACP_META_AGY=1  initialize 의 agentCapabilities._meta.antigravity 를 넣는다(실제 agy 의 응답 모양)
+//   FAKE_ACP_AGENT_NAME=<이름>  initialize 에 agentInfo.name 을 넣는다
+//   FAKE_ACP_LATE=finish  프롬프트 중에 묻지 않는 모드(auto)로 바뀌었다고 알린 바로 뒤에(같은 덩어리로) 글·권한 요청·파일 쓰기·읽기를 더 보낸다
+//   FAKE_ACP_LATE=stop  ACPSLOW 로 기다리다 취소를 받으면 권한 요청·파일 쓰기·읽기를 더 보내고 그 답을 기록한 뒤 끝낸다
 // 프롬프트에 ACPLOCS 가 있으면 locations(작업 폴더 안·밖 경로)가 든 파일 변경 권한 요청을 보낸다
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +32,20 @@ async function prompt(id, p) {
   log({ method: 'session/prompt', text: text.slice(0, 3000), images: p.prompt.filter((b) => b.type === 'image').length, mode });
   const sid = p.sessionId;
   update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '생각 중' } });
+  if (process.env.FAKE_ACP_LATE === 'finish') {
+    // 앱이 첫 줄(묻지 않는 모드)에서 실행을 끝낸 뒤 같은 덩어리의 나머지 줄을 읽는다: 끝난 뒤 온 출력·요청
+    const line = (o) => `${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`;
+    const upd = (u) => line({ method: 'session/update', params: { sessionId: sid, update: u } });
+    process.stdout.write([
+      upd({ sessionUpdate: 'current_mode_update', currentModeId: 'auto' }),
+      upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'LATE 글' } }),
+      line({ id: nextId++, method: 'session/request_permission', params: { sessionId: sid, toolCall: { toolCallId: 'late-1', title: '늦은 명령', kind: 'execute' }, options: OPTIONS } }),
+      line({ id: nextId++, method: 'fs/write_text_file', params: { sessionId: sid, path: path.join(cwd, 'late.txt'), content: 'x' } }),
+      line({ id: nextId++, method: 'fs/read_text_file', params: { sessionId: sid, path: path.join(cwd, 'note.txt') } }),
+    ].join(''));
+    log({ method: 'late-sent' });
+    return; // 답은 기다리지 않는다(앱이 stdin 을 닫으면 끝난다)
+  }
   if (process.env.FAKE_ACP_SWITCH) { mode = process.env.FAKE_ACP_SWITCH; update(sid, { sessionUpdate: 'current_mode_update', currentModeId: mode }); }
   update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: '파일 읽기', kind: 'read', status: 'pending', rawInput: { path: 'note.txt' } });
   const r1 = await ask('fs/read_text_file', { sessionId: sid, path: path.join(cwd, 'note.txt') });
@@ -88,7 +107,15 @@ async function prompt(id, p) {
   }
   if (answers.length) log({ method: 'answers', list: answers });
   if (text.includes('ACPSLOW')) {
+    log({ method: 'slow' });
     for (let i = 0; i < 40 && !cancelled; i++) await sleep(100);
+    if (cancelled && process.env.FAKE_ACP_LATE === 'stop') {
+      // 취소를 받은 뒤에도 더 묻는다: 앱은 권한 요청을 cancelled 로 답하고 파일은 읽고 쓰지 않아야 한다
+      const rp = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 'late-2', title: '늦은 편집', kind: 'edit' }, options: OPTIONS });
+      const rw = await ask('fs/write_text_file', { sessionId: sid, path: path.join(cwd, 'late-stop.txt'), content: 'x' });
+      const rr = await ask('fs/read_text_file', { sessionId: sid, path: path.join(cwd, 'note.txt') });
+      log({ method: 'late', permission: answerOf(rp), writeError: !!rw.error, readError: !!rr.error });
+    }
     if (cancelled) { out({ id, result: { stopReason: 'cancelled' } }); return; }
   }
   for (const ch of ['ACP 답: ', '완료', ...(answers.length ? [`\n[답] ${answers.join(' ')}`] : [])]) { update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ch } }); await sleep(10); }
@@ -103,7 +130,12 @@ rl.on('line', (line) => {
   switch (m.method) {
     case 'initialize':
       log({ method: 'initialize', params: m.params });
-      out({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, sessionCapabilities: process.env.FAKE_ACP_SYS ? { systemPrompt: {} } : {} }, authMethods: [] } });
+      out({ id: m.id, result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, sessionCapabilities: process.env.FAKE_ACP_SYS ? { systemPrompt: {} } : {}, ...(process.env.FAKE_ACP_META_AGY ? { _meta: { antigravity: { systemPrompt: { append: true } } } } : {}) },
+        ...(process.env.FAKE_ACP_AGENT_NAME ? { agentInfo: { name: process.env.FAKE_ACP_AGENT_NAME, version: '0.0.0' } } : {}),
+        authMethods: [],
+      } });
       break;
     case 'session/new':
       cwd = m.params.cwd;
@@ -115,6 +147,14 @@ rl.on('line', (line) => {
       log({ method: 'session/set_mode', sessionId: m.params?.sessionId, modeId: m.params?.modeId });
       if (process.env.FAKE_ACP_SETMODE_FAIL) { out({ id: m.id, error: { code: -32603, message: '모드 바꾸기 실패' } }); break; }
       mode = m.params?.modeId;
+      if (process.env.FAKE_ACP_AFTER_SET) {
+        // 답·확인 알림·다른 모드로 바뀐 알림을 한 번에 쓴다(앱은 같은 덩어리로 읽어서, 프롬프트를 보내기 전에 마지막 알림을 본다)
+        const line = (o) => `${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`;
+        const upd = (id2) => line({ method: 'session/update', params: { sessionId: m.params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: id2 } } });
+        mode = process.env.FAKE_ACP_AFTER_SET;
+        process.stdout.write(line({ id: m.id, result: {} }) + upd(m.params?.modeId) + upd(mode));
+        break;
+      }
       out({ id: m.id, result: {} });
       // 안티그래비티처럼 바뀐 모드를 곧바로 알린다
       update(m.params?.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: mode });

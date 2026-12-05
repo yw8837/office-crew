@@ -830,6 +830,12 @@ export default {
   "ACP 에이전트가 실행 중에 묻지 않고 실행하는 모드({mode})로 바뀌어서 멈췄어. 이 에이전트의 권한으로는 그 모드를 쓸 수 없어.": "The ACP agent switched to a mode that runs without asking ({mode}) during the run, so it was stopped. This agent's permission doesn't allow that mode.",
   "ACP 에이전트가 묻지 않고 실행하는 모드({mode})로 시작했는데 바꿀 수 있는 default 모드가 없어서 실행하지 않았어. CLI 의 기본 모드를 바꾸거나 권한을 \"자동 판단\"·\"전부 허용\"으로 바꿔줘.": "The ACP agent started in a mode that runs without asking ({mode}) and offers no default mode to switch to, so it wasn't run. Change the CLI's default mode, or set the permission to \"Auto decide\" or \"Allow all\".",
   "ACP 에이전트를 {mode} 모드로 바꾸지 못해서 실행하지 않았어: {msg}": "Couldn't switch the ACP agent to the {mode} mode, so it wasn't run: {msg}",
+  "ACP 에이전트가 실행 중에 읽기 전용 모드({want})에서 {mode} 모드로 바뀌어서 멈췄어. 읽기 전용 권한으로는 다른 모드를 쓸 수 없어.": "The ACP agent switched from the read-only mode ({want}) to the {mode} mode during the run, so it was stopped. A read-only permission can't use another mode.",
+  "안티그래비티 CLI 의 모드 목록에 plan 이 없어서 실행하지 않았어. 이 CLI 는 plan 모드에서만 파일을 쓰지 않는 걸 확인해서, 읽기 전용 권한은 plan 모드로만 돌려.": "Antigravity CLI didn't list a plan mode, so it wasn't run. Plan mode is the only mode in which this CLI was checked not to write files, so read-only permissions run only in plan mode.",
+  "ACP 에이전트가 {mode} 모드로 시작했는데 바꿀 default 모드가 없어서 그대로 계속해. 이 CLI 에서 그 모드가 묻지 않고 실행하는 모드인지는 확인하지 못했어. 그런 모드라면 CLI 의 기본 모드를 바꿔줘.": "The ACP agent started in the {mode} mode and offers no default mode to switch to, so the run continues as is. Whether that mode runs without asking in this CLI hasn't been checked. If it does, change the CLI's default mode.",
+  "ACP 에이전트를 {mode} 모드로 바꾸지 못했지만(이 CLI 의 모드 이름은 확인하지 못했어) 지금 모드로 계속해: {msg}": "Couldn't switch the ACP agent to the {mode} mode (this CLI's mode names haven't been checked), so the run continues in its current mode: {msg}",
+  "실행이 끝났거나 멈춰서 처리하지 않았어.": "The run has ended or was stopped, so this wasn't handled.",
+  "안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.": "Antigravity CLI doesn't run with this permission (it can write files outside the work folder without asking). You can save it, but a run ends with an error.",
   // ── ACP 프리셋 npx ──
   "처음 실행할 때 npx가 내려받아": "npx downloads it the first time it runs",
   // ── 계정 사용 원칙 (settings.js·main.js) ──

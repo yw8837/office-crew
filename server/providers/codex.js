@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, runQuick, guessTier, authEnv } from './util.js';
+import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, runQuick, guessTier, authEnv, browserEnvUnset } from './util.js';
 import { tr } from '../i18n.js';
 
 // 기본 계정은 ~/.codex(또는 CODEX_HOME). 추가 계정은 앱 데이터 폴더 아래 계정마다 따로 둔 폴더를 CODEX_HOME 으로 넘긴다
@@ -180,7 +180,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
       const lim = readCodexLimits(null, codexHome(), id);
       if (lim) emit({ type: 'limits', ...lim });
     }
-    const child = spawnCli('codex', args, { cwd, env: { ...auth.env, ...homeEnv }, unset: auth.unset });
+    const child = spawnCli('codex', args, { cwd, env: { ...auth.env, ...homeEnv }, unset: [...auth.unset, ...browserEnvUnset(connectors)] });
     // 이어하기(resume)면 이전 턴에 이미 지침을 줬으므로 다시 붙이지 않는다(토큰 절약).
     // 그 뒤에 역할 노트가 바뀌었으면 오케스트레이터가 바뀐 노트 블록만 프롬프트 앞에 붙여 준다(지침 전체를 다시 보내지 않는다. 결정 0013·0023)
     const fullPrompt = system && !resumeId ? `<${tr('역할 지침')}>\n${system}\n</${tr('역할 지침')}>\n\n${prompt}` : prompt;

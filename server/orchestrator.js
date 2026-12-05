@@ -36,7 +36,7 @@ import { buildReport, reportText, reportLocal } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes } from './savings.js';
-import { BrowserShots, browserUse, browserConnector, browserHead } from './browser.js';
+import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
 const FORCE_END_MS = 5000; // 멈춘 CLI를 끄라고 한 뒤 이만큼 기다려도 안 끝나면 강제로 끝낸다
@@ -52,6 +52,8 @@ const MEET_PICKS = { recent: 4, recentEach: 1000, budget: 5000, each: 600 };
 const SKILL_HEAVY = 10000;
 // 이어 가는 대화에 묻기 안내·규칙 파일 줄을 다시 붙이는 간격(결정 0023): 그 줄을 붙인 뒤 이어 간 호출이 이만큼이 되면 한 번 더 붙인다(압축으로 앞머리가 요약돼 사라졌을 때를 줄이려고)
 const HEAD_AGAIN = 10;
+// 브라우저 방식마다 다른 앞머리 줄의 열쇠(결정 0034). 대화가 받은 기록에는 지금 방식의 열쇠만 남긴다(방식이 바뀌었다 돌아오면 그 줄을 다시 준다)
+const BROWSER_HEAD_KEYS = ['browser', 'browserProfile', 'browserAside'];
 // 내 PC 모델하고만 나눈 말인가: 그 모델의 답, 그리고 내 PC 모델만 받은 사용자 말. 이런 말은 클라우드 AI로 넘기는 대화·기억에서 뺀다
 const localOnly = (m) => m.provider === 'local' || m.local === true;
 const MEET_CAP = 1000000; // 회의 사용량 상한 기본값(meetingSpend 기준)
@@ -103,8 +105,11 @@ const knownReset = (limit, threshold) => {
 };
 
 export class Orchestrator {
-  constructor({ store, bus, usage, catalog, dirs, providers = null, memory = null, notes = null }) {
+  constructor({ store, bus, usage, catalog, dirs, providers = null, memory = null, notes = null, browserEnv = null }) {
     Object.assign(this, { store, bus, usage, catalog, dirs, providers, memory, notes });
+    this.browserEnv = { ...BROWSER_ENV, ...(browserEnv || {}) }; // 브라우저 방식의 설치 찾기·띄우기·명령 찾기(결정 0034, 시험이 바꿔 끼운다)
+    this.profileLock = new ProfileLock(); // 앱 전용 프로필을 쓰는 실행(한 번에 하나, 결정 0034)
+    this.appPort = null; // 앱이 듣는 포트(server/index.js 의 listen 이 적는다). 내장 브라우저가 앱 자신의 주소를 열지 못하게 막는 데 쓴다(결정 0034)
     this.ctx = new Map(); // sessionId → 실행 컨텍스트
     this.live = new Map(); // `${sessionId}:${agentId}` → 마지막 상태
     this.throttle = new Map();
@@ -189,6 +194,7 @@ export class Orchestrator {
       }
     }
     let ctx = this.ctx.get(sessionId);
+    if (ctx && !(handoff && auto)) ctx.humanAt = Date.now(); // 도는 실행에 사람이 말을 걸었다(결정 0034 의 사람이 안 보는 실행 판정)
     // 문서로 팀 짜기(결정 0024): 채팅에서 글 문서를 붙여 "이걸로 팀 짜 줘"라고 하면(낱말 규칙) 보통 실행 대신 팀 초안을 쓴다. 목표 모드·영입 감지보다 먼저, 도는 실행이 없을 때만
     if (detect && !ctx && !mention && !handoff && detectTeamDoc(text, attachments)) return this.#teamDoc(s, text, attachments);
     // 목표 모드(결정 0014): @이름 지목·인수인계·예약 실행이 아닌 말은 지금 끼어들기·영입 감지보다 먼저 본다.
@@ -2478,6 +2484,7 @@ export class Orchestrator {
         }
         // 그만 말고 다른 걸 골랐으면 그 AI 의 한도는 이미 물었다: 이 목표에서 구독 한도 상한(결정 0026)으로 다시 묻지 않는다(한 한도에 두 번 묻지 않게)
         for (const w of who) if (w.provider && !(m.capOk ||= []).includes(w.provider)) m.capOk.push(w.provider);
+        if (d.auto) ctx.autoAt = Date.now(); // 타이머가 다시 시작한다: 사람이 손대기 전까지는 사람이 안 보는 실행(결정 0034)
         if (d.action === 'later') {
           const wait = quotaDelay(until);
           autoAt = Date.now() + wait;
@@ -2607,6 +2614,7 @@ export class Orchestrator {
             if (p.action === 'stop' || ctx.stopped) { ctx.stopped = true; return false; }
           }
           auto = !!d.auto;
+          if (d.auto) ctx.autoAt = Date.now(); // 타이머가 다시 본다: 사람이 손대기 전까지는 사람이 안 보는 실행(결정 0034)
           m.status = 'active';
           this.emitMission(ctx.s);
           break; // 바깥 고리에서 지금 기록으로 다시 본다
@@ -4143,10 +4151,19 @@ export class Orchestrator {
     const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])] } : null;
     // 웹 브라우저 쓰기(결정 0029): 이번 실행에 내장 커넥터를 붙이는가. 이어받는 AI 가 못 받으면 prepare 가 그 AI 에는 붙이지 않는다
     const browse = !!agent && !!prov && browserUse({ agent, prov, settings: this.store.settings, once, override: !!s.agentOverride });
+    // 브라우저 방식(결정 0034): 진짜 브라우저(앱 전용 프로필)·빈 브라우저·Aside. 여기서는 미리 보기만 한다(답의 browserMode 와 첫 준비).
+    // 실제로 정하고 앱 전용 프로필을 잡는 것은 CLI 호출마다 그 호출 바로 앞(아래 callCli)이고, 호출이 끝나면 놓는다: 질문 창·진행자 답을 기다리는 동안에는 프로필이 풀려 있다.
+    // 같은 프로필 폴더는 브라우저 하나만 열 수 있어서 다른 실행·로그인용 창·잠금 파일이 쓰는 중이면 빈 브라우저로 붙이고 조용한 알림을 남긴다.
+    // 사람이 안 보는 실행도 빈 브라우저: 예약 실행, 그리고 사람이 손대지 않은 채 타이머가 다시 시작한 실행(목표 한도 대기·구독 한도 상한의 자동 이어서 ctx.autoAt,
+    // 이 실행이 한도가 풀리길 기다렸다가 저절로 시작함 waitedAt). 그 뒤 사용자가 이 실행에 손을 대면(답하기·추가 지시·단추, ctx.humanAt) 다음 호출부터 다시 보통
+    const waitedAt = routed.why?.includes('wait-reset') ? Date.now() : 0;
+    const unattended = () => !!s.scheduleId || Math.max(ctx.autoAt || 0, waitedAt) > (ctx.humanAt || 0);
+    const bopts = (ag) => ({ settings: this.store.settings, agent: ag, env: this.browserEnv, lock: this.profileLock, dirs: this.dirs, unattended: unattended() });
+    let bpick = browse ? previewBrowser(bopts(agent)) : null;
     const msg = {
       id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: run.stages[stageIdx].label,
       text: '', blocks: [], status: 'streaming', provider: agent?.provider, model: agent?.model, effort: agent?.effort,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true } : {}),
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode } : {}),
     };
     const meet = ctx.meet?.get(agentId);
     if (meet) msg.meeting = { phase: meet.phase, round: meet.round || null, rounds: meet.rounds, ...(meet.opposer ? { opposer: true } : {}) };
@@ -4202,6 +4219,10 @@ export class Orchestrator {
 
     let res;
     let cur = { agent, prov }; // 지금 일하는 AI(한도로 이어받으면 바뀜)
+    let held = false; // 지금 CLI 호출이 앱 전용 프로필을 잡고 있나(결정 0034)
+    // stamp: 놓은 시각을 찍는다(그 호출의 브라우저가 닫히는 중일 수 있다). CLI 를 띄우지 않고 놓을 때는 찍지 않는다
+    const release = (stamp = true) => { if (held) { held = false; this.profileLock.drop(msg.id, { stamp }); } };
+    let sentBKey = null; // 이 답의 CLI 대화가 마지막으로 받은 브라우저 방식 줄의 열쇠(한 번 실행이 이어 가는 대화에서 방식이 바뀌었는지 볼 때)
     const cfgFiles = [];
     // 이어갈 대화 id 는 그 대화를 만든 AI 와 짝으로 기억한다(다른 AI 에 엉뚱한 id 를 넘기지 않게)
     let fresh = false; // 헛돌아서 끈 대화는 이어 가지 않는다(다시 시도하면 새 대화로)
@@ -4239,13 +4260,17 @@ export class Orchestrator {
       const talk = !!once && !!meet && meet.phase !== 'research';
       const prepare = (ag) => {
         const pv = PROVIDERS[ag.provider];
-        // 내장 브라우저 커넥터(결정 0029)는 저장된 커넥터 뒤에 붙인다(같은 이름의 저장된 커넥터는 뺀다). 받을 수 없는 AI 가 이어받았으면 붙이지 않는다
-        const box = msg.browser && pv.caps.browser ? this.browser.box(s.id, agentId) : null;
-        const bc = box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd }) : null;
+        // 내장 브라우저 커넥터(결정 0029)는 저장된 커넥터 뒤에 붙인다(같은 이름의 저장된 커넥터는 뺀다). 받을 수 없는 AI 가 이어받았으면 붙이지 않는다.
+        // 방식(결정 0034, 지금 bpick): Aside 는 출력 폴더 없이 aside mcp, 진짜 브라우저는 앱 전용 프로필 폴더와 찾은 채널, 그 밖은 지금처럼 빈 브라우저
+        const bmode = bpick?.mode || null;
+        const aside = bmode === 'aside';
+        const box = msg.browser && pv.caps.browser && !aside ? this.browser.box(s.id, agentId) : null;
+        const bc = msg.browser && pv.caps.browser && aside ? asideConnector(settings)
+          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bmode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null, appPort: this.appPort }) : null;
         const connectors = [...(pv.caps.connectors ? this.catalog.connectorsFor(ag) : []).filter((c) => !bc || c.key !== bc.key), ...(bc ? [bc] : [])];
         const mcpConfigPath = ag.provider === 'claude' ? this.catalog.writeClaudeMcpConfig(connectors) : null;
         if (mcpConfigPath) cfgFiles.push(mcpConfigPath);
-        const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, !!bc);
+        const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, bc ? bmode : false);
         // 역할 노트 파일이 깨져서 못 읽었으면 노트 없이 하고, 이 답에 한 번 알린다(파일은 그대로 둔다)
         if (sys.notesError && !notesWarned) { notesWarned = true; this.#notice(s, msg, `📒 ${tr('역할 노트 파일을 읽지 못해서 이번 실행은 역할 노트 없이 했어.')}`); }
         const base = {
@@ -4269,6 +4294,7 @@ export class Orchestrator {
           // 한 번 실행이 같은 차례 안에서 이어 가는 대화(긴 세션 회의 차례의 추가 지시)에는 붙이지 않는다(그 대화가 이번 차례 앞머리를 받았다)
           let lead = '';
           let got = null; // 이 호출을 끝까지 받으면 그 대화에 적어 둘 것
+          const bkey = BROWSER_HEAD_KEYS.find((k) => sys.headParts[k]) || null; // 이번 호출의 브라우저 방식 줄(결정 0034)
           if (!rid) {
             lead = sys.head;
             got = { head: sys.headKeys, calls: 0, items: sys.notes.ids };
@@ -4280,8 +4306,13 @@ export class Orchestrator {
             const want = sys.headKeys.filter((k) => again || !had?.head?.includes(k));
             const notes = this.#notesFor(sys, refresh, had?.items || []);
             lead = [...want.map((k) => sys.headParts[k]), notes.text].filter(Boolean).join('\n');
-            got = { head: [...new Set([...(had?.head || []), ...want])], calls: want.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items };
+            // 받은 기록의 브라우저 줄은 지금 방식 것만 남긴다(다른 방식으로 바뀌었다 돌아오면 그 줄을 다시 받게)
+            const kept = (had?.head || []).filter((k) => !BROWSER_HEAD_KEYS.includes(k) || k === bkey);
+            got = { head: [...new Set([...kept, ...want])], calls: want.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items };
+          } else if (bkey && bkey !== sentBKey) {
+            lead = sys.headParts[bkey]; // 한 번 실행이 같은 차례 안에서 이어 가는 대화도 브라우저 방식이 바뀌었으면 그 줄은 준다
           }
+          if (bkey && lead.includes(sys.headParts[bkey])) sentBKey = bkey;
           const sent = lead ? `${lead}\n\n${p}` : p;
           const raw = pv.run({ ...base, prompt: sent, resumeId: rid, forkSession }, emit);
           // 앱이 끄는 CLI(중지·건너뛰기·회의 끝내기·멈춤·헛돌기·앱 종료)는 누적을 저장하지 못할 수 있다(Claude 는 정상 종료 때만 저장).
@@ -4305,9 +4336,28 @@ export class Orchestrator {
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, start };
+        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null };
       };
       cur = prepare(agent);
+      // CLI 호출 하나(결정 0034): 그 호출 바로 앞에서 브라우저 방식을 다시 정하고(설정·잠금·설치를 그때 본다) 진짜 브라우저면 앱 전용 프로필을 잡고, 호출이 끝나면 놓는다.
+      // 방식이 바뀌었으면 그 방식으로 다시 준비한다(커넥터·앞머리 줄). 내려간 까닭은 앞 알림과 다를 때만 조용한 알림으로
+      let told = '';
+      const callCli = async (p, rid) => {
+        if (msg.browser && cur.prov.caps.browser) {
+          // 잠금 파일이 없어지길 기다리는 동안에도 중지·건너뛰기를 받게 빈 핸들을 둔다(질문 창을 기다릴 때와 같다). 기다림이 끊겼거나 그사이 중지·건너뛰기가 왔으면
+          // 잡은 것을 놓고(놓은 시각은 찍지 않는다) CLI 를 띄우지 않는다
+          const gone = () => ctx.stopped || ctx.skipped.has(agentId);
+          ctx.handles.set(agentId, { handle: { stop() {}, steer: () => false }, msg, agent: cur.agent, prov: cur.prov, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
+          bpick = await claimBrowser({ ...bopts(cur.agent), token: msg.id, aborted: gone });
+          held = bpick.held;
+          if (bpick.aborted || gone()) { release(false); return { stopped: true, text: '' }; }
+          msg.browserMode = bpick.mode;
+          if (bpick.note && bpick.note !== told) this.#notice(s, msg, bpick.note, true);
+          told = bpick.note;
+          if (cur.bmode !== bpick.mode || cur.bchannel !== bpick.channel) cur = prepare(cur.agent);
+        }
+        try { return await cur.start(p, rid).done; } finally { release(); }
+      };
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
       const saved = conv ? conv.id : s.providerSessions[agentId];
@@ -4325,12 +4375,12 @@ export class Orchestrator {
       const recall = once ? { text: '', chars: 0 } : await this.#recall(ctx, agent, msg, !!resumeId);
       // 카드 전용 대화를 이어 갈 때는 놓친 대화를 붙이지 않는다(그 대화는 열 때 [이전 대화]를 받았고, 세션 대화의 놓친 대화 계산과 섞지 않는다)
       const firstPrompt = once ? full : recall.text + (resumeId ? (conv ? prompt : this.#withMissed(prompt, ctx, agent)) : prov.caps.resume ? this.#withHistory(prompt, s, msg, undefined, recall.chars, { ctx, agent, prov }) : prompt);
-      res = await cur.start(firstPrompt, resumeId).done;
+      res = await callCli(firstPrompt, resumeId);
       // (한도 오류는 이어하기 실패가 아니다: "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
       if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else delete s.providerSessions[agentId];
-        res = await cur.start(recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null).done;
+        res = await callCli(recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
       }
       // 사용량 한도로 멈추면 여유 있는 다른 AI가 지금까지 쓴 내용을 이어받아 끝낸다
       const tried = [agent.provider];
@@ -4364,7 +4414,7 @@ export class Orchestrator {
           this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: '\n\n' });
         }
         this.#state(s.id, agentId, 'thinking', tr('{to}가 이어받는 중…', { to: PROVIDERS[next.provider]?.label || next.provider }));
-        res = await cur.start(continuationPrompt(nextPrompt, partial, from, tr, facts), null).done;
+        res = await callCli(continuationPrompt(nextPrompt, partial, from, tr, facts), null);
       }
       // 실행 중 주입 못 한 추가 지시는 이어서 처리(한 번 실행에는 주지 않는다. 긴 세션의 보통 회의 차례는 받으니 그 차례의 대화에 이어서 넣는다, 결정 0023)
       const drainSteer = async () => {
@@ -4377,7 +4427,7 @@ export class Orchestrator {
         const rid = cur.prov.caps.resume ? res.providerSessionId : null;
         const follow = rid ? `${tr('[추가 지시]')}\n${t}` : `${full}\n\n${tr('[네 이전 답변]')}\n${msg.text.slice(-MAX_PREV)}\n\n${tr('[추가 지시 — 이걸 반영해서 이어서 답해]')}\n${t}`;
         remember(res.providerSessionId);
-        res = await cur.start(follow, rid).done;
+        res = await callCli(follow, rid);
       }
       };
       // 답이 질문으로 끝났으면 질문부터 받는다(추가 지시를 먼저 처리하면 이미 지나간 질문이 카드로 뜬다). 밀린 추가 지시는 답을 받은 뒤에 처리한다
@@ -4390,7 +4440,7 @@ export class Orchestrator {
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);
         const nudge = tr('도구를 더 쓰지 말고, 지금까지 알아낸 것과 네 지식으로 요청에 대한 최종 답변을 바로 글로 써줘.');
-        res = await cur.start(rid ? nudge : `${full}\n\n${tr('[중요]')} ${nudge}`, rid).done;
+        res = await callCli(rid ? nudge : `${full}\n\n${tr('[중요]')} ${nudge}`, rid);
       }
       // 에이전트가 사용자에게 물으면(답 끝의 oc-ask 블록) 선택 카드를 띄우고, 답을 받아 같은 답 안에서 이어 간다
       // 진행자에게 질문(결정 0031): 일 카드 차례의 답이 oc-lead 로 끝나면(질문 블록을 다 받은 뒤) 진행자 답을 받아 같은 대화로 이어 간다(같은 카드 시작).
@@ -4418,12 +4468,12 @@ export class Orchestrator {
         const rid = cur.prov.caps.resume ? res.providerSessionId : null;
         remember(res.providerSessionId);
         this.#state(s.id, agentId, 'thinking', tr('답을 받아 이어서 진행 중…'));
-        res = await cur.start(rid ? reply : fresh(), rid).done;
+        res = await callCli(rid ? reply : fresh(), rid);
         // 오래 기다린 사이 CLI 대화가 없어졌으면 새 대화로 한 번 다시 한다
         if (res.error && rid && !res.stopped && !res.looped && !isQuotaError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
           this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
           if (conv) delete conv.id; else delete s.providerSessions[agentId];
-          res = await cur.start(fresh(), null).done;
+          res = await callCli(fresh(), null);
         }
         if (!asking()) await drainSteer();
       }
@@ -4455,11 +4505,11 @@ ${lead.reply}`;
       const ridL = cur.prov.caps.resume ? res.providerSessionId : null;
       remember(res.providerSessionId);
       this.#state(s.id, agentId, 'thinking', tr('진행자 답을 받아 이어서 진행 중…'));
-      res = await cur.start(ridL ? lead.reply : freshLead(), ridL).done;
+      res = await callCli(ridL ? lead.reply : freshLead(), ridL);
       if (res.error && ridL && !res.stopped && !res.looped && !isQuotaError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else delete s.providerSessions[agentId];
-        res = await cur.start(freshLead(), null).done;
+        res = await callCli(freshLead(), null);
       }
       if (!asking()) await drainSteer();
       }
@@ -4467,6 +4517,8 @@ ${lead.reply}`;
     } catch (e) {
       res = { error: e.code === 'ENOENT' ? e.message : tr('실행 실패: {msg}', { msg: e.message }) };
     } finally {
+      // 앱 전용 프로필은 CLI 호출이 끝날 때 놓는다(callCli). 호출 도중 예외로 여기 왔어도 남지 않게 맨 먼저 한 번 더(결정 0034)
+      release();
       ctx.handles.delete(agentId);
       ctx.waitNotes.delete(agentId); // 기다리는 동안 받은 지시는 이번 실행에만 넣는다
       // 토큰이 들어갈 수 있는 임시 MCP 설정 파일은 실행이 끝나면 지운다
@@ -4613,9 +4665,9 @@ ${lead.reply}`;
   // 규칙 파일 읽기 줄도 넣지 않는다(차례마다 파일을 읽는 비용, 결정 0017·0023)
   // 읽기 전용을 글 지시로만 묶는 AI(caps.permissions 가 false: Hermes·API·내 PC 모델)의 그 실행만 읽기 전용인 차례는 예전처럼 시스템 지시의 권한 문장을 읽기 전용 문장으로 바꾼다.
   // 그런 AI 에게는 글이 막는 장치의 전부라 "고칠 수 있어"와 부딪히는 문장을 같이 주지 않는다(이 AI 들만 그 차례의 시스템 지시가 달라진다. 결정 0023)
-  // → { text: 시스템 지시, head: 새 대화의 첫 프롬프트 앞머리(없으면 ''), headKeys·headParts: 앞머리 가운데 이어 가는 대화에 따로 붙일 수 있는 줄('rules' 규칙 파일 읽기, 'ask' 묻기 안내, 'browser' 브라우저 줄),
+  // → { text: 시스템 지시, head: 새 대화의 첫 프롬프트 앞머리(없으면 ''), headKeys·headParts: 앞머리 가운데 이어 가는 대화에 따로 붙일 수 있는 줄('rules' 규칙 파일 읽기, 'ask' 묻기 안내, 'browser'·'browserProfile'·'browserAside' 브라우저 방식별 줄),
   //     notes: { text: 시스템 지시에 넣은 노트 글, refs: 참고 블록, rules·refItems: 이번에 고른 항목, ids: 고른 항목 id }, notesHash: 역할 노트 전체의 해시(이어 가는 대화에 다시 줄지 정할 때), notesError: 역할 노트 파일을 못 읽어서 노트 없이 만듦 }
-  // browser: 이번 호출에 내장 브라우저 커넥터가 붙는다(결정 0029). 화면 찍기와 웹 페이지 글을 자료로 볼 것을 앞머리 한 줄로
+  // browser: 이번 호출에 붙는 내장 브라우저 커넥터의 방식('profile'·'isolated'·'aside', 결정 0029·0034. 안 붙으면 false). 화면 찍기와 웹 페이지 글을 자료로 볼 것을 앞머리 한 줄로
   #system(agent, cwd, canAsk = false, request = '', talk = false, browser = false) {
     // 비대화형 실행에선 권한 요청이 자동 거부되므로, 할 수 있는 일을 미리 알려 헛시도·빈 답을 막는다(실측)
     // 목표의 조사·회의 차례(결정 0017, readOnlyRun): 그 AI가 읽기 전용을 실제로 막는지(caps.permissions: CLI 인자나 앱이 막는다), 도구만 있고 못 막는지, 도구가 없는지.
@@ -4656,9 +4708,12 @@ ${lead.reply}`;
       // 그 실행만 읽기 전용으로 내린 조사·회의 차례에는 붙이지 않는다(차례마다 파일을 읽는 비용, 결정 0017)
       rules: agent.permission === 'plan' && !agent.readOnlyRun && !talk && caps?.tools ? tr('작업 폴더에 CLAUDE.md·AGENTS.md 같은 프로젝트 규칙 파일이 있으면 먼저 읽어.') : '',
       ask: canAsk ? askNote() : '',
-      browser: browser ? browserHead() : '',
+      // 브라우저 방식마다 다른 줄(결정 0034). 방식이 바뀐 이어 가는 대화가 새 방식의 줄을 받게 열쇠도 다르다(빈 브라우저는 예전 열쇠 'browser' 그대로)
+      browser: browser === true || browser === 'isolated' ? browserHead('isolated') : '',
+      browserProfile: browser === 'profile' ? browserHead('profile') : '',
+      browserAside: browser === 'aside' ? browserHead('aside') : '',
     };
-    const head = [agent.readOnlyRun && !textOnly ? roPerm(agent.readOnlyRun, caps) : '', headParts.rules, headParts.ask, headParts.browser, notes.refs];
+    const head = [agent.readOnlyRun && !textOnly ? roPerm(agent.readOnlyRun, caps) : '', headParts.rules, headParts.ask, headParts.browser, headParts.browserProfile, headParts.browserAside, notes.refs];
     return {
       text: parts.filter(Boolean).join('\n'), head: head.filter(Boolean).join('\n'), headParts, headKeys: Object.keys(headParts).filter((k) => headParts[k]),
       notes: { text: notes.text, refs: notes.refs, rules: notes.rules, refItems: notes.refItems, ids: notes.ids }, notesHash: notesHash(notes.key), notesError: !!notes.error,
@@ -5567,6 +5622,7 @@ ${lead.reply}`;
   control(sessionId, { action, agentId = null, text = '', askId = null, answers = null, skip = false, to = null, pick = null, hash = null, msgId = null, round = null, picks = null }) {
     const ctx = this.ctx.get(sessionId);
     if (!ctx) throw Object.assign(new Error(tr('진행 중인 작업이 없어.')), { status: 409 });
+    ctx.humanAt = Date.now(); // 사람이 이 실행에 손을 댔다(타이머가 다시 시작한 실행도 다음 호출부터 사람이 보는 실행, 결정 0034)
     const { s } = ctx;
     // 대기 사유마다 받을 수 있는 동작만 통과시킨다(예: 승인 대기 중 '건너뛰기'가 승인으로 처리되면 안 됨)
     // 목표(결정 0015): 판정 뒤에 묻는 대기(mission)와 호출 상한 대기(cap)

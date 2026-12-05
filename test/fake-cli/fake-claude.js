@@ -8,8 +8,8 @@ const args = process.argv.slice(2);
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const val = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : null);
-// 기록 줄마다 프로세스 번호(pid)를 적는다: 두 CLI 가 동시에 떠도 차례 글이 어느 프로세스 것인지 가릴 수 있게
-if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, args, key: (process.env.ANTHROPIC_API_KEY || '').slice(-4), tok: (process.env.ANTHROPIC_AUTH_TOKEN || '').slice(-4) })}\n`);
+// 기록 줄마다 프로세스 번호(pid)를 적는다: 두 CLI 가 동시에 떠도 차례 글이 어느 프로세스 것인지 가릴 수 있게. pw: 받은 환경의 PLAYWRIGHT_MCP_* 이름(결정 0034, 값은 적지 않는다)
+if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, args, key: (process.env.ANTHROPIC_API_KEY || '').slice(-4), tok: (process.env.ANTHROPIC_AUTH_TOKEN || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)) })}\n`);
 // 받은 지침 파일 내용도 남긴다(실행이 끝나면 서버가 지우므로 여기서 읽음)
 const sysFile = val('--append-system-prompt-file');
 const sysText = sysFile ? (() => { try { return fs.readFileSync(sysFile, 'utf8'); } catch { return ''; } })() : '';

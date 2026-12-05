@@ -31,7 +31,7 @@ import { tr, bindLang, serverLang } from './i18n.js';
 import { Scheduler, cleanSchedule } from './scheduler.js';
 import { alive } from './mission.js';
 import { cleanTier, cleanLadder } from './mission.js';
-import { browserRoute, cleanBrowserSettings } from './browser.js';
+import { browserRoute, browserProfileRoute, cleanBrowserSettings } from './browser.js';
 import { exportRun } from './report.js';
 import os from 'node:os';
 
@@ -218,7 +218,8 @@ function openFolder(dir) {
 }
 
 // schedule: 예약 작업 시계(테스트는 끄고 tick 을 직접 부른다). onQuit: 앱 화면의 "끄기"를 눌렀을 때(실행기가 넘김)
-export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null } = {}) {
+// browserEnv: 브라우저 방식(결정 0034)의 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(시험용. 없으면 server/browser.js 의 BROWSER_ENV)
+export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null } = {}) {
   const dirs = dataDirs(home);
   ensureDirs(dirs);
   // 지난번에 앱이 비정상으로 꺼졌으면 그때 띄운 CLI가 남아 사용량을 쓰지 않게 끈다
@@ -240,7 +241,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const providers = new ProviderRegistry(store);
   const memory = new MemoryStore(path.join(dirs.home, 'memory'));
   const notes = new NoteStore(path.join(dirs.home, 'notes')); // 역할 노트(에이전트마다 파일 하나, 결정 0013)
-  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes });
+  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv });
   const scheduler = new Scheduler({ store, orch, bus });
   const watch = new SessionWatch(bus);
   const board = new Board({ store, orch, bus, appHome: dirs.home });
@@ -727,6 +728,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
 
   browserRoute(route, { shots: orch.browser, store }); // 에이전트 브라우저가 찍은 화면 그림(결정 0029)
+  browserProfileRoute(route, { dirs, store, lock: orch.profileLock, env: orch.browserEnv }); // 앱 전용 프로필의 상태·로그인용 열기·지우기(결정 0034)
 
   // 설정
   route('GET', '/api/settings', () => publicSettings());
@@ -802,7 +804,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
-    Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029). 잘못된 주소는 400
+    Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034). 잘못된 값은 400
     if ('desktopNotify' in b) b.desktopNotify = b.desktopNotify === true;
     if ('phoneNotify' in b) b.phoneNotify = b.phoneNotify === true;
     if ('phoneType' in b) b.phoneType = b.phoneType === 'webhook' ? 'webhook' : 'ntfy';
@@ -1073,6 +1075,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
         server.once('error', reject);
         server.listen(p, host, () => {
           actualPort = server.address().port;
+          orch.appPort = actualPort; // 내장 브라우저가 앱 자신의 주소(토큰이 든 화면)를 열지 못하게 막을 때 쓴다(결정 0034)
           orch.recover(); // 포트를 잡은 뒤에 한다: 이미 켜진 오피스 크루가 있으면 여기까지 오지 않아, 그쪽이 돌리는 세션 파일을 건드리지 않는다
           if (detect) {
             providers.refresh().then((list) => bus.emit('providers', list)).catch(() => {});

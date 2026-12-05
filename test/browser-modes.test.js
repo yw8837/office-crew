@@ -267,6 +267,9 @@ before(async () => {
     setImmediate(() => (fail ? child.emit('error', Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' })) : child.emit('spawn')));
     return child;
   } } });
+  // 가짜 브라우저 파일을 실제로 만든다: 없으면 실제 경로를 못 풀어, 임시 폴더가 줄임 이름(윈도우 실행기)이나 링크(맥)일 때 가짜 전용 검사가 폴더 밖으로 본다
+  fs.mkdirSync(path.join(t.root, 'fake-browser'), { recursive: true });
+  for (const n of ['chrome.exe', 'msedge.exe']) fs.writeFileSync(path.join(t.root, 'fake-browser', n), '');
 });
 after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } });
 

@@ -168,7 +168,9 @@ test('라우팅 미리보기도 실제 실행처럼 한도 임박 AI를 빼고 �
   t.app.store.usage.limits = { codex: { windows: { seven_day: { pct: 99, resetsAt: later() } }, observedAt: Date.now() } };
   assert.equal(await pv(), 'claude');
   const presets = (await t.api('GET', '/api/acp/presets')).json;
-  assert.ok(presets.length >= 5);
+  assert.ok(presets.length >= 6);
+  // 안티그래비티 CLI 는 공식 ACP 서버(agy acp)로만 붙인다(결정 0033)
+  assert.deepEqual(presets.filter((p) => p.id === 'antigravity').map((p) => [p.command, ...p.args]), [['agy', 'acp']]);
   assert.ok(presets.every((p) => p.command !== 'npx'), '공식 CLI 가 직접 ACP 를 지원하는 것만');
 });
 

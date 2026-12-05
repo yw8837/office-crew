@@ -1,6 +1,6 @@
 # 0002: Google Antigravity CLI isn't supported
 
-- Status: Accepted
+- Status: Replaced by [0033](0033-antigravity-cli-over-acp.md) (2026-12-05), after the terms changed
 - Date: 2026-11-02 (recorded 2026-11-10)
 - Related: `CHANGELOG.md` 1.0.0, README "Using your accounts"
 

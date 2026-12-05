@@ -11,6 +11,8 @@ import { tr } from '../i18n.js';
 // 각 회사의 공식 CLI 가 직접 ACP 를 지원하는 것만 넣는다(Claude·Codex 는 앱이 공식 CLI 로 직접 연결하므로 제3자 어댑터는 넣지 않음)
 export const ACP_PRESETS = [
   { id: 'gemini-acp', name: 'Gemini CLI (ACP)', command: 'gemini', args: ['--acp'] },
+  // 안티그래비티 CLI: 약관이 수정 없는 공식 CLI 를 ACP 로 감싸는 것을 허용한다(결정 0033). 로그인은 CLI 가 맡고 앱은 그 파일을 읽지 않는다
+  { id: 'antigravity', name: 'Antigravity CLI', command: 'agy', args: ['acp'] },
   { id: 'hermes-acp', name: 'Hermes Agent (ACP)', command: 'hermes', args: ['acp'] },
   { id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] },
   { id: 'goose', name: 'Goose', command: 'goose', args: ['acp'] },

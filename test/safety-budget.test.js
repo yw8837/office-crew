@@ -58,7 +58,7 @@ test('Claude 실행에는 항상 로그인 파일 읽기 거부 설정이 붙고
     for (const p of ['.credentials.json', '.codex/auth.json']) assert.ok(deny.some((d) => d.startsWith('Read(') && d.includes(p)), p);
     // 앱 비밀과 추가 계정은 데이터 폴더 절대 경로로만 막아 정상 프로젝트 파일(locales/accounts/ko/auth.json 등)은 막지 않는다
     const home = path.resolve(t.root, 'home').replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/^\/+/, '');
-    for (const f of ['settings.json', '.token', 'accounts/*/auth.json']) assert.ok(deny.includes(`Read(//${home}/${f})`), f);
+    for (const f of ['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**']) assert.ok(deny.includes(`Read(//${home}/${f})`), f); // browser-profile: 진짜 브라우저 방식의 앱 전용 프로필(결정 0034)
     assert.ok(!deny.some((d) => d.includes('**/accounts/')));
     assert.ok(!fs.existsSync(lastArgs('claude')[lastArgs('claude').indexOf('--settings') + 1]));
   }

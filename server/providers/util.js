@@ -212,6 +212,13 @@ export function toolCategory(name = '') {
   return 'tool';
 }
 
+// 앱이 내장 브라우저 커넥터(결정 0029·0034)를 붙이는 실행에서 CLI 환경에서 뺄 변수: 이 PC 의 PLAYWRIGHT_MCP_* 가 CLI 를 거쳐 Playwright MCP 서버로 넘어가
+// 앱이 정한 인자에 없는 옵션(시작 스크립트·남의 브라우저에 붙기·실행 파일 경로·추가 능력 등)을 더하지 않게. CLI 가 MCP 서버에 넘기는 환경은 앱이 정하지 못해서 이것뿐이다
+export function browserEnvUnset(connectors = []) {
+  if (!connectors.some((c) => c?.builtin === 'browser')) return [];
+  return Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k));
+}
+
 // 윈도우는 환경변수 이름의 대소문자를 구분하지 않으므로 대소문자 무시하고 지운다
 function withoutKeys(env, keys) {
   if (!keys.length) return env;

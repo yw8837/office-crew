@@ -6,7 +6,8 @@ const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 let input = '';
 process.stdin.on('data', (d) => { input += d; });
 process.stdin.on('end', async () => {
-  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4) })}\n`);
+  // pw: 받은 환경의 PLAYWRIGHT_MCP_* 이름(결정 0034, 값은 적지 않는다)
+  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)) })}\n`);
   const resume = args[0] === 'exec' && args[1] === 'resume' ? args[2] : null;
   out({ type: 'thread.started', thread_id: resume || `codex-thread-${process.pid}` });
   out({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'skipping MCP tool hook in plugin.json: MCP invocation is not available yet' } });

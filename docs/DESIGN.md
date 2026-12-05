@@ -36,7 +36,7 @@ server/report.js            완주 보고: 끝난 목표의 사실 묶기(buildR
 server/memory.js            프로젝트 기억(결정 0004): 원문 조각·색인·검색, 검색에서 뺀 보고(hidden.json, 결정 0025), 토큰 모양 가리기(redact), 반복 실패 줄 파일(failures.json: addFailures·failures·dropFailures, 결정 0030)
 server/proof.js             만들기·글 카드의 바꾼 파일 대조: git 상태 한 장(gitState)·두 커밋 사이 파일(gitDiffNames)·상태 차이(changedSet)·카드 하나 판단(proofCheck)(결정 0025)
 server/teamdoc.js           문서로 팀 짜기(결정 0024): 글 문서 붙인 "팀 짜 줘" 알아보기(낱말 규칙), 쓰는 사람 고르기, 문서 읽기, 초안 프롬프트, oc-team 블록 읽기·정리(cleanTeamDraft), 팀 제안 카드 처리(만들기·그만·그냥 보내기)
-server/browser.js           웹 브라우저 쓰기(결정 0029): 붙일지 판단(browserUse), 내장 커넥터(browserConnector, 고정 버전·허용·차단 도구), 앞머리 줄, 출력 폴더의 화면 그림 기록(BrowserShots: onTool·상한 prune·file), 그림 라우트
+server/browser.js           웹 브라우저 쓰기(결정 0029): 붙일지 판단(browserUse), 내장 커넥터(browserConnector, 고정 버전·허용·차단 도구), 앞머리 줄, 출력 폴더의 화면 그림 기록(BrowserShots: onTool·상한 prune·file), 그림 라우트. 브라우저 방식(결정 0034): 설치 찾기(findBrowser), 방식 고르기(pickBrowserMode, CLI 호출마다 고르고 잡기 claimBrowser), Aside 커넥터(asideConnector), 앱 전용 프로필 잠금(ProfileLock, 크롬 잠금 파일 profileLocked), 프로필 상태·열기·지우기·잠금 풀기 라우트(browserProfileRoute)
 server/usage.js             토큰·비용 집계, 계정 한도
 server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026): 앞 대화 절반(leanTurns), 앞 단계 결과 끝부분(prevTail), 조사 노트 파일(writeNote: 일 단계용 work/·회의용 meeting/ 하위 폴더)과 요약(noteSummary), 목표가 끝나면 노트 폴더 지우기(dropNotes), 줄였다는 알림 두 줄(prevNote·noteNote)
 server/catalog.js           스킬·커넥터·플러그인 목록
@@ -58,7 +58,7 @@ public/js/views/stage.js    흐름 무대(나눠 보기의 위쪽 그림, FlowSt
 public/js/flow-graph.js     흐름도의 모델(DOM 없음): 목표 하나 → 마디·선(flowModel), 패널 너비 안의 자리와 SVG 경로(flowLayout), 화살표 키 이동(flowNext), 상태의 기호·낱말·모양(stateInfo), 글 너비 어림(fitText)(결정 0030)
 public/js/views/flowmap.js  오른쪽 패널의 "흐름도" 탭(FlowMap): flow-graph.js 의 자리를 SVG 로 그린다. 마디를 누르면 그 메시지로(결정 0030)
 public/js/views/teamdoc.js  팀 제안 카드(TeamCard, 결정 0024)
-public/js/views/browser.js  웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정 카드, 오른쪽 패널의 "브라우저" 탭, 도구 블록의 작은 그림
+public/js/views/browser.js  웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정 카드(방식·채널 고르기와 앱 전용 프로필 상태, 결정 0034), 오른쪽 패널의 "브라우저" 탭, 도구 블록의 작은 그림
 public/js/office/*.js       사무실 렌더러(독립 모듈)
 public/css/*.css
 test/*.test.js              node:test
@@ -80,7 +80,7 @@ Session  { id, title, titleFrom?(제목을 만든 사용자 말 id), titleLocal?
            providerSessions:{ [agentId]: string }, sessionProvider:{ [agentId]: providerId },
            usageBase?:{ [agentId]: { id, input, output, cacheRead, cacheWrite, cost } }(Claude 사용량의 직전 누적. id 는 다음 호출이 이어 갈 CLI 대화 id 이고, 그 대화를 그대로 이어 갈 때만 뺀다. 믿을 수 없게 되면 지운다. 결정 0012),
            noteHashes?:{ [agentId]: string }(이어 갈 수 있는 AI 의 대화가 마지막으로 끝까지 받은 역할 노트 전체의 해시: 하는 일과 받을 수 있는 확정 항목(`notesKey`, 요청마다 달라지는 고른 묶음이 아니다). 없으면 노트를 받은 적 없는 걸로 본다. 이어 가는 실행에서 다르면 바뀐 노트 블록만 다시 붙인다(Codex·Claude 모두). 결정 0013·0023),
-           convSent?:{ [agentId]: { id, head:['rules'|'ask'|'browser'], calls, items:[itemId] } }(그 에이전트의 이어 갈 대화(id)가 받은 앞머리 구성(규칙 파일 줄·묻기 안내), 그 줄을 붙인 뒤 이어 간 호출 수, 받은 역할 노트 항목 id. id 가 지금 이어 갈 대화와 다르면 모른다고 본다. 결정 0023),
+           convSent?:{ [agentId]: { id, head:['rules'|'ask'|'browser'|'browserProfile'|'browserAside'], calls, items:[itemId] } }(그 에이전트의 이어 갈 대화(id)가 받은 앞머리 구성(규칙 파일 줄·묻기 안내), 그 줄을 붙인 뒤 이어 간 호출 수, 받은 역할 노트 항목 id. id 가 지금 이어 갈 대화와 다르면 모른다고 본다. 결정 0023),
            importedFrom?:{ source:'claude'|'codex', id, cwd, total, at, agentId?(불러올 때 만든 에이전트), remembered?(불러온 대화를 프로젝트 기억에 다 넣었음), cleared?(대화를 비웠음: 불러온 대화를 더는 건네지 않는다), checked?(원문이 없어 원래 기록을 다시 읽어 봤음) }, messages:[Message], runs:[Run],
            goalMode?:boolean(목표 모드, 결정 0014), mission?:Mission }
 Mission  (세션에 하나. 새 목표가 끝난 목표를 덮어쓴다. 결정 0014·0015·0016·0017·0018·0019)
@@ -191,6 +191,7 @@ emit(ev):
 - 도구 규칙: 허용 21개를 도구 이름마다(Claude `--allowedTools mcp__crew-browser__<도구>`, Codex `enabled_tools`·`default_tools_approval_mode="approve"`), 막는 다섯(`browser_run_code_unsafe`·`browser_evaluate`·`browser_file_upload`·`browser_drop`·`browser_set_storage_state`)은 Claude `--disallowedTools`·Codex `disabled_tools`. 파일을 쓰는 `filename` 인자를 받는 허용 도구 여섯은 Claude 에서 `mcp__crew-browser__<도구>(filename:*)` 거부 규칙으로 막는다(Codex 는 작업 루트를 출력 폴더로 가둔다).
 - 앞머리(결정 0023)의 `browser` 줄: 페이지를 바꾸면 파일 이름 없이 화면을 한 번 찍기, 웹 페이지 글은 자료.
 - 화면: 브라우저 도구가 끝나면(`#onEvent` → `BrowserShots.onTool`, Claude 하위 에이전트의 `↳ ` 이름 포함) 그 도구가 시작한 뒤 출력 폴더에 생긴 가장 새 그림(링크 제외)을 그 블록의 `shot` 으로. 주소·제목은 결과의 `### Page` 단락이 하나일 때 그 안에서만 읽는다. 세션 폴더는 파일 200개·100MB 상한(그림 아닌 파일·하위 폴더 포함, 링크는 안 따라감, 오래된 것부터 지움). 세션을 지우면 `Store.onDelete` 로 폴더와 쓴 그림 기록을 지우고, 실행 중에 지워졌으면 그 실행이 끝날 때 다시 지운다. 그림은 `GET /api/browser/…` 로만, 그 세션에 기록된 파일만.
+- 방식(결정 0034): 설정 `browserMode`(`auto`·`profile`·`isolated`·`aside`, 없거나 `auto` 면 설치된 크롬·엣지를 찾았을 때 `profile`)·`browserChannel`(`auto`·`chrome`·`msedge`)·`asideSignedIn`. `#runAgentBody` 가 답을 만들 때 `previewBrowser` 로 미리 보고(답의 `browserMode`), CLI 호출마다 그 바로 앞(`callCli`)에서 `claimBrowser` 로 다시 정하고 `profile` 이면 `Orchestrator.profileLock` 을 답 id 로 잡았다가 호출이 끝나면 놓는다(질문 창·진행자 답을 기다리는 동안은 풀림). 방식이 바뀌면 `prepare` 로 커넥터·앞머리를 다시 만들고, 내려간 까닭은 하나로 모은 조용한 알림(까닭이 바뀔 때만). 쓰는 중 = 다른 호출·로그인용 창(창마다 `login:<무작위>`)·프로필 폴더의 크롬 잠금 파일(`lockfile`·`SingletonLock`). 사람이 안 보는 실행(예약 실행 `s.scheduleId`, 타이머가 다시 시작한 실행 `ctx.autoAt`·`#waitReset` 뒤 시작. 사람이 손대면 `ctx.humanAt` 로 다음 호출부터 보통)·링크 프로필 폴더(`profileDirOk`)·브라우저 없음·Aside 못 붙임도 내려간다. 잠금 파일 기다림(`env.settleMs`)은 중지·건너뛰기로 끊기고, 실패하면 놓은 시각을 지운다. 두 Playwright 방식 모두 앱 자신의 주소(`appOrigins(orch.appPort)`)를 `--blocked-origins` 로 준다. `profile` 은 `--isolated --headless` 대신 `--browser <채널> --user-data-dir <데이터 폴더>/browser-profile`(`dirs.browserProfile`)이고 `browser_network_request` 를 허용에서 빼 차단에 더한다(나머지 인자·도구 규칙은 같다). Claude 의 실행 설정은 `Read(<데이터 폴더>/browser-profile/**)` 를 거부하고, 내장 브라우저를 붙인 실행은 CLI 환경에서 `PLAYWRIGHT_MCP_*` 를 뺀다(`browserEnvUnset`). `aside` 는 `crew-aside` = `aside mcp --incognito`(`asideSignedIn` 이면 `--incognito` 없음), 허용 `exec`·`browser_profiles`, 차단 `repl`·`memory_search`, 출력 폴더·화면 기록 없음. 앞머리 줄은 방식마다 열쇠가 다르고(`browser`·`browserProfile`·`browserAside`), 대화가 받은 기록(`convSent.head`)에는 지금 방식의 열쇠만 남긴다. 시험은 `createApp({ browserEnv })` 로 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(`startTestApp` 기본은 "없음". `OFFICE_CREW_FAKE_ONLY` 면 기본 찾기도 "없음", `launchBrowser` 도 시험 폴더 밖을 띄우지 않는다).
 
 ### 이어갈 대화(resume)
 - `providerSessions[agentId]`에 CLI 대화 id, `sessionProvider[agentId]`에 그 대화를 만든 프로바이더를 같이 저장한다. 지금 실행할 프로바이더가 다르면(자동 라우팅·이어받기로 바뀜) 이어하기를 하지 않는다.
@@ -277,6 +278,10 @@ POST /api/sessions/:id/handoff      {agentId?} 인수인계 메모 쓰게 하기
                                     데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js)
 POST /api/uploads                    (바이너리 본문, X-File-Name) → {id,name,mime,size}
 GET  /api/browser/:sessionId/:agentId/:file   에이전트 브라우저가 찍은 화면 그림(있는 세션의 메시지에 기록된 파일, 그 폴더 안의 PNG·JPEG·WebP 내용만, nosniff. 결정 0029)
+GET  /api/browser/profile            앱 전용 프로필 상태(결정 0034): 찾은 브라우저 채널 이름만(경로 없음, 고른 채널이 없으면 있는 다른 채널), 설정 값(setting)과 정해진 방식(mode), 프로필 유무·대략 크기(10초 기억), 잡힘(agent·login·잠금 파일이면 browser), aside 명령 유무(Aside 를 골랐을 때만, 아니면 null)
+POST /api/browser/profile/open       찾은 브라우저를 --user-data-dir=<프로필>·--no-first-run 만 붙여 띄우고 spawn·error 를 확인한 뒤 답한다(본문을 읽지 않음). 잡혀 있거나 잠금 파일이 있으면 409, 가짜 전용 시험에서 시험 폴더 밖 실행 파일은 400
+POST /api/browser/profile/clear      프로필 폴더 지우기(데이터 폴더 안의 보통 폴더만, 안의 링크는 안 따라감). 잡혀 있거나 잠금 파일이 있으면 409
+POST /api/browser/profile/unlock     크롬 잠금 파일만 지우기(SingletonLock 은 이 PC 의 끝난 프로세스를 가리킬 때만. 살아 있는 프로세스·다른 호스트·모르는 형식·지워지지 않는 lockfile 이면 409). 앱이 잡고 있으면 409
 GET  /api/uploads/:id
 GET/PUT /api/settings               (apiKeys·authMode·failover·acpAgents 검증, 일부만 보내도 나머지 유지. limitCap 0~100 정수(숫자가 아니면 90)·savings normal|lean, 결정 0026. transientRetry 불리언(false 만 끔, 결정 0030))
 POST /api/agents/fixed-text          {id?, name, role, systemPrompt, skills, provider, permission} → {chars, skills, heavy, skillList}: 저장 전 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(10,000자 이상이면 heavy). 스킬 본문은 보내지 않는다(결정 0026)

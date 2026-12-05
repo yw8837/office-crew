@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuick, authEnv } from './util.js';
+import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuick, authEnv, browserEnvUnset } from './util.js';
 import { TurnFeeder } from './feeder.js';
 import { tr } from '../i18n.js';
 
@@ -58,12 +58,12 @@ function permArgs(p) {
 // 절대 경로 → Claude Code 권한 규칙의 절대 경로 표기(//c/Users/…)
 const ruleRoot = (p) => `//${path.resolve(p).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/^\/+/, '')}`;
 
-// 에이전트가 로그인 파일과 앱 비밀(API 키가 든 설정·접속 토큰)을 읽지 못하게 한다(이 실행에만 더하는 설정, 기존 설정은 그대로).
+// 에이전트가 로그인 파일과 앱 비밀(API 키가 든 설정·접속 토큰), 진짜 브라우저 방식의 앱 전용 프로필(로그인 쿠키·토큰, 결정 0034)을 읽지 못하게 한다(이 실행에만 더하는 설정, 기존 설정은 그대로).
 // Read 계열 도구만 막는다. 명령 실행까지 허락한 에이전트의 셸은 막지 못한다
 function crewSettings(appHome) {
   const app = ruleRoot(appHome);
   const paths = ['//**/.credentials.json', '//**/.codex/auth.json', '//**/.hermes/auth.json', '//**/.gemini/oauth_creds.json', '//**/.gemini/google_accounts.json',
-    `${app}/settings.json`, `${app}/.token`,`${app}/accounts/*/auth.json`];
+    `${app}/settings.json`, `${app}/.token`,`${app}/accounts/*/auth.json`, `${app}/browser-profile/**`];
   if (process.env.CODEX_HOME) paths.push(`${ruleRoot(process.env.CODEX_HOME)}/auth.json`);
   return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) } });
 }
@@ -159,7 +159,7 @@ export default {
 
     const h = makeHandle();
     const auth = authEnv(opts.settings, 'claude');
-    const child = spawnCli('claude', args, { cwd, env: auth.env, unset: auth.unset });
+    const child = spawnCli('claude', args, { cwd, env: auth.env, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
     const feeder = new TurnFeeder(child, encode);
     const tools = new Map();
     let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false;

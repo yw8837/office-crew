@@ -895,3 +895,77 @@ test('23. 끊김·이어서와 진행 기록(결정 0022): 막힘 대기·오류
   await h2.api('POST', `/api/sessions/${e1}/control`, { action: 'stop' });
   await done(e1, h2.S, h2.idle);
 });
+
+// 이어서 할 때는 끊긴 자리(at.wait)를 보고 대기 앞의 진행 기록 줄을 다시 적지 않는다(오류 대기는 fromCut, 막힘 대기는 seen). 그래서 대기를 띄우는 순간
+// 바로 저장한 디스크본에 그 줄이 같이 있어야 한다(늦춘 저장 전에 앱이 꺼지면 그 줄은 영영 빠진다). 대기를 알리는 'run' 사건이 나가는 바로 그때 디스크를 읽는다
+test('24. 끊긴 자리와 진행 기록(결정 0016·0022): 오류 대기·막힘 대기를 띄우는 순간 디스크의 진행 기록이 메모리와 같다(원인 모름·막힘·묻는 줄이 끊긴 자리와 같이 저장)', async () => {
+  await app();
+  const { tm } = await team3('저장순서');
+  const h = await reopen();
+  const line = (x) => `${x.kind}|${x.fail || ''}|${x.text}`;
+  const seen = new Map(); // "세션 id|대기 이유/종류" → 대기를 알린 순간의 디스크와 메모리
+  const off = h.app.bus.on((type, data) => {
+    const hold = type === 'run' && data.run?.hold;
+    const key = hold && `${data.sessionId}|${hold.reason}/${hold.kind || ''}`;
+    if (!hold || seen.has(key)) return;
+    let disk = null;
+    try { disk = JSON.parse(fs.readFileSync(path.join(h.app.store.dirs.sessions, `${data.sessionId}.json`), 'utf8')).mission; } catch { /* 아래에서 null 로 떨어진다 */ }
+    seen.set(key, { wait: disk?.at?.wait || null, disk: (disk?.log || []).map(line), mem: h.S(data.sessionId).mission.log.map(line) });
+  });
+  try {
+    const e1 = await goal(tm.id, 'CARDFAIL', { h });
+    const e = await t.waitFor(() => seen.get(`${e1}|error/`), 30000, '오류 대기');
+    assert.equal(e.wait?.reason, 'error', JSON.stringify(e.wait));
+    assert.equal(e.mem.filter((x) => x.startsWith('error|unknown|')).length, 1, JSON.stringify(e.mem));
+    assert.deepEqual(e.disk, e.mem, '오류 대기: 원인 모름 줄이 끊긴 자리와 같은 저장에 있다');
+    await h.api('POST', `/api/sessions/${e1}/control`, { action: 'stop' });
+    await done(e1, h.S, h.idle);
+    const b1 = await goal(tm.id, 'CARDBLOCK', { h });
+    const b = await t.waitFor(() => seen.get(`${b1}|mission/blocked`), 30000, '막힘 대기');
+    assert.equal(b.wait?.kind, 'blocked', JSON.stringify(b.wait));
+    assert.ok(b.mem.some((x) => x.startsWith('blocked|blocked|')) && b.mem.some((x) => x.startsWith('ask|')), JSON.stringify(b.mem));
+    assert.deepEqual(b.disk, b.mem, '막힘 대기: 막힘 줄·묻는 줄이 끊긴 자리와 같은 저장에 있다');
+    await h.api('POST', `/api/sessions/${b1}/control`, { action: 'stop' });
+    await done(b1, h.S, h.idle);
+  } finally { off(); }
+});
+
+// 카드 단계가 끝나면 카드 줄(#cardsAfter)과 다음 자리를 같은 저장에 넣는다. 바꾼 파일 대조(git, 결정 0025)를 기다리는 사이에 늦춘 저장(50ms)만 디스크에 닿고
+// 그 틈에 앱이 꺼지면, 이어서 할 때 끝낸 카드를 다시 판정해 카드 요약 줄이 두 번 적혔다. 그 틈에 닿는 늦춘 저장은 대조가 작업 폴더를 물을 때(cwdOf) 바로 저장해서
+// 흉내 내고(저장은 언제 일어나도 디스크가 이어서 하기에 맞아야 한다), 카드 요약 줄이 처음 디스크에 닿은 저장 바로 뒤에 앱이 꺼진 것으로 한다(그 뒤 저장은 막는다)
+test('25. 끊긴 자리와 카드 줄(결정 0016·0022·0025): 카드 단계 뒤 바꾼 파일 대조를 기다리는 사이에 꺼졌다 이어서 해도 카드 요약 줄은 한 번', async (c) => {
+  let git = true;
+  try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { git = false; }
+  if (!git) { c.skip('git 이 없어 바꾼 파일 대조가 돌지 않음'); return; }
+  await app();
+  const { tm } = await team3('대조틈');
+  const cwd = path.join(t.root, 'repo-gap');
+  fs.mkdirSync(cwd, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd });
+  fs.writeFileSync(path.join(cwd, 'README.md'), 'x');
+  const h = await reopen();
+  const summary = (m) => (m?.log || []).filter((x) => x.kind === 'card' && /^".+" 카드: /.test(x.text)).map((x) => x.text);
+  let cut = null; // 카드 요약 줄이 처음 닿은 디스크본의 목표
+  const save = h.app.store.saveSessionNow.bind(h.app.store);
+  h.app.store.saveSessionNow = (s) => {
+    save(s);
+    if (cut || h.app.store.closed) return;
+    let disk = null;
+    try { disk = JSON.parse(fs.readFileSync(path.join(h.app.store.dirs.sessions, `${s.id}.json`), 'utf8')).mission; } catch { return; }
+    if (summary(disk).length) { cut = disk; h.app.store.closed = true; } // 꺼짐: 이 뒤 저장은 디스크에 닿지 않는다
+  };
+  const cwdOf = h.app.orch.cwdOf.bind(h.app.orch);
+  h.app.orch.cwdOf = (s) => { if (!h.app.store.closed) h.app.store.saveSessionNow(s); return cwdOf(s); };
+  const sid = await goal(tm.id, '', { h, cwd });
+  await t.waitFor(() => cut, 60000, '카드 요약 줄이 디스크에 닿음');
+  const k = h.S(sid).runs.at(-1).stages.findIndex((x) => x.mission === 'cards');
+  h.app.store.close = () => {};
+  await h.app.close();
+  const h2 = await reopen();
+  assert.equal((await h2.resume(sid, h2.S(sid).mission.id)).status, 200);
+  await done(sid, h2.S, h2.idle);
+  assert.equal(summary(cut).length, 1, JSON.stringify(summary(cut)));
+  assert.deepEqual(summary(h2.S(sid).mission), summary(cut), '이어서 해도 카드 요약 줄을 다시 적지 않았다');
+  assert.ok(k >= 0 && cut.at.stageIndex > k, `카드 요약 줄과 같은 저장의 끊긴 자리는 카드 단계(${k})를 지났다: ${JSON.stringify(cut.at)}`);
+  assert.equal(h2.S(sid).mission.status, 'done');
+});

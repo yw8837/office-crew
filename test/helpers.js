@@ -89,7 +89,9 @@ export async function addMockTeam(api) {
   return MOCK;
 }
 
-export async function startTestApp() {
+// browserEnv: 브라우저 방식(결정 0034)의 설치 찾기·띄우기·명령 찾기. 기본은 "설치된 크롬·엣지 없음, aside 없음, 띄우기 금지"라
+// 시험이 이 PC 에 설치된 브라우저에 따라 달라지지 않는다(시험이 t.app.orch.browserEnv 를 바꿔 끼울 수 있다)
+export async function startTestApp({ browserEnv = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-test-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -107,7 +109,8 @@ export async function startTestApp() {
   }
   // 첫 실행 기본 데이터는 OS 언어로 만들어지므로, 테스트(한국어 원문 검사)는 한국어로 고정한다
   process.env.LANG = 'ko_KR.UTF-8';
-  const app = createApp({ home: path.join(root, 'home'), port: 0, detect: false });
+  const noLaunch = () => { throw new Error('시험에서 브라우저를 띄우려 했어(browserEnv.launch 를 바꿔 끼워 줘)'); };
+  const app = createApp({ home: path.join(root, 'home'), port: 0, detect: false, browserEnv: { find: () => null, launch: noLaunch, resolve: () => null, ...browserEnv } });
   const port = await app.listen(await freePort());
   app.store.settings.mockSpeed = 0.05;
   // 테스트는 한국어 문구(원문)를 검사하므로 서버 언어를 한국어로 고정한다(OS 언어와 무관하게)

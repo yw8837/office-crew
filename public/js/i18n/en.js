@@ -2981,4 +2981,11 @@ export default {
   "정리를 쓰는 중에 멈춰서 정리 없이 완주 보고만 남겼어.": "It was stopped while the summary was being written, so only the report was kept, without a summary.",
   "진행자 정리 답이 비어서 정리 없이 완주 보고만 남겼어.": "The lead's summary answer was empty, so only the report was kept, without a summary.",
   "데모라 실제로 확인한 것은 없어.": "This is a demo, so nothing was actually checked.",
+  "이어서: 기준 판정은 끝났으니 다시 하지 않고 진행자 정리부터 해.": "Continued: the criteria check had finished, so it isn't run again; starting from the lead's summary.",
+  "진행자 정리를 건너뛰어서 정리 없이 완주 보고만 남겼어.": "The lead's summary was skipped, so only the report was kept, without a summary.",
+  "(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)": "(The call and answer counts don't include this lead's summary call.)",
+  "일 카드(제목은 에이전트가 씀)": "Task cards (titles written by agents)",
+  "실제 호출 {k}번(어림 {min}~{max}번, 진행자 정리 1번은 어림에 없어)": "Actual calls: {k} (estimate {min} to {max}; the lead's summary call isn't in the estimate)",
+  "데모 목표를 끝냈어. 카드는 데모라 결과 파일만 만들었고 실제로 확인한 것은 없어. 먼저 완주 보고의 확인 못 한 것과 카드 줄을 봐 줘.": "The demo goal is finished. The cards are a demo, so they only made result files and nothing was actually checked. Look at the report's unchecked items and card lines first.",
+  "진행자 정리 중이라 이 지시는 이번 목표에 반영되지 않아(추가 지시로 남기기만 해): {text}": "The lead is writing the summary, so this instruction won't be used in this goal (it is only kept as an extra instruction): {text}",
 };

@@ -61,6 +61,12 @@ export const cardLines = (t, cards) => (cards || []).map((c) => [`${c.id} · ${c
   ...(typeof c.left === 'string' ? [t('남은 것(에이전트가 씀): {text}', { text: c.left || t('(빈 칸)') })] : []),
   ...(c.reason ? [t('막힌 까닭(에이전트가 씀): {text}', { text: c.reason })] : [])].join(' · '));
 
+// 실제 호출 줄(완주 보고의 화면과 글 판): "실제 호출 7번(어림 5~9번)". 진행자 정리(결정 0025 개정) 몫을 세기 전 버전이 저장한 어림인데 정리 호출이 있었으면(noSum)
+// 그 1번이 어림 밖이라고 붙인다. 어림이 없으면 "실제 호출 7번"
+export const callWords = (t, used, est) => (!est ? t('실제 호출 {k}번', { k: used })
+  : est.noSum ? t('실제 호출 {k}번(어림 {min}~{max}번, 진행자 정리 1번은 어림에 없어)', { k: used, min: est.min, max: est.max })
+    : t('실제 호출 {k}번(어림 {min}~{max}번)', { k: used, min: est.min, max: est.max }));
+
 // 계획 카드(화면)의 담당 줄(결정 0036): "담당: 가 · 이유"(이유는 진행자가 쓴 한 줄, 없으면 "담당: 가")
 export const ownerLine = (t, owner, why) => (why ? t('담당: {name} · {why}', { name: owner || '?', why }) : t('담당: {name}', { name: owner || '?' }));
 

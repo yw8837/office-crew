@@ -7,7 +7,7 @@
 // pick: { work: 'cards'|'stages', research, meeting, kept: 사용자가 "남기기"를 고른 팀 단계 번호, fork?: 두 갈래 'ask'|'auto'|'off'(결정 0031), cross: 교차 검수를 켬(결정 0032) }
 // 되돌림 한 번 = 마지막 일 단계(남은 단계 중 검수 단계가 아닌 마지막, 없으면 남은 마지막. 서버의 reviewPlan 과 같은 규칙) + 기준 판정(교차 검수면 + 둘째 검수).
 // 두 갈래: 갈릴 수 있는 회의(est.fork: { calls, prep, stages })마다 최대에만 calls(갈리지 않으면 안 든다). fork 가 없거나 'off' 면 더하지 않는다
-// → { min, max, returns, cap, spent }
+// → { min, max, returns, cap, spent, sum(어림에 든 진행자 정리 0|1. 이 칸이 없는 저장된 어림은 이 값을 세기 전 버전의 것) }
 export function sumEstimate(est, { work = 'stages', research = false, meeting = false, kept = [], fork = '', cross = false } = {}) {
   const e = est && typeof est === 'object' ? est : {};
   const n = (v) => (Number.isFinite(v) ? v : 0);
@@ -35,7 +35,7 @@ export function sumEstimate(est, { work = 'stages', research = false, meeting = 
   min += n(e.sum);
   max += n(e.sum);
   if (fork && fork !== 'off' && e.fork) max += n(e.fork.calls) * ((meeting && e.meeting?.can && e.fork.prep ? 1 : 0) + (work === 'cards' && e.cards ? 0 : n(e.fork.stages)));
-  return { min, max, returns, cap: n(e.cap), spent: n(e.spent) };
+  return { min, max, returns, cap: n(e.cap), spent: n(e.spent), sum: n(e.sum) };
 }
 
 // 그 목표에서 일할 프로바이더들의 한도 기록 가운데 아직 유효한 창만(초기화 시각이 미래이거나 없고, 사용률이 숫자). 새로 읽지 않고 받은 기록만 본다.

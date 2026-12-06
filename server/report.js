@@ -4,7 +4,7 @@
 // 글 판(reportText)은 사용자가 "기억에 넣기"를 누를 때 프로젝트 기억에 넣는 글이다: 코드가 모은 사실과 기준별 결과만(회의 결론·조사 노트는 넣지 않는다).
 // 같은 글 판이 진행자 정리(결정 0025 개정)의 입력이다. 정리 한 단락은 오케스트레이터가 보고 메시지의 summary 에 붙이고(사실 표 아래, 에이전트가 씀), 글 판·기억에는 넣지 않는다
 import { tr } from './i18n.js';
-import { verdictWord, answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines } from '../public/js/report-lines.js'; // 화면과 같은 글줄
+import { verdictWord, answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, callWords } from '../public/js/report-lines.js'; // 화면과 같은 글줄
 import { answerKind, weighted } from '../public/js/usage-numbers.js'; // 답의 종류는 세션의 "어디에 썼는지"와 같은 함수(결정 0026)
 import { redact } from './memory.js'; // 실행 기록 내보내기의 비밀 가리기는 기억과 같은 함수(결정 0030)
 import { isQuotaError, isTransientError } from './failover.js';
@@ -71,7 +71,8 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     end: m.status, goal: m.goal || '',
     from: m.confirmedAt || m.createdAt || now, to: now,
     calls: { used: Number(m.calls?.used) || 0, cap: Number(m.calls?.cap) || 0 },
-    estimate: m.estimate ? { min: m.estimate.min, max: m.estimate.max } : null,
+    // noSum: 진행자 정리 몫(sum, 결정 0025 개정)을 세기 전 버전이 저장한 어림인데 정리 호출이 있었다(실제 호출에는 들고 어림에는 없다)
+    estimate: m.estimate ? { min: m.estimate.min, max: m.estimate.max, ...(!('sum' in m.estimate) && answers.sum ? { noSum: true } : {}) } : null,
     answers, answerFails,
     criteria: (m.criteria || []).map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', evidence: cut(c.evidence, REPORT_EVIDENCE) })),
     user: users.slice(-REPORT_USER), userMore: Math.max(0, users.length - REPORT_USER),
@@ -174,7 +175,8 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
       id: c.id, title: c.title, owner: who(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, needs: [...(c.needs || [])], files: [...(c.files || [])], done: c.done || '', not: c.not || '',
       status: c.status, ...(c.by ? { by: c.by } : {}), ...(c.reason ? { reason: c.reason } : {}), starts: c.starts || 0, cap: c.cap || 0,
       ...(c.raised?.length ? { raised: c.raised.map((r) => ({ from: who(r.from), to: who(r.to), at: r.at, why: r.why, ...(r.later ? { later: true } : {}) })) } : {}),
-      ...(c.proof ? { proof: { files: [...(c.proof.files || [])], at: c.proof.at } } : {}), msgId: c.msgId || null, ...(body && c.tail ? { tail: c.tail } : {}), ...(body && typeof c.left === 'string' ? { left: c.left } : {}),
+      // 꼬리와 남은 것은 끝난 카드 것만(끝나지 않은 카드에 앞 회차의 꼬리가 남은 옛 기록도 내보내지 않는다)
+      ...(c.proof ? { proof: { files: [...(c.proof.files || [])], at: c.proof.at } } : {}), msgId: c.msgId || null, ...(body && c.status === 'done' && c.tail ? { tail: c.tail } : {}), ...(body && c.status === 'done' && typeof c.left === 'string' ? { left: c.left } : {}),
     })),
     log: (m.log || []).map((x) => ({ at: x.at, kind: x.kind, ...(body || !userText(x) ? { text: x.text } : { textOmitted: true }), ...(x.msgId ? { msgId: x.msgId } : {}), ...(x.fail ? { fail: x.fail } : {}), ...(x.by ? { by: x.by } : {}), ...(x.agentKind ? { agentKind: x.agentKind } : {}), ...(x.n ? { n: x.n } : {}) })),
     meetings: (m.meetings || []).map((x) => ({ ...x })), decided: (m.decided || []).map((x) => ({ ...x })),
@@ -201,8 +203,10 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
 const endWord = (s) => ({ done: tr('통과로 끝'), accepted: tr('받아들여 끝'), stopped: tr('중지됨') }[s] || s);
 
 // 완주 보고의 글 판(프로젝트 기억에 넣는 글). 머리에 출처(report, 목표 id, 시각)와 "사용자가 확정하지 않은 기록" 표시.
-// 코드가 모은 사실과 기준별 결과만 넣고, 에이전트가 쓴 근거는 "에이전트가 씀" 표시와 함께. 회의 결론·조사 노트는 넣지 않는다(저장소 주인 결정)
-export function reportText(r, { missionId = '' } = {}) {
+// 코드가 모은 사실과 기준별 결과만 넣고, 에이전트가 쓴 글(기준의 근거, 일 카드의 제목·남은 것·막힌 까닭)은 "에이전트가 씀" 표시와 함께. 회의 결론·조사 노트는 넣지 않는다(저장소 주인 결정).
+// REPORT_TEXT_MAX 에서 자르므로 "확인 못 한 것"은 기준별 결과 바로 뒤에 둔다(카드·사용자 줄이 길어도 밀려나지 않게).
+// beforeSum: 진행자 정리(결정 0025 개정)의 입력으로 쓸 때. 호출 수·답 수에 그 정리 호출이 아직 없다고 한 줄 붙인다
+export function reportText(r, { missionId = '', beforeSum = false } = {}) {
   const d = new Date(r.to || Date.now());
   const p = (x) => String(x).padStart(2, '0');
   const time = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -211,16 +215,17 @@ export function reportText(r, { missionId = '' } = {}) {
     tr('[완주 보고 — 코드가 모은 기록]'),
     tr('출처: 완주 보고(report) · 목표 {id} · {time} · 사용자가 확정하지 않은 기록', { id: missionId, time }),
     `${tr('목표')}: ${cut(r.goal, 200)}`,
-    `${tr('끝 상태')}: ${endWord(r.end)} · ${tr('확인부터 끝까지 {t}', { t: durationWords(tr, (r.to || 0) - (r.from || 0)) })} · ${r.estimate ? tr('실제 호출 {k}번(어림 {min}~{max}번)', { k: r.calls?.used ?? 0, min: r.estimate.min, max: r.estimate.max }) : tr('실제 호출 {k}번', { k: r.calls?.used ?? 0 })} · ${tr('상한 {cap}번', { cap: r.calls?.cap ?? 0 })}`,
+    `${tr('끝 상태')}: ${endWord(r.end)} · ${tr('확인부터 끝까지 {t}', { t: durationWords(tr, (r.to || 0) - (r.from || 0)) })} · ${callWords(tr, r.calls?.used ?? 0, r.estimate)} · ${tr('상한 {cap}번', { cap: r.calls?.cap ?? 0 })}`,
     `${tr('종류별 답 수')}: ${answerRows(tr, a).map(([k, name]) => `${name} ${a[k] || 0}`).join(' · ')}${r.answerFails ? ` ${tr('(오류·중지로 끝난 답 {n}개 포함)', { n: r.answerFails })}` : ''}`,
+    ...(beforeSum ? [tr('(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)')] : []),
     `${tr('기준별 결과')}:`,
     ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
   ];
-  const cl = cardLines(tr, r.cards); // 일 카드 한 줄씩(결정 0036, 결정 0025 개정)
-  if (cl.length) lines.push(`${tr('일 카드')}:`, ...cl.map((x) => `- ${x}`));
-  if (r.user?.length) lines.push(`${tr('사용자가 확정한 것')}:`, ...r.user.map((x) => `- ${cut(x.text, 200)}`));
   const u = unverifiedLines(tr, r);
   if (u.length) lines.push(`${tr('확인 못 한 것')}:`, ...u.map((x) => `- ${x}`));
+  const cl = cardLines(tr, r.cards); // 일 카드 한 줄씩(결정 0036, 결정 0025 개정). 카드 제목은 진행자가, 남은 것·막힌 까닭은 카드 담당이 쓴 글
+  if (cl.length) lines.push(`${tr('일 카드(제목은 에이전트가 씀)')}:`, ...cl.map((x) => `- ${x}`));
+  if (r.user?.length) lines.push(`${tr('사용자가 확정한 것')}:`, ...r.user.map((x) => `- ${cut(x.text, 200)}`));
   const f = failWords(tr, r.fails);
   if (f) lines.push(`${tr('실패 종류')}: ${f}`);
   if (r.routes) lines.push(tr('배정이 평소와 달랐던 답: {n}개', { n: r.routes }));

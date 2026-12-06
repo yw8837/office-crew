@@ -100,7 +100,7 @@ async function pump() {
     return;
   }
   // 신호어는 이번 요청 부분에서만 본다([이전 대화]에 남은 옛 신호어는 무시)
-  const req =text.includes('[사용자 요청]') ? text.slice(text.lastIndexOf('[사용자 요청]')) : text;
+  const req = text.includes('[사용자 요청]') ? text.slice(text.lastIndexOf('[사용자 요청]')) : text;
   // EMPTYANSWER: 도구만 쓰고 글 없이 끝남(실측#1 흉내). 재요청을 받으면 그때 답한다
   // 스킬 설명 한글화 요청([{"i":0,"d":...}] 목록)이면 ```json 블록으로 번역을 돌려준다
   const koReq = text.match(/\[\{"i":0,"d":[\s\S]*\}\]/);

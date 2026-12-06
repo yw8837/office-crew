@@ -1170,6 +1170,9 @@ export const workCard = (team, agents) => { const why = cardsProblem(team, agent
 // 1바퀴 합의로 줄어든 수가 최소), 일 카드면 계획 1 + 카드 1~CARD_COUNT 장, 검수자가 있으면 기준 판정 1, 자동 되돌림은 최소 0번·최대 RETURN_CAP 번(한 번 = 마지막 일 단계 + 판정),
 // 진행자가 있으면 끝난 뒤의 정리 1(sum: 통과·받아들임으로 끝나면 진행자가 한 번 쓴다. 결정 0025 개정).
 // 넣지 않는 것: 블록·빈 답 다시 요청, 오류 다시 하기, 이어받기, 끝의 세 칸 다시 쓰기, 팀 회의 단계의 회의 중 조사, 사용자가 고르는 "한 번 더", 한도 대기 뒤 다시 하기
+// 진행자 정리를 돌릴 진행자(결정 0025 개정): 목표의 진행자 id 가 비어 있지 않고 그 에이전트가 있으면 그 id, 아니면 ''.
+// 어림(estimateParts·planEstimate)과 실행(정리 차례)이 이 하나로 본다(어림에 없는 정리가 돌거나, 어림에 넣은 정리가 까닭 없이 빠지지 않게). has: id → 에이전트가 있는가
+export const sumLead = (leadId, has) => (leadId != null && String(leadId) !== '' && has(String(leadId)) ? String(leadId) : '');
 export function estimateParts(team, agents, { lead = null, spent = 0, cap = MISSION_CALL_CAP } = {}) {
   const byId = new Map((agents || []).map((a) => [String(a.id), a]));
   const pc = prepCard(team, agents, lead);
@@ -1187,14 +1190,14 @@ export function estimateParts(team, agents, { lead = null, spent = 0, cap = MISS
     research: { can: pc.research.can, min: pc.research.min, max: pc.research.max },
     meeting: { can: pc.meeting.can, min: pc.meeting.fewer, max: pc.meeting.calls + pc.meeting.checks },
     // cross: 교차 검수를 켜면 검수마다 더 드는 호출(둘째 검수 1번, 결정 0032). 켤지는 화면이 고른다(sumEstimate 의 cross)
-    review: rp.reviewerId ? 1 : 0, cross: rp.reviewerId ? 1 : 0, returns: rp.reviewerId ? RETURN_CAP : 0, sum: lead != null && byId.has(String(lead)) ? 1 : 0,
+    review: rp.reviewerId ? 1 : 0, cross: rp.reviewerId ? 1 : 0, returns: rp.reviewerId ? RETURN_CAP : 0, sum: sumLead(lead, (id) => byId.has(id)) ? 1 : 0,
     cards: cardsOk ? { min: 1 + 1, max: 1 + CARD_COUNT, last: Math.max(1, Math.min(CARD_COUNT, cardRoster(team, agents, rp.reviewerId).length)) } : null,
     stages,
     // 두 갈래(결정 0031): 갈릴 수 있는 회의(진행자·반대편 빼고 둘 이상)마다 최대에만 FORK_CALLS. 준비 회의와 팀의 회의 단계(일 카드면 팀 단계는 돌지 않는다)
     fork: { calls: FORK_CALLS, prep: pc.meeting.can && forkCan(pc.meeting.who.length), stages: stages.filter((x) => { const st = team.stages[x.index]; return !!st.meeting && forkCan(new Set((st.agentIds || []).map(String).filter((id) => byId.has(id))).size); }).length },
   };
 }
-// 어림 하나: 고른 값으로 estimateParts 를 더한다(화면과 같은 sumEstimate). work: 'cards'|'stages', prep: { research, meeting }, keep: 남긴 팀 단계 번호, cross: 교차 검수(결정 0032). → { min, max, returns, cap, spent }
+// 어림 하나: 고른 값으로 estimateParts 를 더한다(화면과 같은 sumEstimate). work: 'cards'|'stages', prep: { research, meeting }, keep: 남긴 팀 단계 번호, cross: 교차 검수(결정 0032). → { min, max, returns, cap, spent, sum }
 // fork: 두 갈래 값(결정 0031. 없으면 더하지 않는다: 그 값을 보내지 않는 옛 화면의 어림과 같게)
 export function estimateCalls(team, agents, { work = 'stages', prep = null, keep = [], lead = null, spent = 0, cap = MISSION_CALL_CAP, fork, cross = false } = {}) {
   return sumEstimate(estimateParts(team, agents, { lead, spent, cap }), { work, research: !!prep?.research, meeting: !!prep?.meeting, kept: keep, ...(fork ? { fork } : {}), cross: !!cross });
@@ -1202,13 +1205,14 @@ export function estimateCalls(team, agents, { work = 'stages', prep = null, keep
 
 // 계획 뒤 어림(결정 0025): 일 카드 계획이 나온 뒤(카드 수와 물결이 정해진 뒤) 남은 호출을 다시 어림한다. 화면과 같은 sumEstimate 로 더한다:
 // 카드 단계마다 카드 수, 검수자가 있으면 기준 판정 1, 남은 자동 되돌림 × (마지막 카드 단계 + 판정), 진행자가 있으면 끝난 뒤의 정리 1. 이미 쓴 호출은 넣지 않는다(남은 것만).
+// has: id → 그 에이전트가 있는가(진행자 정리를 돌릴 수 있는지, sumLead. 정리 차례와 같은 기준)
 // → { min, max, returns, cards(카드 수), review, sum(진행자 정리 0|1) }
-export function planEstimate(m) {
+export function planEstimate(m, has = () => true) {
   const cards = m?.cards || [];
   const waves = cards.length ? planWaves(cards) : [];
   const review = m?.reviewerId ? 1 : 0;
   const returns = review ? Math.max(0, (Number(m.returnCap) || 0) - (Number(m.returns) || 0)) : 0;
-  const parts = { spent: 0, cap: 0, review, cross: review, returns, sum: m?.leadId != null ? 1 : 0, cards: null, stages: waves.map((w, index) => ({ index, min: w.length, max: w.length, review: false, drop: false, last: w.length })) };
+  const parts = { spent: 0, cap: 0, review, cross: review, returns, sum: sumLead(m?.leadId, has) ? 1 : 0, cards: null, stages: waves.map((w, index) => ({ index, min: w.length, max: w.length, review: false, drop: false, last: w.length })) };
   const e = sumEstimate(parts, { work: 'stages', cross: !!m?.cross?.secondId }); // 교차 검수를 켠 목표는 검수마다 +1(결정 0032)
   return { min: e.min, max: e.max, returns: e.returns, cards: cards.length, review, sum: parts.sum }; // sum: 어림에 든 진행자 정리(계획 카드의 괄호 설명)
 }
@@ -1617,19 +1621,25 @@ export function teamRoles(team, agents) {
 const ERROR_MAX = 600; // 끊긴 자리에 적는 오류 문구 하나 최대 글자(오류 대기의 질문 글과 같은 길이)
 
 // 끊긴 자리(mission.at)를 지금 단계표(stages)에 맞춰 읽는다. 맞지 않으면 null.
-// → { stageIndex, phase: 'work'|'review', back(되돌림 중), working(CLI 를 띄운 채 끊긴 에이전트), finished(그 단계에서 이미 끝낸 답 메시지 id),
+// → { stageIndex, phase: 'work'|'review'|'sum', end?(sum 일 때 끝 상태), back(되돌림 중), working(CLI 를 띄운 채 끊긴 에이전트), finished(그 단계에서 이미 끝낸 답 메시지 id),
 //     wait: null | { reason: 'cap', kind?: 'rate', quota?: true, failed?: [{ agentId }] } | { reason: 'mission', kind: 'verdict'|'notes' } | { reason: 'approve' } | { reason: 'error', failed: [{ agentId, error }] }
 //           | { reason: 'quota', until, failed: [{ agentId, error, provider? }] }(한도 대기, 결정 0019) }.
 // work 는 기준 판정 단계 앞의 단계, review 는 기준 판정 단계(검수자가 없으면 마지막 일 단계 자리). 승인·오류 대기는 일 단계에서만.
 // working 은 팀 단계의 에이전트만 받는다(회의의 조사 담당은 회의 단계 밖 팀원일 수 있다). 대기 중이면 working 은 비운다.
 // 준비 대목(결정 0017)의 자리(phase: scan·questions·research·meeting)는 그 대목 단계여야 하고, 대기는 호출 상한만 다시 묻는다(그 밖의 대기는 그 대목을 처음부터 다시).
 // 준비 대목은 전부 한 번 실행이라 새 대화로 바꿀 사람(working)이 없다
+// 진행자 정리(결정 0025 개정)의 자리(phase: 'sum')는 판정이 끝나 끝 상태(end: 'done'|'accepted')가 정해진 뒤다: 기준 판정 자리(검수자가 없으면 마지막 일 단계)여야 하고,
+// 이어서 하면 판정을 다시 하지 않고 정리부터. 이 자리가 없는 옛 데이터(판정 자리에서 끊김)는 지금처럼 판정부터
 export function resumePoint(at, stages) {
   if (!at || typeof at !== 'object' || !Array.isArray(stages) || !stages.length) return null;
   const rv = stages.findIndex((st) => st.mission === 'review');
   const end = rv >= 0 ? rv : stages.length;
   const i = at.stageIndex;
   if (!Number.isInteger(i) || i < 0 || i >= stages.length) return null;
+  if (at.phase === 'sum') {
+    if (i !== (rv >= 0 ? rv : end - 1) || !['done', 'accepted'].includes(at.end)) return null;
+    return { stageIndex: i, phase: 'sum', back: false, working: [], finished: [], wait: null, end: at.end };
+  }
   // 준비 대목과 일 카드의 계획 대목(결정 0018)은 그 대목 단계여야 한다. 계획도 한 번 실행이라 새 대화로 바꿀 사람이 없다
   if (PREP_KINDS.includes(at.phase) || at.phase === 'plan') {
     if (stages[i].mission !== at.phase) return null;

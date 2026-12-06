@@ -30,7 +30,7 @@ import { failKey, pickFails, failuresPrompt, envError, unsafeTools, transientSen
 import { FORK_CALLS, FORK_TEXT_MAX, forkMode, forkOptions, forkHash, forkPrompt, forkDecided, meetingRecord } from './mission.js'; // 두 갈래(결정 0031)
 import { LEAD_MAX, SMALL_MEET_MAX, parseLead, parseMeet, leadPrompt, leadRule, leadReply, smallMeetCalls, smallOpinionPrompt, smallConcludePrompt } from './mission.js'; // 진행자에게 질문(결정 0031)
 import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_WORST, EXTRA_COUNT } from './mission.js'; // 교차 검수(결정 0032)
-import { sumPrompt, sumText } from './mission.js'; // 진행자 정리(결정 0025 개정)
+import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
 import { buildReport, reportText, reportLocal } from './report.js';
@@ -295,9 +295,9 @@ export class Orchestrator {
     this.bus.emit('session', this.store.sessionMeta(s));
     this.emitMission(s);
     // 일 실행이 도는 동안 온 지시는 늦지 않는다: 뒤에 시작할 일 단계가 없어도 판정 뒤에 "반영해서 한 번 더"를 묻는다(결정 0015).
-    // 다만 검수자가 없는 팀의 판정 대기(한 번 더를 못 고른다) 중에 온 지시는 이번 목표에 쓰일 길이 없다
+    // 다만 검수자가 없는 팀의 판정 대기(한 번 더를 못 고른다) 중에 온 지시와, 끝 상태가 정해진 뒤 진행자 정리(결정 0025 개정) 동안 온 지시는 이번 목표에 쓰일 길이 없다
     const wctx = this.ctx.get(s.id);
-    const late = wctx?.missionTurn !== 'work' || (wctx.run.hold?.reason === 'mission' && wctx.run.hold.more === false);
+    const late = wctx?.missionTurn !== 'work' || !!wctx.sumEnd || (wctx.run.hold?.reason === 'mission' && wctx.run.hold.more === false);
     return { noted: true, messageId: userMsg.id, ...(late ? { late: true } : {}) };
   }
 
@@ -494,10 +494,12 @@ export class Orchestrator {
     const fork = forkMode(forkSent ? body.fork : team?.fork);
     const estimate = estimateCalls(team, agents, { work, prep, keep, lead: m.leadId, spent: spentCalls, cap: Number.isFinite(m.calls?.cap) ? m.calls.cap : MISSION_CALL_CAP, ...(forkSent ? { fork } : {}), cross: crossOn });
     // 화면이 보여 주던 어림(estimate: { min, max })이 지금 팀으로 다시 센 값과 다르면 409 와 지금 조각(위의 대조에 안 걸리는 팀 변경: 단계에 사람이 늘거나 회의 바퀴 수가 바뀜 등).
-    // estimate 가 없는 요청(옛 화면)은 그대로 통과한다
+    // estimate 가 없는 요청(옛 화면)은 그대로 통과한다. 진행자 정리 몫(sum, 결정 0025 개정)을 세기 전 버전이 만든 카드의 조각에는 그 칸이 없어서
+    // 화면이 정리 1번을 빼고 더했다: 그 카드는 정리 몫을 뺀 값과 대조한다(팀이 바뀌었다고 잘못 말하지 않게. 저장하는 어림은 정리를 넣은 지금 값)
     if (body.estimate !== undefined && body.estimate !== null) {
       const seen = typeof body.estimate === 'object' && !Array.isArray(body.estimate) ? body.estimate : {};
-      if (seen.min !== estimate.min || seen.max !== estimate.max) throw fail(409, tr('팀이 바뀌어서 호출 어림이 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'), { estimate: estNow() });
+      const noSum = !!card.estimate && typeof card.estimate === 'object' && !('sum' in card.estimate) ? estimate.sum : 0;
+      if (seen.min !== estimate.min - noSum || seen.max !== estimate.max - noSum) throw fail(409, tr('팀이 바뀌어서 호출 어림이 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'), { estimate: estNow() });
     }
     const first = plan.stages[0];
     const phase0 = isPrep(first) || first.mission === 'plan' ? first.mission : 'work';
@@ -667,9 +669,11 @@ export class Orchestrator {
       const blockedCut = at.wait?.reason === 'mission' && at.wait.kind === 'blocked';
       stage = { ids: again.filter((id) => !doneIds.has(String(id))), keep: kept, ...(quotaCap ? { quota: true } : {}), ...(blockedCut ? { blockedCut: true } : {}) };
     }
-    // 다시 돌지 않는 단계의 표시: 끊긴 실행에서 끝났거나 건너뛴 그대로, 아니면 결과를 찾았는지로(준비 대목은 끝난 것으로). 판정 뒤 묻기에서 끊겼으면 기준 판정 단계도
+    // 다시 돌지 않는 단계의 표시: 끊긴 실행에서 끝났거나 건너뛴 그대로, 아니면 결과를 찾았는지로(준비 대목은 끝난 것으로). 판정 뒤 묻기에서 끊겼으면 기준 판정 단계도.
+    // 진행자 정리(결정 0025 개정)에서 끊겼으면 판정은 끝났다: 기준 판정 단계는 끊긴 실행의 끝난 표시 그대로(판정 없음 error 포함)
     const keepStatus = (k) => (['done', 'skipped'].includes(cutRun.stages[k]?.status) ? cutRun.stages[k].status : isPrep(plan.stages[k]) || outputs[k]?.length ? 'done' : 'skipped');
-    const statuses = plan.stages.map((x, k) => (k < upto ? keepStatus(k) : k === rv && at.wait?.reason === 'mission' && at.phase === 'review' ? (cutRun.stages[k]?.status === 'skipped' ? 'skipped' : 'done') : 'pending'));
+    const statuses = plan.stages.map((x, k) => (k < upto ? keepStatus(k) : k === rv && at.phase === 'sum' ? (['done', 'skipped', 'error'].includes(cutRun.stages[k]?.status) ? cutRun.stages[k].status : 'done')
+      : k === rv && at.wait?.reason === 'mission' && at.phase === 'review' ? (cutRun.stages[k]?.status === 'skipped' ? 'skipped' : 'done') : 'pending'));
     // 일 카드: 끊길 때 하던 카드는 다시 기다림으로(이어서 돌 때 다시 센다). 이미 끝낸 카드는 그대로
     for (const c of m.cards || []) { if (c.status === 'running') c.status = 'waiting'; delete c.lead; } // 진행자에게 묻던 카드(결정 0031)는 새로 시작한다(쓴 질문 수는 남는다)
     // CLI 를 띄운 채 끊긴 에이전트는 저장된 CLI 대화를 버리고 새 대화로 시작한다(새 대화라 앞 대화는 [이전 대화]로 다시 받는다).
@@ -693,7 +697,8 @@ export class Orchestrator {
     // 두 갈래 카드에서 끊긴 회의(결정 0031): 회의는 다시 돌지 않고 같은 카드부터(쓴 요약은 그대로)
     const forkCard = m.forkAt && m.forkAt.stageIndex === at.stageIndex && !at.back ? s.messages.find((x) => x.id === m.forkAt.msgId && x.kind === 'fork' && ['offer', 'writing', 'open'].includes(x.status)) : null;
     userLine(m, 'resume', forkCard ? (forkCard.status === 'writing' ? tr('이어서: 회의가 두 갈래로 갈린 자리부터. 쓰지 못한 요약만 다시 쓰고 카드를 다시 띄워(회의는 다시 안 해).') : tr('이어서: 회의가 두 갈래로 갈려 묻던 카드를 다시 띄워(AI 호출 없음, 회의는 다시 안 해).'))
-      : at.wait ? tr('이어서: 끊기기 전에 묻던 질문을 다시 띄워(AI 호출 없음).') : at.phase === 'review' && rv < 0 ? tr('이어서: 검수할 다른 팀원이 없어서 판정 없이 바로 물어.')
+      : at.wait ? tr('이어서: 끊기기 전에 묻던 질문을 다시 띄워(AI 호출 없음).') : at.phase === 'sum' ? tr('이어서: 기준 판정은 끝났으니 다시 하지 않고 진행자 정리부터 해.')
+      : at.phase === 'review' && rv < 0 ? tr('이어서: 검수할 다른 팀원이 없어서 판정 없이 바로 물어.')
       : at.phase === 'research' ? tr('이어서: 조사에서 끝나지 않은 질문 {n}개만 다시 해(끝난 질문은 그대로 써).', { n: open })
         : at.phase === 'meeting' ? tr('이어서: 일하기 전 회의를 1바퀴부터 다시 해.')
           : at.phase === 'plan' ? tr('이어서: 일 계획을 처음부터 다시 써.')
@@ -771,16 +776,21 @@ export class Orchestrator {
       const left = (m.notes || []).filter((n) => !n.used).length;
       if (left) logLine(m, 'note', tr('반영하지 못한 추가 지시가 {n}개 있어.', { n: left }));
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
-      // 일 카드(결정 0018): 목표가 끝났는데 하는 중·기다림으로 남은 카드는 건너뜀으로(그만·받아들이기 뒤에 칩이 남지 않게)
-      const open = (m.cards || []).filter((c) => c.status === 'running' || c.status === 'waiting');
-      for (const c of open) c.status = 'skipped';
-      for (const c of m.cards || []) delete c.lead; // 진행자에게 묻던 표시(결정 0031)
-      if (open.length) logLine(m, 'card', tr('목표가 끝나서 돌지 않은 카드 {ids}는 건너뜀으로 적었어.', { ids: open.map((c) => c.id).join(', ') }));
+      this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
       // 완주 보고(결정 0025): 끝 상태가 정해진 뒤에 코드만으로. 실행의 끝 처리 안이라 던져도 세션 저장·대기열의 다음 말이 건너뛰어지지 않게 감싸고 대화에 한 줄
       try { this.#report(ctx); } catch { this.#systemNote(s, tr('완주 보고를 만들지 못했어. 목표는 끝난 그대로야.')); }
       dropNotes(this.dirs.handoff, s.id, m.id); // 절약 프로필의 조사 노트 파일(결정 0026): 끝난 목표는 더 쓰지 않는다
     }
     this.emitMission(s);
+  }
+
+  // 일 카드(결정 0018): 목표가 끝났는데 하는 중·기다림으로 남은 카드는 건너뜀으로(그만·받아들이기 뒤에 칩이 남지 않게). 목표가 끝날 때와,
+  // 진행자 정리(결정 0025 개정) 앞(정리의 입력 사실 표가 완주 보고의 사실 표와 같은 카드 상태를 보게)
+  #skipOpenCards(m) {
+    const open = (m.cards || []).filter((c) => c.status === 'running' || c.status === 'waiting');
+    for (const c of open) c.status = 'skipped';
+    for (const c of m.cards || []) delete c.lead; // 진행자에게 묻던 표시(결정 0031)
+    if (open.length) logLine(m, 'card', tr('목표가 끝나서 돌지 않은 카드 {ids}는 건너뜀으로 적었어.', { ids: open.map((c) => c.id).join(', ') }));
   }
 
   // 완주 보고(결정 0025): 목표의 일 실행이 끝 상태(통과 done·받아들임 accepted·중지 stopped)로 끝나면 코드가 아는 사실로만 카드 하나(AI 호출 없음).
@@ -1178,7 +1188,8 @@ export class Orchestrator {
           if (q === 'skip') {
             if (st.mission === 'cards') {
               for (const c of (ctx.mission.cards || []).filter((x) => (st.cardIds || []).includes(x.id) && again.includes(x.ownerId))) {
-                Object.assign(c, { status: 'hole', by: 'quota', reason: tr('사용량 한도에 걸려 건너뛰었어.'), tail: '' });
+                Object.assign(c, { status: 'hole', by: 'quota', reason: tr('사용량 한도에 걸려 건너뛰었어.') });
+                delete c.tail; delete c.left; // 앞 회차에 끝났을 때의 꼬리·남은 것(결정 0036)은 낡았다
               }
               this.emitMission(ctx.s);
             }
@@ -1280,7 +1291,10 @@ export class Orchestrator {
     let skipCheck = from?.wait?.reason === 'mission' && from.phase === 'review' && (from.wait.kind !== 'split' || splitAgain);
     // 이어서: 기준 판정의 한도 대기에서 끊겼으면 판정 전에 호출 없이 같은 질문부터(결정 0019)
     let reviewQuota = from?.phase === 'review' && from.wait?.reason === 'quota' && rv >= 0 ? from.wait : null;
-    while (!ctx.stopped) {
+    // 이어서: 진행자 정리(결정 0025 개정)에서 끊겼으면 판정·묻기는 끝났다. 저장해 둔 끝 상태로 정리부터(판정을 다시 돌지 않는다)
+    const sumFrom = from?.phase === 'sum';
+    if (sumFrom) { ctx.missionEnd = from.end; ctx.sumEnd = from.end; }
+    while (!ctx.stopped && !sumFrom) {
       [rv, end] = ends();
       // 되돌림: 마지막 일 단계를 걸린 기준(표식 안의 참고 자료)과 그 단계의 직전 결과와 함께 다시. 회의면 진행자 한 명, 승인 단계면 승인을 다시 묻는다.
       // 일 카드의 마지막 물결 뒤에 윗등급에게 넘겨 미룬 카드 단계(raised, 결정 0027)가 있으면 되돌림은 그 물결부터 그 단계들까지. 이어서 하면 끊긴 그 단계부터
@@ -1369,13 +1383,19 @@ export class Orchestrator {
       } finally { ctx.missionReturn = null; ctx.missionPrev = null; ctx.missionAssume = false; }
     }
     // 진행자 정리(결정 0025 개정): 통과·받아들임으로 끝났으면 진행자가 읽기 전용으로 한 번(답은 기준 판정 단계 자리, 검수자가 없으면 마지막 일 단계 자리).
-    // 끝 상태는 정리 앞에 정해졌다(ctx.sumEnd): 정리 도중 중지해도 목표는 그 끝 상태로 끝나고 보고에 정리 대신 까닭 한 줄이 붙는다
+    // 끝 상태는 정리 앞에 정해졌다(ctx.sumEnd): 정리 도중 중지해도 목표는 그 끝 상태로 끝나고 보고에 정리 대신 까닭 한 줄이 붙는다.
+    // 정리 앞에서 돌지 않은 카드를 건너뜀으로 적고(정리의 입력 사실 표가 완주 보고와 같은 카드 상태를 보게), 끊긴 자리를 정리 자리(끝 상태 포함)로 저장한다:
+    // 정리 도중 앱이 꺼지면 이어서 할 때 판정을 다시 하지 않고 정리부터
     if (!ctx.stopped && ctx.missionEnd) {
       [rv, end] = ends();
       ctx.sumEnd = ctx.missionEnd;
-      try { await this.#summaryRun(ctx, rv >= 0 ? rv : Math.max(0, end - 1)); } catch { ctx.summary = { why: 'error', note: tr('진행자 정리가 오류로 끝나서 정리 없이 완주 보고만 남겼어.') }; }
+      const at = rv >= 0 ? rv : Math.max(0, end - 1);
+      this.#skipOpenCards(m);
+      this.#missionAt(ctx, { stageIndex: at, phase: 'sum', end: ctx.sumEnd });
+      try { await this.#summaryRun(ctx, at); } catch { if (!this.closing) ctx.summary = { why: 'error', note: tr('진행자 정리가 오류로 끝나서 정리 없이 완주 보고만 남겼어.') }; }
     }
-    const halted = ctx.stopped && !ctx.sumEnd;
+    // 앱을 끄는 중(정리 도중 포함)이면 멈춘 실행으로 둔다(목표는 다시 켤 때 끊김으로, 결정 0016)
+    const halted = ctx.stopped && (!ctx.sumEnd || this.closing);
     run.status = halted ? 'stopped' : 'done';
     for (const st of run.stages) if (st.status === 'pending') st.status = halted ? 'stopped' : 'skipped';
   }
@@ -1387,17 +1407,22 @@ export class Orchestrator {
     const { s } = ctx;
     const m = ctx.mission;
     const nameOf = (id) => this.store.get('agents', id)?.name || id;
-    const skip = (why, note) => { ctx.summary = { why, note }; logLine(m, 'sum', note); this.emitMission(s); };
-    const lead = m.leadId == null ? '' : String(m.leadId);
-    if (!lead || !this.store.get('agents', lead)) return skip('lead', tr('진행자가 없어서 진행자 정리를 받지 않았어.'));
+    // 정리가 없는 까닭 한 줄. 앱을 끄는 중이면 적지 않는다(완주 보고가 나가지 않고, 다시 켜서 이어서 하면 정리부터 다시 한다)
+    const skip = (why, note) => { if (this.closing) return; ctx.summary = { why, note }; logLine(m, 'sum', note); this.emitMission(s); };
+    const lead = sumLead(m.leadId, (id) => !!this.store.get('agents', id)); // 어림(estimateParts·planEstimate)과 같은 기준
+    if (!lead) return skip('lead', tr('진행자가 없어서 진행자 정리를 받지 않았어.'));
     const lim = await this.#extraLimits(ctx, at, [lead], 1);
     if (lim) return skip(lim.why, lim.why === 'cap' ? tr('남은 호출이 없어서(호출 상한) 진행자 정리를 받지 않았어.') : tr('진행자의 AI({ais})가 구독 한도 상한을 넘어서 진행자 정리를 받지 않았어.', { ais: lim.ais }));
-    const facts = reportText(buildReport({ m: { ...m, status: ctx.sumEnd }, messages: s.messages, runs: s.runs, nameOf }), { missionId: m.id });
-    const tails = (m.cards || []).filter((c) => c.tail).map((c) => ({ id: c.id, tail: c.tail }));
+    // 입력 사실 표: 완주 보고와 같은 글 판(돌지 않은 카드는 이미 건너뜀으로 적었다). 호출 수·답 수에는 이 정리 호출이 아직 없어서 그렇다고 한 줄(beforeSum)
+    const facts = reportText(buildReport({ m: { ...m, status: ctx.sumEnd }, messages: s.messages, runs: s.runs, nameOf }), { missionId: m.id, beforeSum: true });
+    // 카드 끝 칸은 끝난 카드 것만(막힘·건너뜀·구멍으로 바뀐 카드에 앞 회차의 꼬리가 남아 있어도 넣지 않는다)
+    const tails = (m.cards || []).filter((c) => c.status === 'done' && c.tail).map((c) => ({ id: c.id, tail: c.tail }));
     logLine(m, 'sum', tr('정리: {name}이(가) 끝난 목표를 한 단락으로 정리해(읽기 전용).', { name: nameOf(lead) }));
     this.emitMission(s);
     const { r, msg } = await this.#prepOnce(ctx, at, lead, sumPrompt({ facts, tails }), { kind: 'sum' });
-    if (ctx.stopped || r.stopped || r.skipped) return skip('stopped', tr('정리를 쓰는 중에 멈춰서 정리 없이 완주 보고만 남겼어.'));
+    // 정리 차례만 건너뛴 것(사용자가 그 에이전트를 건너뜀)과 실행을 멈춘 것은 다른 문구로
+    if (r.skipped && !ctx.stopped) return skip('skipped', tr('진행자 정리를 건너뛰어서 정리 없이 완주 보고만 남겼어.'));
+    if (ctx.stopped || r.stopped) return skip('stopped', tr('정리를 쓰는 중에 멈춰서 정리 없이 완주 보고만 남겼어.'));
     if (r.error) return skip('error', tr('진행자 정리가 오류로 끝나서 정리 없이 완주 보고만 남겼어.'));
     const text = sumText(msg?.text ?? r.text);
     if (!text) return skip('empty', tr('진행자 정리 답이 비어서 정리 없이 완주 보고만 남겼어.'));
@@ -1779,11 +1804,13 @@ export class Orchestrator {
     for (const x of fresh) for (const id of x.agentIds) this.#state(s.id, id, 'idle', tr('대기 중'));
     ctx.returnStage = -1;
     const byId = (id) => m.cards.find((c) => c.id === id);
-    const est = planEstimate(m); // 계획 뒤 남은 호출 어림(결정 0025): 카드 단계·판정·남은 되돌림. 상한을 넘으면 #planCheck 가 첫 카드 단계 앞에서 묻는다
+    // 계획 뒤 남은 호출 어림(결정 0025): 카드 단계·판정·남은 되돌림·진행자 정리(정리 차례와 같은 진행자 기준). 상한을 넘으면 #planCheck 가 첫 카드 단계 앞에서 묻는다.
+    // sum 은 0 이어도 싣는다(이 칸이 없는 계획 카드는 정리를 세기 전 버전의 것)
+    const est = planEstimate(m, (id) => !!this.store.get('agents', id));
     const card = {
       id: newId('m'), role: 'proposal', kind: 'plan', status: 'done', text: '', missionId: m.id, leadId: lead, draftMsgId: lastMsg?.id || null, createdAt: Date.now(),
       cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
-      waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, ...(est.sum ? { sum: est.sum } : {}), used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
+      waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, sum: est.sum, used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
       ...(got ? {} : { fallback: true }), ...(reassigned.length ? { reassigned } : {}),
     };
     s.messages.push(card);
@@ -1809,7 +1836,7 @@ export class Orchestrator {
     const m = ctx.mission;
     const c = m.calls;
     if (!m.cards?.length || !c || !ctx.run.stages[i]) return !ctx.stopped;
-    const e = planEstimate(m);
+    const e = planEstimate(m, (id) => !!this.store.get('agents', id));
     while (!ctx.stopped && c.cap - c.used < e.max) {
       m.status = 'waiting';
       logLine(m, 'cap', tr('계획 뒤 어림: 남은 호출이 {min}~{max}번인데 상한까지 {left}번 남아서, 첫 카드 단계 앞에서 물어봤어.', { min: e.min, max: e.max, left: c.cap - c.used }));
@@ -2218,6 +2245,8 @@ export class Orchestrator {
     const three = m.tail3 === true; // 끝 칸이 셋인 목표(옛 목표는 두 칸이면 꼬리로 본다)
     // 끝난 카드의 "남은 것"(완주 보고의 카드 줄). 그 칸이 없는 꼬리(옛 목표)면 칸을 두지 않는다
     const setLeft = (c, text) => { const lf = tailLeft(text); if (lf === null) delete c.left; else c.left = lf; };
+    // 끝나지 않은 카드(건너뜀·막힘·구멍): 앞 회차("한 번 더"·되돌림 전)에 끝났을 때의 꼬리와 남은 것을 지운다(뒤 카드·정리·내보내기에 낡은 꼬리가 가지 않게)
+    const dropTail = (c) => { delete c.tail; delete c.left; };
     for (const id of st.cardIds || []) {
       const c = (m.cards || []).find((x) => x.id === id);
       if (!c) continue;
@@ -2229,11 +2258,11 @@ export class Orchestrator {
       if (msg) c.msgId = msg.id;
       if (r.tailMsgId) c.tailMsgId = r.tailMsgId;
       if (r.error && c.by === 'quota' && c.status === 'hole') { count.hole++; continue; } // 한도 대기에서 건너뛴 카드(결정 0019): 구멍 그대로
-      if (r.error || r.stopped || r.skipped || !String(r.text || '').trim()) { c.status = 'skipped'; count.skipped++; continue; }
+      if (r.error || r.stopped || r.skipped || !String(r.text || '').trim()) { c.status = 'skipped'; dropTail(c); count.skipped++; continue; }
       // 막힘을 받아들인 답(끊겼다 이어서 다시 모은 결과): 구멍(사유 막힘) 그대로
-      if (msg?.blockedBlock?.accepted || findMsg(r.tailMsgId)?.blockedBlock?.accepted) { c.status = 'hole'; c.by = 'blocked'; count.hole++; continue; }
+      if (msg?.blockedBlock?.accepted || findMsg(r.tailMsgId)?.blockedBlock?.accepted) { c.status = 'hole'; c.by = 'blocked'; dropTail(c); count.hole++; continue; }
       const b = parseBlocked(r.text);
-      if (b) { c.status = 'blocked'; c.reason = b.reason; count.blocked++; continue; }
+      if (b) { c.status = 'blocked'; c.reason = b.reason; dropTail(c); count.blocked++; continue; }
       delete c.reason;
       if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; } else need.push({ c, r });
     }
@@ -2256,6 +2285,7 @@ export class Orchestrator {
         if (b) {
           c.status = 'blocked';
           c.reason = b.reason;
+          dropTail(c);
           count.blocked++;
         } else if (ok && hasTail(a.text, three)) {
           c.status = 'done';
@@ -2264,8 +2294,7 @@ export class Orchestrator {
           count.done++;
         } else {
           c.status = 'hole';
-          c.tail = '';
-          delete c.left;
+          dropTail(c);
           const line = logLine(m, 'card', tr('{id}: 두 번 다 끝의 세 칸을 다 적지 않아서 구멍으로 적었어(통과로 세지 않아).', { id: c.id }), c.msgId);
           line.fail = 'hole';
           count.hole++;
@@ -2344,7 +2373,7 @@ export class Orchestrator {
         const msg = b.msgId ? ctx.s.messages.find((x) => x.id === b.msgId) : null;
         if (msg) { msg.blockedBlock = { ...(msg.blockedBlock || {}), reason: b.reason, accepted: true }; this.bus.emit('message', { sessionId: ctx.s.id, message: msg }); }
         const c = b.card ? (m.cards || []).find((x) => x.id === b.card) : null;
-        if (c) { c.status = 'hole'; c.by = 'blocked'; c.reason = b.reason; c.tail = ''; }
+        if (c) { c.status = 'hole'; c.by = 'blocked'; c.reason = b.reason; delete c.tail; delete c.left; }
       }
       userLine(m, 'answer', tr('받아들이기를 골랐어. 막힌 일은 빼고({names}) 나머지 결과로 기준 판정까지 가.', { names: items.map((b) => b.card || b.name).join(', ') })).fail = 'hole';
     } else userLine(m, 'answer', tr('막힌 일을 한 번 더 하기를 골랐어.'));
@@ -2440,8 +2469,9 @@ export class Orchestrator {
   // 단계를 시작할 때, 끝낼 때(다음 자리), 되돌림을 정할 때, 대기를 시작할 때(wait: 승인·오류·판정 뒤 묻기·호출 상한), 다시 하기·거절로 단계를 다시 돌 때.
   // working(CLI 를 띄운 채 일하는 사람)과 finished(이 단계에서 끝낸 답)는 #atWorking 이 사람마다 고친다
   // retried: 이 단계 바퀴에서 일시 장애로 이미 한 번 자동으로 다시 했다(결정 0030. 끊겼다 이어서 해도 그 단계에서는 다시 안 한다)
-  #missionAt(ctx, { stageIndex, phase = 'work', back = false, working = [], finished = [], wait = null, retried = false }) {
-    ctx.mission.at = { stageIndex, phase, back: !!back, working: working.map(String), finished: [...finished], wait, ...(retried ? { retried: true } : {}) };
+  // end: 진행자 정리 자리(phase 'sum', 결정 0025 개정)의 정해진 끝 상태(done·accepted)
+  #missionAt(ctx, { stageIndex, phase = 'work', back = false, working = [], finished = [], wait = null, retried = false, end = null }) {
+    ctx.mission.at = { stageIndex, phase, back: !!back, working: working.map(String), finished: [...finished], wait, ...(retried ? { retried: true } : {}), ...(phase === 'sum' ? { end } : {}) };
     this.store.saveSessionNow(ctx.s);
   }
 
@@ -4230,8 +4260,9 @@ export class Orchestrator {
     const unattended = () => !!s.scheduleId || Math.max(ctx.autoAt || 0, waitedAt) > (ctx.humanAt || 0);
     const bopts = (ag) => ({ settings: this.store.settings, agent: ag, env: this.browserEnv, lock: this.profileLock, dirs: this.dirs, unattended: unattended() });
     let bpick = browse ? previewBrowser(bopts(agent)) : null;
+    // 진행자 정리(결정 0025 개정)의 답은 기준 판정 단계 자리에 붙지만, 단계 이름은 "기준 판정"이 아니라 "진행자 정리"로 보인다
     const msg = {
-      id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: run.stages[stageIdx].label,
+      id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: given?.prep?.kind === 'sum' ? tr('진행자 정리') : run.stages[stageIdx].label,
       text: '', blocks: [], status: 'streaming', provider: agent?.provider, model: agent?.model, effort: agent?.effort,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode } : {}),
     };
@@ -5737,7 +5768,9 @@ ${lead.reply}`;
         if (work && (agentId ? isOnce(agentId) : ctx.handles.size > 0 && [...ctx.handles.keys()].every(isOnce))) {
           const judging = ctx.run.stages[ctx.run.stageIndex]?.mission === 'review';
           const planning = ctx.run.stages[ctx.run.stageIndex]?.mission === 'plan'; // 일 카드의 계획 대목(결정 0018): 지시는 계획이 아니라 카드 차례부터
-          const r = this.#missionNote(s, t, [], judging ? (agentId ? tr('{name}은(는) 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: {text}', { name: name(agentId), text: short })
+          // 진행자 정리(결정 0025 개정) 중: 끝 상태가 정해져서 이번 목표에는 쓰이지 않는다(늦은 지시, #missionNote 의 late)
+          const r = this.#missionNote(s, t, [], ctx.sumEnd ? tr('진행자 정리 중이라 이 지시는 이번 목표에 반영되지 않아(추가 지시로 남기기만 해): {text}', { text: short })
+            : judging ? (agentId ? tr('{name}은(는) 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: {text}', { name: name(agentId), text: short })
             : tr('기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: {text}', { text: short }))
             : planning ? tr('일 계획을 쓰는 중이라 이 지시는 계획에 넣지 않고, 카드 차례부터 추가 지시로 넣어: {text}', { text: short })
             : agentId ? tr('{name}은(는) 새 대화로 도는 차례(조사·회의)라 이 지시는 바로 넣지 않고 추가 지시로 받았어: {text}', { name: name(agentId), text: short })

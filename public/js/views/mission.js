@@ -7,7 +7,7 @@ import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 import { sumEstimate, limitRows, recordAge } from '../mission-numbers.js';
 import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 계정 한도와 같은 이름)
-import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
+import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
 
@@ -258,7 +258,7 @@ const waitWords = (c, cards) => {
   return left.length ? t('{ids}을(를) 기다림', { ids: left.join(', ') }) : t('차례를 기다림');
 };
 
-// 계획 뒤 남은 호출 어림 한 줄(결정 0025): 카드 단계·기준 판정·남은 자동 되돌림, 진행자 정리(sum, 결정 0025 개정. 이 값이 없는 옛 계획 카드는 옛 문구). 대략치
+// 계획 뒤 남은 호출 어림 한 줄(결정 0025): 카드 단계·기준 판정·남은 자동 되돌림, 진행자 정리(sum, 결정 0025 개정. 0 이거나 이 값이 없는 옛 계획 카드는 정리를 빼고 센 옛 문구). 대략치
 const planEstimateWords = (e, n) => (e.sum
   ? (e.returns
     ? t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 기준 판정 · 자동 되돌림 최대 {r}번 · 진행자 정리) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, r: e.returns, used: e.used, cap: e.cap })
@@ -331,7 +331,7 @@ export function ReportCard({ m }) {
   const crit = m.criteria || [];
   const pass = crit.filter((c) => c.status === 'pass').length;
   const used = m.calls?.used ?? 0;
-  const calls = m.estimate ? t('실제 호출 {k}번(어림 {min}~{max}번)', { k: used, min: m.estimate.min, max: m.estimate.max }) : t('실제 호출 {k}번', { k: used });
+  const calls = callWords(t, used, m.estimate); // 옛 어림에 진행자 정리 몫이 없으면 그렇다고(결정 0025 개정)
   const rows = answerRows(t, m.answers);
   const left = unverifiedLines(t, m);
   const fails = failWords(t, m.fails);
@@ -508,7 +508,7 @@ export function GoalCard({ m }) {
       ${mission?.status === 'unreviewed' && html`<div class="notice">${t('일은 끝났어. 기준 판정은 아직 없어.')}</div>`}
       ${mission?.status === 'done' && html`<div class="notice">✅ ${t('기준 {n}개를 모두 통과해서 끝냈어.', { n: mission.criteria.length })}</div>`}
       ${mission?.status === 'accepted' && html`<div class="notice">${t('받아들여서 끝냈어 · 남은 기준 {n}개', { n: left })}</div>`}
-      ${mission?.calls && ['done', 'accepted', 'stopped'].includes(mission.status) && html`<div class="small muted">${mission.estimate ? t('실제 호출 {k}번(어림 {min}~{max}번)', { k: mission.calls.used, min: mission.estimate.min, max: mission.estimate.max }) : t('실제 호출 {k}번', { k: mission.calls.used })}</div>`}
+      ${mission?.calls && ['done', 'accepted', 'stopped'].includes(mission.status) && html`<div class="small muted">${callWords(t, mission.calls.used, (s?.messages || []).find((x) => x.kind === 'report' && x.missionId === mission.id)?.estimate || mission.estimate)}</div>`}
       ${mission && ['active', 'waiting', 'cut'].includes(mission.status) && html`<${LimitLine} providers=${m.providers} ask=${s?.capAsk} />`}
       ${mission?.status === 'cut' && html`<${CutBox} s=${s} m=${mission} />`}
       ${mission && html`<div class="hire-acts"><${ExportRun} s=${s} missionId=${m.missionId} /></div>`}

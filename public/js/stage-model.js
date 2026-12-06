@@ -83,6 +83,27 @@ export function openQuestions(messages) {
   return out;
 }
 
+// 지금 도는 서브에이전트 수: 에이전트 id → 수. 서버는 Claude 서브에이전트의 도구 블록에 sub·parent(띄운 Task·Agent 호출 id)를 남긴다.
+// 쓰는 중인 답만 본다. 서브에이전트 하나 = 하위 블록이 가리키는 부모 호출 하나이고, 그 부모 블록이 아직 도는 동안 센다
+// (부모 블록이 없으면(블록 상한으로 잘림) 그 부모의 하위 블록이 도는 동안만). 도구를 아직 한 번도 안 쓴 서브에이전트는 하위 블록이 없어서 세지 못한다.
+// 하위 블록을 내지 않는 AI(Claude 밖)는 늘 0
+export function subAgentCounts(messages) {
+  const out = {};
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (m?.role !== 'agent' || m.status !== 'streaming' || !m.agentId || !Array.isArray(m.blocks)) continue;
+    const byId = new Map(m.blocks.map((b) => [b?.id, b]));
+    const on = new Set();
+    for (const b of m.blocks) {
+      if (b?.kind !== 'tool' || !b.sub) continue;
+      const pid = b.parent ? String(b.parent) : '';
+      const pb = pid ? byId.get(pid) : null;
+      if (pb ? pb.status === 'running' : b.status === 'running') on.add(pid || b.id);
+    }
+    if (on.size) out[m.agentId] = (out[m.agentId] || 0) + on.size;
+  }
+  return out;
+}
+
 // 실행을 시작한 내 말(목표 모드가 아닐 때 맨 위 줄에 보인다)
 export function requestOf(messages, run) {
   if (!run?.userMessageId) return '';
@@ -134,10 +155,11 @@ export function gateKeys(hold) {
  * 흐름 무대의 모델.
  * run: 세션의 마지막 실행(없으면 null), live: 에이전트 id → 실시간 상태(agentState), mission: 세션의 목표(없으면 null),
  * questions: openQuestions 의 결과, agents: [{ id, name }](이름 찾기. 없는 id 는 지워진 에이전트), team: 세션의 팀(쉬는 세션의 역), solo: 팀이 없을 때의 에이전트,
- * conn: 'ok'|'lost'(서버 연결), now: 지금 시각(ms), prev: 바로 앞에 그린 모델(단계가 넘어갔는지 보려고), request: 실행을 시작한 내 말
+ * conn: 'ok'|'lost'(서버 연결), now: 지금 시각(ms), prev: 바로 앞에 그린 모델(단계가 넘어갔는지 보려고), request: 실행을 시작한 내 말,
+ * subs: subAgentCounts 의 결과(지금 도는 서브에이전트 수. 살아 있는 실행에서 상태를 보이는 사람에게만 붙인다)
  */
 export function stageModel(input = {}) {
-  const { run = null, live = {}, mission = null, questions = [], agents = [], team = null, solo = null, conn = 'ok', now = Date.now(), prev = null, request = '' } = input;
+  const { run = null, live = {}, mission = null, questions = [], agents = [], team = null, solo = null, conn = 'ok', now = Date.now(), prev = null, request = '', subs = {} } = input;
   const names = new Map((agents || []).map((a) => [String(a.id), a.name || String(a.id)]));
   const known = (id) => names.has(String(id));
   const nameOf = (id) => names.get(String(id)) || t('삭제된 에이전트');
@@ -198,10 +220,11 @@ export function stageModel(input = {}) {
     // 되돌림에서 회의 단계를 고치는 사람: 서버와 같이 진행자(목표의 leadId)가 그 단계에 있으면 그 사람, 없으면 첫 에이전트
     const fixer = back && st.meeting && i === mis.at.stageIndex ? (ids.includes(String(mis.leadId)) ? String(mis.leadId) : ids[0]) : null;
     const people = ids.map((id) => {
-      const p = { id, name: nameOf(id), gone: !known(id), st: null, tool: null, held: false, chair: !!chairId && id === chairId, opp: false, speaker: false, away: false, limitLeft: null, detail: '' };
+      const p = { id, name: nameOf(id), gone: !known(id), st: null, tool: null, held: false, chair: !!chairId && id === chairId, opp: false, speaker: false, away: false, limitLeft: null, detail: '', subs: 0 };
       if (showLive || id === errand) {
         const ps = personSt(liveOf(id));
         Object.assign(p, ps, { detail: String(liveOf(id)?.detail || '') });
+        if (active) p.subs = Math.max(0, Math.floor(Number(subs?.[id]) || 0)); // 서브에이전트 수(끝난 실행에는 없다)
       }
       if (mv && id !== errand) {
         p.opp = mv.opposerId === id;

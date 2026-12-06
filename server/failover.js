@@ -367,8 +367,9 @@ export function handoffFacts(blocks = [], cwd = '') {
     const name = oneLine(b.name || '?').slice(0, 60);
     const t = tools.get(name) || { name, n: 0, fail: 0, open: 0 };
     t.n++;
+    const open = b.status === 'running' || b.status === 'stopped'; // stopped: 호출이 끝날 때 도는 중으로 남아 앱이 닫은 블록
     if (b.status === 'error') t.fail++;
-    else if (b.status === 'running') t.open++;
+    else if (open) t.open++;
     tools.set(name, t);
     const inp = b.input && typeof b.input === 'object' ? b.input : {};
     const verb = verbOf(name);
@@ -380,7 +381,7 @@ export function handoffFacts(blocks = [], cwd = '') {
       if (!files.includes(r)) files.push(r);
     }
     const c = Array.isArray(inp.command) ? inp.command.join(' ') : inp.command;
-    if (typeof c === 'string' && c.trim()) cmds.push({ cmd: summarizeCommand(c).slice(0, 160), fail: b.status === 'error', open: b.status === 'running' });
+    if (typeof c === 'string' && c.trim()) cmds.push({ cmd: summarizeCommand(c).slice(0, 160), fail: b.status === 'error', open });
   }
   return tools.size ? { tools: [...tools.values()].sort((a, b) => b.n - a.n), files, cmds: cmds.slice(-MAX_CMDS) } : null;
 }

@@ -238,6 +238,7 @@ export class Store {
       pinned: !!s.pinned, createdAt: s.createdAt, updatedAt: s.updatedAt,
       messageCount: s.messages.length,
       preview: (cut >= 0 ? text.slice(0, cut).trimEnd() : text).slice(0, 80),
+      previewRole: last?.role || '', // 미리보기가 누구 말인지(세션 피드가 "내 말"을 답과 구분한다)
       running: s.runs.some((r) => ['running', 'paused', 'waiting'].includes(r.status)),
       attention: attentionOf(s.runs[s.runs.length - 1]),
     };

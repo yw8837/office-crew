@@ -1275,6 +1275,56 @@ export const waveStages = (cards, waves = planWaves(cards)) => {
   }));
 };
 
+// 준비된 카드 미리 시작(결정 0037): 지금 물결이 도는 동안 뒤 물결의 카드를 코드가 조용히 먼저 시작한다. 물결(단계표)·이름·끊긴 자리는 그대로이고 시작만 당긴다.
+// 동시에 도는 카드 CLI 상한(지금 물결에서 도는 카드 + 미리 돈 카드). 물결 자체의 시작은 이 상한으로 막지 않는다
+export const AHEAD_MAX = 4;
+// 카드 답이 깨끗하게 끝났는가: 오류·멈춤·건너뜀·되풀이 상한으로 안 돌린 결과가 아니고, 글이 있고, 끝에 막힘 블록이 없고, 끝의 세 칸이 있다
+// (#cardsAfter 가 다시 요청 없이 '끝'으로 볼 답). left: 끝 칸이 셋인 목표인가(hasTail 과 같다)
+export function cardClean(r, left = true) {
+  if (!r || r.error || r.stopped || r.skipped || r.limited) return false;
+  const text = String(r.text || '');
+  return !!text.trim() && !parseBlocked(text) && hasTail(text, left);
+}
+// 밖에서 맡은 카드(다른 방의 사람이 맡음)는 미리 시작하지 않는다
+export const outsideCard = (c) => !!c?.outside || String(c?.ownerId ?? '').startsWith('room:');
+// 지금 미리 시작할 카드 id(카드 번호 순서). 코드만 정한다(진행자·에이전트가 고르지 않는다, 결정 0018):
+// cur 지금 물결의 단계 번호, running 지금 도는 카드 id(지금 물결 + 미리 돈 카드), clean 깨끗하게 끝났지만 아직 판정하지 않은 카드 id,
+// lead 진행자 id, busy CLI 를 쥐고 있는 사람 id, over 구독 한도 상한에 닿은 사람 id, max 동시 상한, calls 남은 호출 수, rate 이번 한 시간에 더 시작할 수 있는 카드 수.
+// 카드마다: 기다림이고, 되풀이 상한으로 안 돌리기로 한 카드·윗등급에게 넘긴 카드·혼자 도는 카드·진행자 카드·밖에서 맡은 카드가 아니고, 시작 상한 아래,
+// 담당이 비어 있고 이번에 고른 다른 카드의 담당도 아니고, 기다린 카드가 다 깨끗하게 끝났고, 지금 물결부터 그 카드 물결 앞까지의 담당 카드가 다 깨끗하게 끝났고,
+// 그 사이에 끝나지 않은 혼자 도는 카드가 없고, 맡은 파일이 도는 카드·고른 카드·그 사이의 끝나지 않은 카드와 겹치지 않는다.
+// 수: 도는 카드 + 고른 카드 < max. 호출(결정 0015): 앞서 고른 카드의 호출까지 센 뒤에도, 도는 카드(앞서 고른 카드 포함)마다 끝 세 칸 다시 요청 몫 1번과
+// 이번 카드의 호출 1번이 남아야 한다(사용한 수 + 도는 수 + 1 ≤ 상한을 한 장씩)
+export function aheadCards(cards = [], stages = [], { cur = -1, running = [], clean = [], lead = '', busy = [], over = [], max = AHEAD_MAX, calls = Infinity, rate = Infinity } = {}) {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const stageOf = new Map();
+  stages.forEach((st, k) => { if (st?.mission === 'cards') for (const id of st.cardIds || []) stageOf.set(id, k); });
+  const ok = new Set([...clean, ...cards.filter((c) => c.status === 'done').map((c) => c.id)]);
+  const run = new Set(running);
+  const busyIds = new Set(busy.map(String));
+  const overIds = new Set(over.map(String));
+  const picked = [];
+  const room = (n) => run.size + n < max && run.size + 2 * n + 1 <= calls && n < rate;
+  for (const c of cards) {
+    if (!room(picked.length)) break;
+    const k = stageOf.get(c.id);
+    if (k === undefined || k <= cur || stages[k].raised) continue;
+    // 이미 미리 시작한 카드(ahead. 끊겼다 이어서 그 답을 쓰려고 기다림으로 돌아온 카드 포함)는 다시 고르지 않는다
+    if (c.status !== 'waiting' || c.ahead || c.limited || c.raised?.length || soloCard(c) || outsideCard(c) || run.has(c.id)) continue;
+    const owner = String(c.ownerId ?? '');
+    if (!owner || owner === String(lead ?? '') || busyIds.has(owner) || overIds.has(owner) || picked.some((p) => String(byId.get(p).ownerId) === owner)) continue;
+    if (!(Number(c.starts) < Number(c.cap))) continue;
+    if (!(c.needs || []).filter((n) => byId.has(n)).every((n) => ok.has(n))) continue;
+    const between = cards.filter((x) => { const j = stageOf.get(x.id); return j !== undefined && j >= cur && j < k && !ok.has(x.id); });
+    if (between.some((x) => soloCard(x) || String(x.ownerId) === owner)) continue;
+    const files = c.files || [];
+    if ([...run, ...picked].some((id) => filesOverlap(byId.get(id)?.files || [], files))) continue;
+    if (between.some((x) => filesOverlap(x.files || [], files))) continue;
+    picked.push(c.id);
+  }
+  return picked;
+}
+
 // 계획 카드에 보여 주는 한 줄: "n단계로 돌아(1단계: k1·k2 동시에 → 2단계: k3)"
 export function wavesLine(waves) {
   const part = (ids, k) => (ids.length > 1 ? tr('{n}단계: {ids} 동시에', { n: k + 1, ids: ids.join('·') }) : tr('{n}단계: {ids}', { n: k + 1, ids: ids[0] }));

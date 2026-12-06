@@ -2998,4 +2998,14 @@ export default {
   "세션이 끝나거나, 질문하거나, 오류로 막히면 여기에 시간순으로 쌓여.": "When a session finishes, asks a question or is blocked by an error, it shows up here in time order.",
   "모든 세션의 끝남·질문·막힘을 한곳에서 봐. 지금 도는 세션은 위에 고정하고, 그 아래는 최근 일부터 보여 줘. 줄을 누르면 그 세션으로 가.": "See every session's finishes, questions and blocks in one place. Running sessions stay on top; below them, the most recent comes first. Click a row to open that session.",
   "위 메모는 길어서 앞 {n}자만 넣었어. 뒤쪽 항목(남은 일·모르는 것 등)이 빠졌을 수 있어.": "The note above was long, so only its first {n} characters are included. Later parts (what is left, what isn't known and so on) may be missing.",
+  // 준비된 카드 미리 시작(결정 0037)
+  "미리 시작": "Started early",
+  "미리 시작 {n}": "{n} started early",
+  "미리 시작함": "started early",
+  "기다린 카드가 다 끝나서 이 단계 차례 전에 먼저 시작한 카드가 있어. 결과 판정과 질문은 이 단계 차례에 해.": "Some cards here started before this stage's turn because the cards they wait for are done. Results are checked and questions are asked at this stage's turn.",
+  "{id}({name}): 기다린 카드가 다 끝나서 \"{label}\" 차례 전에 미리 시작했어.": "{id} ({name}): the cards it waits for are done, so it started before the \"{label}\" turn.",
+  "{id}({name}): 기다린 카드가 다 끝나서 \"{label}\" 차례 전에 미리 시작했어 · 추가 지시 {n}개 넣음": "{id} ({name}): the cards it waits for are done, so it started before the \"{label}\" turn · {n} extra instructions included",
+  "미리 시작해 끝낸 카드 {ids}의 답은 다시 돌지 않고 그 카드 차례에 그대로 써.": "Cards {ids} started early and finished; their answers are used as they are at their turn, without running again.",
+  "미리 시작했다가 오류로 끝난 카드 {ids}는 그 카드 차례에 오류로 물어.": "Cards {ids} started early and ended with an error; you'll be asked about the error at their turn.",
+  "미리 시작했다가 끝나지 못한 카드 {ids}는 새 대화로 다시 해.": "Cards {ids} started early but didn't finish; they run again in a new conversation.",
 };

@@ -31,6 +31,7 @@ import { FORK_CALLS, FORK_TEXT_MAX, forkMode, forkOptions, forkHash, forkPrompt,
 import { LEAD_MAX, SMALL_MEET_MAX, parseLead, parseMeet, leadPrompt, leadRule, leadReply, smallMeetCalls, smallOpinionPrompt, smallConcludePrompt } from './mission.js'; // 진행자에게 질문(결정 0031)
 import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_WORST, EXTRA_COUNT } from './mission.js'; // 교차 검수(결정 0032)
 import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
+import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
 import { buildReport, reportText, reportLocal } from './report.js';
@@ -674,6 +675,22 @@ export class Orchestrator {
     const keepStatus = (k) => (['done', 'skipped'].includes(cutRun.stages[k]?.status) ? cutRun.stages[k].status : isPrep(plan.stages[k]) || outputs[k]?.length ? 'done' : 'skipped');
     const statuses = plan.stages.map((x, k) => (k < upto ? keepStatus(k) : k === rv && at.phase === 'sum' ? (['done', 'skipped', 'error'].includes(cutRun.stages[k]?.status) ? cutRun.stages[k].status : 'done')
       : k === rv && at.wait?.reason === 'mission' && at.phase === 'review' ? (cutRun.stages[k]?.status === 'skipped' ? 'skipped' : 'done') : 'pending'));
+    // 미리 시작한 카드(결정 0037): 끊긴 자리보다 뒤 물결의 카드는 그 답 메시지대로 한다. 끝났고 깨끗하면 그 물결에서 다시 돌지 않고 그 답을 쓰고,
+    // 오류로 끝났으면 그 물결 차례에 오류로 묻고, 그 밖(돌던 중·멈춤·답 없음)이면 표시를 지우고 새 대화와 [이어서]로 다시 한다(시작 수는 지금 규칙대로 다시 센다).
+    // 끊긴 자리나 그 앞 물결의 카드는 끊긴 자리(at)가 그 답을 안다(표시만 지운다)
+    const aheadKeep = [];
+    const aheadErr = [];
+    const aheadRedo = [];
+    for (const c of m.cards || []) {
+      if (!c.ahead) continue;
+      const k = plan.stages.findIndex((x) => x.mission === 'cards' && (x.cardIds || []).includes(c.id));
+      if (!(at.phase === 'work' && !at.back && k > at.stageIndex)) { delete c.ahead; continue; }
+      const msg = c.ahead.msgId ? s.messages.find((x) => x.id === c.ahead.msgId && x.role === 'agent' && runIds.has(x.runId) && String(x.agentId) === c.ownerId) : null;
+      if (msg?.status === 'done' && cardClean({ text: msg.text }, m.tail3 === true)) aheadKeep.push(c.id);
+      else if (msg?.status === 'error') aheadErr.push(c.id);
+      else { delete c.ahead; aheadRedo.push(c); }
+    }
+    for (const c of aheadRedo) for (const k of ['providerSessions', 'sessionProvider', 'usageBase', 'noteHashes', 'convSent']) if (s[k]) delete s[k][c.ownerId];
     // 일 카드: 끊길 때 하던 카드는 다시 기다림으로(이어서 돌 때 다시 센다). 이미 끝낸 카드는 그대로
     for (const c of m.cards || []) { if (c.status === 'running') c.status = 'waiting'; delete c.lead; } // 진행자에게 묻던 카드(결정 0031)는 새로 시작한다(쓴 질문 수는 남는다)
     // CLI 를 띄운 채 끊긴 에이전트는 저장된 CLI 대화를 버리고 새 대화로 시작한다(새 대화라 앞 대화는 [이전 대화]로 다시 받는다).
@@ -706,6 +723,9 @@ export class Orchestrator {
     if (meetingRedo && !forkCard) logLine(m, 'resume', tr('회의 단계 "{label}"는 1바퀴부터 다시 해. 회의 차례는 늘 새 대화라 참석자의 저장된 대화는 그대로 둬.', { label }));
     else if (fresh.length) logLine(m, 'resume', tr('끊긴 단계 담당({names})은 새 대화로 시작해.', { names: fresh.map(name).join(', ') }));
     if (stage?.ids && doneIds.size) logLine(m, 'resume', tr('"{label}" 단계에서 이미 끝낸 {names}의 답은 다시 돌지 않고 그대로 써.', { label, names: [...doneIds].map(name).join(', ') }));
+    if (aheadKeep.length) logLine(m, 'resume', tr('미리 시작해 끝낸 카드 {ids}의 답은 다시 돌지 않고 그 카드 차례에 그대로 써.', { ids: aheadKeep.join(', ') }));
+    if (aheadErr.length) logLine(m, 'resume', tr('미리 시작했다가 오류로 끝난 카드 {ids}는 그 카드 차례에 오류로 물어.', { ids: aheadErr.join(', ') }));
+    if (aheadRedo.length) logLine(m, 'resume', tr('미리 시작했다가 끝나지 못한 카드 {ids}는 새 대화로 다시 해.', { ids: aheadRedo.map((c) => c.id).join(', ') }));
     // 정상으로 건너뛴 단계는 못 찾은 것으로 세지 않는다. 준비 대목은 모으는 단계가 아니다(조사 노트·회의 결론은 목표에 적어 둔 메시지에서 다시 만든다)
     const work = (k) => !isPrep(plan.stages[k]) && plan.stages[k].mission !== 'plan';
     const missing = past.map((x, k) => (work(k) && !x.length && cutRun.stages[k]?.status !== 'skipped' ? plan.stages[k].label : null)).filter((x) => x !== null);
@@ -718,7 +738,7 @@ export class Orchestrator {
       plan, returnStage, card: this.#cardOfMission(m),
       // 되돌림을 한 적이 있으면 되돌린 단계 뒤의 남은 단계 답은 낡았다(다음 검수 자료에서 뺀다)
       returnedAt: m.returns > 0 ? ret : -1,
-      resume: { at: { ...at, stage }, outputs, statuses, redo: fresh.length ? { stageIndex: at.stageIndex, agents: new Set(fresh) } : null },
+      resume: { at: { ...at, stage }, outputs, statuses, redo: fresh.length || aheadRedo.length ? { stageIndex: at.stageIndex, agents: new Set(fresh), cards: new Set(aheadRedo.map((c) => c.id)) } : null },
     });
     this.emitMission(s, true);
     return { ok: true, missionId: m.id };
@@ -726,11 +746,12 @@ export class Orchestrator {
 
   // 일 단계를 시작할 때(start)와 승인 거절·다시 하기로 같은 단계를 다시 돌 때(again): 아직 안 넣은 추가 지시를 이 단계부터 넣고(used), 진행 기록에 한 줄.
   // 다시 돌 때는 새로 넣은 지시가 있을 때만 적는다
-  #missionStage(ctx, i, phase) {
+  // take false: 이번에 이 단계에서 새로 도는 사람이 없다(카드가 전부 앞 물결 차례에 미리 시작했다, 결정 0037). 추가 지시는 실제로 프롬프트에 넣을 때 "넣음"으로 적으니 여기선 받지 않는다
+  #missionStage(ctx, i, phase, take = true) {
     const m = ctx.mission;
     const st = ctx.run.stages[i];
     if (phase === 'start' || phase === 'again') {
-      const fresh = (m.notes || []).filter((n) => !n.used);
+      const fresh = take ? (m.notes || []).filter((n) => !n.used) : [];
       for (const n of fresh) n.used = true;
       (ctx.liveNotes ||= []).push(...fresh);
       if (phase === 'again' && !fresh.length) return;
@@ -789,7 +810,7 @@ export class Orchestrator {
   #skipOpenCards(m) {
     const open = (m.cards || []).filter((c) => c.status === 'running' || c.status === 'waiting');
     for (const c of open) c.status = 'skipped';
-    for (const c of m.cards || []) delete c.lead; // 진행자에게 묻던 표시(결정 0031)
+    for (const c of m.cards || []) { delete c.lead; delete c.ahead; } // 진행자에게 묻던 표시(결정 0031)·미리 시작한 표시(결정 0037)
     if (open.length) logLine(m, 'card', tr('목표가 끝나서 돌지 않은 카드 {ids}는 건너뜀으로 적었어.', { ids: open.map((c) => c.id).join(', ') }));
   }
 
@@ -1048,12 +1069,16 @@ export class Orchestrator {
       resumeAt: resume?.redo || null,
       // 조사·회의(결정 0017): 회의와 일 단계에 넣을 조사 노트·회의 결론(#prepRefs 가 목표에 적어 둔 메시지에서 만든다)
       prepData: null,
+      // 준비된 카드 미리 시작(결정 0037): 카드마다 가장 최근 실행의 결과(끝 세 칸 다시 쓰기는 빼고. 판정 전에 뒤 카드 프롬프트와 미리 시작 판단이 읽는다),
+      // 미리 시작한 카드(카드 id → { cardId, agentId, snap: 시작 전 git 상태, running, result, done: 결과 약속, taken: 그 물결이 가져감, resumed: 끊기기 전에 돈 답 })
+      cardDone: new Map(), ahead: new Map(),
     };
     this.ctx.set(s.id, ctx);
     this.store.pin(s.id); // 실행 중엔 메모리에서 내리지 않는다
     for (const st of run.stages) for (const id of st.agentIds) this.#state(s.id, id, 'idle', tr('대기 중'));
     this.#emitRun(ctx);
-    (goal ? this.#goalTurn(ctx) : work ? this.#missionRun(ctx, resume?.at || null) : userMsg.teamDoc ? this.#teamDraft(ctx) : this.#execute(ctx))
+    // 목표 일 실행이 끝나면(그만·오류 포함) 아직 도는 미리 시작한 카드를 멈추고 정리될 때까지 기다린다(결정 0037)
+    (goal ? this.#goalTurn(ctx) : work ? this.#missionRun(ctx, resume?.at || null).finally(() => this.#aheadSettle(ctx)) : userMsg.teamDoc ? this.#teamDraft(ctx) : this.#execute(ctx))
       .catch((e) => { run.status = 'error'; this.#systemNote(s, tr('실행 오류: {msg}', { msg: e.message })); })
       .finally(() => {
         run.endedAt = Date.now();
@@ -1123,6 +1148,8 @@ export class Orchestrator {
     const lastFail = new Map();
     const failId = (r) => String(r.agent?.id || '');
     const keyOf = (r) => failKey(r.error || '')?.key || '';
+    // 이 물결 카드 가운데 앞 물결 차례에 미리 시작한 것(결정 0037): 그 결과를 이 단계 결과로 같이 기다린다(첫 바퀴만)
+    let early = [];
     for (;;) {
       let results;
       if (first?.wait) {
@@ -1132,8 +1159,10 @@ export class Orchestrator {
         st.status = 'running';
         this.#emitRun(ctx);
         const ids = first?.ids || agentIds;
+        early = first?.ahead || [];
         snap = !retried && this.#canRetry(ctx, st) ? await gitState(this.cwdOf(ctx.s)) : undefined;
-        results = st.meeting && !ids ? await this.#meeting(ctx, i, feedback) : await this.#together(ctx, i, ids || st.agentIds, feedback);
+        const [mine, pre] = await Promise.all([st.meeting && !ids ? this.#meeting(ctx, i, feedback) : this.#together(ctx, i, ids || st.agentIds, feedback), Promise.all(early.map((a) => a.done))]);
+        results = pre.length ? order([...mine, ...pre]) : mine;
         ctx.transientAgain = null; // "[다시]" 한 줄은 자동으로 다시 도는 그 바퀴에만
         if (first?.keep?.length) results = order([...first.keep, ...results]);
       }
@@ -1164,9 +1193,12 @@ export class Orchestrator {
         // 일시 장애 1번 자동 다시(결정 0030): 목표 일 실행의 일 단계·카드 단계에서 실패한 사람이 모두 일시 장애(네트워크·시간 초과·5xx·과부하, 한도 아님)로 끝났으면
         // 묻기 전에 그 사람만 한 번 다시 돈다(끝낸 사람의 답은 그대로). 조건은 #transientRetry. 못 하면 까닭 한 줄을 남기고 지금처럼 묻는다
         // 앱이 멈춤·헛돌기로 끈 답(halted)은 일시 장애가 아니다(답마다 본다. 실행 전체의 ctx.stalled 로 뒤 단계까지 끄지 않는다)
-        if (!fromCut && !retried && this.#canRetry(ctx, st) && failed.every((f) => !f.halted && isTransientError(f.error))) {
+        // 미리 시작한 카드(결정 0037)가 실패했으면 그 카드를 시작하기 전의 git 상태부터 본다(단계를 돌기 전 상태로는 그 카드가 먼저 바꾼 파일을 못 본다).
+        // 끊기기 전에 미리 돌아 오류로 끝난 카드가 섞였으면 그때의 상태를 몰라 자동으로 다시 하지 않는다(오류 대기로 묻는다)
+        const pre = failed.map((f) => early.find((a) => a.result === f)).filter(Boolean);
+        if (!fromCut && !retried && !pre.some((a) => a.resumed) && this.#canRetry(ctx, st) && failed.every((f) => !f.halted && isTransientError(f.error))) {
           retried = true;
-          if (await this.#transientRetry(ctx, i, failed, snap)) {
+          if (await this.#transientRetry(ctx, i, failed, pre.reduce((b, a) => this.#earlierSnap(b, a.snap), snap))) {
             const again = failed.map((f) => String(f.agent?.id || ''));
             first = { ids: again, keep: results.filter((r) => !failed.includes(r)) };
             ctx.transientAgain = new Set(again); // 다시 도는 사람의 프롬프트 맨 앞에 "[다시] … 이미 밖으로 보낸 것은 되풀이하지 마" 한 줄(#prompt)
@@ -1875,30 +1907,45 @@ export class Orchestrator {
   // 바꾼 파일 대조(결정 0025): 카드 단계(i)가 끝난 뒤의 git 상태와 앞 상태(before)의 차이로, 이번에 끝낸 만들기·글 카드가 끝의 세 칸에 "바꿨다"고 적은 파일이 실제로 바뀌었는지 본다.
   // 적은 파일이 하나도 안 바뀌었으면 진행 기록에 proof 줄, 카드에 proof 표시(완주 보고의 "확인 못 한 것"과 검수 자료의 코드 한 줄이 본다). 카드를 실패로 만들거나 다시 돌리지는 않는다(경고만).
   // 같은 단계의 다른 카드와는 카드가 맡은 files 로 가르고, 가를 수 없거나 폴더 밖 경로·적은 게 없으면 판단하지 않는다(proofCheck)
+  // 미리 시작한 카드(결정 0037)는 그 카드를 시작하기 전에 찍은 상태와 대조한다(단계의 앞 상태보다 먼저 돌았다). 그 사이에는 앞 물결 카드도 돌았으니,
+  // 이 실행에서 미리 시작이 있었으면 "다른 카드 몫"을 같은 단계가 아니라 목표의 모든 카드로 본다(누가 바꿨는지 가를 수 없으면 판단하지 않는다)
   async #proofCheck(ctx, i, before) {
-    if (!before || ctx.proofOff || ctx.stopped) return;
+    if (ctx.proofOff || ctx.stopped) return;
     const { s } = ctx;
     const m = ctx.mission;
     const st = ctx.run.stages[i];
+    const wave = (m.cards || []).filter((c) => (st.cardIds || []).includes(c.id));
+    const early = new Map(wave.map((c) => [c.id, ctx.ahead?.get(c.id)?.snap]).filter(([, b]) => b && !b.off));
+    if (!before && !early.size) return;
     const cwd = this.cwdOf(s);
     const after = await gitState(cwd);
     if (!after || after.off) { if (after?.off) this.#proofOff(ctx, after.off); return; }
-    let extra = [];
-    if (before.head && after.head && before.head !== after.head) {
-      const d = await gitDiffNames(cwd, before.head, after.head);
-      if (d?.off) { this.#proofOff(ctx, d.off); return; }
-      extra = d?.names || [];
-    }
-    const changed = changedSet(before, after, extra);
-    const wave = (m.cards || []).filter((c) => (st.cardIds || []).includes(c.id));
-    const touched = (abs) => { try { return fs.statSync(abs).mtimeMs >= before.at - 1000; } catch { return false; } };
+    const sets = new Map(); // 앞 상태 → 바뀐 파일
+    const changedFrom = async (b) => {
+      if (sets.has(b)) return sets.get(b);
+      let extra = [];
+      if (b.head && after.head && b.head !== after.head) {
+        const d = await gitDiffNames(cwd, b.head, after.head);
+        if (d?.off) { this.#proofOff(ctx, d.off); return null; }
+        extra = d?.names || [];
+      }
+      const set = changedSet(b, after, extra);
+      sets.set(b, set);
+      return set;
+    };
+    const all = ctx.aheadUsed ? m.cards || [] : wave;
     let added = false;
     for (const c of wave) {
       if (!PROOF_KINDS.includes(c.kind) || c.status !== 'done') continue;
+      const b = early.get(c.id) || before;
+      if (!b) continue;
       const msg = c.msgId ? s.messages.find((x) => x.id === c.msgId) : null;
-      if (!msg || msg.createdAt < before.at) continue; // 이번에 돈 카드만(넘겨 쓰는 이전 결과는 빼고)
+      if (!msg || msg.createdAt < b.at) continue; // 이번에 돈 카드만(넘겨 쓰는 이전 결과는 빼고)
+      const changed = await changedFrom(b);
+      if (!changed) { if (added) this.emitMission(s); return; }
+      const touched = (abs) => { try { return fs.statSync(abs).mtimeMs >= b.at - 1000; } catch { return false; } };
       const { files: claimed, unsure } = tailClaims(c.tail || ''); // 경로로 확신하지 못한 항목이 있으면 판단하지 않는다(경고가 검수 자료에 "코드가 확인한 것"으로 들어간다)
-      const v = proofCheck({ claimed, unsure, changed, cwd, prefix: before.prefix, own: c.files || [], others: wave.filter((x) => x !== c).map((x) => x.files || []), touched });
+      const v = proofCheck({ claimed, unsure, changed, cwd, prefix: b.prefix, own: c.files || [], others: all.filter((x) => x !== c).map((x) => x.files || []), touched });
       if (v !== 'missing') { if (c.proof) { delete c.proof; added = true; } continue; }
       c.proof = { files: claimed, at: Date.now() };
       const name = this.store.get('agents', c.ownerId)?.name || c.ownerId;
@@ -2078,6 +2125,12 @@ export class Orchestrator {
     const shift = fresh.length - old.length;
     for (let k = b; k < outs.length; k++) ctx.outputs[k + shift] = outs[k];
     run.stages.splice(a, b - a, ...fresh);
+    // 미리 시작한 카드(결정 0037)의 답은 카드의 물결 단계 자리에 붙는다: 번호가 밀렸으면 그 답 메시지도 새 번호로
+    for (const c of ctx.mission.cards || []) {
+      const msg = c.ahead?.msgId ? ctx.s.messages.find((x) => x.id === c.ahead.msgId) : null;
+      const k = msg ? this.#aheadStage(ctx, c.id, -1) : -1;
+      if (k >= 0 && msg.stageIndex !== k) { msg.stageIndex = k; msg.stageLabel = run.stages[k].label; }
+    }
     this.#emitRun(ctx);
   }
 
@@ -2122,6 +2175,10 @@ export class Orchestrator {
     const m = ctx.mission;
     const c = (m.cards || []).find((x) => x.id === id);
     if (!c) return { id, status: 'skipped' };
+    // 아직 판정하지 않았지만 깨끗하게 끝난 카드(결정 0037: 같은 물결의 다른 카드가 도는 동안 뒤 카드를 미리 시작할 때): 그 결과를 끝난 카드처럼 넘긴다.
+    // 카드 상태는 그 물결 차례의 판정(#cardsAfter)이 정한다(여기서 바꾸지 않는다)
+    const early = ['running', 'waiting'].includes(c.status) ? ctx.cardDone?.get(id) : null;
+    if (early && cardClean(early, m.tail3 === true)) return { id, status: 'done', title: c.title, text: early.text, tail: cardTail(early.text, m.tail3 === true) };
     const k = ctx.run.stages.findIndex((st) => st.mission === 'cards' && (st.cardIds || []).includes(id));
     const out = k >= 0 ? (ctx.outputs[k] || []).find((r) => String(r.agent?.id) === c.ownerId && !r.error && !r.limited && r.text) : null;
     const msg = c.msgId ? ctx.s.messages.find((x) => x.id === c.msgId) : null;
@@ -2250,6 +2307,7 @@ export class Orchestrator {
     for (const id of st.cardIds || []) {
       const c = (m.cards || []).find((x) => x.id === id);
       if (!c) continue;
+      delete c.ahead; // 미리 시작한 카드(결정 0037)도 이제 이 물결의 결과로 판정한다(끊겼다 이어서 할 때는 끊긴 자리가 이 답을 안다)
       const mine = res.filter((r) => String(r.agent?.id) === c.ownerId);
       if (!mine.length || mine.some((r) => r.limited || r.carried || cut?.has(r.msgId))) continue;
       judged.add(c.id);
@@ -2399,23 +2457,28 @@ export class Orchestrator {
     // 막힘 대기에서 끊겼다 이어서 하는 첫 바퀴(결정 0022): 끊기기 전에 판정한 답(메시지 id). 그 카드는 다시 판정하지 않고, 그 막힘은 진행 기록에 다시 적지 않는다(질문만 다시)
     let cut = resume?.blockedCut ? new Set((resume.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean)) : null;
     let proofBefore = null; // 바꾼 파일 대조(결정 0025)의 앞 상태(이 카드 단계가 처음 돌기 직전)
+    // 앞 물결 차례에 미리 시작한 이 물결 카드(결정 0037, 앞으로 가는 첫 바퀴만): 그 담당은 되풀이 상한·호출 상한·구독 한도 상한·시작 수를 다시 보지 않고(시작할 때 이미 셌다)
+    // 그 결과를 이 단계 결과로 같이 기다린다. 판정·질문은 지금처럼 이 물결 차례에(#cardsAfter·#blockedAsk)
+    const pre = !back && st.mission === 'cards' && !resume?.wait && !resume?.quota ? this.#aheadTake(ctx, i) : [];
+    const preOwners = new Set(pre.map((a) => a.agentId));
+    const preDone = () => pre.filter((a) => !a.running && a.result && !a.result.error && !a.result.stopped && a.result.msgId).map((a) => a.result.msgId);
     // 막혀서(oc-blocked, 결정 0018) "한 번 더"를 고르면 막힌 사람만 다시 돈다(나머지 답은 넘겨 쓰는 결과로 그대로)
     for (let pass = 0; ; pass++) {
       // 일 카드 단계: 이번에 돌릴 카드의 되풀이 상한·시간당 시작 수를 먼저 본다(돌리지 않는 카드는 이전 결과 그대로). 시작 수는 호출 상한까지 통과한 뒤에 센다
       let gate = null;
       // first.quota: 한도 대기 뒤 다시 하기 앞의 호출 상한 질문에서 끊겼다 이어서 한다(결정 0019). 한도에 걸린 카드만 같은 시작을 잇는 것이라 되풀이 상한·시작 수를 보지 않는다
       if (st.mission === 'cards' && !first?.wait && !first?.quota) {
-        const want = first?.ids || st.agentIds;
+        const want = (first?.ids || st.agentIds).filter((id) => pass > 0 || !preOwners.has(String(id)));
         gate = await this.#cardGate(ctx, i, want, back, pass > 0);
         if (!gate) { st.status = st.status === 'done' ? 'done' : 'stopped'; return; }
-        first = { ids: gate.ids, keep: [...(first?.keep || []), ...gate.keep] };
+        first = { ids: gate.ids, keep: [...(first?.keep || []), ...gate.keep], ...(pass === 0 && pre.length ? { ahead: pre } : {}) };
       }
       // 호출 상한은 그 단계가 쓸 호출 수로 본다: 보통 단계는 인원, 회의를 여는 단계는 회의 호출 수 식(결정 0017. 준비 회의와 같다). 이어서 하는 첫 바퀴는 다시 돌릴 사람 수
       // 두 갈래 카드에서 끊긴 회의 단계(결정 0031)는 회의를 다시 돌지 않는다(요약을 쓸 때 그 수로 따로 본다)
       const forkWait = !first && !ids && st.meeting && this.#forkPend(ctx, i);
       const need = forkWait ? 0 : first?.ids ? first.ids.length : st.meeting && !ids ? meetingCalls(st.agentIds.length, st.meeting.rounds) : (ids || st.agentIds).length;
       // 이 단계에서 이미 끝내 그대로 쓰는 답(이어서 한 첫 바퀴·막힘 "한 번 더"의 다음 바퀴): 상한 질문에서 끊겨도 끊긴 자리에 남겨 그 사람은 다시 돌지 않는다(결정 0019 와 같다)
-      const kept = (first?.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean);
+      const kept = [...(first?.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean), ...(pass === 0 ? preDone() : [])];
       if (!first?.wait && !(await this.#capCheck(ctx, i, need, 'work', back, first?.quota ? first.ids : null, pass > 0, kept))) return;
       // 구독 한도 상한(결정 0026): 이번에 돌 사람의 AI(회의 단계면 회의 중 조사 담당도). 끊긴 대기부터·한도 대기 뒤 다시 하기 앞(first.quota, 한도 대기에서 이미 물었다)이면 보지 않는다
       const capIds = forkWait ? [] : first?.ids || ids || (st.meeting ? this.#meetIds(run, st) : st.agentIds);
@@ -2425,13 +2488,19 @@ export class Orchestrator {
       m.phase = 'work';
       // 앞 상태는 이 카드 단계의 첫 바퀴 직전에(끊겼다 대기부터 이어서 할 때도: 이어서 다시 도는 카드는 대조하고, 끊기기 전에 끝낸 카드는 앞 상태가 없어 #proofCheck 가 뺀다)
       if (pass === 0 && st.mission === 'cards') proofBefore = await this.#proofSnap(ctx, i);
-      if (!first?.wait) this.#missionStage(ctx, i, back || pass ? 'again' : 'start');
+      if (!first?.wait) this.#missionStage(ctx, i, back || pass ? 'again' : 'start', !(pass === 0 && pre.length && !first?.ids?.length));
       // 일하는 사람은 CLI 를 띄울 때 넣고 끝나면 뺀다(#atWorking). 이어서 그대로 쓰는 답은 처음부터 끝낸 답으로
       // 끊긴 단계를 이어서 하는 첫 바퀴면 "이미 한 번 자동으로 다시 했음"(결정 0030)을 그대로 둔다
       const keepRetry = pass === 0 && !!m.at?.retried && m.at.stageIndex === i && !!m.at.back === !!back;
-      this.#missionAt(ctx, { stageIndex: i, phase: 'work', back, finished: (first?.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean), ...(keepRetry ? { retried: true } : {}) });
-      await this.#runStage(ctx, i, null, { agentIds: ids, resume: first, back });
-      if (ctx.resumeAt?.stageIndex === i) ctx.resumeAt = null; // [이어서] 한 줄은 끊긴 단계에만(뒤 단계에는 안 붙인다)
+      // 미리 시작한 카드: 이미 끝낸 답은 끝낸 답으로, 아직 도는 담당은 일하는 사람으로(끝나면 #atWorking 이 뺀다)
+      this.#missionAt(ctx, { stageIndex: i, phase: 'work', back, finished: [...(first?.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean), ...(pass === 0 ? preDone() : [])],
+        working: pass === 0 ? pre.filter((a) => a.running).map((a) => a.agentId) : [], ...(keepRetry ? { retried: true } : {}) });
+      // 그대로 쓰는 답(이어서·한 번 더)도 카드의 가장 최근 결과로(뒤 카드를 미리 시작할지 볼 때 읽는다)
+      if (st.mission === 'cards') for (const r of first?.keep || []) { const c = (m.cards || []).find((x) => (st.cardIds || []).includes(x.id) && x.ownerId === String(r.agent?.id)); if (c) ctx.cardDone.set(c.id, r); }
+      ctx.aheadWave = !back && st.mission === 'cards' ? i : null; // 이 물결이 도는 동안만 뒤 물결 카드를 미리 시작한다(되돌림 중엔 안 한다)
+      try { await this.#runStage(ctx, i, null, { agentIds: ids, resume: first, back }); } finally { ctx.aheadWave = null; }
+      // [이어서] 한 줄은 끊긴 단계에만(뒤 단계에는 안 붙인다). 끊기기 전에 미리 시작했던 뒤 물결 카드의 [이어서]는 그 카드 차례까지 남긴다(결정 0037)
+      if (ctx.resumeAt?.stageIndex === i) ctx.resumeAt = ctx.resumeAt.cards?.size ? { stageIndex: -1, agents: new Set(), cards: ctx.resumeAt.cards } : null;
       if (ctx.stopped) { st.status = st.status === 'done' ? 'done' : 'stopped'; return; }
       if (st.mission === 'cards') {
         await this.#cardsAfter(ctx, i, back, cut);
@@ -2459,6 +2528,7 @@ export class Orchestrator {
     // 꺼지면, 이어서 할 때 끝낸 카드를 다시 판정해 카드 줄을 두 번 적는다
     if (st.mission === 'cards') this.#missionAt(ctx, nextAt);
     await this.#proofCheck(ctx, i, proofBefore); // 만들기·글 카드가 바꿨다고 적은 파일이 실제로 바뀌었는지(경고만, 결정 0025)
+    for (const id of st.cardIds || []) if (!ctx.ahead.get(id)?.running) ctx.ahead.delete(id); // 이 물결이 가져간 미리 시작 기록(결정 0037)은 대조까지 쓰고 버린다
     this.#missionStage(ctx, i, 'end');
     this.#missionAt(ctx, nextAt);
     const next = run.stages[i + 1];
@@ -2470,8 +2540,12 @@ export class Orchestrator {
   // working(CLI 를 띄운 채 일하는 사람)과 finished(이 단계에서 끝낸 답)는 #atWorking 이 사람마다 고친다
   // retried: 이 단계 바퀴에서 일시 장애로 이미 한 번 자동으로 다시 했다(결정 0030. 끊겼다 이어서 해도 그 단계에서는 다시 안 한다)
   // end: 진행자 정리 자리(phase 'sum', 결정 0025 개정)의 정해진 끝 상태(done·accepted)
+  // 미리 시작한 카드(결정 0037): 그 카드의 물결 단계 자리면 아직 도는 담당은 working 에, 그 물결이 아직 가져가지 않은 끝난 답은 finished 에 더한다
+  // (그 물결 차례 앞에서 끊겨도 이어서 할 때 끝난 답은 다시 돌지 않고, 돌던 담당은 새 대화와 [이어서]로)
   #missionAt(ctx, { stageIndex, phase = 'work', back = false, working = [], finished = [], wait = null, retried = false, end = null }) {
-    ctx.mission.at = { stageIndex, phase, back: !!back, working: working.map(String), finished: [...finished], wait, ...(retried ? { retried: true } : {}), ...(phase === 'sum' ? { end } : {}) };
+    const live = phase === 'work' && !back ? this.#aheadAt(ctx, stageIndex) : null;
+    const add = (a, b) => (b?.length ? [...new Set([...a, ...b])] : a);
+    ctx.mission.at = { stageIndex, phase, back: !!back, working: add(working.map(String), live?.working), finished: add([...finished], live?.finished), wait, ...(retried ? { retried: true } : {}), ...(phase === 'sum' ? { end } : {}) };
     this.store.saveSessionNow(ctx.s);
   }
 
@@ -3113,9 +3187,199 @@ export class Orchestrator {
   }
 
   // 한 단계의 여러 명을 동시에 돌린다. 한 명이 예외로 끝나도 나머지 결과를 잃지 않게 allSettled
+  // 목표의 일 카드 단계(결정 0037): 카드마다 가장 최근 결과를 ctx.cardDone 에 적고(끝 세 칸 다시 쓰기는 빼고) 끝날 때마다 미리 시작할 카드를 본다.
+  // 담당이 미리 시작한 다른 카드를 도는 중이면(윗등급에게 넘겨받은 카드를 이 물결에서 다시 돌 때) 그 카드가 끝날 때까지 기다린다(한 사람 CLI 하나, #claim)
   async #together(ctx, stageIdx, ids, feedback) {
-    const settled = await Promise.allSettled(ids.map((aid) => this.#runAgent(ctx, stageIdx, aid, feedback)));
+    const st = ctx.run.stages[stageIdx];
+    const cards = ctx.missionTurn === 'work' && st?.mission === 'cards' && ctx.mission === ctx.s.mission;
+    const one = async (aid) => {
+      if (!cards) return this.#runAgent(ctx, stageIdx, aid, feedback);
+      if (this.#aheadBusy(ctx, aid)) await this.#claim(ctx, aid);
+      const c = ctx.tailAsk ? null : (ctx.mission.cards || []).find((x) => (st.cardIds || []).includes(x.id) && x.ownerId === String(aid));
+      if (c) ctx.cardDone.delete(c.id);
+      const r = await this.#runAgent(ctx, stageIdx, aid, feedback);
+      if (c) { ctx.cardDone.set(c.id, r); this.#aheadPump(ctx); }
+      return r;
+    };
+    const runs = ids.map(one);
+    if (cards) this.#aheadPump(ctx); // 끝낸 결과를 그대로 쓰는 카드(이어서·한 번 더)만으로도 뒤 카드가 준비됐을 수 있다
+    const settled = await Promise.allSettled(runs);
     return settled.map((r, k) => (r.status === 'fulfilled' ? r.value : { agent: this.store.get('agents', ids[k]), error: tr('내부 오류: {msg}', { msg: r.reason?.message || r.reason }) }));
+  }
+
+  // ── 준비된 카드 미리 시작(결정 0037) ──
+  // 물결(단계표)·이름·끊긴 자리는 그대로 두고, 지금 물결이 도는 동안 준비된 뒤 물결 카드의 시작만 당긴다. 무엇을 시작할지는 mission.js 의 aheadCards 가 정한다.
+  // 결과 판정·막힘·오류·한도 질문은 그 카드의 물결 차례에(#runStage·#cardsAfter·#blockedAsk), 그래서 묻는 자리(hold)는 지금처럼 하나다
+
+  // 카드의 물결 단계 번호(윗등급 넘김으로 단계가 밀려도 카드로 찾는다). 없으면 fallback
+  #aheadStage(ctx, id, fallback = -1) {
+    const k = ctx.run.stages.findIndex((st) => st.mission === 'cards' && (st.cardIds || []).includes(id));
+    return k >= 0 ? k : fallback;
+  }
+
+  // 그 사람이 미리 시작한 카드를 도는 중인가
+  #aheadBusy(ctx, id) {
+    for (const a of ctx.ahead?.values() || []) if (a.running && a.agentId === String(id)) return true;
+    return false;
+  }
+
+  // 끊긴 자리(#missionAt)에 더할 것: 그 단계 카드 가운데 미리 시작해 아직 도는 담당, 그 물결이 아직 가져가지 않은 끝난 답
+  #aheadAt(ctx, k) {
+    const out = { working: [], finished: [] };
+    for (const a of ctx.ahead?.values() || []) {
+      if (this.#aheadStage(ctx, a.cardId) !== k) continue;
+      if (a.running) out.working.push(a.agentId);
+      else if (!a.taken && a.result?.msgId && !a.result.error && !a.result.stopped) out.finished.push(a.result.msgId);
+    }
+    return out;
+  }
+
+  // 두 앞 상태(git) 가운데 더 이른 것(일시 장애 자동 다시, 결정 0030). 하나라도 찍지 않았으면(undefined) 그것, git 이 아니거나 답하지 않았으면 그것
+  #earlierSnap(a, b) {
+    if (a === undefined || b === undefined) return undefined;
+    if (!a || a.off) return a;
+    if (!b || b.off) return b;
+    return b.at < a.at ? b : a;
+  }
+
+  // 지금 물결에서 아직 도는 카드 id: 미리 시작했다가 이 물결이 가져간 카드가 아직 돌거나, 담당이 이 카드로(미리 시작한 다른 카드가 아니라) CLI 를 쥐고 있다
+  #aheadWaveRunning(ctx) {
+    const st = ctx.run.stages[ctx.aheadWave];
+    return (ctx.mission.cards || []).filter((c) => (st?.cardIds || []).includes(c.id) && (ctx.ahead.get(c.id)?.running || ((ctx.busy?.get(c.ownerId) || 0) > 0 && !this.#aheadBusy(ctx, c.ownerId)))).map((c) => c.id);
+  }
+
+  // 지금 미리 시작을 볼 때인가(묻지 않고 바로 아는 것만): 목표 일 실행의 카드 물결이 앞으로 가며 도는 중(되돌림 아님)이고, 그만·일시정지 요청·열린 질문(hold)·끝 세 칸 다시 요청이 없고,
+  // 지금 물결에 아직 도는 카드가 있다(물결이 다 끝나면 다음 물결이 지금처럼 시작한다)
+  #aheadOpen(ctx) {
+    const m = ctx.mission;
+    if (this.closing || ctx.stopped || ctx.pauseRequested || ctx.run.hold || ctx.tailAsk || ctx.missionTurn !== 'work' || !m || m !== ctx.s.mission || m.work !== 'cards') return false;
+    if (!Number.isInteger(ctx.aheadWave) || ctx.run.stageIndex !== ctx.aheadWave) return false;
+    return this.#aheadWaveRunning(ctx).length > 0;
+  }
+
+  // 지금 미리 시작할 카드(aheadCards). over: 구독 한도 상한에 닿은 담당
+  #aheadPick(ctx, over = []) {
+    const m = ctx.mission;
+    const three = m.tail3 === true;
+    const running = [...new Set([...this.#aheadWaveRunning(ctx), ...[...ctx.ahead.values()].filter((a) => a.running).map((a) => a.cardId)])];
+    const clean = (m.cards || []).filter((c) => ['running', 'waiting'].includes(c.status) && cardClean(ctx.cardDone.get(c.id), three)).map((c) => c.id);
+    const busy = [...new Set([...(ctx.busy?.keys() || []), ...ctx.handles.keys(), ...ctx.waiting].map(String))];
+    const now = Date.now();
+    const rate = (m.rate?.cap ?? CARD_RATE) - (m.rate?.starts || []).filter((x) => now - x < HOUR).length;
+    const calls = m.calls ? m.calls.cap - m.calls.used : Infinity;
+    return aheadCards(m.cards || [], ctx.run.stages, { cur: ctx.aheadWave, running, clean, lead: m.leadId ?? '', busy, over, calls, rate });
+  }
+
+  // 미리 시작할 카드를 보고 시작한다(카드가 끝날 때마다 부른다). 한 번에 하나만 돌고, 도는 동안 다시 부르면 끝난 뒤 한 번 더 본다.
+  // 미리 시작은 덤이라 여기서 오류가 나도 실행을 멈추지 않는다(그 카드는 자기 물결 차례에 지금처럼 돈다)
+  #aheadPump(ctx) {
+    if (ctx.aheadPumping) { ctx.aheadAgain = true; return; }
+    ctx.aheadPumping = true;
+    (async () => {
+      try {
+        do { ctx.aheadAgain = false; await this.#aheadOnce(ctx); } while (ctx.aheadAgain);
+      } catch { /* 미리 시작하지 않는다 */ } finally { ctx.aheadPumping = false; }
+    })();
+  }
+
+  async #aheadOnce(ctx) {
+    if (!this.#aheadOpen(ctx)) return;
+    const m = ctx.mission;
+    const ids = this.#aheadPick(ctx);
+    if (!ids.length) return;
+    const card = (id) => (m.cards || []).find((c) => c.id === id);
+    // 구독 한도 상한(결정 0026): 담당이 이번에 돌 AI 가 상한을 넘었거나 한도가 다 찼으면 미리 시작하지 않는다(그 카드는 자기 물결 차례에 지금처럼 묻는다)
+    const cap = Number(this.store.settings.limitCap);
+    const ok = new Set(m.capOk || []);
+    const over = [];
+    for (const id of ids) {
+      const c = card(id);
+      const pv = await this.#capTarget(ctx, this.#aheadStage(ctx, id), c.ownerId, 'work');
+      if (pv && (this.#capFull(pv) || (cap > 0 && this.#capOver(pv, cap, ok)))) over.push(c.ownerId);
+    }
+    // 시작 전 git 상태(그 카드의 일시 장애 자동 다시·바꾼 파일 대조의 앞 상태. 결정 0030·0025). 이번에 시작하는 카드가 같이 쓴다
+    const need = ids.some((id) => this.#canRetry(ctx, ctx.run.stages[this.#aheadStage(ctx, id)] || {}) || (PROOF_KINDS.includes(card(id).kind) && !ctx.proofOff));
+    const snap = need ? await gitState(this.cwdOf(ctx.s)) : undefined;
+    // 기다리는 사이에 상태가 바뀌었을 수 있어 다시 보고 같은 틱에 시작한다(#runAgent 가 담당을 바로 바쁨으로 센다)
+    if (!this.#aheadOpen(ctx)) return;
+    const seen = new Set(ids);
+    const now = this.#aheadPick(ctx, over);
+    if (now.some((id) => !seen.has(id))) ctx.aheadAgain = true; // 구독 한도를 안 본 새 후보는 다음 바퀴에
+    for (const id of now.filter((x) => seen.has(x))) this.#aheadStart(ctx, card(id), snap);
+  }
+
+  // 카드 하나를 미리 시작한다: 시작 수·시간당 시작 수를 세고(물결 차례의 #cardGate commit 과 같다), 카드에 ahead 를 적어 바로 저장하고, 그 물결 단계로 돌린다.
+  // 아직 넣지 않은 추가 지시는 이 카드 프롬프트에 넣는다(넣은 지시만 "넣음"으로)
+  #aheadStart(ctx, c, snap) {
+    const m = ctx.mission;
+    const k = this.#aheadStage(ctx, c.id);
+    if (k < 0) return;
+    const now = Date.now();
+    m.rate ||= { cap: CARD_RATE, starts: [] };
+    c.starts++;
+    c.status = 'running';
+    if (c.by === 'quota') delete c.by;
+    m.rate.starts.push(now);
+    c.ahead = { msgId: null, at: now };
+    ctx.aheadUsed = true;
+    const fresh = (m.notes || []).filter((n) => !n.used);
+    for (const n of fresh) n.used = true;
+    (ctx.liveNotes ||= []).push(...fresh);
+    const words = { id: c.id, name: this.store.get('agents', c.ownerId)?.name || c.ownerId, label: ctx.run.stages[k].label, n: fresh.length };
+    logLine(m, 'card', fresh.length ? tr('{id}({name}): 기다린 카드가 다 끝나서 "{label}" 차례 전에 미리 시작했어 · 추가 지시 {n}개 넣음', words) : tr('{id}({name}): 기다린 카드가 다 끝나서 "{label}" 차례 전에 미리 시작했어.', words));
+    const a = { cardId: c.id, agentId: String(c.ownerId), snap, running: true, result: null, taken: false };
+    ctx.ahead.set(c.id, a);
+    this.emitMission(ctx.s);
+    this.store.saveSessionNow(ctx.s);
+    a.done = this.#runAgent(ctx, k, c.ownerId, null, { ahead: c.id })
+      .catch((e) => ({ agent: this.store.get('agents', c.ownerId), error: tr('내부 오류: {msg}', { msg: e?.message || e }) }))
+      .then((r) => {
+        a.running = false;
+        a.result = r;
+        ctx.cardDone.set(c.id, r);
+        if (this.store.hasSession(ctx.s.id)) { this.emitMission(ctx.s); this.store.saveSessionNow(ctx.s); }
+        this.#aheadPump(ctx);
+        return r;
+      });
+  }
+
+  // 물결 i 를 시작할 때 그 물결 카드 가운데 미리 시작한 것을 가져온다. 이 실행에서 미리 시작했으면 그 기록, 끊기기 전에 미리 돌아 끝났거나 오류로 끝난 카드(이어서)면
+  // 그 답 메시지로 결과를 만든다(끝났으면 그 답을 판정하고, 오류면 이 물결의 오류 처리로). 그 밖(돌던 중·멈춤·답 없음)은 이어서 할 때 이미 지웠다
+  #aheadTake(ctx, i) {
+    const { s } = ctx;
+    const m = ctx.mission;
+    const st = ctx.run.stages[i];
+    const out = [];
+    for (const id of st.cardIds || []) {
+      const c = (m.cards || []).find((x) => x.id === id);
+      if (!c?.ahead) continue;
+      let a = ctx.ahead.get(id);
+      if (!a) {
+        const msg = c.ahead.msgId ? s.messages.find((x) => x.id === c.ahead.msgId && x.role === 'agent' && String(x.agentId) === c.ownerId && ['done', 'error'].includes(x.status)) : null;
+        if (!msg) { delete c.ahead; continue; }
+        const agent = this.store.get('agents', c.ownerId);
+        const r = msg.status === 'done' ? { agent, text: msg.text, msgId: msg.id } : { agent, text: msg.text || '', error: msg.error || tr('오류'), msgId: msg.id };
+        a = { cardId: id, agentId: String(c.ownerId), snap: undefined, running: false, result: r, done: Promise.resolve(r), taken: false, resumed: true };
+        ctx.ahead.set(id, a);
+        ctx.cardDone.set(id, r);
+      }
+      a.taken = true;
+      out.push(a);
+    }
+    return out;
+  }
+
+  // 목표 일 실행이 끝날 때 아직 도는 미리 시작한 카드: 그만·오류로 끝난 실행이라 그 카드도 멈추고(질문 창·진행자 답 기다림 포함) 정리될 때까지 기다린다
+  async #aheadSettle(ctx) {
+    const left = [...(ctx.ahead?.values() || [])].filter((a) => a.running);
+    if (!left.length) return;
+    for (const a of left) {
+      ctx.skipped.add(a.agentId);
+      for (const w of [...ctx.asks.values()]) if (w.agentId === a.agentId) w.done({ stop: true });
+      ctx.handles.get(a.agentId)?.handle.stop();
+    }
+    this.#wake(ctx);
+    await Promise.allSettled(left.map((a) => a.done));
   }
 
   // ── 회의 단계 ──
@@ -4200,8 +4464,10 @@ export class Orchestrator {
   // 프롬프트는 once.prompt 만 준다(앞 대화·놓친 대화·인수인계 메모·대화 전체 파일·프로젝트 기억·API 대화 배열 없음). 질문 창과 밀린 추가 지시 처리도 끈다.
   // once.prompt 가 없으면(회의 차례) #prompt 가 앞 대화 없이 만든다(안건·조사 노트·지금까지의 발언). notes: 이 차례가 목표의 추가 지시를 받는가(팀의 회의 단계).
   // 기준 판정 답과 조사·회의 준비 답(msg.prep)은 기억에 넣지 않는다
-  async #runAgentBody(ctx, stageIdx, agentId, feedback, { once: given = null } = {}) {
+  // ahead: 미리 시작한 카드 id(결정 0037). 그 카드의 물결 단계로 돌고, 도는 동안 윗등급 넘김으로 단계 번호가 밀리면(#syncCards) 끝난 뒤의 처리는 밀린 번호로(si)
+  async #runAgentBody(ctx, stageIdx, agentId, feedback, { once: given = null, ahead = null } = {}) {
     const { s, run } = ctx;
+    const si = () => (ahead ? this.#aheadStage(ctx, ahead, stageIdx) : stageIdx);
     // 목표 일 실행의 회의 차례(일하기 전 회의와 팀의 회의 단계 모두, 회의 중 조사 포함)는 새 대화로(결정 0017). 목표 모드가 아닌 실행의 회의는 지금 그대로(결정 0005·0010)
     // 일하기 전 회의의 차례는 조사처럼 prep 표시를 달아 프로젝트 기억에 넣지 않는다(팀의 회의 단계는 지금처럼 넣는다)
     const pre = isPrep(run.stages[stageIdx]);
@@ -4241,11 +4507,11 @@ export class Orchestrator {
     const { agent, note: budgetNote } = routed.error ? { agent: routed.agent, note: null } : this.#pace(routed.agent, once?.phase || ctx.meet?.get(agentId)?.phase);
     const prov = agent && !routed.error && PROVIDERS[agent.provider];
     // 넘겨받은 카드(결정 0027)를 새 담당이 처음 맡는 차례: 배정 이유 raised, 저장된 대화를 버리고 새 대화로(아래 resumeId 앞에서)
-    const raised = !once ? this.#raisedCard(ctx, stageIdx, agentId) : null;
+    const raised = !once ? this.#raisedCard(ctx, si(), agentId) : null;
     // 넘겨받은 카드의 차례(끝 세 칸 다시 쓰기·한 번 더·되돌림 포함, 그 카드가 다시 넘어갈 때까지)는 카드 기록에 둔 카드 전용 대화로 돈다(결정 0027).
     // 에이전트의 세션 대화(providerSessions·sessionProvider·usageBase·noteHashes·convSent)는 읽지도 쓰지도 않는다(목표가 끝나면 다음 말이 원래 대화를 이어 가고 이 답은 놓친 대화로 받는다).
     // 새 담당이 그 카드의 끝난 답을 아직 못 냈으면(첫 시도·오류 다시 하기·끊긴 뒤) 카드 전용 대화도 새로 연다
-    const cc = !once ? this.#convCard(ctx, stageIdx, agentId) : null;
+    const cc = !once ? this.#convCard(ctx, si(), agentId) : null;
     const conv = cc ? (raised || cc.conv?.agentId !== String(agentId) ? (cc.conv = { agentId: String(agentId) }) : cc.conv) : null;
     // 배정 기록(결정 0022): 에이전트 설정이 요청한 AI(자동 라우팅이면 auto), 실제로 돈 AI, 코드가 한 일의 이유 코드. 이어받으면 고친다(돌지 못한 답에는 없다)
     const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])] } : null;
@@ -4262,7 +4528,7 @@ export class Orchestrator {
     let bpick = browse ? previewBrowser(bopts(agent)) : null;
     // 진행자 정리(결정 0025 개정)의 답은 기준 판정 단계 자리에 붙지만, 단계 이름은 "기준 판정"이 아니라 "진행자 정리"로 보인다
     const msg = {
-      id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: stageIdx, stageLabel: given?.prep?.kind === 'sum' ? tr('진행자 정리') : run.stages[stageIdx].label,
+      id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: si(), stageLabel: given?.prep?.kind === 'sum' ? tr('진행자 정리') : run.stages[si()].label,
       text: '', blocks: [], status: 'streaming', provider: agent?.provider, model: agent?.model, effort: agent?.effort,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode } : {}),
     };
@@ -4280,13 +4546,15 @@ export class Orchestrator {
     if (once?.fresh) msg.freshMeet = true; // 긴 세션의 보통 회의 차례(결정 0023): 목표의 회의와 달리 넘기는 대화에서 빼지 않는다(notTalk)
     if (once?.prep) msg.prep = { ...once.prep }; // 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의, 결정 0017. 기억에 넣지 않는다)
     // 일 카드의 답(결정 0018): 어느 목표의 어느 카드인지. 그 목표가 살아 있는 동안은 에이전트에게 넘기는 대화에 싣지 않는다(notTalk)
-    const cardSt = run.stages[stageIdx];
+    const cardSt = run.stages[si()];
     // 한 번 실행(진행자 답·작은 회의, 결정 0031)은 그 사람이 이 단계에 카드를 쥐고 있어도 카드 답이 아니다
     const myCard = !once && cardSt?.mission === 'cards' && ctx.mission?.cards ? ctx.mission.cards.find((c) => (cardSt.cardIds || []).includes(c.id) && c.ownerId === String(agentId)) : null;
     if (myCard) msg.card = { missionId: ctx.mission.id, id: myCard.id };
     // 끝의 세 칸 다시 쓰기 답은 만들 때 바로 표시한다(그 사이에 끊겨도 이어서 할 때 이 답을 카드 결과로 고르지 않게)
-    if (myCard && ctx.tailAsk?.has(String(agentId))) msg.cardTail = true;
+    if (myCard && !ahead && ctx.tailAsk?.has(String(agentId))) msg.cardTail = true;
     if (conv) msg.cardConv = true; // 넘겨받은 카드를 카드 전용 대화로 한 답(결정 0027): 이 에이전트의 세션 대화에 없다(놓친 대화로 받는다)
+    // 미리 시작한 카드(결정 0037): 그 답 메시지를 카드에 바로 적어 둔다(끊겼다 이어서 할 때 그 메시지의 상태로 다시 쓸지 정한다)
+    if (ahead && myCard?.ahead) { myCard.ahead.msgId = msg.id; this.store.saveSessionNow(s); }
     s.messages.push(msg);
     this.bus.emit('message', { sessionId: s.id, message: msg });
     const finish = (status, error) => {
@@ -4385,7 +4653,7 @@ export class Orchestrator {
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다
           if (ctx.mission?.calls) this.#countCall(ctx);
-          this.#atWorking(ctx, stageIdx, agentId, true); // 끊긴 자리의 일하는 사람(결정 0016. 회의의 조사 담당도)
+          this.#atWorking(ctx, si(), agentId, true); // 끊긴 자리의 일하는 사람(결정 0016. 회의의 조사 담당도)
           // 불러온 Claude 세션은 처음 이어갈 때 갈래(fork)로 시작해 원래 기록을 그대로 둔다
           const forkSession = !!rid && ag.provider === 'claude' && s.importedFrom?.source === 'claude' && rid === s.importedFrom.id;
           const watch = this.#watchStall(ctx, pv.caps.quiet, () => { fresh = true; });
@@ -4485,8 +4753,8 @@ export class Orchestrator {
       // 이어 가지 못하면(기억 못 하는 AI, 다른 AI가 이어받음, 이어하기 실패) full 을 써서 앞 단계 결과를 다시 준다
       const lean = !!resumeId && !!ctx.meetSeen?.has(agentId);
       ctx.talkOut.get(agentId).resumes = !!resumeId; // 이어 가는 대화인지(그 CLI 가 폴더를 열 수 있는지 가른다. #notePart)
-      const full = once ? onceText(agent, prov) : this.#prompt(ctx, stageIdx, agent, feedback, prov, false);
-      const prompt = lean ? this.#prompt(ctx, stageIdx, agent, feedback, prov, true) : full;
+      const full = once ? onceText(agent, prov) : this.#prompt(ctx, si(), agent, feedback, prov, false);
+      const prompt = lean ? this.#prompt(ctx, si(), agent, feedback, prov, true) : full;
       // 이어갈 대화가 없으면(처음 맡음·AI 바뀜·불러온 세션) 이 세션의 앞 대화를 넣어 맥락을 잇는다(앞 대화가 없으면 그대로)
       // 이어가는 대화면 지난 턴 뒤에 다른 에이전트와 오간 대화만 덧붙인다(그 대화는 이 AI가 모른다)
       // 프로젝트 기억: 요청과 관련된 지난 대화 조각(이 AI가 이미 아는 것은 빼고). 넣은 만큼 [이전 대화]는 줄인다
@@ -4516,7 +4784,7 @@ export class Orchestrator {
         const facts = handoffFacts(msg.blocks, cwd); // 서버가 본 도구 기록(쓴 도구·손댄 파일·마지막 명령)
         const nextProv = PROVIDERS[next.provider];
         // 이어받는 AI 기준으로 프롬프트를 다시 만든다(이미지 지원 여부 등). 이어가는 대화가 없으니 앞 대화도 넣는다(한 번 실행은 once.prompt 그대로)
-        const basePrompt = once ? onceText(next, nextProv) : this.#prompt(ctx, stageIdx, next, feedback, nextProv);
+        const basePrompt = once ? onceText(next, nextProv) : this.#prompt(ctx, si(), next, feedback, nextProv);
         const nextPrompt = once ? basePrompt : recall.text + (nextProv.caps.resume ? this.#withHistory(basePrompt, s, msg, next.provider, recall.chars, { ctx, agent: next, prov: nextProv }) : basePrompt);
         cur = prepare(next);
         this.#received(ctx, next.provider, !once || !!once.notes);
@@ -4605,7 +4873,7 @@ export class Orchestrator {
       const cutWait = new Promise((r) => { cut = r; });
       ctx.handles.set(agentId, { handle: { stop: () => cut(), steer: () => false }, msg, agent: cur.agent, prov: cur.prov, idle: 'lead' });
       this.#wake(ctx);
-      const lead = await this.#leadTurn(ctx, stageIdx, agentId, msg, lq, askFrom, leadChk, cutWait);
+      const lead = await this.#leadTurn(ctx, si(), agentId, msg, lq, askFrom, leadChk, cutWait);
       if (ctx.stopped || ctx.skipped.has(agentId)) { res = { ...res, stopped: true }; break; }
       if (!lead) break; // 묻지 않았다(상한·형식·진행자가 맡은 카드): 블록은 읽지 않은 채 답이 끝난다
       const record = `
@@ -4646,7 +4914,8 @@ ${lead.reply}`;
       // 실행 중에 세션이 지워졌으면, 그 뒤에 브라우저가 다시 만든 화면 폴더도 지운다(결정 0029)
       if (msg.browser && !this.store.getSession(s.id)) this.browser.forget(s.id);
       // 이어서(결정 0016): "[이어서]" 한 줄은 끊긴 단계에서 그 사람의 첫 차례에만(회의의 다음 차례·다시 하기에는 안 붙인다)
-      if (ctx.resumeAt?.stageIndex === stageIdx) ctx.resumeAt.agents.delete(String(agentId));
+      if (ctx.resumeAt?.stageIndex === si()) ctx.resumeAt.agents.delete(String(agentId));
+      if (myCard) ctx.resumeAt?.cards?.delete(myCard.id); // 끊기기 전에 미리 시작했던 카드(결정 0037)도 그 카드의 첫 차례에만
     }
     remember(res.providerSessionId);
     if (!msg.text && res.text) {
@@ -4658,7 +4927,7 @@ ${lead.reply}`;
     const worker = cur.agent || agent;
     if (res.stopped) {
       finish('stopped');
-      this.#atWorking(ctx, stageIdx, agentId, false); // 건너뛰기 등(앱이 끈 게 아니면) 끊긴 사람이 아니다
+      this.#atWorking(ctx, si(), agentId, false); // 건너뛰기 등(앱이 끈 게 아니면) 끊긴 사람이 아니다
       // 사무실·오른쪽 패널 표시를 맞추려고 '대기' 상태 + 사유 문구로 둔다
       this.#state(s.id, agentId, 'idle', skipped ? tr('건너뜀') : tr('중지됨'));
       return { agent: worker, text: msg.text, stopped: true, skipped };
@@ -4667,7 +4936,7 @@ ${lead.reply}`;
       // 앱이 멈춤·헛돌기로 끈 답(halted): 일시 장애 자동 다시와 반복 실패 줄이 이 답만 빼고 본다(결정 0030. 실행 전체의 ctx.stalled 가 아니라 답마다)
       if (res.halted) (ctx.halted ||= new Set()).add(msg.id);
       finish('error', res.error);
-      this.#atWorking(ctx, stageIdx, agentId, false);
+      this.#atWorking(ctx, si(), agentId, false);
       this.#state(s.id, agentId, 'error', res.error.slice(0, 80));
       return { agent: worker, text: msg.text, error: res.error, ...(res.halted ? { halted: true } : {}) };
     }
@@ -4686,7 +4955,7 @@ ${lead.reply}`;
       this.#notice(s, msg, `📄 ${opened ? tr('조사 노트 파일을 열어 봤어.') : tr('조사 노트 파일은 열지 않았어. 프롬프트의 요약(질문마다 첫 줄)만 보고 답했어.')}`, true);
     }
     finish('done');
-    this.#atWorking(ctx, stageIdx, agentId, false, (!once || once.meeting) && (!meet || meet.phase === 'conclude') ? msg.id : null); // 끝낸 일 단계 답(회의는 결론)
+    this.#atWorking(ctx, si(), agentId, false, (!once || once.meeting) && (!meet || meet.phase === 'conclude') ? msg.id : null); // 끝낸 일 단계 답(회의는 결론)
     this.#state(s.id, agentId, 'done', tr('완료'));
     // 회의: 이 차례가 처음 맡은 AI의 이어 갈 수 있는 대화에 남았으면 다음 차례에 앞 단계 결과를 다시 보내지 않아도 된다(새 대화로 도는 목표의 회의는 남지 않는다)
     // 그 대화가 이번 차례 프롬프트까지 받았으니, 다음 차례에는 그 뒤에 나온 말만 주면 된다(결정 0023. 지금까지 나온 말이 없는 차례(의견·조사)는 앞의 값을 그대로)
@@ -5378,7 +5647,9 @@ ${lead.reply}`;
     const parts = [];
     // 끊긴 목표를 이어서 할 때(결정 0016): 끊긴 단계에서 일하던 에이전트에게만 맨 앞에 한 줄(코드가 쓴 지시). 그 에이전트는 새 대화로 시작한다
     // 끊기기 전에 밖으로 보낸 것(올리기·배포·메시지 등)은 다시 하지 말라는 한 문장을 뒤에 붙인다(결정 0022. 글 지시라 코드로 막지는 못한다)
-    if (ctx.resumeAt?.stageIndex === i && ctx.resumeAt.agents.has(String(agent.id))) parts.push(`${tr('[이어서] 이 단계는 앱이 꺼져서 중간에 끊겼어. 작업 폴더에 이미 해 둔 것이 있는지 먼저 확인하고, 있으면 거기서 이어서 해.')} ${resumeSent()}`);
+    // 끊기기 전에 미리 시작했다가 끝나지 못한 뒤 물결 카드(결정 0037)도 그 카드의 첫 차례에 같은 한 줄
+    const cutCard = st.mission === 'cards' && ctx.resumeAt?.cards?.size ? (ctx.mission?.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(agent.id) && ctx.resumeAt.cards.has(c.id)) : null;
+    if ((ctx.resumeAt?.stageIndex === i && ctx.resumeAt.agents.has(String(agent.id))) || cutCard) parts.push(`${tr('[이어서] 이 단계는 앱이 꺼져서 중간에 끊겼어. 작업 폴더에 이미 해 둔 것이 있는지 먼저 확인하고, 있으면 거기서 이어서 해.')} ${resumeSent()}`);
     // 일시 장애로 자동으로 다시 도는 사람(결정 0030): 앞 시도가 이미 한 일을 되풀이하지 말라는 한 줄(코드가 쓴 지시. 글 지시라 코드로 막지는 못한다)
     if (ctx.transientAgain?.has(String(agent.id))) parts.push(transientSent());
     // 일 카드(결정 0018): 답 끝의 세 칸 가운데 빠진 칸이 있어 한 번 다시 요청하는 차례(코드가 쓴 지시)
@@ -5864,8 +6135,10 @@ ${lead.reply}`;
         gate({ action: 'stop' });
         return { ok: true };
       case 'skip': {
-        // 답을 기다리는 에이전트를 건너뛰면 질문을 닫고 그 에이전트를 끝낸다
-        const asking = [...ctx.asks.values()].filter((w) => !agentId || w.agentId === agentId);
+        // 답을 기다리는 에이전트를 건너뛰면 질문을 닫고 그 에이전트를 끝낸다.
+        // 사람을 고르지 않은 건너뛰기는 지금 단계의 것만: 뒤 물결 차례 전에 미리 시작한 카드(결정 0037)는 건드리지 않는다
+        const early = (id) => [...(ctx.ahead?.values() || [])].some((a) => a.running && !a.taken && a.agentId === String(id));
+        const asking = [...ctx.asks.values()].filter((w) => (agentId ? w.agentId === agentId : !early(w.agentId)));
         for (const w of asking) { ctx.skipped.add(w.agentId); w.done({ stop: true }); }
         if (asking.length && agentId) return { ok: true };
         // 특정 에이전트 건너뛰기: 실행 중이거나 한도가 풀리길 기다리는 중일 때만. 이미 끝났으면 아무것도 안 함(단계 게이트를 건드리지 않음)
@@ -5877,7 +6150,7 @@ ${lead.reply}`;
           h.handle.stop();
           return { ok: true };
         }
-        const ids = [...ctx.handles.keys()];
+        const ids = [...ctx.handles.keys()].filter((id) => !early(id));
         if (ids.length) {
           for (const id of ids) { ctx.skipped.add(id); ctx.handles.get(id).handle.stop(); }
           return { ok: true };

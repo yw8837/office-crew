@@ -21,9 +21,9 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0013](0013-agents-keep-role-notes.md) | Agents keep short role notes, and only what the user accepts goes into their work | Accepted (revised by 0023) |
 | [0014](0014-goal-mode-confirmed-goal-card.md) | Goal mode turns a request into a goal card the user confirms, and only the confirmed values become instructions | Accepted |
 | [0015](0015-goal-mode-fresh-review.md) | Goal mode checks each confirmed criterion with a fresh reviewer, returns the work once, then asks | Replaced by 0032 |
-| [0016](0016-goal-mode-continue-a-cut-goal.md) | A goal cut off by closing the app continues from where it stopped, only when the user asks | Accepted |
+| [0016](0016-goal-mode-continue-a-cut-goal.md) | A goal cut off by closing the app continues from where it stopped, only when the user asks | Accepted (revised 2026-12-07) |
 | [0017](0017-goal-mode-research-and-meeting-first.md) | Goal mode researches and holds a meeting before the work, every turn in a new conversation | Accepted (revised by 0026; see also 0031: two options after a goal meeting) |
-| [0018](0018-goal-mode-task-cards.md) | Goal mode can split the work into task cards the lead plans and the code orders | Accepted (see 0027, 0030 and 0031 for later changes; its closing lines and plan roster are changed by 0036) |
+| [0018](0018-goal-mode-task-cards.md) | Goal mode can split the work into task cards the lead plans and the code orders | Accepted (see 0027, 0030 and 0031 for later changes; its closing lines and plan roster are changed by 0036; see 0037 for cards that start before their step's turn) |
 | [0019](0019-goal-mode-call-estimate-and-limit-wait.md) | Goal mode shows a rough call estimate before confirming, and waits for a usage-limit reset when no other AI can take over | Accepted (revised by 0026, 0030 and 0031) |
 | [0020](0020-flow-stage-default-picture.md) | The split view shows a flow stage above the chat; the village stays in the Large office view | Accepted |
 | [0021](0021-no-demo-team.md) | No demo team; the simulated AI stays for tests and is hidden from the screens | Accepted |
@@ -41,3 +41,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0033](0033-antigravity-cli-over-acp.md) | Google Antigravity CLI is supported as an ACP preset that starts the unmodified `agy acp` | Accepted |
 | [0034](0034-browser-modes-real-profile-and-aside.md) | The browser switch can use the installed Chrome or Edge with an app-only profile, the old throwaway browser, or the Aside browser; one CLI call holds the profile at a time | Accepted |
 | [0036](0036-card-reports-and-owner-reasons.md) | A task card ends with what is left open, and the plan names each owner's AI and why the owner got the card (changes 0018's closing lines and plan roster) | Accepted |
+| [0037](0037-ready-cards-start-early.md) | A task card whose waits are done starts before its step's turn; its result is judged and asked about at that turn (supplements 0018's ordering) | Accepted |

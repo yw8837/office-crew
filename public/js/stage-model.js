@@ -186,8 +186,10 @@ export function stageModel(input = {}) {
   // 판정 앞 일시정지 동안 화면의 목표에는 옛 at.back 이 남아 있다
   // 그 목표의 실행일 때만(끊긴 목표가 되돌림 중이었어도 그 뒤의 다른 실행에는 붙이지 않는다)
   const back = !!(mis && active && run.missionId === mis.id && mis.at?.back && mis.at.stageIndex === cur);
-  // 지금 실행에서 일하는 사람: 지금 단계·대기가 가리키는 단계의 담당과 조사하러 간 사람. 다른 사람의 지난 상태는 "지금" 줄·한도 표시에 섞지 않는다
-  const inRun = new Set([...(curStage?.agentIds || []), ...(holdStage?.agentIds || []), ...(errand ? [errand] : [])].map(String));
+  // 준비된 카드 미리 시작(결정 0037): 그 물결 차례 전에 미리 시작해 아직 도는 카드(그 목표의 살아 있는 실행에서, 지금 단계가 아닌 역만). 그 역은 일하는 중으로, 그 담당은 살아 있게 보인다
+  const early = (st, i) => (active && mis && run.missionId === mis.id && st.mission === 'cards' && i !== cur ? (mis.cards || []).filter((c) => (st.cardIds || []).includes(c.id) && c.ahead && c.status === 'running') : []);
+  // 지금 실행에서 일하는 사람: 지금 단계·대기가 가리키는 단계의 담당과 조사하러 간 사람, 미리 시작한 카드의 담당. 다른 사람의 지난 상태는 "지금" 줄·한도 표시에 섞지 않는다
+  const inRun = new Set([...(curStage?.agentIds || []), ...(holdStage?.agentIds || []), ...(errand ? [errand] : []), ...src.flatMap((st, i) => early(st, i).map((c) => c.ownerId))].map(String));
   // 호출 상한·카드 되풀이 상한(시간당 카드 시작 수 포함): 보통은 단계를 시작하기 전에 묻는다(문은 그 단계 앞). 이미 돈 단계에서 물으면 그 역 안에서 기다린다.
   // 둘 다 같은 규칙: 서버가 이미 돈 단계라고 알리거나(hold.ran: 막힘 "한 번 더"의 다음 바퀴, 일 카드의 끝 세 칸 다시 요청, 한도 대기 뒤 다시 하기,
   // 끊긴 한도 대기를 이어서 다시 하기 앞) 단계가 오류로 멈춘 채(error: 오류 다시 하기 앞)면 역 안. 단계 상태만으로는 못 가른다
@@ -201,6 +203,9 @@ export function stageModel(input = {}) {
   const stations = src.map((st, i) => {
     const ids = (st.agentIds || []).map(String);
     let state = useRun ? ST_STATE[st.status] || 'todo' : 'todo';
+    const pre = useRun ? early(st, i) : [];
+    const preIds = new Set(pre.map((c) => String(c.ownerId)));
+    if (pre.length && state === 'todo') state = 'run';
     const hk = useRun ? holdKind(run, i) : '';
     if (hk === 'mission' && (hold.kind !== 'limit' || limitInside)) state = 'wait'; // 카드 되풀이 상한은 보통 단계를 시작하기 전에 묻는다(그 단계는 아직 돌지 않았다)
     if (hk === 'quota') state = quotaAuto ? 'limit' : 'wait';
@@ -221,7 +226,7 @@ export function stageModel(input = {}) {
     const fixer = back && st.meeting && i === mis.at.stageIndex ? (ids.includes(String(mis.leadId)) ? String(mis.leadId) : ids[0]) : null;
     const people = ids.map((id) => {
       const p = { id, name: nameOf(id), gone: !known(id), st: null, tool: null, held: false, chair: !!chairId && id === chairId, opp: false, speaker: false, away: false, limitLeft: null, detail: '', subs: 0 };
-      if (showLive || id === errand) {
+      if (showLive || id === errand || preIds.has(id)) {
         const ps = personSt(liveOf(id));
         Object.assign(p, ps, { detail: String(liveOf(id)?.detail || '') });
         if (active) p.subs = Math.max(0, Math.floor(Number(subs?.[id]) || 0)); // 서브에이전트 수(끝난 실행에는 없다)
@@ -244,7 +249,7 @@ export function stageModel(input = {}) {
       else if (leadAsk.has(id)) Object.assign(p, { st: 'lead', tool: null });
       if (state === 'cut') Object.assign(p, { st: 'off', tool: null });
       // 일감 카드: 지금 단계에서 일을 맡은 사람(회의는 진행자, 회의 단계의 되돌림은 고치는 사람). 병렬 단계는 먼저 끝낸 사람도 두 몫이 합쳐질 때까지 쥐고 있다
-      p.held = isCur && working && (fixer ? id === fixer : st.meeting ? id === chairId : true);
+      p.held = (isCur && working && (fixer ? id === fixer : st.meeting ? id === chairId : true)) || preIds.has(id);
       return p;
     });
     // 보일 순서: 회의는 말하는 사람·반대편·진행자·조사하러 간 사람을 앞에, 그 밖은 나를 기다리는 사람·일하는 사람을 앞에(넘치면 +n 뒤로 가지 않게)
@@ -253,7 +258,7 @@ export function stageModel(input = {}) {
     const shown = people.map((p, k) => [p, k]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([p]) => p);
     const parallel = Number(st.count) || (ids.length > 1 && !st.meeting ? ids.length : 0);
     const ret = back && i === mis.at.stageIndex ? { n: Math.max(1, Number(mis.returns) || 1), of: Math.max(1, Number(mis.returnCap) || 1, Number(mis.returns) || 1) } : null;
-    const cards = st.mission === 'cards' && mis && Array.isArray(st.cardIds) ? st.cardIds.map((id) => { const c = (mis.cards || []).find((x) => x.id === id); return { id, title: String(c?.title || ''), ...(active && c?.lead ? { lead: true } : {}) }; }) : null;
+    const cards = st.mission === 'cards' && mis && Array.isArray(st.cardIds) ? st.cardIds.map((id) => { const c = (mis.cards || []).find((x) => x.id === id); return { id, title: String(c?.title || ''), ...(active && c?.lead ? { lead: true } : {}), ...(pre.some((x) => x.id === id) ? { ahead: true } : {}) }; }) : null;
     const speakerP = mv && mv.phase !== 'opinion' ? people.find((p) => p.speaker) || null : null;
     return {
       i, label: String(st.label || ''), state, cur: isCur,
@@ -266,7 +271,7 @@ export function stageModel(input = {}) {
         awayName: errand ? nameOf(errand) : '',
       } : null,
       review: st.mission === 'review' && mis ? (mis.criteria || []).map((c) => ({ id: String(c.id), text: String(c.text || ''), verdict: state === 'run' ? 'check' : c.status || 'open' })) : null,
-      note: ret ? 'ret' : asking.size ? 'question' : state === 'done' && parallel > 1 && !st.note ? 'merged' : null, // 누가 건너뛰었으면(메모) 합침 대신 메모를 보인다
+      note: ret ? 'ret' : asking.size ? 'question' : pre.length ? 'ahead' : state === 'done' && parallel > 1 && !st.note ? 'merged' : null, // 누가 건너뛰었으면(메모) 합침 대신 메모를 보인다
       ret, memo: String(st.note || ''), cards, ask: false,
       stall: useRun && !!st.stall, // 입장이 앞 바퀴와 그대로라 판정 없이 결론으로 간 회의(결정 0028)
     };
@@ -388,7 +393,9 @@ export function stageModel(input = {}) {
   const n = stations.length;
   const tail = (s) => ({ wait: ` · ${t('기다림')}`, error: ` · ${t('오류')}`, cut: ` · ${t('끊김')}`, limit: ` · ${t('한도 대기')}` }[s.state] || '');
   const focus = curSt || (cutRun && Number.isInteger(mis.at?.stageIndex) ? stations[mis.at.stageIndex] || null : null);
-  const progress = focus ? `${focus.i + 1}/${n} ${focus.label}${focus.parallel > 1 ? ` ×${focus.parallel}` : ''}${focus.meeting ? ` · ${focus.meeting.label}` : ''}${tail(focus)}`
+  // 뒤 물결에서 미리 시작해 도는 카드 수(결정 0037. 없으면 붙이지 않는다)
+  const aheadN = stations.reduce((k, s) => k + (s.cards || []).filter((c) => c.ahead).length, 0);
+  const progress = focus ? `${focus.i + 1}/${n} ${focus.label}${focus.parallel > 1 ? ` ×${focus.parallel}` : ''}${focus.meeting ? ` · ${focus.meeting.label}` : ''}${tail(focus)}${aheadN ? ` · ${t('미리 시작 {n}', { n: aheadN })}` : ''}`
     : mis?.status === 'draft' && !active ? t('시작 전')
       : useRun && run && !active ? (end.kind === 'pass' && run.status === 'done' ? `${n}/${n} ${t('끝')}` : end.text)
         : t('쉬는 중');

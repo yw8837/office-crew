@@ -51,13 +51,15 @@ export function unverifiedLines(t, r) {
   if (u.skipped?.length) out.push(t('건너뛴 단계: {labels}', { labels: u.skipped.join(', ') }));
   if (u.quota) out.push(t('사용량 한도에 걸려 멈춘 횟수: {n}', { n: u.quota }));
   if (u.noProgress) out.push(t('한 번 더 해도 같은 기준이 같은 이유로 걸린 회차: {n}', { n: u.noProgress })); // 진전 없음(결정 0028)
+  // 방의 바깥 에이전트가 맡은 카드(결정 0038): 보고가 왔든 안 왔든 카드마다 늘 한 줄
+  for (const c of u.outside || []) out.push(t('카드 {id}: 바깥 에이전트 보고({name}), 앱이 확인하지 않음', { id: c.id, name: c.name || '?' }));
   return out;
 }
 
 // 일 카드 한 줄씩(결정 0036, 결정 0025 개정): "k1 · 제목 · 담당 가 · 끝 · 남은 것(에이전트가 씀): …". 남은 것은 끝난 카드에만(그 칸이 없던 옛 카드는 줄에 없음),
 // 막힌 카드는 막힌 까닭. 카드가 없는 보고(단계표 방식·옛 보고)는 []
 export const cardWord = (t, s) => ({ waiting: t('기다림'), running: t('하는 중'), done: t('끝'), blocked: t('막힘'), skipped: t('건너뜀'), hole: t('구멍') }[s] || s);
-export const cardLines = (t, cards) => (cards || []).map((c) => [`${c.id} · ${c.title || ''}`, t('담당 {name}', { name: c.owner || '?' }), cardWord(t, c.status),
+export const cardLines = (t, cards) => (cards || []).map((c) => [`${c.id} · ${c.title || ''}`, c.outside ? t('담당 바깥: {name}', { name: c.owner || '?' }) : t('담당 {name}', { name: c.owner || '?' }), cardWord(t, c.status),
   ...(typeof c.left === 'string' ? [t('남은 것(에이전트가 씀): {text}', { text: c.left || t('(빈 칸)') })] : []),
   ...(c.reason ? [t('막힌 까닭(에이전트가 씀): {text}', { text: c.reason })] : [])].join(' · '));
 

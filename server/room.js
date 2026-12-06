@@ -10,6 +10,8 @@ import crypto from 'node:crypto';
 import { newId, writeAtomic } from './store.js';
 import { tr } from './i18n.js';
 import { TOOL_NAMES, CODE_ENV } from './room-mcp.js';
+// 프롬프트에 넣는 바깥·에이전트 글은 글 하나가 한 줄(quote.js. 목표의 바깥 카드도 같은 함수를 쓴다)
+import { quote } from './quote.js';
 
 export const POST_MAX = 4000; // 글 하나(글자)
 export const RATE_N = 30; // 참가자마다 RATE_MS 안에 쓸 수 있는 글(질문·끝남 보고 포함)
@@ -52,9 +54,6 @@ const cut = (s, n) => { const a = [...String(s ?? '')]; return a.length > n ? `$
 // 한 줄로 편다: \s(줄바꿈·U+2028·U+2029 포함)와 \s 가 못 잡는 줄 나눔 글자(U+0085, U+001C~001E)까지
 const BREAKS = /[\s\u0085\u001c-\u001e]+/g;
 const oneLine = (s, n) => cut(String(s ?? '').replace(BREAKS, ' ').trim(), n);
-// 프롬프트에 넣는 바깥·에이전트 글(결정 0035): JSON 문자열로 감싸 글 하나가 한 줄이 되게 한다(줄바꿈·따옴표는 이스케이프돼서 "#99 · 사용자:" 줄이나
-// 끝 표식을 새 줄로 만들지 못한다). JSON.stringify 가 그대로 두는 줄 나눔 글자도 이스케이프한다
-const quote = (s) => JSON.stringify(String(s ?? '')).replace(/[\u2028\u2029\u0085\u001c-\u001e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const hash = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
 // 유출 검사(결정 0035)에 쓰는 편 글. 전각 글자는 NFKC 로 바꾸고 소문자로 만든 뒤 16진수(또는 영숫자)만 남긴다:
 // 네 자리마다 띄우기·대문자·폭 없는 글자·대시·ocr_ 빼기를 해도 같은 글이 된다(base64·뒤집기 같은 변형은 못 잡는다)
@@ -86,14 +85,16 @@ function posInt(v, name) {
 const OPEN = new Set(['waiting', 'accepted', 'blocked']);
 
 export class Rooms {
-  // orch·store·dirs: "답하게 하기"·"과제 초안 쓰게 하기" 실행(startRun)에만 쓴다. secrets: 방에 올리면 안 되는 값(앱 토큰)을 돌려주는 함수
-  constructor({ dir, bus, store = null, orch = null, dirs = null, secrets = () => [] }) {
+  // orch·store·dirs: "답하게 하기"·"과제 초안 쓰게 하기" 실행(startRun)에만 쓴다. secrets: 방에 올리면 안 되는 값(앱 토큰)을 돌려주는 함수.
+  // onTask(r, t): 과제가 바뀔 때마다(맡김·다시 맡김·취소·답·끊기·받음·질문·보고) 부른다. 목표의 바깥 카드(결정 0038)가 기다림을 깨우는 데 쓴다
+  constructor({ dir, bus, store = null, orch = null, dirs = null, secrets = () => [], onTask = null }) {
     this.dir = dir;
     this.bus = bus;
     this.store = store;
     this.orch = orch;
     this.dirs = dirs;
     this.secrets = secrets;
+    this.onTask = onTask;
     this.rooms = new Map();
     this.postCache = new Map();
     this.byCode = new Map(); // 지금 쓰는 참가 코드의 해시 → { roomId, memberId }
@@ -153,6 +154,8 @@ export class Rooms {
     writeAtomic(path.join(this.dir, r.id, 'room.json'), JSON.stringify(r, null, 2), { mode: FILE_MODE });
   }
   #emit(r) { this.bus?.emit('room', { id: r.id }); }
+  // 과제가 바뀐 뒤 알린다. 받는 쪽의 오류는 방 일을 막지 않는다
+  #tell(r, t) { try { this.onTask?.(r, t); } catch { /* 받는 쪽(목표 실행)의 오류는 방 저장과 무관하다 */ } }
   posts(id) {
     if (this.postCache.has(id)) return this.postCache.get(id);
     let list = [];
@@ -233,11 +236,13 @@ export class Rooms {
     if (m.codeHash) { this.byCode.delete(m.codeHash); this.cutCodes.add(m.codeHash); }
     m.cutAt = Date.now();
     this.calls.delete(m.id);
-    const open = r.tasks.filter((t) => t.memberId === m.id && OPEN.has(t.status)).map((t) => `#${t.no}`);
+    const openTasks = r.tasks.filter((t) => t.memberId === m.id && OPEN.has(t.status));
+    const open = openTasks.map((t) => `#${t.no}`);
     this.#append(r, {
       from: 'system', kind: 'cut',
       text: open.length ? tr('{name}의 연결을 끊었어. 맡은 열린 과제 {list}은(는) 다시 맡기거나 취소해 줘.', { name: m.name, list: open.join(', ') }) : tr('{name}의 연결을 끊었어.', { name: m.name }),
     });
+    for (const t of openTasks) this.#tell(r, t);
     return this.#memberView(m);
   }
   // 참가 설정(복사용): 바깥 에이전트의 MCP 설정에 넣을 서버 항목. 누를 때마다 새 코드를 만들고(옛 코드는 이때 막힌다) 해시만 저장한다.
@@ -262,17 +267,20 @@ export class Rooms {
     const r = this.#room(id);
     return this.#append(r, { from: 'user', text: postText(text) });
   }
-  createTask(id, { title, body = '', memberId, fromDraft = false } = {}) {
+  // origin: 이 과제를 낸 곳(목표의 바깥 카드면 { kind: 'goal', sessionId, missionId, cardId }. 결정 0038). 서버 코드만 넘긴다(화면 길은 넘기지 않는다)
+  createTask(id, { title, body = '', memberId, fromDraft = false, origin = null } = {}) {
     const r = this.#room(id);
     const tt = oneLine(title, TITLE_MAX);
     if (!tt) fail(400, tr('과제 제목이 필요해.'));
     const b = typeof body === 'string' && body.trim() ? postText(body, tr('과제 내용')) : '';
     const m = this.#liveMember(r, memberId);
+    const from = origin?.kind === 'goal' ? { kind: 'goal', sessionId: String(origin.sessionId), missionId: String(origin.missionId), cardId: String(origin.cardId) } : null;
     const t = { id: newId('task'), no: (r.taskSeq = (r.taskSeq || 0) + 1), title: tt, body: b, memberId: m.id, status: 'waiting', attempt: 1,
-      createdAt: Date.now(), updatedAt: Date.now(), quietFrom: Date.now(), fails: 0, done: [], ask: null, report: null, lastAnswer: null };
+      createdAt: Date.now(), updatedAt: Date.now(), quietFrom: Date.now(), fails: 0, done: [], ask: null, report: null, lastAnswer: null, ...(from ? { origin: from } : {}) };
     r.tasks.push(t);
     if (fromDraft) r.draft = null;
     this.#append(r, { from: 'system', kind: 'task', task: { id: t.id, no: t.no, attempt: 1 }, text: tr('과제 #{no} "{title}"을(를) {name}에게 맡겼어(시도 1).', { no: t.no, title: tt, name: m.name }) });
+    this.#tell(r, t);
     return t;
   }
   #liveMember(r, memberId) {
@@ -294,6 +302,7 @@ export class Rooms {
     const m = this.#liveMember(r, memberId || t.memberId);
     Object.assign(t, { memberId: m.id, attempt: t.attempt + 1, status: 'waiting', ask: null, updatedAt: Date.now(), quietFrom: Date.now() });
     this.#append(r, { from: 'system', kind: 'task', task: { id: t.id, no: t.no, attempt: t.attempt }, text: tr('과제 #{no}을(를) {name}에게 다시 맡겼어(시도 {attempt}). 앞 시도의 보고는 이제 받지 않아.', { no: t.no, name: m.name, attempt: t.attempt }) });
+    this.#tell(r, t);
     return { task: t };
   }
   // 취소: 열린 과제만(끝남·실패 보고를 받은 과제는 그대로 둔다)
@@ -304,6 +313,7 @@ export class Rooms {
     if (!OPEN.has(t.status)) fail(409, tr('보고를 받은 과제는 취소할 수 없어. 다시 맡기거나 그대로 둬.'));
     Object.assign(t, { status: 'cancelled', ask: null, updatedAt: Date.now() });
     this.#append(r, { from: 'system', kind: 'task', task: { id: t.id, no: t.no, attempt: t.attempt }, text: tr('과제 #{no}을(를) 취소했어.', { no: t.no }) });
+    this.#tell(r, t);
     return t;
   }
   // 질문에 답하기: 답은 방 글(사용자 글)로 남고, 과제는 막힘에서 받음으로 돌아간다. choice: 바깥 에이전트가 단 보기의 번호(1부터).
@@ -326,6 +336,7 @@ export class Rooms {
     this.#append(r, { from: 'user', kind: 'answer', task: { id: t.id, no: t.no, attempt }, text: body, ...(pick ? { choice: pick, choiceBy: { memberId: t.memberId, name: by?.name || '' } } : {}) }, (p) => {
       Object.assign(t, { ask: null, status: 'accepted', lastAnswer: { n: p.n, at: p.at, attempt, text: body, ...(pick ? { choice: pick } : {}) }, updatedAt: p.at, quietFrom: p.at });
     });
+    this.#tell(r, t);
     return t;
   }
   clearDraft(id) {
@@ -468,6 +479,7 @@ export class Rooms {
       Object.assign(t, { status: 'accepted', updatedAt: Date.now(), quietFrom: Date.now() });
       this.#save(r);
       this.#emit(r);
+      this.#tell(r, t);
     }
     return { ok: true, task: t.no, attempt: t.attempt, status: t.status };
   }
@@ -483,6 +495,7 @@ export class Rooms {
     const p = this.#append(r, { from: 'outside', outside: true, memberId: m.id, name: m.name, kind: 'ask', task: { id: t.id, no: t.no, attempt }, text: question, options }, (q) => {
       Object.assign(t, { ask: { attempt, question, options, n: q.n, at: q.at }, status: 'blocked', updatedAt: q.at, quietFrom: q.at });
     });
+    this.#tell(r, t);
     return { ok: true, task: t.no, attempt, status: t.status, n: p.n, note: 'The user answers in the room, where every participant can read it. Read new posts with room_read.' };
   }
   // 끝남 보고: 한 시도에 한 번. 한 것·찾은 것·남은 것 중 하나 이상. 보고 본문은 과제에도 남는다(글이 보관 밖으로 밀려나도 결과가 남게).
@@ -500,6 +513,7 @@ export class Rooms {
       t.done.push(attempt);
       Object.assign(t, { status: a.success ? 'done' : 'failed', fails: (t.fails || 0) + (a.success ? 0 : 1), ask: null, report: { attempt, ok: a.success, n: p.n, at: p.at, text }, updatedAt: p.at, quietFrom: p.at });
     });
+    this.#tell(r, t);
     return { ok: true, task: t.no, attempt, status: t.status, note: 'Your report is shown to the user as unverified, and every participant can read it.' };
   }
 
@@ -547,7 +561,8 @@ export class Rooms {
   // 올릴 글(답, 초안의 제목·본문)에 지금 쓰는 참가 코드나 앱 토큰이 들었나(방에 올리면 바깥 에이전트가 읽는다).
   // 비밀값: 원문 그대로, 그리고 편 글끼리(16진수 값은 16진수만, 그 밖의 값은 영숫자만). 참가 코드: 16진수만 남긴 글에서 48자 창을 한 칸씩 밀며
   // "ocr_ + 창"의 해시가 살아 있는 코드인지 본다(글은 POST_MAX 자까지라 창 4천 개 안팎, 재 보니 한 번 5ms 쯤)
-  #leaks(...texts) {
+  // 목표의 바깥 카드(결정 0038)도 과제를 보내기 전에 같은 검사를 거친다
+  leaks(...texts) {
     const secrets = this.secrets().filter((x) => typeof x === 'string' && x);
     for (const text of texts) {
       if (!text) continue;
@@ -571,7 +586,7 @@ export class Rooms {
     // 검사는 실제로 남길 글에: 답은 잘린 글, 초안은 제목·본문 각각과 둘을 이은 글(제목과 본문에 나눠 쓴 코드도 잡게)
     const reply = kind === 'reply' ? cut(text, POST_MAX) : '';
     const draft = kind === 'reply' ? null : parseDraft(text);
-    if (!error && (reply ? this.#leaks(reply) : this.#leaks(draft.title, draft.body, `${draft.title}${draft.body}`))) {
+    if (!error && (reply ? this.leaks(reply) : this.leaks(draft.title, draft.body, `${draft.title}${draft.body}`))) {
       error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
         : tr('초안에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
     }

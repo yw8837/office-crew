@@ -212,6 +212,7 @@ function TaskItem({ r, k, now, nameOf, live, gone }) {
       <span class=${`chip ${cls}`}>${report ? `${t('보고(확인 안 됨)')} · ${st}` : st}</span>
       ${gone && open && html`<span class="chip warn" title=${t('맡은 참가자를 끊었어. 다른 참가자에게 다시 맡기거나 취소해 줘.')}>${t('담당 끊김')}</span>`}
       ${quiet >= QUIET_MIN && html`<span class="chip warn" title=${t('조용하다고 실패로 치지 않아. 상태는 보고로만 바뀌어.')}>${t('소식 없음 {n}분', { n: quiet })}</span>`}
+      ${k.origin?.kind === 'goal' && html`<span class="chip" title=${t('목표 실행이 이 과제를 보고로 기다려. 끝남·실패 보고와 질문은 그 목표 카드에도 보여.')}>${t('목표 카드 {id}', { id: k.origin.cardId })}</span>`}
     </div>
     <div class="small muted">${t('{name} · 시도 {attempt}', { name: nameOf(k.memberId), attempt: k.attempt })}${k.fails ? ` · ${t('실패 보고 {n}번', { n: k.fails })}` : ''} · ${when(k.updatedAt)}</div>
     ${k.body && html`<details><summary class="small">${t('내용')}</summary><div class="room-text">${k.body}</div></details>`}

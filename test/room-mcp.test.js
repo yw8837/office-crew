@@ -193,11 +193,15 @@ process.stdout.write(JSON.stringify({ global: g, room: r.status }));`;
     const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: `http://127.0.0.1:${pp}`, http_proxy: `http://127.0.0.1:${pp}`, NO_PROXY: '', no_proxy: '' };
     const p = spawn(process.execPath, ['--input-type=module', '-e', code], { env });
     let out = '';
+    let err = '';
     p.stdout.on('data', (c) => { out += c; });
-    p.stderr.on('data', (c) => { out += c; });
+    p.stderr.on('data', (c) => { err += c; }); // 실험 기능 경고는 여기로 온다(결과 글과 섞지 않는다)
     await new Promise((r) => p.on('exit', r));
-    assert.deepEqual(JSON.parse(out), { global: 502, room: 200 }, out);
-    assert.deepEqual(proxy, [`http://127.0.0.1:${ap}/global`], '대조: 같은 환경의 전역 에이전트는 프록시로 갔다');
+    const got = JSON.parse(out);
+    assert.equal(got.room, 200, out + err);
+    // 대조는 환경 변수 프록시(NODE_USE_ENV_PROXY)를 아는 Node 에서만 된다. 모르는 판은 전역 에이전트도 앱으로 바로 간다(200)
+    if (got.global === 502) assert.deepEqual(proxy, [`http://127.0.0.1:${ap}/global`], '대조: 같은 환경의 전역 에이전트는 프록시로 갔다');
+    else { assert.equal(got.global, 200, out + err); assert.deepEqual(proxy, [], '이 Node 는 환경 변수 프록시를 안 쓴다'); app.shift(); }
     assert.deepEqual(app, [{ url: '/api/room-bridge/room_read', connection: 'close' }], '방 요청은 앱으로 바로, 연결 재사용 없음');
   } finally { appSrv.close(); proxySrv.close(); }
 });

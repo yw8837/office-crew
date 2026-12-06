@@ -52,7 +52,7 @@ export const browserUrl = (sid, agentId, file) => `/api/browser/${encodeURICompo
 export function connectEvents(onEvent, onStatus) {
   let es = null, retry = 0, closed = false;
   const types = ['hello', 'session', 'sessionDeleted', 'message', 'delta', 'block', 'messageDone', 'messageUsage', 'messageMeta',
-    'agentState', 'run', 'handoff', 'usage', 'providers', 'agents', 'teams', 'skills', 'connectors', 'plugins', 'skins', 'schedules', 'watch', 'tasks', 'skillKo', 'settings', 'sessionsReset', 'cooldown', 'notes', 'mission'];
+    'agentState', 'run', 'handoff', 'usage', 'providers', 'agents', 'teams', 'skills', 'connectors', 'plugins', 'skins', 'schedules', 'watch', 'tasks', 'skillKo', 'settings', 'sessionsReset', 'cooldown', 'notes', 'mission', 'room'];
   const open = () => {
     es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
     es.onopen = () => { retry = 0; onStatus(true); };

@@ -697,6 +697,41 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .note-over { color: var(--err); font-weight: 700; }
 @media (max-width: 720px) { .note-task { grid-template-columns: minmax(0, 1fr) auto; } .note-task .input:not(:first-child) { grid-column: 1; } }
 
+/* 방(views/room.js): 왼쪽 방 목록 + 오른쪽 방. 860px 이하에서는 한 칸으로 쌓는다 */
+.room-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+.room-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.room-list { display: flex; flex-direction: column; gap: 6px; }
+.room-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+.room-item:hover, .room-item.on { border-color: var(--accent); }
+.room-item.on { background: var(--accent-soft); }
+.room-main { min-width: 0; }
+.room-title { margin: 0 0 10px; font-size: 18px; overflow-wrap: anywhere; }
+.room-main h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.room-main h4 svg { width: 16px; height: 16px; flex: none; }
+.room-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 0; border-top: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; }
+.room-row .grow { flex: 1; }
+.room-note { margin: 8px 0 0; overflow-wrap: anywhere; }
+.room-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.room-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.room-tools .select { width: auto; min-width: 0; max-width: 100%; }
+.room-tools .grow { flex: 1; }
+.room-task { display: flex; flex-direction: column; gap: 6px; padding: 9px 0; border-top: 1px solid var(--border); min-width: 0; }
+.room-task-title { overflow-wrap: anywhere; }
+.room-ask, .room-report { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); }
+.room-ask { border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+.room-posts { max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; }
+.room-post { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid transparent; min-width: 0; }
+.room-post.outside { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.room-post.user { background: var(--accent-soft); }
+.room-post.system { background: none; padding: 2px 10px; color: var(--muted); font-size: 12px; }
+.room-post-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--text-2); margin-bottom: 3px; }
+.room-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.5; }
+.room-post.system .room-text { font-size: 12px; }
+.room-options { margin: 4px 0 0; padding-left: 20px; }
+.room-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.room-draft { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 10px; border-radius: 10px; border: 1px dashed var(--border-2); }
+.room-cmd { width: 100%; margin-top: 8px; font-size: 12px; white-space: pre; overflow: auto; resize: vertical; }
+@media (max-width: 860px) { .room-layout { grid-template-columns: minmax(0, 1fr); } }
 /* 세션 피드: 지금 도는 세션(위에 고정)과 최근 일. 종류는 아이콘과 글로 같이 보이고, 제목은 한 줄·미리보기는 두 줄까지 */
 .feed-h { display: flex; align-items: center; gap: 6px; margin: 18px 0 8px; font-size: 13px; font-weight: 800; color: var(--muted); }
 .feed-list { display: flex; flex-direction: column; gap: 6px; }

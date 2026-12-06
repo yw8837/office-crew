@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { html, Avatar } from '../ui.js';
 import { state, changed, agentById, teamById, latestRun, toast } from '../state.js';
 import { t } from '../i18n/index.js';
-import { stageModel, openQuestions, requestOf, personInfo, stationInfo, critFold, MAX_CRIT, ANSWER_BOX } from '../stage-model.js';
+import { stageModel, openQuestions, requestOf, subAgentCounts, personInfo, stationInfo, critFold, MAX_CRIT, ANSWER_BOX } from '../stage-model.js';
 
 // 같은 굵기의 선 아이콘(24 격자). 이모지는 쓰지 않는다
 const P = {
@@ -66,9 +66,11 @@ function useStage(s, flyRef, trackRef) {
   const askKey = (run?.asks || []).map((a) => a.id).join(',');
   const questions = useMemo(() => openQuestions(msgs), [s.id, msgs.length, lastId, askKey]);
   const request = useMemo(() => requestOf(msgs, run), [s.id, msgs.length, run?.userMessageId]);
+  // 서브에이전트 수: 도구 블록은 같은 메시지 안에서 바뀌어 끼워지므로 메모하지 않고 그릴 때마다 센다(쓰는 중인 답만 훑는다)
+  const subs = subAgentCounts(msgs);
   const m = stageModel({
     run, live: state.live[s.id] || {}, mission: s.mission || null, questions, agents: state.agents,
-    team, solo: soloId ? agentById(soloId) || null : null, conn: !state.connected && seenConn ? 'lost' : 'ok', now: Date.now(), prev: prev.current, request,
+    team, solo: soloId ? agentById(soloId) || null : null, conn: !state.connected && seenConn ? 'lost' : 'ok', now: Date.now(), prev: prev.current, request, subs,
   });
   useLayoutEffect(() => {
     prev.current = m;
@@ -185,13 +187,14 @@ function Pill({ m, compact }) {
 function Person({ p, small }) {
   const a = p.gone ? null : agentById(p.id);
   const info = p.st ? personInfo(p) : null;
-  const label = [p.name, info?.text, p.held && t('일감 카드를 쥔 사람'), p.chair && t('진행자'), p.opp && t('반대편')].filter(Boolean).join(' · ');
+  const subs = p.subs > 0 ? p.subs : 0;
+  const label = [p.name, info?.text, subs && t('하위 에이전트 {n}개 일하는 중', { n: subs }), p.held && t('일감 카드를 쥔 사람'), p.chair && t('진행자'), p.opp && t('반대편')].filter(Boolean).join(' · ');
   const mins = p.limitLeft ? Math.max(1, Math.ceil(p.limitLeft / 60000)) : 0;
   const under = p.opp ? html`<span class="opp">${t('반대편')}</span>`
     : p.away ? html`<span class="away">${t('조사하러 감')}</span>`
       : mins ? html`<span class="lim">${t('{m}분 남음', { m: mins })}</span>`
         : html`<span class="nm">${p.name}</span>`;
-  const inner = html`<span class="av"><${Avatar} agent=${a || { id: p.id, name: p.name }} size=${small ? 24 : 30} />${info && html`<${Badge} info=${info} pulse=${p.st === 'wait'} />`}</span>
+  const inner = html`<span class="av"><${Avatar} agent=${a || { id: p.id, name: p.name }} size=${small ? 24 : 30} />${info && html`<${Badge} info=${info} pulse=${p.st === 'wait'} />`}${subs > 0 && html`<span class="stg-sub" aria-hidden="true">↳${subs}</span>`}</span>
     ${p.held && html`<span class="stg-card" aria-hidden="true"><${Ico} n="doc" /></span>`}
     ${p.chair && html`<span class="chair" aria-hidden="true"><${Ico} n="gavel" /></span>`}
     ${!small && under}`;

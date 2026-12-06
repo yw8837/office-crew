@@ -178,7 +178,8 @@ export function createOffice(container, opts = {}) {
     o.name = document.createElement('b'); o.name.className = 'oc-name';
     o.chip = document.createElement('span'); o.chip.className = 'oc-chip';
     o.opp = document.createElement('span'); o.opp.className = 'oc-opp'; o.opp.hidden = true; // 회의의 반대편 표시
-    l1.append(o.dot, o.name, o.opp, o.chip);
+    o.sub = document.createElement('span'); o.sub.className = 'oc-sub'; o.sub.hidden = true; o.sub.setAttribute('role', 'img'); // 지금 도는 서브에이전트 수
+    l1.append(o.dot, o.name, o.opp, o.sub, o.chip);
     o.l2 = div('oc-tag-l2');
     o.tok = document.createElement('span'); o.tok.className = 'oc-tok';
     o.badge = document.createElement('span'); o.badge.className = 'oc-badge';
@@ -199,7 +200,7 @@ export function createOffice(container, opts = {}) {
   function makeChar(agent, extra = {}) {
     const ch = {
       id: agent.id, agent, helper: !!extra.helper, parentId: extra.parentId || null,
-      st: { state: 'idle', text: '', tool: '', tokens: null, badge: '', errand: null },
+      st: { state: 'idle', text: '', tool: '', tokens: null, badge: '', errand: null, subs: 0 },
       desk: null, pos: [0, 0], lift: 0, face: 'front', flip: 1, pose: 'stand', at: 'desk',
       dest: null, targetKey: null, spot: null, hold: null, holdEl: null, walking: null, dist: 0,
       busy: false, queue: Promise.resolve(), carry: null, flash: null, visitors: 0,
@@ -297,7 +298,9 @@ export function createOffice(container, opts = {}) {
     const tok = fmtTokens(s.tokens);
     const badge = s.badge ? String(s.badge) : '';
     const opp = !!(meet && meet.opposerId === ch.id && s.meeting && !ch.helper);
-    const key = [name, chip, tok, badge, s.state, lang, opp].join('\u0001');
+    const subs = ch.helper ? 0 : s.subs || 0;
+    const subText = subs ? T('sub.working', { n: subs }) : '';
+    const key = [name, chip, tok, badge, s.state, lang, opp, subs].join('\u0001');
     if (key === o.key.tag) return;
     o.key.tag = key;
     o.dirty = true;
@@ -305,12 +308,14 @@ export function createOffice(container, opts = {}) {
     o.name.textContent = name;
     o.dot.textContent = STATE_GLYPH[s.state] || '';
     o.opp.textContent = opp ? T('meet.opposer') : ''; o.opp.hidden = !opp;
+    o.sub.textContent = subs ? `↳${subs}` : ''; o.sub.hidden = !subs; o.sub.title = subText;
+    if (subs) o.sub.setAttribute('aria-label', subText); else o.sub.removeAttribute('aria-label');
     o.chip.textContent = chip; o.chip.hidden = !chip;
     o.tok.textContent = tok; o.tok.hidden = !tok;
     o.badge.textContent = badge; o.badge.hidden = !badge;
     o.l2.hidden = !tok && !badge;
     o.root.dataset.state = s.state;
-    o.tag.title = `${name}${a.role ? ' · ' + a.role : ''}${chip ? ' · ' + chip : ''} — ${T('st.' + s.state)}${tok ? ' · ' + tok : ''}${badge ? ' · ' + badge : ''}${opp ? ' · ' + T('meet.opposer') : ''}`;
+    o.tag.title = `${name}${a.role ? ' · ' + a.role : ''}${chip ? ' · ' + chip : ''} — ${T('st.' + s.state)}${tok ? ' · ' + tok : ''}${badge ? ' · ' + badge : ''}${opp ? ' · ' + T('meet.opposer') : ''}${subText ? ' · ' + subText : ''}`;
   }
   function updateScreen(ch) {
     const d = ch.desk;
@@ -692,6 +697,7 @@ export function createOffice(container, opts = {}) {
     const prevMeet = !!ch.st.meeting, prevErrand = ch.st.errand;
     for (const k of ['state', 'text', 'tool', 'tokens', 'badge', 'meeting']) if (patch[k] !== undefined) ch.st[k] = patch[k];
     if (patch.errand !== undefined) ch.st.errand = patch.errand === 'search' ? 'search' : null; // 심부름: 지금은 회의 중 조사('search')만
+    if (patch.subs !== undefined) ch.st.subs = Math.max(0, Math.floor(Number(patch.subs) || 0)); // 지금 도는 서브에이전트 수(이름표의 ↳N)
     if (!STATES.has(ch.st.state)) ch.st.state = 'idle';
     if (ch.st.state !== prev) onStateChange(ch);
     else if (ch.st.tool !== prevTool || !!ch.st.meeting !== prevMeet || ch.st.errand !== prevErrand) reconcile(ch);

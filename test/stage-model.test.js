@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stageModel, openQuestions, requestOf, personInfo, stationInfo, meetLabel, goalWait, holdKind, fmtClock, critFold, raiseChoices, gateKeys, ANSWER_BOX, MAX_STATIONS, MAX_PEOPLE, MAX_CRIT } from '../public/js/stage-model.js';
+import { stageModel, openQuestions, requestOf, subAgentCounts, personInfo, stationInfo, meetLabel, goalWait, holdKind, fmtClock, critFold, raiseChoices, gateKeys, ANSWER_BOX, MAX_STATIONS, MAX_PEOPLE, MAX_CRIT } from '../public/js/stage-model.js';
 import en from '../public/js/i18n/en.js';
 import zh from '../public/js/i18n/zh.js';
 import ja from '../public/js/i18n/ja.js';
@@ -556,7 +556,7 @@ async function modelOf(sid, prev = null) {
   const team = (await t.api('GET', '/api/bootstrap')).json.teams.find((x) => x.id === s.teamId) || null;
   const run = s.runs.at(-1) || null;
   const agents = (await t.api('GET', '/api/bootstrap')).json.agents;
-  return { s, m: stageModel({ run, live: s.live || {}, mission: s.mission || null, questions: openQuestions(s.messages), agents, team, prev, request: requestOf(s.messages, run) }) };
+  return { s, m: stageModel({ run, live: s.live || {}, mission: s.mission || null, questions: openQuestions(s.messages), agents, team, prev, request: requestOf(s.messages, run), subs: subAgentCounts(s.messages) }) };
 }
 const runAt = (sid, pred) => t.waitFor(() => { const r = t.app.store.getSession(sid).runs.at(-1); return r && pred(r) && r; }, 30000, '실행 상태');
 
@@ -734,4 +734,83 @@ test('37. 회의에서 사용자에게 묻기(결정 0028): 진행자의 판정 
   assert.deepEqual([st(after, 1).stall, st(after, 1).meeting, st(after, 1).state], [true, null, 'done']);
   assert.equal(st(model({ run: runOf(['done', 'done', 'running', 'pending'], { stageIndex: 2 }) }), 1).stall, false);
   assert.equal(st(model({}), 1).stall, false, '쉬는 세션(팀 단계표)에는 없다');
+});
+
+test('39. 서브에이전트 수: 띄운 도구(Task·Agent)가 도는 동안 부모마다 하나로 세고, 끝나면 사라진다. 다른 AI 의 블록·끝난 답에는 없다', () => {
+  const task = (id, status) => ({ id, kind: 'tool', name: 'Task', status });
+  const sub = (id, parent, status) => ({ id, kind: 'tool', name: '↳ Grep', status, sub: true, ...(parent ? { parent } : {}) });
+  const msg = (blocks, over = {}) => ({ id: 'a1', role: 'agent', agentId: 'm', status: 'streaming', blocks, ...over });
+  // 둘이 돈다. 부모가 도는 동안은 하위 도구가 끝났어도 세고, 같은 부모의 하위 도구 여럿은 하나다
+  assert.deepEqual(subAgentCounts([msg([task('t1', 'running'), task('t2', 'running'), sub('g1', 't1', 'done'), sub('g2', 't2', 'running'), sub('g3', 't2', 'running')])]), { m: 2 });
+  assert.deepEqual(subAgentCounts([msg([task('t1', 'done'), task('t2', 'running'), sub('g1', 't1', 'done'), sub('g2', 't2', 'running')])]), { m: 1 }, '하나 끝남');
+  assert.deepEqual(subAgentCounts([msg([task('t1', 'done'), sub('g1', 't1', 'done')])]), {}, '모두 끝남');
+  assert.deepEqual(subAgentCounts([msg([task('t1', 'running'), sub('g1', 't1', 'running')], { status: 'stopped' })]), {}, '끝난 답(멈춤)');
+  assert.deepEqual(subAgentCounts([msg([{ id: 'c1', kind: 'tool', name: 'shell', status: 'running' }, task('t1', 'running')], { agentId: 'x' })]), {}, '다른 AI: sub 표시 없는 도구뿐');
+  assert.deepEqual(subAgentCounts([msg([sub('g1', 'gone', 'running'), sub('g2', 'gone', 'running'), sub('g3', 'gone2', 'done')])]), { m: 1 }, '부모 블록이 잘려 나가면 하위 도구 자신의 상태로');
+  assert.deepEqual(subAgentCounts([msg([sub('g1', '', 'running'), sub('g2', '', 'running')])]), { m: 2 }, 'parent 없는 옛 블록: 도는 하위 도구마다 하나');
+  assert.deepEqual(subAgentCounts([null, { role: 'user', text: 'x' }, msg([task('t1', 'running'), sub('g1', 't1', 'running')]), msg([task('t9', 'running'), sub('g9', 't9', 'running')], { id: 'a2' }), msg([task('t1', 'running'), sub('g1', 't1', 'running')], { agentId: 'p' })]), { m: 2, p: 1 }, '같은 에이전트의 여러 답은 더한다');
+  assert.deepEqual(subAgentCounts(undefined), {});
+  // 모델: 살아 있는 실행에서 상태를 보이는 사람에게만 붙는다
+  const run = runOf(['running', 'pending', 'pending', 'pending']);
+  const m = model({ run, live: { r: { state: 'tool', tool: 'Task' } }, subs: { r: 2, q: 3 } });
+  assert.equal(who(st(m, 0), 'r').subs, 2);
+  assert.equal(who(st(m, 3), 'q').subs, 0, '지금 역이 아닌 사람은 0');
+  assert.equal(who(st(model({ run: { ...run, status: 'done', endedAt: 5 }, subs: { r: 2 } }), 0), 'r').subs, 0, '끝난 실행');
+  assert.equal(who(st(model({ run }), 0), 'r').subs, 0, 'subs 를 안 주면 0');
+});
+
+test('40. (서버 모양) Claude 서브에이전트: 하위 도구 블록에 sub·parent 가 남고, 무대의 수가 2 → 1 → 0 으로 바뀐다', async () => {
+  await app();
+  const a = await mk('무대서브', '조사');
+  const tm = await mkTeam('무대서브팀', [{ label: '조사', agentIds: [a.id] }]);
+  const sid = (await t.api('POST', '/api/sessions', { teamId: tm.id })).json.id;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'SUBAGENTS SUBHOLD 나눠서 찾아 줘' });
+  const subsOf = async () => { const { s, m } = await modelOf(sid); return { s, n: who(st(m, 0), a.id)?.subs }; };
+  const two = await t.waitFor(async () => { const r = await subsOf(); return r.n === 2 && r; }, 30000, '서브에이전트 둘');
+  const subBlocks = two.s.messages.flatMap((x) => x.blocks || []).filter((b) => b.sub);
+  const parents = [...new Set(subBlocks.map((b) => b.parent))];
+  assert.deepEqual([subBlocks.length, parents.length, subBlocks.every((b) => b.name === '↳ Grep')], [2, 2, true], '하위 도구 둘, 부모 둘');
+  assert.ok(parents.every((p) => /^ta\d+[ab]$/.test(p)), `부모는 Task 도구 호출 id: ${parents.join(',')}`);
+  fs.writeFileSync(`${process.env.FAKE_LOG}.subgo1`, '');
+  await t.waitFor(async () => (await subsOf()).n === 1, 30000, '서브에이전트 하나');
+  fs.writeFileSync(`${process.env.FAKE_LOG}.subgo2`, '');
+  await t.waitFor(() => idle(sid) && t.app.store.getSession(sid).runs.at(-1).endedAt, 30000, '실행 끝');
+  const end = await subsOf();
+  assert.equal(end.n, 0, '끝나면 사라진다');
+  assert.ok(end.s.messages.flatMap((x) => x.blocks || []).some((b) => b.sub && b.parent), '블록의 sub·parent 는 저장된 세션에 남는다');
+});
+
+test('41. (서버 모양) Task 도중 한도로 끝난 Claude 호출의 서브에이전트는, 같은 답을 다른 AI 가 이어 쓰는 동안 세지 않는다(남은 도구 블록은 끝나지 않음으로 닫힌다)', async () => {
+  await app();
+  // 이어받기가 되게 Claude·Codex 를 로그인된 것으로 두고 모델 목록을 고정한다(끝나면 되돌린다)
+  const reg = t.app.providers;
+  const set = t.app.store.settings;
+  const keep = { detected: reg.detected, modelCache: reg.modelCache, failover: set.failover, wait: set.waitForResetMin };
+  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+  reg.modelCache = {
+    claude: { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top' }] },
+    codex: { at: Date.now(), version: '', list: [{ id: 'gpt-6-astra', label: 'GPT-6 Astra', tier: 'top', efforts: ['low', 'medium', 'high'] }] },
+  };
+  Object.assign(set, { failover: true, waitForResetMin: 0 });
+  try {
+    const a = (await t.api('POST', '/api/agents', { name: '무대한도', role: '빌드', provider: 'claude', model: 'opus', effort: 'high' })).json;
+    const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'SUBQUOTA SLOW 나눠서 찾아 줘' });
+    const last = () => t.app.store.getSession(sid).messages.filter((x) => x.role === 'agent').at(-1);
+    // 가짜 Codex 는 SLOW 면 1.5초 동안 명령을 돌린다: 그동안(같은 답, 쓰는 중) 본다
+    const seen = await t.waitFor(() => { const m = last(); return m?.provider === 'codex' && m.status === 'streaming' && structuredClone(m); }, 30000, 'Codex 가 이어 쓰는 중');
+    const left = seen.blocks.filter((b) => b.kind === 'tool' && (b.name === 'Task' || b.sub));
+    assert.deepEqual(left.map((b) => [b.name, b.status]), [['Task', 'stopped'], ['↳ Grep', 'stopped']], 'Claude 호출이 남긴 Task 와 하위 도구는 끝나지 않음으로 닫혔다');
+    assert.equal(left[1].parent, left[0].id, '하위 도구는 그 Task 를 가리킨다(닫지 않으면 1로 센다)');
+    assert.equal(seen.agentId, a.id);
+    assert.deepEqual(subAgentCounts([seen]), {}, '다른 AI 가 이어 쓰는 동안 수는 0');
+    await t.waitFor(() => idle(sid) && t.app.store.getSession(sid).runs.at(-1)?.endedAt, 30000, '실행 끝');
+    const m = last();
+    assert.deepEqual([m.status, m.provider], ['done', 'codex'], m.error);
+    assert.ok(m.blocks.some((b) => b.kind === 'tool' && !b.sub && b.name !== 'Task' && b.status === 'done'), 'Codex 가 정상으로 끝낸 도구는 끝남 그대로');
+  } finally {
+    Object.assign(reg, { detected: keep.detected, modelCache: keep.modelCache });
+    Object.assign(set, { failover: keep.failover, waitForResetMin: keep.wait });
+    t.app.orch.cooldown.map.clear();
+  }
 });

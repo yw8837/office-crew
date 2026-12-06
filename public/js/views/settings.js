@@ -8,6 +8,7 @@ import { Limits, usageTip } from './session.js';
 import { t, LANGS, getLang, locale } from '../i18n/index.js';
 import { weighted, cacheHit } from '../usage-numbers.js';
 import { BrowserSettings } from './browser.js';
+import { onActivate } from '../a11y.js';
 
 async function saveSettings(patch) {
   try { state.settings = await put('/api/settings', patch); applyTheme(); applyLang(); changed(); return true; } catch (e) { toast(e.message, 'error'); return false; }
@@ -150,7 +151,7 @@ function Keys() {
         <div class="field" style="margin:0"><label>${t('주소(Base URL)')}</label><input class="input mono" value=${p.baseUrl} onInput=${(e) => upd(i, 'baseUrl', e.target.value)} /></div>
         <div class="field" style="margin:0"><label>${t('API 키')}</label><input class="input mono" type="password" autocomplete="off" value=${p.apiKey} onInput=${(e) => upd(i, 'apiKey', e.target.value)} placeholder=${/127\.0\.0\.1|localhost/.test(p.baseUrl) ? t('(로컬은 비워도 됨)') : 'sk-…'} /></div>
         <div class="field" style="margin:0"><label>${t('기본 모델')}</label><input class="input mono" value=${p.model} onInput=${(e) => upd(i, 'model', e.target.value)} /></div>
-        <button class="icon-btn" title=${t('삭제')} onClick=${() => setProfiles(profiles.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
+        <button class="icon-btn" title=${t('삭제')} aria-label=${t('삭제')} onClick=${() => setProfiles(profiles.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
       </div>`)}
       <button class="btn sm" onClick=${() => setProfiles([...profiles, { id: '', name: t('새 프로필'), baseUrl: 'https://', apiKey: '', model: '' }])}><${Icon} name="plus" /> ${t('프로필 추가')}</button>
     </div>
@@ -160,7 +161,7 @@ function Keys() {
         <input class="input" style="max-width:200px" value=${a.name} placeholder=${t('이름')} onInput=${(e) => setAcp(i, 'name', e.target.value)} />
         <input class="input mono" style="max-width:160px" value=${a.command} placeholder="gemini" onInput=${(e) => setAcp(i, 'command', e.target.value)} title=${t('명령')} />
         <input class="input mono" style="flex:1;min-width:160px" value=${Array.isArray(a.args) ? a.args.join(' ') : a.args} placeholder="--acp" onInput=${(e) => setAcp(i, 'args', e.target.value)} title=${t('인자(띄어쓰기로 구분)')} />
-        <button class="icon-btn" title=${t('삭제')} onClick=${() => setAcps(acps.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
+        <button class="icon-btn" title=${t('삭제')} aria-label=${t('삭제')} onClick=${() => setAcps(acps.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
       </div>`)}
       <div class="row wrap" style="gap:6px;margin-top:6px">
         ${presets.filter((p) => !acps.some((a) => a.id === p.id)).map((p) => html`<button class="btn sm" title=${[p.command, ...p.args].join(' ')} onClick=${() => setAcps([...acps, { id: p.id, name: p.name, command: p.command, args: p.args }])}>
@@ -173,7 +174,7 @@ function Keys() {
       ${locals.map((l, i) => html`<div class="row" style="margin-bottom:6px">
         <input class="input" style="max-width:200px" value=${l.name} placeholder=${t('이름')} onInput=${(e) => setLocal(i, 'name', e.target.value)} />
         <input class="input mono" value=${l.baseUrl} placeholder="http://127.0.0.1:8081/v1" onInput=${(e) => setLocal(i, 'baseUrl', e.target.value)} />
-        <button class="icon-btn" title=${t('삭제')} onClick=${() => setLocals(locals.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
+        <button class="icon-btn" title=${t('삭제')} aria-label=${t('삭제')} onClick=${() => setLocals(locals.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
       </div>`)}
       <button class="btn sm" onClick=${() => setLocals([...locals, { name: '', baseUrl: 'http://127.0.0.1:' }])}><${Icon} name="plus" /> ${t('서버 추가')}</button>
     </div>
@@ -183,6 +184,8 @@ function Keys() {
 function Look() {
   const s = state.settings;
   const [editor, setEditor] = useState(null);
+  const newVillage = () => setEditor({ id: '', name: t('내 마을'), type: 'village' });
+  const newImage = () => setEditor({ id: '', name: t('내 사무실'), type: 'image', desks: [], spots: {} });
   const skins = [...(officeMod.m?.SKINS || []), ...state.skins.map((k) => ({ ...k, custom: true }))];
   return html`
     <div class="card"><h4>언어 · Language · 语言 · 言語</h4>
@@ -193,13 +196,13 @@ function Look() {
       <div class="seg">${[['system', t('시스템')], ['light', t('밝게')], ['dark', t('어둡게')]].map(([k, l]) => html`<button class=${(s.theme || 'system') === k ? 'on' : ''} onClick=${() => saveSettings({ theme: k })}>${l}</button>`)}</div></div>
     <div class="card"><h4>${t('사무실 스킨')}</h4>
       <div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
-        ${skins.map((k) => html`<div class="gcard" style=${s.skin === k.id ? 'border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)' : ''} onClick=${() => saveSettings({ skin: k.id })}>
+        ${skins.map((k) => html`<div class="gcard" role="button" tabindex="0" aria-pressed=${s.skin === k.id ? 'true' : 'false'} style=${s.skin === k.id ? 'border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)' : ''} onClick=${() => saveSettings({ skin: k.id })} onKeyDown=${onActivate(() => saveSettings({ skin: k.id }))}>
           <div class="nm">${k.custom ? (k.type === 'village' ? '🏡 ' : '🖼 ') : ''}${!k.custom && officeMod.m?.skinName ? officeMod.m.skinName(k, getLang()) : k.name}</div>
           ${k.custom && (k.image || k.homeImage) ? html`<div style=${`height:90px;border-radius:8px;background:${previewBg(k)};display:grid;place-items:center`}><img src=${k.image || k.homeImage} style=${`max-width:100%;height:${k.image ? '90px;width:100%;object-fit:cover;border-radius:8px' : '70px'};${k.homePixel ? 'image-rendering:pixelated' : ''}`} alt="" /></div>` : html`<div style=${`height:90px;border-radius:8px;background:${previewBg(k)}`}></div>`}
           ${k.custom && html`<div class="row"><button class="btn sm" onClick=${(e) => { e.stopPropagation(); setEditor(k); }}>${t('편집')}</button><button class="btn sm danger" onClick=${async (e) => { e.stopPropagation(); if (confirm(t('이 스킨을 삭제할까?'))) { await del(`/api/skins/${k.id}`).catch((er) => toast(er.message, 'error')); } }}>${t('삭제')}</button></div>`}
         </div>`)}
-        <div class="gcard add" onClick=${() => setEditor({ id: '', name: t('내 마을'), type: 'village' })}><${Icon} name="plus" size=${22} />${t('마을 꾸미기 (집 그림 바꾸기)')}</div>
-        <div class="gcard add" onClick=${() => setEditor({ id: '', name: t('내 사무실'), type: 'image', desks: [], spots: {} })}><${Icon} name="image" size=${22} />${t('이미지로 스킨 만들기')}</div>
+        <div class="gcard add" role="button" tabindex="0" onClick=${newVillage} onKeyDown=${onActivate(newVillage)}><${Icon} name="plus" size=${22} />${t('마을 꾸미기 (집 그림 바꾸기)')}</div>
+        <div class="gcard add" role="button" tabindex="0" onClick=${newImage} onKeyDown=${onActivate(newImage)}><${Icon} name="image" size=${22} />${t('이미지로 스킨 만들기')}</div>
       </div>
       <div class="hint" style="margin-top:8px">${t('크루 마을: 쉬는 에이전트는 자기 집에 들어가 있고, 일을 시작하면 회사로 출근해. 집 그림을 내 그림으로 바꿀 수 있어.')}</div>
       <div class="hint">${t('내 사무실 그림(예: AI로 만든 아이소메트릭 사무실)을 올리고 책상 위치를 찍으면 캐릭터가 그 위에서 일해.')}</div>
@@ -313,7 +316,7 @@ function Storage() {
       }} /><span>${t('창이 뒤에 있을 때 승인 대기·작업 끝을 알려줘')}</span></div>
       ${s.desktopNotify === true && (typeof Notification === 'undefined' || Notification.permission !== 'granted') && html`<div class="hint">${t('이 브라우저에는 알림 권한이 없어. 껐다 켜서 허용해줘.')}</div>`}
     </div>
-    <div class="card"><h4>${t('저장공간')} <button class="btn sm ghost" title=${t('다시 계산')} onClick=${load}><${Icon} name="refresh" /></button></h4>
+    <div class="card"><h4>${t('저장공간')} <button class="btn sm ghost" title=${t('다시 계산')} aria-label=${t('다시 계산')} onClick=${load}><${Icon} name="refresh" /></button></h4>
       ${!r ? html`<div class="muted">${t('계산 중…')}</div>` : html`
         <div class="stat"><span>${t('전체 ({path})', { path: r.home })}</span><span>${mb(r.total)}</span></div>
         <div class="stat"><span>${t('세션 {n}개', { n: r.sessions.count })}</span><span>${mb(r.sessions.bytes)}</span></div>

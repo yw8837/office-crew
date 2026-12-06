@@ -14,7 +14,8 @@
 .bshot-thumb .bshot-gone { line-height: 1.4; width: 180px; }
 .bshot-big img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; }
 .bshot-big + .bshot-url { margin-top: 8px; }
-.bswitch.off { opacity: .55; }
+/* 못 받는 AI 면 제목만 흐리게 한다(스위치는 꺼진 스위치 모양 한 겹만, app.css). 왜 못 받는지 적은 안내 글은 그대로 읽히게 둔다 */
+.bswitch.off > div > b { opacity: .55; }
 /* 브라우저 방식(결정 0034): 설정 카드의 방식 고르기와 앱 전용 프로필 상태. 360px 폭에서 단추가 다음 줄로 넘어가게 */
 .bmode { display: flex; flex-direction: column; gap: 8px; }
 .bmode-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }

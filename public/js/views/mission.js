@@ -585,8 +585,8 @@ export function GoalCard({ m }) {
     ${rv.reviewerId && cx && html`<div class="goal-cross">
       ${crossShown && html`<div class="notice" role="status">${t('교차 검수의 둘째 검수자가 바뀌어서 지금 값으로 다시 그렸어. 다시 확인해 줘.')}</div>`}
       <div class="goal-keep small">
-        <${Toggle} checked=${crossOn} disabled=${busy || !cx.can} title=${t('교차 검수')} onChange=${(on) => setCrossSel(on)} />
-        <span><b>${t('교차 검수')}</b> · ${t('검수마다 호출 +1')} — ${!cx.can ? crossWhy(cx.why)
+        <${Toggle} checked=${crossOn} disabled=${busy || !cx.can} title=${t('교차 검수')} describedBy=${`cross-why-${m.id}`} onChange=${(on) => setCrossSel(on)} />
+        <span id=${`cross-why-${m.id}`}><b>${t('교차 검수')}</b> · ${t('검수마다 호출 +1')} — ${!cx.can ? crossWhy(cx.why)
           : t('{name}({ai})이(가) 레드팀으로 따로 판정해: 기준이 깨지는 경우·빠진 것·증거 없는 주장을 찾아. 두 판정은 코드가 합치고, 엇갈리면 판정 카드로 물어.', { name: agentById(cx.secondId)?.name || cx.secondName, ai: cx.ai })}
           ${cx.can && crossOn && html`<span class="muted goal-keep-ins">${t('두 검수자 모두 그 실행만 읽기 전용으로 돌아(명령·테스트를 못 돌려). 서로의 글은 보지 않아.')}</span>`}
           ${cx.can && cx.sameAi && html`<span class="muted goal-keep-ins">${t('둘째 검수자도 첫째와 같은 회사 AI(또는 모르는 AI)라서 교차가 약해.')}</span>`}

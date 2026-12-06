@@ -35,7 +35,8 @@
 @keyframes stg-pulse { from { transform: scale(.7); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
 
 /* 알약: 내 차례(노랑) · 오류 · 끊김 · 통과로 끝 · 한도 대기. 누르면 답 창으로 가는 단추가 들어 있다 */
-.stg-pill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 3px 0 10px; border-radius: 99px; font-size: 12.5px; font-weight: 700; white-space: nowrap; border: 1.5px solid transparent; min-width: 0; max-width: 100%; flex: 0 0 auto; }
+/* 알약은 목표 글(기준 너비 0)이 다 준 뒤에야 줄어든다. 설명이 길어도(진행자 질문 등) 윗줄이 창보다 넓어지지 않게 글이 말줄임으로 */
+.stg-pill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 3px 0 10px; border-radius: 99px; font-size: 12.5px; font-weight: 700; white-space: nowrap; border: 1.5px solid transparent; min-width: 0; max-width: 100%; flex: 0 1 auto; }
 .stg-pill .stg-ico { width: 15px; height: 15px; }
 .stg-pill .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stg-pill .go { flex: none; border: 0; border-radius: 99px; padding: 0 10px; min-height: 24px; font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -51,11 +52,13 @@
 /* ── 무대 ── */
 .stg-wrap { position: relative; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 9px 14px 10px; border-bottom: 1px solid var(--border); background: var(--panel-2); min-width: 0; }
 .stg-top { display: flex; align-items: center; gap: 10px; min-width: 0; height: 28px; font-size: 13px; flex: none; }
-.stg-goal { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 0; overflow: hidden; }
+/* 알약이 길어도(영어 등) 목표 아이콘 자리는 남긴다(360px 에서 목표 칸이 0 이 되어 아이콘까지 사라지던 것) */
+.stg-goal { display: flex; align-items: center; gap: 6px; min-width: 22px; flex: 1 1 0; overflow: hidden; }
 .stg-goal > .stg-ico { width: 15px; height: 15px; color: var(--accent-2); }
-.stg-goal b { white-space: nowrap; }
+/* 좁은 창: 목표 글(.g)이 먼저 줄고, 그래도 모자라면 "목표" 말도 글자 중간에서 잘리지 않고 말줄임으로 */
+.stg-goal b { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stg-goal b::first-letter { text-transform: uppercase; }
-.stg-goal .g { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); min-width: 0; }
+.stg-goal .g { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); min-width: 0; flex-shrink: 1000; }
 .stg-meta { display: flex; gap: 8px; align-items: center; flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .stg-meta .stg-calls { font-variant-numeric: tabular-nums; }
 .stg-meta .over { color: var(--s-err-ink); font-weight: 800; }
@@ -191,7 +194,7 @@
 .stg-unfold .stg-ico { width: 13px; height: 13px; }
 
 /* 알약·문으로 간 답 창: 창 자체에 초점(tabindex=-1)을 두고 보이는 테두리를 단다 */
-[data-stg-target]:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-stg-target]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* 아래 단추 줄(입력창 위): 단계 띠는 위쪽으로 옮기고 일시정지·재개·중지·회의 끝내기만 */
 .runbar.thin { padding: 4px 16px; gap: 8px; }

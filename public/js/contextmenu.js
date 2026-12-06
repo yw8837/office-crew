@@ -25,7 +25,8 @@ function onKey(e) {
   if (!menu) return;
   const items = [...menu.querySelectorAll('button')];
   const i = items.indexOf(document.activeElement);
-  if (e.key === 'Escape') { e.preventDefault(); close(); }
+  // Esc 는 메뉴만 닫는다(창·사이드바·패널의 Esc 처리기까지 가지 않게 전파를 막는다)
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
   else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }

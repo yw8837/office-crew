@@ -2,6 +2,7 @@
 import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
+import { onActivate, nextIndex } from '../a11y.js';
 import { state, changed, toast, agentById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
 import { post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
@@ -509,7 +510,7 @@ function AttThumb({ a, onRemove, uploading }) {
   return html`<div class=${`att${uploading ? ' up' : ''}`} title=${a.name}>
     ${img ? html`<img src=${a.preview || uploadUrl(a.id)} alt=${a.name} />` : html`<div class="ic">📄</div>`}
     <span class="ellipsis" style="max-width:130px">${a.name}</span>
-    ${onRemove && html`<button class="rm" title=${t('빼기')} onClick=${onRemove}>✕</button>`}
+    ${onRemove && html`<button class="rm" title=${t('빼기')} aria-label=${t('빼기')} onClick=${onRemove}>✕</button>`}
   </div>`;
 }
 
@@ -648,7 +649,7 @@ function Welcome({ s }) {
     <h2>${team ? t('{name}이(가) 출근했어', { name: team.name }) : t('{name}와 대화', { name: agent?.name || t('에이전트') })}</h2>
     <div>${team ? team.stages.map((st, i) => html`${i ? ' → ' : ''}<b>${st.label}</b>(${st.agentIds.map((id) => agentById(id)?.name).filter(Boolean).join('+')})`) : t('맨 위에서 팀이나 에이전트를 바꿀 수 있어.')}</div>
     <div class="small" style="margin-top:6px">${t('Ctrl+V로 이미지 붙여넣기')} · <b>@</b> ${t('특정 에이전트 지정')} · <b>/</b> ${t('스킬 실행')}</div>
-    <div class="starters">${starters.map(([lbl, p]) => html`<div class="starter" onClick=${() => { state.ui.draft = p; changed(); }}><b>${lbl}</b>${p}</div>`)}</div>
+    <div class="starters">${starters.map(([lbl, p]) => html`<button type="button" class="starter" onClick=${() => { state.ui.draft = p; changed(); }}><b>${lbl}</b>${p}</button>`)}</div>
   </div>`;
 }
 
@@ -844,7 +845,7 @@ function Composer({ s, run }) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx + 1) % items.length }); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
-      if (e.key === 'Escape') { setPop(null); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(패널·사이드바의 Esc 로 가지 않게)
     }
     const sendKey = state.settings.sendOnEnter !== false ? (e.key === 'Enter' && !e.shiftKey && !e.isComposing) : (e.key === 'Enter' && (e.ctrlKey || e.metaKey));
     if (sendKey) { e.preventDefault(); submit(); return; }
@@ -908,7 +909,7 @@ function Composer({ s, run }) {
           <${Toggle} key=${goalKey} checked=${goalOn} disabled=${goalBusy} title=${t('목표까지')} onChange=${setGoal} /><span class="small goal-word" aria-hidden="true" onClick=${() => { if (!goalBusy) setGoal(!goalOn); }}>${t('목표까지')}</span>
         </div>
         ${goalWhy && html`<span class="small muted goal-why" role="status">${goalWhy}</span>`}
-        ${mAgent && html`<span class="chip accent">@${mAgent.name}<span class="x" onClick=${() => setMention(null)}>✕</span></span>`}
+        ${mAgent && html`<span class="chip accent">@${mAgent.name}<button type="button" class="x" title=${t('빼기')} aria-label=${t('빼기')} onClick=${() => setMention(null)}>✕</button></span>`}
         ${active && !((working || (drafting && goalOn)) && !mAgent) && html`<div class="seg mode-chip" title=${t('작업 중에 보내는 메시지 처리 방법')}>
           <button class=${mode === 'steer' ? 'on' : ''} onClick=${() => setMode('steer')}>${t('지금 끼어들기')}</button>
           <button class=${mode === 'queue' ? 'on' : ''} onClick=${() => setMode('queue')}>${t('다음 차례로')}</button>
@@ -951,7 +952,7 @@ function Inspector({ s, agentId }) {
         <div style="font-weight:800">${a.name} <span class="muted small">${a.role}</span></div>
         <div class="row small" style="gap:6px;flex-wrap:wrap">${a.routing !== 'auto' && html`<${ProviderChip} id=${a.provider} />`}<span class="chip mono">${agentModelText(a, s)}</span></div>
       </div>
-      <button class="icon-btn" title=${t('닫기')} onClick=${close}><${Icon} name="x" /></button>
+      <button class="icon-btn" title=${t('닫기')} aria-label=${t('닫기')} onClick=${close}><${Icon} name="x" /></button>
     </div>
     <div class="drawer-body">
       <div class="row" style="margin-bottom:10px"><span class=${`sbadge ${live?.state || 'idle'}`}>${STATE_LABEL[live?.state || 'idle']}</span><span class="small muted ellipsis">${live?.detail || ''}</span></div>
@@ -1002,6 +1003,15 @@ function UseBreakdown({ s }) {
 }
 
 // ── 오른쪽 패널 ──
+// 오른쪽 패널 닫기(패널의 닫기 단추·덮는 패널의 Esc): 초점이 패널 안에 있었으면 윗줄의 패널 단추로 옮긴다(사라진 패널에 초점이 남지 않게)
+export function closeRightPanel() {
+  const inside = document.activeElement?.closest?.('.right');
+  state.ui.right = false;
+  localStorage.setItem('ui.right', '0');
+  changed();
+  if (inside) document.querySelector('.main .top .right-toggle')?.focus();
+}
+
 export function RightPanel({ s }) {
   const [picked, setTab] = useState('team');
   const browsing = browserUsed(s); // 브라우저를 받은 실행이 있을 때만 "브라우저" 탭(결정 0029)
@@ -1017,6 +1027,7 @@ export function RightPanel({ s }) {
   // 한도가 풀리길 기다리는 에이전트(상태 paused)는 아직 실행 전이라 상세 창의 건너뛰기가 안 보여서 카드에 둔다
   const skipWait = (e, id) => { e.stopPropagation(); post(`/api/sessions/${s.id}/control`, { action: 'skip', agentId: id }).then((r) => { if (r && r.ok === false && r.reason) toast(r.reason, 'error'); }).catch((er) => toast(er.message, 'error')); };
   return html`<aside class="right">
+    <button class="icon-btn right-close" title=${t('닫기')} aria-label=${t('닫기')} onClick=${closeRightPanel}><${Icon} name="x" /></button>
     <div class="right-tabs seg" style="margin:10px 10px 4px">
       <button class=${tab === 'team' ? 'on' : ''} onClick=${() => setTab('team')}>${t('팀 현황')}</button>
       <button class=${tab === 'usage' ? 'on' : ''} onClick=${() => setTab('usage')}>${t('사용량·한도')}</button>
@@ -1030,7 +1041,8 @@ export function RightPanel({ s }) {
         ${agents.map((a) => {
           const l = live[a.id];
           const au = agentUsage(s, a.id);
-          return html`<div class=${`acard${state.ui.inspector === a.id ? ' on' : ''}`} data-agent=${a.id} onClick=${() => { state.ui.inspector = a.id; changed(); }}>
+          const inspect = () => { state.ui.inspector = a.id; changed(); };
+          return html`<div class=${`acard${state.ui.inspector === a.id ? ' on' : ''}`} data-agent=${a.id} role="button" tabindex="0" aria-pressed=${state.ui.inspector === a.id ? 'true' : 'false'} onClick=${inspect} onKeyDown=${onActivate(inspect)}>
             <${Avatar} agent=${a} size=${38} />
             <div style="min-width:0">
               <div class="nm">${a.name}<${DraftChip} agent=${a} /><span class=${`sbadge ${l?.state || 'idle'}`}>${STATE_LABEL[l?.state || 'idle']}</span></div>
@@ -1112,7 +1124,25 @@ function TopBar({ s }) {
   const [pick, setPick] = useState(false);
   const [folder, setFolder] = useState(false);
   const [cwd, setCwd] = useState('');
+  const pickBox = useRef(null);
   useEffect(() => setTitle(s.title), [s.id, s.title]);
+  // 팀 고르기 팝업: 열리면 지금 고른 항목(없으면 첫 항목)에 초점, 위·아래 화살표로 옮기고 Enter·Space 로 고른다.
+  // Esc 는 팝업만 닫고 여는 단추로 초점을 돌린다(사이드바·패널의 Esc 로 가지 않게 전파를 막는다). 바깥을 누르면 닫힌다
+  useEffect(() => {
+    if (!pick) return undefined;
+    const box = pickBox.current;
+    (box?.querySelector('.popup .it[aria-checked="true"]') || box?.querySelector('.popup .it'))?.focus();
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPick(false); box?.querySelector('.chip.btnish')?.focus(); } };
+    const out = (e) => { if (box && !box.contains(e.target)) setPick(false); };
+    addEventListener('keydown', key, true);
+    addEventListener('pointerdown', out, true);
+    return () => { removeEventListener('keydown', key, true); removeEventListener('pointerdown', out, true); };
+  }, [pick]);
+  const pickKey = (e) => {
+    const items = [...e.currentTarget.querySelectorAll('.it')];
+    const j = nextIndex(items.indexOf(document.activeElement), items.length, e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End' ? e.key : '');
+    if (j !== null) { e.preventDefault(); items[j]?.focus(); }
+  };
   const saveCwd = async () => {
     try {
       await patch(`/api/sessions/${s.id}`, { cwd: cwd.trim() });
@@ -1128,6 +1158,7 @@ function TopBar({ s }) {
   const save = () => { if (title.trim() && title !== s.title) patch(`/api/sessions/${s.id}`, { title: title.trim() }).catch((e) => toast(e.message, 'error')); };
   const setTarget = async (x) => {
     setPick(false);
+    pickBox.current?.querySelector('.chip.btnish')?.focus(); // 고른 항목이 사라지니 여는 단추로 초점을 돌린다
     try {
       const r = await patch(`/api/sessions/${s.id}`, x.team ? { teamId: x.id, agentId: null } : { teamId: null, agentId: x.id });
       // 쓸 수 없는 팀으로 바꿔서 목표 모드가 저절로 꺼졌으면 이유를 알려 준다(결정 0014)
@@ -1136,30 +1167,30 @@ function TopBar({ s }) {
     } catch (e) { toast(e.message, 'error'); }
   };
   return html`<div class="top">
-    <button class="icon-btn" title=${t('사이드바')} aria-label=${t('사이드바')} onClick=${() => { state.ui.side = !state.ui.side; changed(); }}><${Icon} name="sidebar" /></button>
+    <button class="icon-btn side-toggle" title=${t('사이드바')} aria-label=${t('사이드바')} aria-expanded=${state.ui.side !== false ? 'true' : 'false'} onClick=${() => { state.ui.side = !state.ui.side; changed(); }}><${Icon} name="sidebar" /></button>
     <input class="top-title" value=${title} onInput=${(e) => setTitle(e.target.value)} onBlur=${save} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} aria-label=${t('세션 제목')} />
-    <div class="target-pick">
-      <button class="chip btnish" onClick=${() => setPick(!pick)} title=${t('이 세션에서 일할 팀(배치) 또는 에이전트')}>
-        ${team ? html`<${Icon} name="users" size=${14} /> ${team.name}` : html`<${Icon} name="bot" size=${14} /> ${agent?.name || t('에이전트 선택')}`} <${Icon} name="down" size=${13} />
+    <div class="target-pick team-pick" ref=${pickBox}>
+      <button class="chip btnish" onClick=${() => setPick(!pick)} title=${t('이 세션에서 일할 팀(배치) 또는 에이전트')} aria-haspopup="menu" aria-expanded=${pick ? 'true' : 'false'}>
+        ${team ? html`<${Icon} name="users" size=${14} /> <span class="team-pick-name">${team.name}</span>` : html`<${Icon} name="bot" size=${14} /> <span class="team-pick-name">${agent?.name || t('에이전트 선택')}</span>`} <${Icon} name="down" size=${13} />
       </button>
-      ${pick && html`<div class="popup" style="top:calc(100% + 6px);bottom:auto;left:0;width:340px" onMouseLeave=${() => setPick(false)}>
-        <div class="hd">${t('팀 배치 (파이프라인)')}</div>
-        ${state.teams.map((tm) => html`<div class=${`it${s.teamId === tm.id ? ' on' : ''}`} onClick=${() => setTarget({ team: true, id: tm.id })}><${Icon} name="users" /><div style="min-width:0"><b>${tm.name}</b><div class="d">${tm.stages.map((x) => x.label).join(' → ')}</div></div></div>`)}
-        <div class="hd">${t('에이전트 한 명과 대화')}</div>
-        ${state.agents.map((a) => html`<div class=${`it${!s.teamId && s.agentId === a.id ? ' on' : ''}`} onClick=${() => setTarget({ team: false, id: a.id })}><${Avatar} agent=${a} size=${24} /><div style="min-width:0"><b>${a.name}</b><div class="d">${a.role} · ${agentModelText(a)}</div></div></div>`)}
+      ${pick && html`<div class="popup team-pop" role="menu" aria-label=${t('이 세션에서 일할 팀(배치) 또는 에이전트')} onMouseLeave=${() => setPick(false)} onKeyDown=${pickKey}>
+        <div class="hd" role="presentation">${t('팀 배치 (파이프라인)')}</div>
+        ${state.teams.map((tm) => html`<button type="button" class=${`it${s.teamId === tm.id ? ' on' : ''}`} role="menuitemradio" aria-checked=${s.teamId === tm.id ? 'true' : 'false'} onClick=${() => setTarget({ team: true, id: tm.id })}><${Icon} name="users" /><span class="it-t"><b>${tm.name}</b><span class="d">${tm.stages.map((x) => x.label).join(' → ')}</span></span></button>`)}
+        <div class="hd" role="presentation">${t('에이전트 한 명과 대화')}</div>
+        ${state.agents.map((a) => html`<button type="button" class=${`it${!s.teamId && s.agentId === a.id ? ' on' : ''}`} role="menuitemradio" aria-checked=${!s.teamId && s.agentId === a.id ? 'true' : 'false'} onClick=${() => setTarget({ team: false, id: a.id })}><${Avatar} agent=${a} size=${24} /><span class="it-t"><b>${a.name}</b><span class="d">${a.role} · ${agentModelText(a)}</span></span></button>`)}
       </div>`}
     </div>
     <span class="grow"></span>
-    <div class="seg hide-sm" role="tablist" aria-label=${t('화면 배치')}>
-      <button class=${vm === 'chat' ? 'on' : ''} onClick=${() => setView('chat')} title=${t('채팅만')}><${Icon} name="msg" size=${14} /></button>
-      <button class=${vm === 'split' ? 'on' : ''} onClick=${() => setView('split')} title=${t('흐름 무대 + 채팅')}><${Icon} name="split" size=${14} /></button>
-      <button class=${vm === 'office' ? 'on' : ''} onClick=${() => setView('office')} title=${t('사무실 크게')}><${Icon} name="building" size=${14} /></button>
+    <div class="seg hide-sm" role="group" aria-label=${t('화면 배치')}>
+      <button class=${vm === 'chat' ? 'on' : ''} aria-pressed=${vm === 'chat' ? 'true' : 'false'} onClick=${() => setView('chat')} title=${t('채팅만')} aria-label=${t('채팅만')}><${Icon} name="msg" size=${14} /></button>
+      <button class=${vm === 'split' ? 'on' : ''} aria-pressed=${vm === 'split' ? 'true' : 'false'} onClick=${() => setView('split')} title=${t('흐름 무대 + 채팅')} aria-label=${t('흐름 무대 + 채팅')}><${Icon} name="split" size=${14} /></button>
+      <button class=${vm === 'office' ? 'on' : ''} aria-pressed=${vm === 'office' ? 'true' : 'false'} onClick=${() => setView('office')} title=${t('사무실 크게')} aria-label=${t('사무실 크게')}><${Icon} name="building" size=${14} /></button>
     </div>
-    <button class="icon-btn" title=${t('대화를 마크다운(.md)으로 내보내기')} onClick=${() => exportMarkdown(s)}><${Icon} name="download" /></button>
+    <button class="icon-btn" title=${t('대화를 마크다운(.md)으로 내보내기')} aria-label=${t('대화를 마크다운(.md)으로 내보내기')} onClick=${() => exportMarkdown(s)}><${Icon} name="download" /></button>
     ${s.messages.some((m) => m.role === 'agent' && m.text && !m.handoff) && html`<button class="icon-btn" title=${t('인수인계 메모 만들기: 이 세션을 맡던 AI가 지금까지 한 일을 정리해. 다른 AI가 이어받을 때 그 메모를 먼저 받아.')} aria-label=${t('인수인계 메모 만들기')} onClick=${() => askHandoff(s.id)}><${Icon} name="hand" /></button>`}
     <div class="target-pick">
-      <button class=${`icon-btn${folder ? ' on' : ''}`} title=${t('작업 폴더: {path}', { path: s.cwd || s.cwdResolved || '' })} onClick=${() => { setFolder(!folder); setCwd(s.cwd || ''); }}><${Icon} name="folder" /></button>
-      ${folder && html`<div class="popup" style="top:calc(100% + 6px);bottom:auto;left:auto;right:0;width:420px;padding:12px">
+      <button class=${`icon-btn${folder ? ' on' : ''}`} title=${t('작업 폴더: {path}', { path: s.cwd || s.cwdResolved || '' })} aria-label=${t('작업 폴더: {path}', { path: s.cwd || s.cwdResolved || '' })} aria-expanded=${folder ? 'true' : 'false'} onClick=${() => { setFolder(!folder); setCwd(s.cwd || ''); }}><${Icon} name="folder" /></button>
+      ${folder && html`<div class="popup folder-pop">
         <div class="hd" style="padding:0 0 6px">${t('이 세션의 작업 폴더 (에이전트가 파일을 읽고 만드는 곳)')}</div>
         <input class="input mono" value=${cwd} onInput=${(e) => setCwd(e.target.value)} placeholder=${s.cwdResolved || t('비우면 기본 폴더')} />
         <div class="small muted" style="margin:6px 0 8px">${state.settings.defaultCwd ? t('비우면 설정의 기본 폴더를 써. 이미 있는 폴더만 돼.') : t('비우면 세션 전용 폴더를 써. 이미 있는 폴더만 돼.')}</div>
@@ -1170,7 +1201,7 @@ function TopBar({ s }) {
         </div>
       </div>`}
     </div>
-    <button class=${`icon-btn${state.ui.right ? ' on' : ''}`} title=${t('오른쪽 패널(팀 현황·사용량)')} onClick=${() => { state.ui.right = !state.ui.right; localStorage.setItem('ui.right', state.ui.right ? '1' : '0'); changed(); }}><${Icon} name="panel" /></button>
+    <button class=${`icon-btn right-toggle${state.ui.right ? ' on' : ''}`} title=${t('오른쪽 패널(팀 현황·사용량)')} aria-label=${t('오른쪽 패널(팀 현황·사용량)')} aria-expanded=${state.ui.right ? 'true' : 'false'} onClick=${() => { state.ui.right = !state.ui.right; localStorage.setItem('ui.right', state.ui.right ? '1' : '0'); changed(); }}><${Icon} name="panel" /></button>
   </div>`;
 }
 

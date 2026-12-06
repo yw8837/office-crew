@@ -1,9 +1,10 @@
 // 공용 UI 부품: 아이콘, 모달, 토글, 아바타, 숫자 포맷, 라벨
 import { h } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import htm from 'htm';
 import { changed } from './state.js';
 import { t, tmap, locale } from './i18n/index.js';
+import { firstFocus, restoreFocus, trapTab, nextIndex, COARSE } from './a11y.js';
 
 export const html = htm.bind(h);
 
@@ -65,14 +66,49 @@ export function Icon({ name, size }) {
   return html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style=${size ? `width:${size}px;height:${size}px` : ''} aria-hidden="true"><path d=${P[name] || P.info} /></svg>`;
 }
 
+// 창 안에서 초점을 받을 수 있는 것(숨은 것·꺼진 것 빼고)
+const FOCUSABLE = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const focusables = (root) => [...(root?.querySelectorAll(FOCUSABLE) || [])].filter((x) => x.getClientRects().length > 0);
+// 겹친 창 중 맨 위(문서 순서로 마지막에 그려진) 창인지
+const isTopModal = (el) => { const all = document.querySelectorAll('.modal'); return all[all.length - 1] === el; };
+
 export function Modal({ title, onClose, children, foot, size = '' }) {
+  const box = useRef(null);
+  // 창을 연 단추는 처음 그릴 때 기억한다(안쪽 내용이 제 칸으로 초점을 먼저 옮길 수 있어서 효과 안에서는 늦다)
+  const opener = useRef(undefined);
+  if (opener.current === undefined) opener.current = document.activeElement;
+  // 키는 맨 위 창만 받는다: Esc 는 그 창 하나만 닫고(한글 조합 중·이미 처리된 Esc 는 넘긴다), Tab·Shift+Tab 은 창 안에서 돈다
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') onClose?.(); };
+    const k = (e) => {
+      const el = box.current;
+      if (!el || !isTopModal(el)) return;
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented || e.isComposing) return;
+        e.preventDefault();
+        onClose?.();
+      } else if (e.key === 'Tab') {
+        const to = trapTab(focusables(el), document.activeElement, e.shiftKey);
+        if (to) { e.preventDefault(); (to === 'self' ? el : to).focus(); }
+      }
+    };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [onClose]);
+  // 열리면 초점을 창 안으로(본문의 첫 조작 요소, 없거나 손가락 화면이면 창 자체). 안쪽 내용이 이미 제 칸에 초점을 줬으면 그대로 둔다.
+  // 첫 요소가 초점을 못 받으면(조용히 실패) 창 자체로. 닫히면 창을 연 단추로 되돌린다(그 단추가 아직 화면에 있고, 초점이 다른 데로 가 있지 않을 때만)
+  useEffect(() => {
+    const from = opener.current;
+    const el = box.current;
+    if (el) {
+      const to = firstFocus({ inside: el.contains(document.activeElement), coarse: matchMedia(COARSE).matches, first: focusables(el.querySelector('.modal-body'))[0] || null });
+      if (to && to !== 'self') to.focus();
+      if (to === 'self' || (to && document.activeElement !== to)) el.focus();
+    }
+    return () => restoreFocus({ from, body: document.body, connected: !!from?.isConnected, now: document.activeElement, inside: !!el?.contains(document.activeElement) })?.focus();
+  }, []);
   return html`<div class="backdrop" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-    <div class=${`modal ${size}`} role="dialog" aria-modal="true" aria-label=${title}>
+    <div class=${`modal ${size}`} role="dialog" aria-modal="true" aria-label=${title} tabindex="-1" ref=${box}>
       <div class="modal-head"><h3>${title}</h3><button class="icon-btn" title=${t('닫기')} aria-label=${t('닫기')} onClick=${onClose}><${Icon} name="x" /></button></div>
       <div class="modal-body">${children}</div>
       ${foot && html`<div class="modal-foot">${foot}</div>`}
@@ -80,9 +116,22 @@ export function Modal({ title, onClose, children, foot, size = '' }) {
   </div>`;
 }
 
-export function Toggle({ checked, onChange, title, disabled = false }) {
-  return html`<label class="switch" title=${title}><input type="checkbox" aria-label=${title} checked=${!!checked} disabled=${disabled} onChange=${(e) => onChange(e.target.checked)} /><span></span></label>`;
+// describedBy: 스위치를 설명하는 글(못 켜는 이유 등)의 id
+export function Toggle({ checked, onChange, title, disabled = false, describedBy }) {
+  return html`<label class="switch" title=${title}><input type="checkbox" aria-label=${title} aria-describedby=${describedBy || undefined} checked=${!!checked} disabled=${disabled} onChange=${(e) => onChange(e.target.checked)} /><span></span></label>`;
 }
+
+// 하나만 고르는 칩 묶음(role="radiogroup" 안의 role="radio" 단추)의 화살표·Home·End: 옆 칸을 고르고 초점도 옮긴다.
+// values: 칸마다의 값(그린 순서), current: 지금 값. 고른 칸만 Tab 이 닿게 각 칸의 tabindex 는 radioTab 으로
+export function radioKeyDown(e, values, current, pick) {
+  const i = Math.max(0, values.indexOf(current));
+  const j = nextIndex(i, values.length, e.key);
+  if (j === null) return;
+  e.preventDefault();
+  pick(values[j]);
+  e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll('[role="radio"]')[j]?.focus();
+}
+export const radioTab = (values, current, v) => (v === current || (!values.includes(current) && v === values[0]) ? 0 : -1);
 
 // 그림 아바타는 data URL 을 한 번만 blob URL 로 바꿔 둔다 → 메시지마다 큰 문자열을 다시 만들거나 DOM 에 복사하지 않음
 const blobUrls = new Map();

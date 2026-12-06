@@ -31,6 +31,14 @@ export function leanLight({ settings, once, agent, prov, connectors = [] } = {})
   return !connectors?.length;
 }
 
+// 방의 한 번 실행(결정 0035, prep.kind 'room'): 바깥 에이전트가 쓴 글을 읽으니 절약 설정과 상관없이 가벼운 모드를 아는 AI 면 늘 켠다
+// (사용자 자신의 CLI 설정·플러그인·MCP 가 덜 붙게. 무엇이 실제로 빠지는지는 결정 0026 에 적은 확인까지만 안다). 앱이 붙이는 커넥터는 이 실행에 없다.
+// 원래 가벼운 모드인 에이전트는 false(이미 켜져 있다)
+export function roomLight({ once, agent, prov } = {}) {
+  if (once?.prep?.kind !== 'room' || !agent || agent.light) return false;
+  return LIGHT_AIS.includes(prov?.base || agent.provider);
+}
+
 // 처음 맡는 에이전트에게 주는 [이전 대화] 수: 설정 값(historyTurns)의 절반(올림, 최소 1). 0 은 앞 대화를 넘기지 않는다는 뜻이라 0 그대로
 export function leanTurns(turns) {
   const n = Math.max(0, Math.floor(Number(turns) || 0));

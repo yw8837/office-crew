@@ -16,9 +16,10 @@ export const DEMO_TEAM_ID = 'team-demo';
 export const DEMO_AGENT_IDS = ['demo-researcher', 'demo-organizer', 'demo-analyst', 'demo-builder'];
 const MAX_CACHE = Number(process.env.OFFICE_CREW_SESSION_CACHE || 12); // 메모리에 올려둘 세션 본문 수
 
-export function writeAtomic(file, text) {
+// mode: 새로 쓰는 파일의 권한(예: 방 파일 0o600, 결정 0035). 안 주면 지금처럼 기본값
+export function writeAtomic(file, text, { mode } = {}) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
+  fs.writeFileSync(tmp, text, mode ? { mode } : undefined);
   for (let i = 0; ; i++) {
     try { fs.renameSync(tmp, file); return; } catch (e) {
       // 윈도우에서 백신·인덱서가 파일을 잡고 있으면 잠깐 실패할 수 있다

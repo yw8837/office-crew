@@ -14,6 +14,7 @@ import { WatchPage } from './views/watch.js';
 import { BoardPage } from './views/board.js';
 import { FeedPage } from './views/feed.js';
 import { MemoryPage } from './views/memory.js';
+import { RoomPage } from './views/room.js';
 import { ImportModal } from './views/import.js';
 import { t, setLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
@@ -24,7 +25,7 @@ import { closeRightPanel } from './views/session.js';
 const narrow = () => matchMedia(NARROW_SIDE).matches;
 
 const NAV = () => [
-  ['feed', 'menu', t('세션 피드')], ['agents', 'bot', t('에이전트')], ['board', 'board', t('칸반 보드')], ['routing', 'spark', t('라우팅')], ['teams', 'users', t('팀 배치')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
+  ['feed', 'menu', t('세션 피드')], ['agents', 'bot', t('에이전트')], ['board', 'board', t('칸반 보드')], ['routing', 'spark', t('라우팅')], ['teams', 'users', t('팀 배치')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['rooms', 'msg', t('방')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
   ['plugins', 'puzzle', t('플러그인')], ['usage', 'chart', t('사용량')], ['settings', 'gear', t('설정')],
 ];
 
@@ -194,6 +195,7 @@ function App() {
   else if (v === 'board') main = html`<${BoardPage} />`;
   else if (v === 'feed') main = html`<${FeedPage} />`;
   else if (v === 'memory') main = html`<${MemoryPage} />`;
+  else if (v === 'rooms') main = html`<${RoomPage} />`;
   else if (v === 'connectors') main = html`<${ConnectorsPage} />`;
   else if (v === 'skills') main = html`<${SkillsPage} />`;
   else if (v === 'plugins') main = html`<${PluginsPage} />`;

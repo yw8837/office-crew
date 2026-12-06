@@ -32,7 +32,9 @@ import { Scheduler, cleanSchedule } from './scheduler.js';
 import { alive } from './mission.js';
 import { cleanTier, cleanLadder } from './mission.js';
 import { browserRoute, browserProfileRoute, cleanBrowserSettings } from './browser.js';
-import { exportRun } from './report.js';
+import { exportRun, exportCleaner } from './report.js';
+import { searchSessions } from './search.js';
+import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.js';
 import os from 'node:os';
 
 const MIME = {
@@ -773,6 +775,26 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       const sess = store.getSession(h.sessionId);
       return { ...h, sessionExists: !!sess, sessionTitle: sess?.title || h.title, who: h.role === 'user' ? '' : (store.get('agents', h.agentId)?.name || '') };
     }) };
+  });
+  // 세션 본문 검색(server/search.js): 모든 세션의 사용자 말·에이전트 답에서 글자 그대로(대소문자 무시) 찾아 세션별로 묶는다. 읽기만 하고 색인을 만들지 않는다.
+  // 발췌는 기억·내보내기와 같은 가리기(redact·메일·Bearer·이름_KEY=값)를 거치고, 설정의 비밀 값(API 키·API 프로필 키·알림 주소, ACP 에이전트와 커넥터의
+  // 비밀값 이름인 환경 변수·헤더 값)과 앱 토큰은 설정 응답처럼 가린 모양(끝 4자리만)으로 바꾼다. 요청한 쪽이 끊으면(새 글자를 쳐서 화면이 취소) 찾기를 멈춘다
+  const searchBase = exportCleaner();
+  route('GET', '/api/search', async (req, url, params, res) => {
+    let gone = false;
+    res.on('close', () => { gone = true; });
+    const st = store.settings;
+    const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
+    const keys = [...new Set([token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+      ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
+      .map((x) => String(x ?? '')).filter((x) => x.length >= 4))].sort((a, b) => b.length - a.length);
+    const clean = (v) => { let x = String(v); for (const k of keys) x = x.split(k).join(mask(k)); return searchBase(x); };
+    const r = await searchSessions({ store, q: url.searchParams.get('q') || '', clean, gone: () => gone });
+    if (r?.error) {
+      throw new HttpError(400, { empty: tr('찾을 말을 넣어줘.'), short: tr('본문 검색은 {n}글자 이상부터야.', { n: SEARCH_MIN }),
+        long: tr('본문 검색은 {n}자까지야.', { n: SEARCH_MAX }), words: tr('본문 검색은 낱말 {n}개까지야.', { n: SEARCH_WORDS }) }[r.error]);
+    }
+    return r || undefined; // 끊긴 요청에는 답하지 않는다
   });
   // ACP 표준 에이전트 프리셋(이 PC에 명령이 있는지 함께)
   route('GET', '/api/acp/presets', () => ACP_PRESETS.map((p) => ({ ...p, npx: p.command === 'npx', installed: p.command !== 'npx' && !!resolveCommand(p.command) })));

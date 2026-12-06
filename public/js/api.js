@@ -5,15 +5,17 @@ const token = document.querySelector('meta[name="office-token"]')?.content || ''
 
 const OFFLINE = () => t('서버에 연결할 수 없어. 오피스 크루가 켜져 있는지 확인해줘.');
 
-export async function api(method, path, body) {
+// signal: 화면이 취소할 수 있는 요청(세션 본문 검색). 취소되면 연결 오류 대신 받은 AbortError 를 그대로 던진다
+export async function api(method, path, body, { signal } = {}) {
   let r;
   try {
     r = await fetch(path, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-Office-Token': token },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
-  } catch { throw new Error(OFFLINE()); }
+  } catch (e) { if (signal?.aborted) throw e; throw new Error(OFFLINE()); }
   if (r.status === 401) { location.reload(); throw new Error(t('토큰 만료')); }
   const text = await r.text();
   let data = null;
@@ -24,7 +26,7 @@ export async function api(method, path, body) {
 }
 
 export const get = (p) => api('GET', p);
-export const post = (p, b = {}) => api('POST', p, b);
+export const post = (p, b = {}, opts) => api('POST', p, b, opts);
 export const put = (p, b = {}) => api('PUT', p, b);
 export const patch = (p, b = {}) => api('PATCH', p, b);
 export const del = (p) => api('DELETE', p);

@@ -14,7 +14,7 @@ import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, P
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard } from './teamdoc.js';
 import { researcherOf, meetingView, boardCards } from '../office/meeting.js';
-import { meetLabel, goalWait } from '../stage-model.js';
+import { meetLabel, goalWait, subAgentCounts } from '../stage-model.js';
 import { FlowStage, StageStrip } from './stage.js';
 import { weighted, rawSum, cacheHit, usageBreakdown, windowPassed, ANSWER_KINDS } from '../usage-numbers.js';
 import { recordAge } from '../mission-numbers.js';
@@ -154,6 +154,14 @@ function VillagePanel({ s, onJump }) {
       o.setState(a.id, { state: l?.state || 'idle', text: l?.detail || '', tool: l?.tool || null, tokens: usageTotal(u), badge: badgeFor(a, u), meeting: meetKey.split(',').includes(a.id), errand: a.id === errandId ? 'search' : null });
     }
   }, [key, s.id, mod, meetKey, errandId]);
+  // 이름표의 "↳N": 지금 도는 서브에이전트 수(Claude 의 도구 블록에만 있어서 다른 AI 는 늘 0)
+  const subs = subAgentCounts(s.messages);
+  const subsKey = agents.map((a) => subs[a.id] || 0).join(',');
+  useEffect(() => {
+    const o = officeRef.current;
+    if (!o) return;
+    for (const a of agents) o.setState(a.id, { subs: subs[a.id] || 0 });
+  }, [subsKey, key, s.id, mod]);
   useEffect(() => { officeRef.current?.setMeeting?.(meetView); }, [meetViewKey, mod]);
   // 회의 결론 게시판: 이 세션의 최근 결론 3개(새것부터)
   const cards = boardCards(s.messages);

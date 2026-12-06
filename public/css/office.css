@@ -509,6 +509,10 @@
 /* 이름표의 반대편 표시(고르지 않아도 늘 보인다) */
 .office-root .oc-opp { font: 800 9px/1 var(--oc-font); padding: 2px 4px; border-radius: 4px; background: #fee2e2; color: #991b1b; box-shadow: inset 0 0 0 1px #fca5a5; }
 .office-root .oc-opp[hidden] { display: none; }
+/* 이름표의 서브에이전트 수("↳2"). 숫자로 보이고, 읽는 글은 aria-label·title. 접힌 이름표(compact)에서도 첫 줄이라 남는다 */
+.office-root .oc-sub { flex: none; font: 800 9px/1 var(--oc-font); padding: 2px 4px; border-radius: 7px; background: #e0f2fe; color: #075985; box-shadow: inset 0 0 0 1px #7dd3fc; }
+.office-root .oc-sub[hidden] { display: none; }
+.office-root.oc-skin-night .oc-sub { background: #0c2a3f; color: #bae6fd; box-shadow: inset 0 0 0 1px #38bdf8; }
 /* 모임 자리 이름표 밑의 회의 진행("회의 2/3 · 차례") */
 .office-root .oc-zone-sub {
   position: absolute; left: 0; top: calc(12px * var(--ui, 1)); transform: translateX(-50%) scale(calc(var(--ui, 1) * .82)); transform-origin: 50% 0;

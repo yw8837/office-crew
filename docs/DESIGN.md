@@ -51,7 +51,8 @@ server/providers/feeder.js  stdin 스트림 JSON 다중 턴(작업 중 지시 �
 public/index.html           앱 셸(import map)
 public/js/*.js              UI(Preact+htm)
 public/js/mission-numbers.js 목표 카드의 숫자: 호출 어림 더하기(sumEstimate, 서버 estimateCalls 도 이 함수를 부른다), 받은 한도 기록에서 보일 창 고르기(limitRows), 기록 나이 단위(recordAge)(결정 0019)
-public/js/stage-model.js    흐름 무대의 모델(DOM 없음): 마지막 실행·실시간 상태·목표·질문·팀 → 역·사람·내 차례·문 자리·끝 깃발. 회의 차례 이름(meetLabel)·목표 대기 표시(goalWait)·끝 깃발 이름(goalEndWord, 완주 보고 카드도 쓴다)도 여기(결정 0020)
+public/js/stage-model.js    흐름 무대의 모델(DOM 없음): 마지막 실행·실시간 상태·목표·질문·팀 → 역·사람·내 차례·문 자리·끝 깃발. 회의 차례 이름(meetLabel)·목표 대기 표시(goalWait)·끝 깃발 이름(goalEndWord, 완주 보고 카드도 쓴다)도 여기(결정 0020). 지금 도는 서브에이전트 수(subAgentCounts: 쓰는 중인 답의 sub 도구 블록을 띄운 Task·Agent 호출별로 센다. 무대와 마을 이름표가 같이 쓴다)
+public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음): 세션 목록 값(attention·preview·previewRole·updatedAt)과 도는 세션 → 위에 고정할 줄(나를 기다리는 것·일하는 중)과 최근 일(끝남·막힘). 화면은 public/js/views/feed.js(사이드바 메뉴의 "세션 피드")
 public/js/report-lines.js   완주 보고의 글줄(확인 못 한 것·실패 종류·걸린 시간·종류 이름). 화면과 서버가 번역 함수만 바꿔 같이 쓴다(결정 0025)
 public/js/usage-numbers.js  사용량 숫자(결정 0026): 환산(weighted = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 meetingSpend 도 이 함수), 나눠 보기(split), 캐시 적중률(cacheHit), 답의 종류(answerKind: 완주 보고 server/report.js 도 같은 함수로 센다. 보통 실행·목표 잡기·조사·회의·계획·일 단계·일 카드·검수·교차 검수(레드팀 답, 결정 0032)·팀 초안·인수인계 메모)와 종류별·에이전트별 묶기(usageBreakdown, "이 목표 것만"은 답의 missionId 로), 구독 한도 상한을 넘은 창(overCap, 초기화 시각을 모르는 창은 받은 뒤 30분까지 UNTIMED_MS). 화면의 한 숫자는 환산(오른쪽 아래 표시·사용량 화면·세션의 사용량·한도 탭·메시지 아래·진행 바·팀 현황 카드, 나눈 값과 1:1 합은 도움말), 사무실 이름표의 토큰 숫자만 1:1 합 그대로
 public/js/views/stage.js    흐름 무대(나눠 보기의 위쪽 그림, FlowStage)와 접은 한 줄 띠(StageStrip)(결정 0020)
@@ -107,6 +108,7 @@ Message  { id, role:'user'|'agent'|'system'|'proposal'(kind 'hire': 영입 제�
            attachments:[{id,name,mime,size,path}], blocks:[Block], status:'streaming'|'done'|'error'|'stopped',
            usage?:{input,output,cacheRead,cacheWrite,cost,durationMs, partial?(true: 하위 에이전트 몫이 빠졌을 수 있다), sub?(주 에이전트 밖에서 쓴 토큰: 하위 에이전트 등, 네 값 1:1 합. 결정 0012), subW?(같은 몫의 환산. 화면 도움말이 옆 숫자와 같은 단위로 쓴다. 결정 0026)}, createdAt }
 Block    { id, kind:'tool'|'thinking'|'notice', name?, input?, output?, status:'running'|'done'|'error',
+           sub?:true, parent?(Claude 서브에이전트의 도구 블록과 그 서브에이전트를 띄운 Task·Agent 호출 id. 화면이 지금 도는 서브에이전트 수를 센다),
            shot?:{ file, agentId, sid(그 메시지의 세션), at, url, title }(브라우저 도구가 끝난 뒤 출력 폴더에 생긴 가장 새 그림. 주소·제목은 그 호출의 결과·입력에서 읽은 만큼만, 결정 0029) }
 Notes    (notes/<agentId>.json, 지운 에이전트는 <agentId>.removed.json. 결정 0013)
          { version:1, role:{ tasks:[{ id, title(1~80자), done(끝났다고 볼 기준, 0~200자), check(확인 방법, 0~200자)}](최대 8) },
@@ -136,7 +138,7 @@ opts = { agent, prompt, system, images:[path], cwd, resumeId, settings, connecto
 emit(ev):
   { type:'text', text }              // 출력 조각(누적 아님)
   { type:'thinking', text }
-  { type:'tool', id, name, input, status:'running'|'done'|'error', output? }
+  { type:'tool', id, name, input, status:'running'|'done'|'error', output?, sub?, parent? }   // sub·parent: Claude 서브에이전트의 도구(parent_tool_use_id)
   { type:'usage', input, output, cacheRead, cacheWrite, cost, tree? }   // tree: Claude 만. 결과의 { modelUsage, totalCost } 그대로(하위 에이전트 포함 누적). 이번 몫은 오케스트레이터가 정산한다(결정 0012)
   { type:'limits', provider, windows:{ five_hour?:{pct,resetsAt}, seven_day?:{pct,resetsAt}, primary?:... } }
   { type:'session', id }
@@ -298,14 +300,15 @@ POST /api/sessions/:id/open-folder
 ## 세션 화면 위쪽 그림(결정 0020)
 - 보기(`settings.viewMode`): `split`(기본) = 흐름 무대(`FlowStage`, 156px, 손잡이로 120~240px, 140px 아래는 작은 모양, 높이는 `ui.stageH`) / `chat` = 접은 한 줄 띠(`StageStrip`, 30px) / `office` = 마을·스킨 그림(`VillagePanel`, 아래 계약). `session.js` 의 `OfficePanel` 이 보기에 따라 둘 중 하나를 그려서, 마을은 `office` 보기에 들어갈 때 만들어지고 나올 때 치워진다. 흐름 무대는 스킨이 아니다(`settings.skin` 기본값 `village` 그대로).
 - 아래 진행 바(`RunBar`): `office` 보기만 단계 띠를 그리고, `split`·`chat` 은 일시정지·재개·중지·회의 끝내기와 기억·사용량만(`.runbar.thin`).
-- 모델(`stageModel({ run, live, mission, questions, agents, team, solo, conn, now, prev, request })`): 역 = 마지막 실행의 단계(실행이 없으면 팀 단계표를 할 일로, 팀이 없으면 에이전트 하나, 목표 카드 확인 대기면 팀 단계표를 할 일로). 역 상태 todo·run·done·wait·limit·error·skipped·stopped·cut(목표의 판정 뒤 묻기·한도 대기 단계는 wait, 자동 이어서를 고른 한도 대기는 limit, 끊긴 목표의 멈춘 단계는 cut). 사람 상태는 지금 역(과 대기가 가리키는 역)에만: think·write·tool(search·read·run·edit·other)·meet·wait·limit·error·done·off·idle, 회의는 `meetingNow` 로 진행자·반대편·말하는 사람·조사하러 간 빈자리. 역마다 4명(넘으면 +n), 역 6개를 넘으면 지금 역 하나 앞까지 남기고 지난 역을 접는다. 내 차례(`ask.kind`)와 문 자리(서버가 묻는 때): approve = 그 단계 뒤, verdict·notes = 판정 역 뒤, blocked = 막힌 일 단계 뒤, cap·limit(카드 되풀이 상한)·limitcap(구독 한도 상한, 결정 0026) = 그 단계 앞(역을 기다림으로 칠하지 않는다. 서버가 대기에 ran 을 단 이미 돈 단계면 그 역 안. limitcap 에서 자동 이어서를 고르면 내 차례가 아니라 한도 대기 줄), error·quota·question = 역 안, confirm = 맨 앞, cut = 전체 점선, paused = 알약만. "지금" 줄·한도 알약은 지금 단계·대기 단계의 담당과 조사 간 사람만 본다. 지워진 에이전트는 "삭제된 에이전트"(누를 수 없음). `prev` 와 지금 단계가 다르면 `fly`(hand, 거꾸로면 ret).
+- 모델(`stageModel({ run, live, mission, questions, agents, team, solo, conn, now, prev, request, subs })`, subs = `subAgentCounts(messages)`: 살아 있는 실행에서 상태를 보이는 사람에게만 `subs` 수를 붙이고, 화면은 아바타 왼쪽 아래 "↳N"과 이름표·도움말 글로 보인다): 역 = 마지막 실행의 단계(실행이 없으면 팀 단계표를 할 일로, 팀이 없으면 에이전트 하나, 목표 카드 확인 대기면 팀 단계표를 할 일로). 역 상태 todo·run·done·wait·limit·error·skipped·stopped·cut(목표의 판정 뒤 묻기·한도 대기 단계는 wait, 자동 이어서를 고른 한도 대기는 limit, 끊긴 목표의 멈춘 단계는 cut). 사람 상태는 지금 역(과 대기가 가리키는 역)에만: think·write·tool(search·read·run·edit·other)·meet·wait·limit·error·done·off·idle, 회의는 `meetingNow` 로 진행자·반대편·말하는 사람·조사하러 간 빈자리. 역마다 4명(넘으면 +n), 역 6개를 넘으면 지금 역 하나 앞까지 남기고 지난 역을 접는다. 내 차례(`ask.kind`)와 문 자리(서버가 묻는 때): approve = 그 단계 뒤, verdict·notes = 판정 역 뒤, blocked = 막힌 일 단계 뒤, cap·limit(카드 되풀이 상한)·limitcap(구독 한도 상한, 결정 0026) = 그 단계 앞(역을 기다림으로 칠하지 않는다. 서버가 대기에 ran 을 단 이미 돈 단계면 그 역 안. limitcap 에서 자동 이어서를 고르면 내 차례가 아니라 한도 대기 줄), error·quota·question = 역 안, confirm = 맨 앞, cut = 전체 점선, paused = 알약만. "지금" 줄·한도 알약은 지금 단계·대기 단계의 담당과 조사 간 사람만 본다. 지워진 에이전트는 "삭제된 에이전트"(누를 수 없음). `prev` 와 지금 단계가 다르면 `fly`(hand, 거꾸로면 ret).
 - 내 차례 알약·문을 누르면 답 창(채팅 안의 승인·오류·목표 대기 창, 입력창 위 질문 창, 끊긴 목표 알림, 목표 카드)으로 내려 그 창 자체에 초점(`tabindex=-1`, 보이는 테두리. 첫 단추에 두지 않는다). 찾는 클래스 이름은 `ANSWER_BOX`(테스트가 session.js·mission.js 원문과 대조). 역은 최소 너비가 있고, 넘치면 역 줄만 가로로 밀어 지금 역(없으면 문)을 보인다(창 크기가 바뀌어도). 움직임은 카드 날기(0.9초)와 내 차례 맥박뿐이고 움직임 줄이기면 멈춘다. 색은 앱 테마 변수에서만 섞는다(`public/css/stage.css`). 시험: `test/stage-model.test.js`.
 
 ## 사무실 렌더러 계약(public/js/office/index.js)
 ```js
 createOffice(container, { skin, reducedMotion, onSelect(agentId), onCard(messageId) }) -> office
 office.setAgents([{ id, name, role, model, color, avatar }])   // 책상 자동 배치(최대 12)
-office.setState(id, { state, text, tool, tokens, badge, meeting, errand })  // 상태별 애니메이션. meeting: 회의 참석 중이면 모임 자리(마을 광장·회의실)로
+office.setState(id, { state, text, tool, tokens, badge, meeting, errand, subs })  // 상태별 애니메이션. meeting: 회의 참석 중이면 모임 자리(마을 광장·회의실)로
+                                                               // subs: 지금 도는 서브에이전트 수. 0 보다 크면 이름표 첫 줄에 "↳N"(도움말·aria-label 은 글로)
                                                                // errand: 'search'|null 회의 중 조사(조사 자리로 갔다가 돌아옴. 참석자면 모임 자리를 "조사 중" 표로 맡아 둠)
 office.setMeeting({ phase, round, rounds, speakerId, opposerId } | null)  // 말하는 사람(speakerId, 의견 단계는 참석자 모두)만 말풍선·끄덕임, 나머지는 그쪽을 봄,
                                                                // 반대편 이름표 표시, 모임 자리 이름표에 "회의 2/3 · 차례"

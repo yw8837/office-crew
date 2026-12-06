@@ -168,12 +168,13 @@ export default {
       const ev = parseJsonLine(line);
       if (!ev) return;
       if (ev.parent_tool_use_id) {
-        // 서브에이전트 활동은 도구 블록으로만 보여준다
+        // 서브에이전트 활동은 도구 블록으로만 보여준다. parent: 그 서브에이전트를 띄운 주 에이전트의 도구 호출(Task·Agent) id. 화면이 지금 도는 서브에이전트 수를 센다
         const content = ev.message?.content;
+        const parent = String(ev.parent_tool_use_id);
         if (ev.type === 'assistant' && Array.isArray(content)) {
-          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true }); }
+          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true, parent }); }
         } else if (ev.type === 'user' && Array.isArray(content)) {
-          for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: `↳ ${tools.get(b.tool_use_id) || 'tool'}`, status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), sub: true });
+          for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: `↳ ${tools.get(b.tool_use_id) || 'tool'}`, status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), sub: true, parent });
         }
         return;
       }

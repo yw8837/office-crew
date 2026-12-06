@@ -185,6 +185,8 @@ test('인수인계 메모: 원래 맡던 AI가 쓰고, 다른 AI는 이어받을
   assert.equal(ask.handoffAsk, true);
   assert.deepEqual([memo.handoff, memo.agentId, memo.status], [true, imported, 'done']);
   assert.match(codexLast().prompt, /인수인계 메모로 정리해 줘/);
+  // 이어받는 AI 가 끝난 일을 다시 하지 않게 묻는 것(결정 0008 개정): 끝났거나 대체된 것, 계속 지킬 것, 지시가 누구에게서 왔는지, 모르는 것, 언제 일인지
+  for (const w of ['다른 것으로 대체된 것', '사용자가 계속 지키라고 한 것', '사용자에게서 왔는지 다른 에이전트에게서 왔는지', '모르는 것·확인 못 한 것', '언제 일인지']) assert.ok(codexLast().prompt.includes(w), w);
   assert.doesNotMatch(codexLast().prompt, /\[프로젝트 기억\]/);
   assert.notEqual(s.title, ask.text.slice(0, 40), '메모 요청으로 제목을 짓지 않는다');
   assert.ok(codexLast().args.includes(X2), '원래 Codex 대화를 이어서 쓴다(앞부분까지 아는 쪽)');

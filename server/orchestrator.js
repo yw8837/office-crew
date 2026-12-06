@@ -5483,6 +5483,7 @@ ${lead.reply}`;
         let b = msg.blocks.find((x) => x.id === ev.id);
         if (!b) { b = { id: ev.id, kind: 'tool', name: ev.name || tr('도구'), input: ev.input, status: ev.status || 'running', output: '' }; msg.blocks.push(b); }
         if (ev.name) b.name = ev.name;
+        if (ev.sub) { b.sub = true; if (ev.parent) b.parent = String(ev.parent).slice(0, 200); } // Claude 서브에이전트의 도구(화면이 지금 도는 서브에이전트 수를 센다)
         if (ev.input !== undefined) b.input = ev.input;
         if (ev.status) b.status = ev.status;
         if (ev.output) b.output = String(ev.output).slice(0, 4000);

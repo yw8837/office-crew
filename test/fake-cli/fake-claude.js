@@ -353,6 +353,22 @@ async function pump() {
     fs.writeFileSync(`${browser.dir}/${shot}`, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `bs${turn}`, content: [{ type: 'text', text: `### Result\nTook the viewport screenshot and saved it as ${shot}\n${page}` }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] }] } });
   }
+  // SUBAGENTS: 서브에이전트 둘(Task 도구 둘)을 띄우고 각자 하위 도구(parent_tool_use_id 를 단 Grep)를 쓰는 흉내. 하나씩 끝난다.
+  // SUBHOLD 면 테스트가 FAKE_LOG 옆에 ".subgo1"(첫째 끝)·".subgo2"(둘째 끝) 파일을 둘 때까지 기다린다(최대 30초)
+  if (req.includes('SUBAGENTS')) {
+    const hold = req.includes('SUBHOLD') && !!process.env.FAKE_LOG;
+    const go = async (name) => { if (!hold) return sleep(20); for (let k = 0; k < 1200 && !fs.existsSync(`${process.env.FAKE_LOG}.${name}`); k++) await sleep(25); };
+    const ta = `ta${turn}a`, tb = `ta${turn}b`;
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: ta, name: 'Task', input: { description: '가짜 조사 1' } }, { type: 'tool_use', id: tb, name: 'Task', input: { description: '가짜 조사 2' } }] } });
+    out({ type: 'assistant', parent_tool_use_id: ta, message: { content: [{ type: 'tool_use', id: `${ta}g`, name: 'Grep', input: { pattern: 'a' } }] } });
+    out({ type: 'assistant', parent_tool_use_id: tb, message: { content: [{ type: 'tool_use', id: `${tb}g`, name: 'Grep', input: { pattern: 'b' } }] } });
+    await go('subgo1');
+    out({ type: 'user', parent_tool_use_id: ta, message: { content: [{ type: 'tool_result', tool_use_id: `${ta}g`, content: '찾았어' }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: ta, content: '서브에이전트 1 끝' }] } });
+    await go('subgo2');
+    out({ type: 'user', parent_tool_use_id: tb, message: { content: [{ type: 'tool_result', tool_use_id: `${tb}g`, content: '찾았어' }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: tb, content: '서브에이전트 2 끝' }] } });
+  }
   // READTALK: 건네받은 대화 전체 파일을 Read 도구로 여는 흉내
   const talkFile = text.match(/^.*conversation\.md$/m)?.[0];
   if (req.includes('READTALK') && talkFile) {

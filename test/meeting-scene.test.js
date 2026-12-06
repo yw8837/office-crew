@@ -5,7 +5,7 @@ import { researcherOf, meetingView, isTalking, cardText, boardCards, sayText } f
 import { tr } from '../public/js/office/i18n.js';
 
 // 그림 안의 새 글자(사무실 사전은 test/i18n.test.js 가 보지 않는다): 네 언어 모두 따로 있어야 한다(없으면 영어로 떨어진다)
-const NEW_KEYS = ['meet.away', 'meet.opposer', 'meet.progress', 'meet.phase.opinion', 'meet.phase.turn', 'meet.phase.research', 'meet.phase.judge', 'meet.phase.conclude', 'board.title', 'board.open'];
+const NEW_KEYS = ['meet.away', 'meet.opposer', 'meet.progress', 'meet.phase.opinion', 'meet.phase.turn', 'meet.phase.research', 'meet.phase.judge', 'meet.phase.conclude', 'board.title', 'board.open', 'sub.working'];
 
 test('결론 카드 글: "결정" 줄의 글을 30자 안팎으로(네 언어, 굵은 글씨·전각 콜론)', () => {
   // 데모 결론(server/providers/mock.js)과 같은 모양

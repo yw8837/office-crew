@@ -57,7 +57,7 @@ test('tools/list: 도구 일곱, 이름·입력 모양(객체, 정해 둔 칸 �
   // 도구 설명이 서버 동작과 같다: 읽기는 older·more·missing 을 설명하고, 끝남 보고는 did·found·left 중 하나 이상(없으면 거절),
   // 글·질문·보고 도구는 방의 모든 참가자가 읽는다고 알린다
   const d = Object.fromEntries(TOOL_DEFS.map((x) => [x.name, x.description]));
-  for (const w of ['"older"', '"more"', '"missing"']) assert.ok(d.room_read.includes(w), `room_read: ${w}`);
+  for (const w of ['"older"', '"more"', '"missing"', '"optionsBy"']) assert.ok(d.room_read.includes(w), `room_read: ${w}`);
   assert.match(d.room_task_done, /at least one of "did".*"found".*"left".*rejected/s);
   for (const n of ['room_post', 'room_task_ask', 'room_task_done']) assert.match(d[n], /every participant in the room can read/i, n);
   const init = await req(9, 'initialize', { protocolVersion: LEGACY[0], capabilities: {} });

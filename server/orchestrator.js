@@ -36,6 +36,7 @@ import { buildReport, reportText, reportLocal } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
+import { roomServerKeys } from './room.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
@@ -4353,8 +4354,11 @@ export class Orchestrator {
           agent: light ? { ...ag, light: true } : ag, cwd, settings, connectors, tmpDir: this.dirs.tmp, addDirs, extraDirs,
           system: sys.text, images: pv.caps.images && !teamRun ? atts.filter((a) => a.mime?.startsWith('image/')).map((a) => a.path) : [], // 팀 초안에는 그림을 넘기지 않는다(그림 속 글도 남이 쓴 것, 결정 0024)
           mcpConfigPath, history: !once && ag.provider === 'openai' ? this.#history(s, msg, agentId, ag.provider) : [],
-          // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로)
+          // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로).
+          // Claude 는 이 실행에서 WebFetch·WebSearch 를 뺀다
           ...(roomRun ? { strictRead: true } : {}),
+          // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 사용자 범위에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게(Claude 만 막는다)
+          roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
         };
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다

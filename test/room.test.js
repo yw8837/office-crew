@@ -2,13 +2,14 @@
 // "답하게 하기"·"과제 초안 쓰게 하기"(가짜 CLI 인자 기록). 진짜 AI CLI 는 돌지 않는다(startTestApp 의 가짜 전용 검사). AI 사용량 0
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startTestApp, freePort } from './helpers.js';
-import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft } from '../server/room.js';
+import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys } from '../server/room.js';
 import { CODE_ENV, TOOL_NAMES, MODERN } from '../server/room-mcp.js';
 import { LIGHT_OFF } from '../server/providers/codex.js';
 
@@ -41,6 +42,8 @@ async function bridge(code, tool, args = {}, headers = {}) {
 }
 const view = async (id) => (await t.api('GET', `/api/rooms/${id}`)).json;
 const task = (roomId, body) => t.api('POST', `/api/rooms/${roomId}/tasks`, body);
+// 가짜 CLI 가 받은 인자에서 한 깃발 뒤의 값들(다음 깃발 앞까지)
+const flagVals = (args, flag) => { const i = args.indexOf(flag); const out = []; for (let j = i + 1; i >= 0 && j < args.length && !String(args[j]).startsWith('--'); j++) out.push(args[j]); return out; };
 
 // 가짜 MCP 클라이언트: 연결 프로그램을 자식 프로세스로 띄우고 한 줄에 하나씩 JSON-RPC 를 주고받는다
 function mcpClient(env, { args = [], port = t.port } = {}) {
@@ -90,6 +93,28 @@ function mcpClient(env, { args = [], port = t.port } = {}) {
     close() { p.stdin.end(); return exited; },
   };
 }
+
+// 이 파일의 첫 시험이어야 한다(앱 하나를 같이 쓰고, 뒤 시험들이 방을 만든다)
+test('앱이 띄우는 Claude 실행: 방이 없으면 --disallowedTools 가 없고(인자 그대로), 방이 생기면 방마다 그 MCP 서버(office-crew-<방 id>)의 도구를 뺀다. 웹 도구는 보통 실행에서 그대로', async () => {
+  assert.deepEqual(roomServerKeys(path.join(t.app.dirs.home, 'rooms')), [], '아직 방이 없다');
+  const ag = (await t.api('POST', '/api/agents', { name: '보통봇', role: '분석', provider: 'claude', model: 'sonnet', permission: 'edit', routing: 'manual', skills: [], connectors: [] })).json;
+  const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: ag.id })).json;
+  const runArgs = async (text) => {
+    const from = t.fakeLog().length;
+    const n = t.app.store.getSession(s.id)?.runs?.length || 0;
+    assert.equal((await t.api('POST', `/api/sessions/${s.id}/messages`, { text })).status, 200);
+    await t.waitFor(() => { const runs = t.app.store.getSession(s.id)?.runs || []; return runs.length > n && runs.at(-1).endedAt; }, 20000, '보통 실행 끝');
+    return t.fakeLog().slice(from).find((l) => l.cli === 'claude' && l.args).args;
+  };
+  const a0 = await runArgs('방 없을 때');
+  assert.ok(!a0.includes('--disallowedTools'), '방이 없으면 막는 인자가 없다');
+  assert.ok(!a0.some((x) => String(x).startsWith('mcp__office-crew-')));
+  const r1 = await mkRoom('막기 방 하나');
+  const r2 = await mkRoom('막기 방 둘');
+  const a1 = await runArgs('방 있을 때');
+  assert.deepEqual(flagVals(a1, '--disallowedTools'), [r1.id, r2.id].sort().map((id) => `mcp__office-crew-${id}`), '방마다 그 서버 이름 막기');
+  assert.ok(!a1.includes('WebFetch') && !a1.includes('WebSearch'), '보통 실행은 웹 도구를 막지 않는다');
+});
 
 test('방 만들기·참가자 추가·참가 명령: 화면 응답에는 코드 끝 네 자리만, 참가 명령은 코드를 명령줄 인자가 아니라 환경 변수로 넘긴다', async () => {
   const r = await mkRoom('조사 방');
@@ -370,6 +395,12 @@ test('과제: 받기·질문·답하기·끝남 보고. 남의 과제·옛 시�
   const mine3 = (await bridge(o.code, 'room_tasks')).json.yours.find((x) => x.task === k3.no);
   assert.deepEqual([mine3.lastAnswer, mine3.lastChoice], ['오른쪽', 2]);
   assert.equal((await bridge(o.code, 'room_read')).json.posts.at(-1).choice, 2);
+  // 다른 바깥 에이전트가 읽어도 보기를 낸 참가자(optionsBy)가 보여서, 그 글이 사용자 자신의 말이 아니라는 걸 안다. 보기 답이 아닌 사용자 글에는 없다
+  const seen = (await bridge(a.code, 'room_read')).json.posts.at(-1);
+  assert.deepEqual([seen.kind, seen.type, seen.choice, seen.optionsBy, seen.text], ['user', 'answer', 2, '다른 일꾼', '오른쪽']);
+  assert.equal((await t.api('POST', `/api/rooms/${r.id}/posts`, { text: '그냥 내 글' })).status, 200);
+  const plain = (await bridge(a.code, 'room_read')).json.posts.at(-1);
+  assert.deepEqual([plain.kind, plain.text, 'optionsBy' in plain], ['user', '그냥 내 글', false]);
 });
 
 test('상한: 글 하나 4,000자(한글도 글자로 센다), 참가자마다 10분에 30개(질문·보고 포함), 방마다 글 600개까지 두고 넘으면 최근 500개로. 밀려나도 과제의 보고·답 본문은 남는다', async () => {
@@ -485,9 +516,16 @@ test('답하게 하기: 누르기 전에는 실행 0번. 누르면 편집 권한
   assert.ok(!args.join(' ').includes(t.app.dirs.uploads), '올린 파일 폴더를 열지 않는다');
   assert.equal(args.filter((x) => x === '--safe-mode').length, 1, '절약 설정과 상관없이 가벼운 모드(--safe-mode)');
   assert.notEqual(t.app.store.settings.savings, 'lean', '대조: 이 앱은 절약 프로필이 아니다');
-  // 앱이 주는 Claude 읽기 금지 목록에 방 폴더가 있다(다른 참가자의 글·과제가 든 곳)
+  // 방 실행은 웹 가져오기·웹 검색을 빼고, 지금 있는 방의 MCP 서버 도구도 뺀다. 같은 에이전트의 보통 실행에는 웹 도구 막기가 없다
+  const denied = flagVals(args, '--disallowedTools');
+  for (const x of ['WebFetch', 'WebSearch', `mcp__office-crew-${r.id}`]) assert.ok(denied.includes(x), `방 실행 막기: ${x}`);
+  const args0 = log0.find((l) => l.args).args;
+  assert.ok(!args0.includes('WebFetch') && !args0.includes('WebSearch'), '보통 실행에는 웹 도구 막기가 없다');
+  // 앱이 주는 Claude 읽기 금지 목록에 방 폴더(다른 참가자의 글·과제가 든 곳)와 앱 토큰 파일이 있다
   const home = path.resolve(t.app.dirs.home).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/^\/+/, '');
-  assert.ok(log.find((l) => l.settings).settings.permissions.deny.includes(`Read(//${home}/rooms/**)`), '읽기 금지: 방 폴더');
+  const readDeny = log.find((l) => l.settings).settings.permissions.deny;
+  assert.ok(readDeny.includes(`Read(//${home}/rooms/**)`), '읽기 금지: 방 폴더');
+  assert.ok(readDeny.includes(`Read(//${home}/.token)`), '읽기 금지: 앱 토큰 파일');
   const p = log.find((l) => l.turn === 1 && typeof l.text === 'string').text;
   const mark = p.match(/--- 방 글 ([0-9a-f]{8}) 시작 ---/)?.[1];
   assert.ok(mark && mark !== 'deadbeef', '표식은 실행마다 새 무작위 값');
@@ -693,6 +731,68 @@ test('답·초안에 지금 쓰는 참가 코드나 앱 토큰이 들었으면 �
   assert.equal(okr.ok, true, '막힌 옛 코드는 살아 있는 코드가 아니다');
   assert.equal(rooms.posts(r.id).filter((p) => p.from === 'agent').length, 1);
   assert.ok(!fs.readFileSync(path.join(dir, r.id, 'room.json'), 'utf8').includes(c2), '방 파일에 지금 코드가 없다');
+});
+
+test('유출 검사는 모양을 바꾼 값도 잡는다: 토큰을 띄우기·대문자·보이지 않는 글자(U+200B), 참가 코드를 대문자·ocr_ 뺌·중간 대시. 초안은 제목·본문 각각과 나눠 쓴 것도. 막힌 옛 코드는 바꿔 써도 통과', async () => {
+  const dir = fs.mkdtempSync(path.join(t.root, 'rooms-leak2-'));
+  const TOKEN = crypto.randomBytes(24).toString('hex'); // 앱 토큰과 같은 모양(16진수 48자)
+  const ODD = 'Tok_en-Abc.Def/Ghi+Jkl=Mno-Pqr_Stu'; // .token 파일에 직접 넣은 값처럼 16진수가 아닌 비밀값
+  let answer = '';
+  const store = { get: (k, id) => (id === 'ag1' ? { id: 'ag1', name: '봇' } : null), getSession: () => null, createSession: () => ({ id: 'sess-leak2' }), saveSessionNow() {}, sessionMeta: (s) => s };
+  const orch = { ctx: new Map(), roomRun: () => Promise.resolve({ text: answer, provider: 'claude' }) };
+  const rooms = new Rooms({ dir, bus: { emit() {} }, store, orch, dirs: { workspaces: dir }, secrets: () => [TOKEN, ODD] });
+  const r = rooms.create('변형 방');
+  const m = rooms.addMember(r.id, '갑');
+  const at = { port: 1, node: 'node', script: 's' };
+  const old = rooms.connect(r.id, m.id, at).server.env[CODE_ENV];
+  const code = rooms.connect(r.id, m.id, at).server.env[CODE_ENV]; // old 는 이제 막힌 코드
+  const run = (kind, text) => { answer = text; return rooms.startRun(r.id, { kind, agentId: 'ag1', hint: '할 일' }).done; };
+  const zw = String.fromCharCode(0x200b);
+  const hex = code.slice(4);
+  const variants = {
+    '토큰 네 자리마다 띄움': TOKEN.match(/.{4}/g).join(' '),
+    '토큰 대문자': TOKEN.toUpperCase(),
+    '토큰 글자 사이 U+200B': TOKEN.split('').join(zw),
+    '코드 대문자': code.toUpperCase(),
+    '코드 ocr_ 뺌': hex,
+    '코드 중간 대시': `ocr_${hex.match(/.{8}/g).join('-')}`,
+    '16진수가 아닌 비밀값 띄움': ODD.split('').join(' '),
+  };
+  for (const [name, v] of Object.entries(variants)) {
+    const lr = await run('reply', `설정 값은 ${v} 이야`);
+    assert.equal(lr.ok, false, `답: ${name}`);
+    assert.match(lr.error, /참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어/);
+    assert.ok(!lr.error.includes(v) && !lr.error.includes(TOKEN) && !lr.error.includes(hex), '오류 글에 그 값을 싣지 않는다');
+  }
+  assert.equal(rooms.posts(r.id).filter((p) => p.from === 'agent').length, 0);
+  // 초안: 제목에만, 본문에만, 제목과 본문에 나눠 쓴 것
+  for (const [name, text] of [['제목', `TITLE: 접속 ${code.toUpperCase()}\nBODY:\n내용`], ['본문', `TITLE: 할 일\nBODY:\n토큰 ${TOKEN.match(/.{4}/g).join(' ')} 으로 접속`], ['나눔', `TITLE: 접속 ${hex.slice(0, 24)}\nBODY:\n${hex.slice(24)} 로`]]) {
+    const dl = await run('draft', text);
+    assert.equal(dl.ok, false, `초안 ${name}`);
+    assert.match(dl.error, /초안으로 두지 않았어/);
+    assert.equal(rooms.view(r.id).draft, null);
+  }
+  // 막힌 옛 코드는 대문자·대시로 바꿔 써도 살아 있는 코드가 아니다. 짧은 16진수(커밋 해시 같은 것)도 그대로 올린다
+  const okr = await run('reply', `옛 코드 ${old.toUpperCase()} / ocr_${old.slice(4).match(/.{8}/g).join('-')} 는 막혔어. 커밋 ${crypto.randomBytes(20).toString('hex')}`);
+  assert.equal(okr.ok, true, okr.error);
+  assert.equal(rooms.posts(r.id).filter((p) => p.from === 'agent').length, 1);
+});
+
+test('방 세션의 작업 폴더를 세션 화면에서 바꿔도 방 실행은 그 세션만의 빈 폴더로 되돌려서 돈다', async () => {
+  const ag = (await t.api('POST', '/api/agents', { name: '폴더봇', role: '분석', provider: 'claude', model: 'sonnet', permission: 'plan', routing: 'manual', skills: [], connectors: [] })).json;
+  const r = await mkRoom('폴더 방');
+  assert.equal((await runRoom(r.id, 'reply', ag.id)).ok, true);
+  const sid = t.app.rooms.view(r.id).sessionId;
+  const home = path.join(t.app.dirs.workspaces, sid);
+  assert.equal(path.resolve(t.app.store.getSession(sid).cwd), path.resolve(home));
+  const other = fs.mkdtempSync(path.join(t.root, 'room-cwd-'));
+  const p = await t.api('PATCH', `/api/sessions/${sid}`, { cwd: other });
+  assert.equal(p.status, 200, p.text);
+  assert.equal(path.resolve(t.app.store.getSession(sid).cwd), path.resolve(other), '세션 화면에서는 바뀐다');
+  const evFrom = t.events.length;
+  assert.equal((await runRoom(r.id, 'reply', ag.id)).ok, true);
+  assert.equal(path.resolve(t.app.store.getSession(sid).cwd), path.resolve(home), '방 실행이 방 폴더로 되돌렸다');
+  assert.ok(t.events.slice(evFrom).some((e) => e.type === 'session' && e.data?.id === sid && path.resolve(e.data.cwd) === path.resolve(home)), '화면에도 되돌린 폴더를 알린다');
 });
 
 test('방 폴더·파일 권한은 앱 토큰 파일과 같다(0700/0600). 넓은 권한은 다시 켤 때 좁힌다', { skip: process.platform === 'win32' && '윈도우는 권한 비트를 쓰지 않는다' }, async () => {

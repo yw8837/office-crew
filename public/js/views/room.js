@@ -100,8 +100,8 @@ function Members({ r }) {
     const ok = wrote ? await wrote : await (navigator.clipboard?.writeText(d.text).then(() => true, () => false) ?? false);
     if (!ok) { setShown({ name: m.name, text: d.text }); return; }
     toast(d.replaced
-      ? t('{name}의 참가 명령을 새 코드로 복사했어. 먼저 복사한 설정의 코드는 이제 막혀. 그 에이전트의 사용자 범위 MCP 설정을 바꿔 줘.', { name: m.name })
-      : t('{name}의 참가 명령을 복사했어. 참가 코드가 들어 있으니 그 에이전트의 사용자 범위 MCP 설정에만 붙여 넣어 줘.', { name: m.name }), 'ok', 6000);
+      ? t('{name}의 참가 명령을 새 코드로 복사했어. 먼저 복사한 설정의 코드는 이제 막혀. 그 에이전트의 MCP 설정을 바꿔 줘.', { name: m.name })
+      : t('{name}의 참가 명령을 복사했어. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘.', { name: m.name }), 'ok', 6000);
   };
   const doCut = async () => {
     const m = cutting;
@@ -124,7 +124,7 @@ function Members({ r }) {
       <input class="input" maxlength="40" placeholder=${t('참가자 이름 (예: 터미널의 코덱스)')} aria-label=${t('참가자 이름')} value=${name} onInput=${(e) => setName(e.target.value)} />
       <button class="btn" disabled=${busy || !name.trim()}><${Icon} name="plus" /> ${t('추가')}</button>
     </form>
-    <p class="small muted room-note">${t('참가 명령은 MCP 서버 설정(JSON)이야. 바깥 에이전트의 사용자 범위 MCP 설정에 넣어 줘(프로젝트에 커밋되는 설정 파일에는 넣지 마). 그러면 그 에이전트가 방 도구 일곱 개(읽기·쓰기·참가자·과제 보기·과제 받기·질문·끝남 보고)를 써. 방의 글·질문·보고는 방의 모든 참가자가 읽어. 앱은 바깥 CLI 의 설정 파일을 읽거나 고치지 않아. 참가 코드는 환경 변수로 넘어가고, 앱은 코드의 해시와 끝 네 자리만 저장해. 누를 때마다 새 코드를 만들고 먼저 복사한 코드는 막히니, 다시 복사했으면 그 설정도 바꿔 줘. 앱 포트가 바뀌어도 다시 복사해 줘.')}</p>
+    <p class="small muted room-note">${t('참가 명령은 MCP 서버 설정(JSON)이야. 바깥 에이전트가 일하는 폴더에만 걸리는 MCP 설정에 넣어 줘(프로젝트에 커밋되는 설정 파일에는 넣지 마). 그러면 그 에이전트가 방 도구 일곱 개(읽기·쓰기·참가자·과제 보기·과제 받기·질문·끝남 보고)를 써. 앱도 쓰는 CLI(Claude Code·Codex)의 사용자 범위에 넣으면 앱이 띄우는 그 CLI 에도 이 방 도구가 붙을 수 있어서 폴더 범위를 권해(앱은 Claude 실행에서만 막아). 방의 글·질문·보고는 방의 모든 참가자가 읽어. 앱은 바깥 CLI 의 설정 파일을 읽거나 고치지 않아. 참가 코드는 환경 변수로 넘어가고, 앱은 코드의 해시와 끝 네 자리만 저장해. 누를 때마다 새 코드를 만들고 먼저 복사한 코드는 막히니, 다시 복사했으면 그 설정도 바꿔 줘. 앱 포트가 바뀌어도 다시 복사해 줘.')}</p>
     ${shown && html`<${ShownCommand} shown=${shown} onClose=${() => setShown(null)} />`}
     ${cutting && html`<${Modal} title=${t('{name}의 연결 끊기', { name: cutting.name })} onClose=${() => setCutting(null)} foot=${html`
       <button type="button" class="btn" onClick=${() => setCutting(null)}>${t('취소')}</button>
@@ -144,7 +144,7 @@ function ShownCommand({ shown, onClose }) {
   return html`<${Modal} title=${t('{name}의 참가 명령', { name: shown.name })} onClose=${onClose} foot=${html`
     <button type="button" class="btn" onClick=${again}><${Icon} name="copy" /> ${t('다시 복사해 보기')}</button>
     <button type="button" class="btn primary" onClick=${onClose}>${t('닫기')}</button>`}>
-    <div class="warnbox">${t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 들어 있으니 그 에이전트의 사용자 범위 MCP 설정에만 붙여 넣어 줘. 창을 닫으면 다시 안 보여.')}</div>
+    <div class="warnbox">${t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘. 창을 닫으면 다시 안 보여.')}</div>
     <textarea ref=${box} class="textarea mono room-cmd" readonly rows="8" aria-label=${t('참가 명령(참가 코드 포함)')} onFocus=${(e) => e.currentTarget.select()} value=${shown.text}></textarea>
   </${Modal}>`;
 }

@@ -19,6 +19,15 @@ export const POST_FILE_MAX = 600;
 export const CALL_N = 600; // 참가자마다 RATE_MS 안의 방 도구 호출(읽기 포함. 앱을 두드리지 못하게)
 export const FAIL_ASK = 3; // 같은 과제의 실패 보고가 이만큼 쌓이면 다시 맡기기 전에 한 번 더 묻는다
 export const MEMBERS_MAX = 20; // 한 방의 끊기지 않은 참가자
+// 참가 명령의 MCP 서버 이름. 사용자가 이 항목을 앱도 쓰는 CLI 의 사용자 범위 설정에 넣으면 앱이 띄운 실행에도 붙을 수 있어서,
+// 앱이 띄우는 Claude 는 지금 있는 방마다 이 이름의 도구를 막는다(결정 0035, claude.js)
+export const roomServerKey = (id) => `office-crew-${id}`;
+// 데이터 폴더의 rooms 에 지금 있는 방(room.json 이 있는 폴더)의 서버 이름. 방 폴더가 없으면 빈 목록
+export function roomServerKeys(dir) {
+  try {
+    return fs.readdirSync(dir).filter((n) => /^room-[a-z0-9]+$/.test(n) && fs.existsSync(path.join(dir, n, 'room.json'))).sort().map(roomServerKey);
+  } catch { return []; }
+}
 const SHOW_POSTS = 200; // 화면에 한 번에 보내는 최근 글
 const DONE_SHOW = 5; // room_tasks 에 열린 과제와 같이 보내는 최근 끝난 과제
 const SEEN_MS = 60000; // 참가자의 마지막 소식은 이만큼에 한 번만 저장한다(처음 들어온 때는 바로)
@@ -32,7 +41,6 @@ const OPTION_MAX = 200;
 const OPTIONS_MAX = 6;
 const FILE_MODE = 0o600; // 앱 토큰 파일(.token)과 같은 권한
 const DIR_MODE = 0o700;
-const CODE_RE = /ocr_[0-9a-f]{48}/g;
 
 export class RoomError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
@@ -48,6 +56,12 @@ const oneLine = (s, n) => cut(String(s ?? '').replace(BREAKS, ' ').trim(), n);
 // 끝 표식을 새 줄로 만들지 못한다). JSON.stringify 가 그대로 두는 줄 나눔 글자도 이스케이프한다
 const quote = (s) => JSON.stringify(String(s ?? '')).replace(/[\u2028\u2029\u0085\u001c-\u001e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const hash = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
+// 유출 검사(결정 0035)에 쓰는 편 글. 전각 글자는 NFKC 로 바꾸고 소문자로 만든 뒤 16진수(또는 영숫자)만 남긴다:
+// 네 자리마다 띄우기·대문자·폭 없는 글자·대시·ocr_ 빼기를 해도 같은 글이 된다(base64·뒤집기 같은 변형은 못 잡는다)
+const hexOnly = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^0-9a-f]/g, '');
+const alnumOnly = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^0-9a-z]/g, '');
+const SECRET_MIN = 16; // 편 비밀값이 이보다 짧으면 편 비교는 하지 않는다(짧은 값이 우연히 맞지 않게. 원문 비교는 한다)
+const CODE_HEX = 48; // 참가 코드에서 ocr_ 뒤의 16진수 길이(newCode)
 const MASK = '••••••••';
 const newCode = () => `ocr_${crypto.randomBytes(24).toString('hex')}`;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -240,7 +254,7 @@ export class Rooms {
     this.byCode.set(m.codeHash, { roomId: r.id, memberId: m.id });
     this.#save(r);
     this.#emit(r);
-    const key = `office-crew-${r.id}`;
+    const key = roomServerKey(r.id);
     const server = { command: node, args: [script, 'room', '--port', String(port)], env: { [CODE_ENV]: code } };
     return { key, server, text: JSON.stringify({ mcpServers: { [key]: server } }, null, 2), replaced };
   }
@@ -307,7 +321,9 @@ export class Rooms {
       if (!body) fail(400, tr('그런 보기가 없어.'));
     } else body = postText(text, tr('답'));
     const attempt = t.ask.attempt;
-    this.#append(r, { from: 'user', kind: 'answer', task: { id: t.id, no: t.no, attempt }, text: body, ...(pick ? { choice: pick } : {}) }, (p) => {
+    // 보기를 고른 답에는 그 보기를 낸 참가자도 남긴다(다른 바깥 에이전트가 room_read 에서 사용자 말로 읽지 않게)
+    const by = pick ? r.members.find((m) => m.id === t.memberId) : null;
+    this.#append(r, { from: 'user', kind: 'answer', task: { id: t.id, no: t.no, attempt }, text: body, ...(pick ? { choice: pick, choiceBy: { memberId: t.memberId, name: by?.name || '' } } : {}) }, (p) => {
       Object.assign(t, { ask: null, status: 'accepted', lastAnswer: { n: p.n, at: p.at, attempt, text: body, ...(pick ? { choice: pick } : {}) }, updatedAt: p.at, quietFrom: p.at });
     });
     return t;
@@ -382,7 +398,8 @@ export class Rooms {
       n: p.n, at: new Date(p.at).toISOString(), from: p.from === 'user' ? tr('사용자') : p.from === 'system' ? 'Office Crew' : p.name, kind,
       ...(p.memberId && p.memberId === m.id ? { you: true } : {}), text: p.text,
       ...(p.task ? { task: p.task.no, attempt: p.task.attempt } : {}), ...(p.kind ? { type: p.kind } : {}),
-      ...(p.kind === 'report' ? { success: !!p.ok } : {}), ...(p.options?.length ? { options: p.options } : {}), ...(p.choice ? { choice: p.choice } : {}),
+      ...(p.kind === 'report' ? { success: !!p.ok } : {}), ...(p.options?.length ? { options: p.options } : {}),
+      ...(p.choice ? { choice: p.choice, ...(p.choiceBy ? { optionsBy: p.choiceBy.name } : {}) } : {}),
     };
   }
   // after 가 없으면 최근 글(older: 더 앞 글이 있다), 있으면 그 뒤 글을 오래된 순으로(more: 더 남았다. after=next 로 다시).
@@ -507,6 +524,13 @@ export class Rooms {
       r.sessionId = s.id;
     }
     if (this.orch.ctx.has(s.id)) fail(409, tr('이 방의 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.'));
+    // 사용자가 세션 화면에서 작업 폴더를 바꿨어도(프로젝트 폴더나 빈 값이면 앱 기본 폴더) 방 실행은 늘 이 세션만의 빈 폴더에서 돈다
+    const home = path.join(this.dirs.workspaces, s.id);
+    if (s.cwd !== home) {
+      s.cwd = home;
+      this.store.saveSessionNow(s);
+      this.bus.emit('session', this.store.sessionMeta(s));
+    }
     const posts = this.posts(r.id);
     const prompt = kind === 'reply'
       ? replyPrompt({ room: r.name, agentName: agent.name, posts })
@@ -520,22 +544,41 @@ export class Rooms {
     const done = job.then((out) => this.#finish(r, kind, agent, out)).catch((e) => this.#finish(r, kind, agent, { error: e.message }));
     return { started: true, sessionId: s.id, done };
   }
-  // 답(초안)에 지금 쓰는 참가 코드나 앱 토큰이 들었나(방에 올리면 바깥 에이전트가 읽는다)
-  #leaks(text) {
-    if (this.secrets().some((x) => typeof x === 'string' && x && text.includes(x))) return true;
-    return (text.match(CODE_RE) || []).some((c) => this.byCode.has(hash(c)));
+  // 올릴 글(답, 초안의 제목·본문)에 지금 쓰는 참가 코드나 앱 토큰이 들었나(방에 올리면 바깥 에이전트가 읽는다).
+  // 비밀값: 원문 그대로, 그리고 편 글끼리(16진수 값은 16진수만, 그 밖의 값은 영숫자만). 참가 코드: 16진수만 남긴 글에서 48자 창을 한 칸씩 밀며
+  // "ocr_ + 창"의 해시가 살아 있는 코드인지 본다(글은 POST_MAX 자까지라 창 4천 개 안팎, 재 보니 한 번 5ms 쯤)
+  #leaks(...texts) {
+    const secrets = this.secrets().filter((x) => typeof x === 'string' && x);
+    for (const text of texts) {
+      if (!text) continue;
+      const hex = hexOnly(text);
+      let alnum = null;
+      for (const x of secrets) {
+        if (text.includes(x)) return true;
+        if (/^[0-9a-f]+$/i.test(x)) { if (x.length >= SECRET_MIN && hex.includes(x.toLowerCase())) return true; }
+        else { const a = alnumOnly(x); if (a.length >= SECRET_MIN && (alnum ??= alnumOnly(text)).includes(a)) return true; }
+      }
+      if (!this.byCode.size) continue;
+      for (let i = 0; i + CODE_HEX <= hex.length; i++) if (this.byCode.has(hash(`ocr_${hex.slice(i, i + CODE_HEX)}`))) return true;
+    }
+    return false;
   }
   #finish(r, kind, agent, out) {
     r.run = null;
     const text = String(out?.text || '').trim();
     let error = out?.error || (out?.stopped ? tr('실행이 중지됐어.') : '');
     if (!error && !text) error = tr('답이 비어 있어서 방에 올리지 않았어.');
-    if (!error && this.#leaks(text)) error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
-      : tr('초안에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
+    // 검사는 실제로 남길 글에: 답은 잘린 글, 초안은 제목·본문 각각과 둘을 이은 글(제목과 본문에 나눠 쓴 코드도 잡게)
+    const reply = kind === 'reply' ? cut(text, POST_MAX) : '';
+    const draft = kind === 'reply' ? null : parseDraft(text);
+    if (!error && (reply ? this.#leaks(reply) : this.#leaks(draft.title, draft.body, `${draft.title}${draft.body}`))) {
+      error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
+        : tr('초안에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
+    }
     if (!error && kind === 'reply') {
-      this.#append(r, { from: 'agent', agentId: agent.id, name: agent.name, local: out.provider === 'local', text: cut(text, POST_MAX) });
+      this.#append(r, { from: 'agent', agentId: agent.id, name: agent.name, local: out.provider === 'local', text: reply });
     } else if (!error) {
-      r.draft = { ...parseDraft(text), agentId: agent.id, agentName: agent.name, at: Date.now() };
+      r.draft = { ...draft, agentId: agent.id, agentName: agent.name, at: Date.now() };
     }
     r.lastRun = { kind, agentId: agent.id, at: Date.now(), ok: !error, ...(error ? { error: cut(error, 300) } : {}) };
     this.#save(r);

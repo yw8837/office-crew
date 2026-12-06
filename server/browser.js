@@ -209,7 +209,7 @@ export function browserUse({ agent, prov, settings = {}, once = null, override =
   if (agent?.browser !== true || settings.browserTool === false) return false;
   if (!prov?.caps?.connectors || !prov.caps.browser) return false;
   if (!BROWSER_PERMS.includes(agent.permission) || agent.readOnlyRun) return false;
-  if (once?.phase === 'review' || once?.prep?.kind === 'team') return false;
+  if (once?.phase === 'review' || ['team', 'room'].includes(once?.prep?.kind)) return false; // 방의 한 번 실행(결정 0035)도 브라우저 없이
   return !override;
 }
 

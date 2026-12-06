@@ -6,7 +6,7 @@ export const verdictWord = (t, s) => ({ pass: t('통과'), fail: t('불합격'),
 export const failName = (t, k) => ({ review: t('검수에서 걸림'), outside: t('바깥 장애'), blocked: t('막힘'), hole: t('구멍'), keep: t('지킬 것 어김'), input: t('넘겨받음'), unknown: t('원인 모름'), transient: t('일시 장애') }[k] || k);
 export const answerNames = (t) => ({ goal: t('목표 잡기'), research: t('조사'), meeting: t('회의'), plan: t('계획'), cards: t('일 카드'), work: t('일 단계'), review: t('검수') });
 // 있을 때만 싣는 종류: 교차 검수의 둘째 검수(결정 0032), 갈래 요약·진행자 답(결정 0031). 옛 보고와 그런 답이 없는 보고는 줄이 그대로다
-export const answerExtra = (t) => ({ cross: t('교차 검수(레드팀)'), fork: t('갈래 요약'), lead: t('진행자 답') });
+export const answerExtra = (t) => ({ cross: t('교차 검수(레드팀)'), fork: t('갈래 요약'), lead: t('진행자 답'), sum: t('진행자 정리') }); // sum: 끝난 뒤 진행자 정리(결정 0025 개정)
 // 종류별 답 수 줄의 항목: 늘 싣는 종류 + 그 보고에 수가 있는 추가 종류. → [[키, 이름]]
 export const answerRows = (t, answers = {}) => [...Object.entries(answerNames(t)), ...Object.entries(answerExtra(t)).filter(([k]) => (answers?.[k] || 0) > 0)];
 
@@ -53,6 +53,22 @@ export function unverifiedLines(t, r) {
   if (u.noProgress) out.push(t('한 번 더 해도 같은 기준이 같은 이유로 걸린 회차: {n}', { n: u.noProgress })); // 진전 없음(결정 0028)
   return out;
 }
+
+// 일 카드 한 줄씩(결정 0036, 결정 0025 개정): "k1 · 제목 · 담당 가 · 끝 · 남은 것(에이전트가 씀): …". 남은 것은 끝난 카드에만(그 칸이 없던 옛 카드는 줄에 없음),
+// 막힌 카드는 막힌 까닭. 카드가 없는 보고(단계표 방식·옛 보고)는 []
+export const cardWord = (t, s) => ({ waiting: t('기다림'), running: t('하는 중'), done: t('끝'), blocked: t('막힘'), skipped: t('건너뜀'), hole: t('구멍') }[s] || s);
+export const cardLines = (t, cards) => (cards || []).map((c) => [`${c.id} · ${c.title || ''}`, t('담당 {name}', { name: c.owner || '?' }), cardWord(t, c.status),
+  ...(typeof c.left === 'string' ? [t('남은 것(에이전트가 씀): {text}', { text: c.left || t('(빈 칸)') })] : []),
+  ...(c.reason ? [t('막힌 까닭(에이전트가 씀): {text}', { text: c.reason })] : [])].join(' · '));
+
+// 실제 호출 줄(완주 보고의 화면과 글 판): "실제 호출 7번(어림 5~9번)". 진행자 정리(결정 0025 개정) 몫을 세기 전 버전이 저장한 어림인데 정리 호출이 있었으면(noSum)
+// 그 1번이 어림 밖이라고 붙인다. 어림이 없으면 "실제 호출 7번"
+export const callWords = (t, used, est) => (!est ? t('실제 호출 {k}번', { k: used })
+  : est.noSum ? t('실제 호출 {k}번(어림 {min}~{max}번, 진행자 정리 1번은 어림에 없어)', { k: used, min: est.min, max: est.max })
+    : t('실제 호출 {k}번(어림 {min}~{max}번)', { k: used, min: est.min, max: est.max }));
+
+// 계획 카드(화면)의 담당 줄(결정 0036): "담당: 가 · 이유"(이유는 진행자가 쓴 한 줄, 없으면 "담당: 가")
+export const ownerLine = (t, owner, why) => (why ? t('담당: {name} · {why}', { name: owner || '?', why }) : t('담당: {name}', { name: owner || '?' }));
 
 // 윗등급에게 넘긴 카드 한 줄(결정 0027): "윗등급에게 넘긴 카드 2장: k1 하급 → 중급 · k2 중급 → 상급"(없으면 '')
 export const raisedWords = (t, raised) => (raised?.length ? t('윗등급에게 넘긴 카드 {n}장: {list}', { n: raised.length, list: raised.map((x) => `${x.id} ${(x.chain || []).join(' → ')}`).join(' · ') }) : '');

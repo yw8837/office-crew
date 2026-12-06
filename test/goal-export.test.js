@@ -79,7 +79,7 @@ test('1. 내보내기: 형식 버전, 목표·기준·카드·진행 기록·호
     assert.ok(c.route && c.route.ran?.provider === 'claude');
     assert.ok(!('text' in c), '본문은 기본으로 빼');
   }
-  assert.deepEqual([...new Set(x.calls.map((c) => c.kind))].sort(), ['cards', 'goal', 'plan', 'review'].sort());
+  assert.deepEqual([...new Set(x.calls.map((c) => c.kind))].sort(), ['cards', 'goal', 'plan', 'review', 'sum'].sort(), 'sum: 끝난 뒤 진행자 정리(결정 0025 개정)');
   // 완주 보고의 사실(기억 표시·기억 폴더는 빼고)
   assert.equal(x.report.end, m.status);
   assert.ok(x.report.answers && x.report.calls);

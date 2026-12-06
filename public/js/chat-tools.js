@@ -116,6 +116,6 @@ export function routeTip(route, { t = (s) => s, label = (p) => p } = {}) {
 // 조사·계획·검수·회의 차례, 목표 차례, 목표가 아닌 실행의 답은 아니다. run: 그 답의 실행(실행 기록이 잘렸으면 없고, 그때는 일 카드 답만 안다)
 export function agentWrote(m, run) {
   if (!m || (!m.card && run?.mission !== 'work')) return false;
-  if (['fork', 'lead', 'meet'].includes(m.prep?.kind)) return true;
+  if (['fork', 'lead', 'meet', 'sum'].includes(m.prep?.kind)) return true; // sum: 끝난 목표의 진행자 정리(결정 0025 개정)
   return m.meeting ? m.meeting.phase === 'conclude' : !m.review && !m.prep && !m.once;
 }

@@ -14,6 +14,7 @@ import { tr } from '../server/i18n.js';
 import en from '../public/js/i18n/en.js';
 import { blockedRule, outsideRule, resumeSent, tailRule, ASSUME, goalBlock, researchBlock, planBlock, reviewBlock, planPrompt, reviewPrompt, researchPrompt, questionsPrompt, scanPrompt, cardPrompt, failuresPrompt, transientSent } from '../server/mission.js';
 import { forkPrompt, leadRule, leadPrompt, leadReply, smallOpinionPrompt, smallConcludePrompt } from '../server/mission.js'; // 두 갈래·진행자에게 질문(결정 0031)
+import { sumPrompt } from '../server/mission.js'; // 진행자 정리(결정 0025 개정)
 import { verdictBlock, checkBlock } from '../server/meeting.js';
 import { browserHead } from '../server/browser.js'; // 웹 브라우저 쓰기의 앞머리 한 줄(결정 0029)
 import { startTestApp } from './helpers.js';
@@ -42,6 +43,8 @@ const pure = () => ({
   leadReply: leadReply({ mark: M8 }), smallOpinion: smallOpinionPrompt({ mark: M8 }), smallConclude: smallConcludePrompt({ said: [{ name: '', text: '' }], mark: M8 }),
   // 웹 브라우저 쓰기(결정 0029·0034): 브라우저 커넥터가 붙은 새 대화의 첫 프롬프트 앞머리 한 줄(목표 모드가 아니어도 붙는다). 방식마다 하나(빈·진짜 브라우저·Aside)
   browserHead: browserHead('isolated'), browserHeadProfile: browserHead('profile'), browserHeadAside: browserHead('aside'),
+  // 진행자 정리(결정 0025 개정): 목표가 통과·받아들임으로 끝난 뒤 진행자에게 한 번(사실 표·카드 끝 칸은 값이라 비움)
+  sumPrompt: sumPrompt({ mark: M8 }),
 });
 
 // 실행 기록에서 뗀 프롬프트 부분: 무작위 표식(8자리) 사이의 글(참석자의 말·질문)은 빼고 표식은 고정 값으로

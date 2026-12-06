@@ -199,7 +199,7 @@ test('2. 카드가 진행자에게 묻는다: 카드는 "질문 중"으로 멈�
   assert.equal(report.answers.lead, 1, '완주 보고의 종류별 답 수에 진행자 답');
 });
 
-test('3. 상한: 카드당 진행자 질문 2번. 넘으면 블록을 무시하고 기록 한 줄(그 답은 끝의 두 칸을 다시 받는다)', async () => {
+test('3. 상한: 카드당 진행자 질문 2번. 넘으면 블록을 무시하고 기록 한 줄(그 답은 끝의 세 칸을 다시 받는다)', async () => {
   await app();
   const { p, tm } = await leadTeam('상한');
   const from = mark();

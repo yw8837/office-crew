@@ -114,6 +114,8 @@
 .stg-p .chair .stg-ico { width: 10px; height: 10px; }
 .stg-p .stg-card { position: absolute; right: 0; top: -6px; width: 18px; height: 18px; border-radius: 5px; background: var(--panel); color: var(--accent-2); display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--accent); z-index: 2; }
 .stg-p .stg-card .stg-ico { width: 12px; height: 12px; }
+/* 지금 도는 서브에이전트 수(아바타 왼쪽 아래). 숫자로 보이고, 읽는 글은 사람 단추의 aria-label·title 에 있다 */
+.stg-p .av > .stg-sub { position: absolute; left: -6px; bottom: -3px; min-width: 15px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--panel); color: var(--s-tool-ink); box-shadow: 0 0 0 1.5px var(--s-tool); font-size: 9.5px; font-weight: 800; line-height: 13px; text-align: center; white-space: nowrap; z-index: 2; }
 .stg-p.seat, .stg-p.gone { cursor: default; }
 .stg-seat { width: 30px; height: 30px; border-radius: 50%; border: 2px dashed var(--s-idle); display: block; }
 .stg-mb { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; padding-top: 2px; }

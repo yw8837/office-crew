@@ -59,7 +59,7 @@ const calls = (from) => {
   return out;
 };
 // 그 에이전트(시스템 지시의 이름)가 그 카드를 맡은 호출
-const cardCalls = (from, id, name) => calls(from).filter((c) => c.system.includes(`에이전트 "${name}"`) && c.texts.some((p) => new RegExp(`^\\[일 카드 ${id}\\]$`, 'm').test(p) && !p.includes('[끝의 두 칸 다시 쓰기]')));
+const cardCalls = (from, id, name) => calls(from).filter((c) => c.system.includes(`에이전트 "${name}"`) && c.texts.some((p) => new RegExp(`^\\[일 카드 ${id}\\]$`, 'm').test(p) && !p.includes('[끝의 세 칸 다시 쓰기]')));
 // 무작위 표식 밖에 그 줄이 나온 수(word: 표식 이름)
 const outside = (p, line, word) => {
   let n = 0;

@@ -299,12 +299,13 @@ test('4. 확인: 본 것과 저장된 것이 글자까지 같아야 시작한다
   // 단계 프롬프트마다 이 단계 지시의 맨 앞에 확정 블록(번호 붙은 기준, 범위 밖). 넘길 앞 대화가 없으니 프롬프트도 이 블록으로 시작한다
   const head = '[확정된 목표와 합격 기준 (사용자가 확인함. 바꾸지 마)]\n목표: 가짜 목표\n합격 기준:\n1. 가짜 기준 1\n2. 가짜 기준 2\n범위 밖:\n- 가짜 범위 밖\n';
   const all = prompts(from);
-  const ps = all.filter((p) => !p.startsWith('[기준 판정 — '));
-  assert.deepEqual([all.length, ps.length], [3, 2], '일 단계 둘과 기준 판정 하나');
+  const sums = all.filter((p) => /^\[완주 정리\]$/m.test(p));
+  const ps = all.filter((p) => !p.startsWith('[기준 판정 — ') && !sums.includes(p));
+  assert.deepEqual([all.length, ps.length, sums.length], [4, 2, 1], '일 단계 둘과 기준 판정 하나, 끝난 뒤 진행자 정리 하나(결정 0025 개정. 정리는 확정 블록으로 시작하지 않는다)');
   assert.ok(ps.every((p) => p.startsWith(head)), ps[0].slice(0, 300));
   assert.ok(all.every((p) => !p.includes('가짜 사용자 결정')), '사용자가 정할 것은 지시에 넣지 않는다');
   assert.ok(all.every((p) => !p.includes('목표를 정리했어')), '진행자의 초안 답은 넘기는 대화에 넣지 않는다');
-  assert.deepEqual(s.mission.log.map((x) => x.kind), ['goal', 'goal', 'confirm', 'confirm', 'work', 'work', 'work', 'work', 'review', 'done']);
+  assert.deepEqual(s.mission.log.map((x) => x.kind), ['goal', 'goal', 'confirm', 'confirm', 'work', 'work', 'work', 'work', 'review', 'sum', 'done']);
   assert.equal(s.mission.log.at(-1).text, '기준 2개 중 2개 통과. 목표를 끝냈어.');
   assert.equal(s.mission.log.find((x) => x.text === '"분석" 단계 끝').msgId, s.messages.findLast((x) => x.role === 'agent' && x.stageIndex === 1).id);
 
@@ -319,7 +320,7 @@ test('4. 확인: 본 것과 저장된 것이 글자까지 같아야 시작한다
   const want = { goal: '고친 목표', criteria: ['고친 기준 A', '고친 기준 B'], outOfScope: [], userDecides: ['직접 정할 것'] };
   assert.deepEqual([S(e).mission.goal, S(e).mission.criteria.map((x) => x.text), S(e).mission.editedByUser], [want.goal, want.criteria, true]);
   assert.deepEqual([cardOf(e).confirmed, cardOf(e).edited], [want, true]);
-  assert.ok(prompts(from2).filter((p) => !p.startsWith('[기준 판정 — ')).every((p) => p.startsWith('[확정된 목표와 합격 기준 (사용자가 확인함. 바꾸지 마)]\n목표: 고친 목표\n합격 기준:\n1. 고친 기준 A\n2. 고친 기준 B\n범위 밖: 없음\n')), '일 단계 프롬프트(2a-2 의 기준 판정 프롬프트는 뺀다)');
+  assert.ok(prompts(from2).filter((p) => !p.startsWith('[기준 판정 — ') && !/^\[완주 정리\]$/m.test(p)).every((p) => p.startsWith('[확정된 목표와 합격 기준 (사용자가 확인함. 바꾸지 마)]\n목표: 고친 목표\n합격 기준:\n1. 고친 기준 A\n2. 고친 기준 B\n범위 밖: 없음\n')), '일 단계 프롬프트(2a-2 의 기준 판정 프롬프트와 끝난 뒤 진행자 정리는 뺀다)');
   assert.ok(prompts(from2).some((p) => p.startsWith('[기준 판정 — 1번째 검수]') && p.includes('목표: 고친 목표\n\n합격 기준:\n- c1: 고친 기준 A\n- c2: 고친 기준 B')), '검수자도 고친 값으로 판정한다');
   assert.ok(prompts(from2).every((p) => !p.includes('가짜 기준')), '고치기 전 초안은 지시에 없다');
   assert.match(S(e).mission.log.find((x) => x.kind === 'confirm').text, /고쳐서 확인/);
@@ -819,7 +820,7 @@ test('13. 목표 차례의 진행자 CLI 대화는 끝나면 되돌린다: 일 �
   assert.equal((await confirm(sid, { missionId: S(sid).mission.id, expected: shown(cardOf(sid)) })).status, 200);
   await waitRuns(sid, 2);
   const work = argsOf(t.fakeLog().slice(mark));
-  assert.equal(work.length, 3, '단계마다 CLI 하나(일 단계 둘 + 2a-2 의 기준 판정 하나)');
+  assert.equal(work.length, 4, '단계마다 CLI 하나(일 단계 둘 + 2a-2 의 기준 판정 하나) + 끝난 뒤 진행자 정리 하나(결정 0025 개정)');
   assert.ok(work.every((x) => !x.includes(goalConv)), '일 단계에서 목표 차례의 대화 id 로 이어 가지 않는다');
   assert.ok(work.every((x) => !x.includes('--resume')), '진행자도 새 대화로 시작한다(목표 차례 전에는 대화가 없었다)');
   assert.ok(S(sid).providerSessions[lead.id] && S(sid).providerSessions[lead.id] !== goalConv, '일 단계의 대화는 따로 남는다');

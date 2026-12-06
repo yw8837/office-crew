@@ -216,7 +216,7 @@ test('7. 둘 다 합격: 두 검수자가 동시에 한 번 실행·읽기 전�
   await waitEnd(sid);
   const s = S(sid);
   const m = s.mission;
-  assert.deepEqual([m.status, m.round, m.calls.used, m.cross], ['done', 1, 5, { on: true, secondId: x.red.id }], '목표 1 + 일 2 + 검수 2');
+  assert.deepEqual([m.status, m.round, m.calls.used, m.cross], ['done', 1, 6, { on: true, secondId: x.red.id }], '목표 1 + 일 2 + 검수 2 + 진행자 정리 1(결정 0025 개정)');
   assert.deepEqual(s.runs.at(-1).stages.map((st) => [st.label, st.agentIds]), [['분석', [x.lead.id]], ['개발', [x.dev.id]], ['기준 판정', [x.check.id, x.red.id]]]);
   const [a, b] = ['check', 'red'].map((role) => reviewMsgs(sid).find((r) => r.review.role === role));
   assert.ok(a && b && a.agentId === x.check.id && b.agentId === x.red.id);
@@ -263,7 +263,7 @@ test('8. 근거 있는 불합격: 레드팀이 확인할 수 있는 근거로 �
   const sid = await goal(x.tm.id, 'REDFAILEV1');
   await waitEnd(sid);
   const m = S(sid).mission;
-  assert.deepEqual([m.status, m.round, m.returns, m.calls.used], ['done', 2, 1, 8], '목표 1 + 일 2 + 검수 2 + 되돌림 1 + 검수 2');
+  assert.deepEqual([m.status, m.round, m.returns, m.calls.used], ['done', 2, 1, 9], '목표 1 + 일 2 + 검수 2 + 되돌림 1 + 검수 2 + 진행자 정리 1');
   assert.ok(!S(sid).runs.at(-1).hold && !m.log.some((l) => l.kind === 'ask'), '묻지 않았다');
   const back = procs(from).flatMap((p) => p.texts).find((p) => p.includes('[지난 검수에서 걸린 것'));
   assert.ok(back.includes('- c1 (불합격): 가짜 기준 1\n  판정 근거: 가짜: 빈 입력이면 깨져 src/app.js:3'), back.slice(back.indexOf('[지난 검수'), back.indexOf('[지난 검수') + 400));
@@ -313,7 +313,7 @@ test('9. 엇갈림 → 판정 카드: 다른 대기의 제어·틀린 값은 거
   assert.equal((await ctl(sid, 'judge', { round: 2, picks: { c1: 'fold' } })).json.ok, true);
   await waitEnd(sid);
   const m2 = S(sid).mission;
-  assert.deepEqual([m2.status, m2.round, m2.returns, m2.calls.used, m2.criteria[0].status, m2.criteria[0].user], ['done', 2, 1, 8, 'pass', { pick: 'fold' }]);
+  assert.deepEqual([m2.status, m2.round, m2.returns, m2.calls.used, m2.criteria[0].status, m2.criteria[0].user], ['done', 2, 1, 9, 'pass', { pick: 'fold' }]);
   assert.ok(m2.criteria[0].evidence.startsWith('가짜 확인'), '접기는 합격 쪽 근거');
   assert.equal(m2.split, undefined, '카드 값은 반영 뒤 지운다');
   // 고른 것과 사용자가 쓴 사유는 줄을 나눈다(사유 줄은 typed: 본문을 뺀 내보내기에서 글을 뺀다)
@@ -349,7 +349,7 @@ test('10. 보류: 그 기준은 이번엔 넘기고(되돌리지 않고) 판정 
   assert.equal((await ctl(sid, 'accept')).json.ok, true);
   await waitEnd(sid);
   const m = S(sid).mission;
-  assert.deepEqual([m.status, m.returns, m.calls.used, m.criteria[0].status, m.criteria[0].user], ['accepted', 0, 5, 'unknown', { pick: 'hold', note: '다음에' }]);
+  assert.deepEqual([m.status, m.returns, m.calls.used, m.criteria[0].status, m.criteria[0].user], ['accepted', 0, 6, 'unknown', { pick: 'hold', note: '다음에' }]);
   const rep = S(sid).messages.find((y) => y.kind === 'report');
   assert.deepEqual([rep.cross.held, rep.cross.picks.hold], [['c1'], 1]);
 });
@@ -360,7 +360,7 @@ test('11. 한쪽만 판정: 레드팀 블록이 두 번 다 깨짐(그 기준은
   const sid = await goal(x.tm.id, 'REDBAD');
   await waitEnd(sid);
   let m = S(sid).mission;
-  assert.deepEqual([m.status, m.calls.used, m.criteria.map((c) => [c.status, c.one])], ['done', 6, [['pass', 'a'], ['pass', 'a']]], '레드팀은 형식을 한 번 더 받았다');
+  assert.deepEqual([m.status, m.calls.used, m.criteria.map((c) => [c.status, c.one])], ['done', 7, [['pass', 'a'], ['pass', 'a']]], '레드팀은 형식을 한 번 더 받았다(+ 진행자 정리 1)');
   assert.ok(m.log.some((l) => l.kind === 'cross' && l.fail === 'hole' && l.text.includes(x.red.name) && l.text.includes('판정 블록을 받지 못했어')), JSON.stringify(m.log.filter((l) => l.kind === 'cross')));
   assert.deepEqual(S(sid).messages.find((y) => y.kind === 'report').cross.one, ['c1', 'c2']);
   const o = await goal(x.tm.id, 'REDOMIT');
@@ -406,7 +406,7 @@ test('13. 둘째 검수자 없음: 카드에서 못 켬(까닭), 그래도 켜�
   assert.equal(bad.json.cross.can, false);
   assert.equal((await confirm(sid, { ...body, cross: { on: false, secondId: null } })).status, 200);
   await waitEnd(sid);
-  assert.deepEqual([S(sid).mission.status, S(sid).mission.cross, S(sid).mission.calls.used], ['done', undefined, 3]);
+  assert.deepEqual([S(sid).mission.status, S(sid).mission.cross, S(sid).mission.calls.used], ['done', undefined, 4]);
   // 로그인 안 됨: 둘째 후보(Codex)가 로그인돼 있지 않으면 카드에서 못 켠다
   const cx = await crossTeam('로그', { red: { provider: 'codex', model: 'gpt-6.1-sol' } });
   login({ codex: false });
@@ -425,7 +425,7 @@ test('13. 둘째 검수자 없음: 카드에서 못 켬(까닭), 그래도 켜�
     await waitEnd(s3);
   } finally { login(); }
   const m = S(s3).mission;
-  assert.deepEqual([m.status, m.calls.used, reviewMsgs(s3).length], ['done', 4, 1]);
+  assert.deepEqual([m.status, m.calls.used, reviewMsgs(s3).length], ['done', 5, 1]);
   assert.ok(m.log.some((l) => l.kind === 'cross' && l.text.includes('로그인돼 있지 않아')), JSON.stringify(m.log.map((l) => l.text)));
   assert.equal(S(s3).messages.find((y) => y.kind === 'report').cross.single, 1);
 });
@@ -439,6 +439,7 @@ test('14. 돈: 둘째 검수 앞에서 호출 상한·구독 한도 상한을 �
   await waitEnd(sid);
   let m = S(sid).mission;
   assert.deepEqual([m.status, m.calls.used, m.calls.cap, reviewMsgs(sid).length], ['done', 4, 4, 1]);
+  assert.equal(S(sid).messages.find((y) => y.kind === 'report').summary?.why, 'cap', '남은 호출이 없으면 진행자 정리는 돌지 않는다(결정 0025 개정)');
   assert.ok(m.log.some((l) => l.kind === 'cross' && l.text.includes('호출 상한')), JSON.stringify(m.log.map((l) => l.text)));
   assert.ok(!m.log.some((l) => l.kind === 'cap'), '상한 질문을 띄우지 않았다');
   // 교차 검수를 켠 목표의 한 명 검수 회차도 카드·기록이 말한 대로 그 실행만 읽기 전용(검수자의 저장된 권한은 edit)
@@ -448,12 +449,12 @@ test('14. 돈: 둘째 검수 앞에서 호출 상한·구독 한도 상한을 �
   // 최악(두 검수자가 형식을 한 번씩 다시 받음 = 4번)보다 남은 호출이 적으면 한 명 검수: 남은 3번이어도
   const s6 = await goal(x.tm.id, '', { before: (id) => { S(id).mission.calls.cap = 6; } });
   await waitEnd(s6);
-  assert.deepEqual([S(s6).mission.calls.used, reviewMsgs(s6).length], [4, 1]);
+  assert.deepEqual([S(s6).mission.calls.used, reviewMsgs(s6).length], [5, 1]); // + 진행자 정리 1
   assert.ok(S(s6).mission.log.some((l) => l.kind === 'cross' && l.text.includes('남은 호출이 3번') && l.text.includes('(4번)')), JSON.stringify(S(s6).mission.log.map((l) => l.text)));
   // 남은 4번이면 둘이 검수
   const s7 = await goal(x.tm.id, '', { before: (id) => { S(id).mission.calls.cap = 7; } });
   await waitEnd(s7);
-  assert.deepEqual([S(s7).mission.calls.used, reviewMsgs(s7).length], [5, 2]);
+  assert.deepEqual([S(s7).mission.calls.used, reviewMsgs(s7).length], [6, 2]);
   // 구독 한도 상한: 둘째의 AI(Codex) 창이 상한 이상
   const cx = await crossTeam('한도', { red: { provider: 'codex', model: 'gpt-6.1-sol' } });
   // 92%: 상한(90%) 이상이지만 이어받기 기준(95%) 아래(다른 AI 로 넘기지 않고 그 AI 로 돌 차례)
@@ -479,7 +480,7 @@ test('15. 회귀: 교차 검수를 끄면(스위치 끔·옛 화면) 단계표·
     await waitEnd(sid);
     const s = S(sid);
     const m = s.mission;
-    assert.deepEqual([m.status, m.calls.used, m.cross, m.crossLog, m.split], ['done', 4, undefined, undefined, undefined], String(cross));
+    assert.deepEqual([m.status, m.calls.used, m.cross, m.crossLog, m.split], ['done', 5, undefined, undefined, undefined], String(cross)); // 목표 1 + 일 2 + 검수 1 + 진행자 정리 1
     assert.deepEqual(s.runs.at(-1).stages.at(-1).agentIds, [x.check.id]);
     const [rv] = reviewMsgs(sid);
     assert.equal(reviewMsgs(sid).length, 1);
@@ -525,7 +526,7 @@ test('16. 판정 카드가 뜬 채 끊김 → 이어서: 같은 카드를 AI 호
   assert.ok(S(sid).mission.log.some((l) => l.kind === 'resume' && l.text === '이어서: 끊기기 전에 묻던 질문을 다시 띄워(AI 호출 없음).'));
   assert.equal((await ctl(sid, 'judge', { round: 1, picks: { c1: 'fold' } })).json.ok, true);
   await waitEnd(sid);
-  assert.deepEqual([S(sid).mission.status, S(sid).mission.calls.used, S(sid).mission.round], ['done', calls, 1]);
+  assert.deepEqual([S(sid).mission.status, S(sid).mission.calls.used, S(sid).mission.round], ['done', calls + 1, 1], '고른 뒤에는 진행자 정리 한 번만');
 });
 
 test('17. 어림 숫자: 카드의 교차 검수 스위치가 검수 몫을 늘리고, 확인 때 화면 값과 대조한다. 팀 기본값은 카드의 기본 켜짐', async () => {
@@ -748,7 +749,7 @@ test('26. 형식을 다시 요청해 받은 판정은 구멍이 아니다(한 �
   const sid = await goal(x.tm.id, 'REDLEAD');
   await waitEnd(sid);
   const m = S(sid).mission;
-  assert.deepEqual([m.status, m.calls.used], ['done', 6], '레드팀은 형식을 한 번 더 받았다');
+  assert.deepEqual([m.status, m.calls.used], ['done', 7], '레드팀은 형식을 한 번 더 받았다(+ 진행자 정리 1)');
   const reds = reviewMsgs(sid).filter((y) => y.review.role === 'red');
   assert.deepEqual(reds.map((y) => [y.review.missing, !!y.review.retried]), [[true, false], [false, true]]);
   assert.ok(!m.log.some((l) => l.fail), JSON.stringify(m.log.filter((l) => l.fail)));

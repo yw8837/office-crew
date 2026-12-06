@@ -730,7 +730,8 @@ test('사람이 안 보는 실행(목표 한도 대기에서 "초기화 뒤 이�
     process.env.OFFICE_CREW_QUOTA_RESUME_MS = '100'; // 자동 이어서 타이머를 짧게(가짜 전용 시험에서만 듣는 값)
     try { assert.equal((await t.api('POST', `/api/sessions/${s.id}/control`, { action: 'later' })).json.ok, true); } finally { delete process.env.OFFICE_CREW_QUOTA_RESUME_MS; }
     await t.waitFor(() => !t.app.orch.ctx.has(s.id) && !['active', 'waiting'].includes(S(s.id).mission.status), 60000, '목표 끝');
-    const again = S(s.id).messages.filter((m) => m.role === 'agent' && m.agentId === x.id && m.createdAt > firstTry.createdAt && !m.review).at(-1);
+    // 진행자 정리(결정 0025 개정, 읽기 전용이라 브라우저 없음)는 일 단계 답이 아니라 뺀다
+    const again = S(s.id).messages.filter((m) => m.role === 'agent' && m.agentId === x.id && m.createdAt > firstTry.createdAt && !m.review && m.prep?.kind !== 'sum').at(-1);
     assert.ok(again, '타이머가 일 단계를 다시 돌렸다');
     assert.equal(again.browserMode, 'isolated');
     assert.deepEqual(notices(again).filter((n) => n.text.startsWith('🌐')), [{ text: NOTE(ISO, UNATT), quiet: true }]);

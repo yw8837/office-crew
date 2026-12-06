@@ -31,6 +31,9 @@ export function sumEstimate(est, { work = 'stages', research = false, meeting = 
   const returns = n(e.returns);
   min += review;
   max += review + returns * (last + review);
+  // 끝난 뒤 진행자 정리 1번(결정 0025 개정). 이 값이 없는 옛 어림 조각은 더하지 않는다
+  min += n(e.sum);
+  max += n(e.sum);
   if (fork && fork !== 'off' && e.fork) max += n(e.fork.calls) * ((meeting && e.meeting?.can && e.fork.prep ? 1 : 0) + (work === 'cards' && e.cards ? 0 : n(e.fork.stages)));
   return { min, max, returns, cap: n(e.cap), spent: n(e.spent) };
 }

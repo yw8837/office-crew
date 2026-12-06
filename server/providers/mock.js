@@ -229,8 +229,8 @@ export default {
         emit({ type: 'tool', id, name, status: 'done', output: tr('{name} 완료(데모)', { name }) });
       }
       if ((phase || goal || review || plan || prep?.kind === 'questions') && !stopped) await wait(1200); // 읽고 생각하는 시간
-      // 일 카드 차례는 역할 답 뒤에 끝의 두 칸(바꾼 파일·다음 카드가 알아야 할 것)을 붙인다
-      const tail = card ? `\n\n${tr('바꾼 파일')}: ${agent.permission === 'plan' ? tr('없음') : resultFile()}\n${tr('다음 카드가 알아야 할 것')}: ${tr('{id} 카드는 데모라 결과 파일 하나만 만들었어.', { id: card })}` : '';
+      // 일 카드 차례는 역할 답 뒤에 끝의 세 칸(바꾼 파일·다음 카드가 알아야 할 것·남은 것)을 붙인다
+      const tail = card ? `\n\n${tr('바꾼 파일')}: ${agent.permission === 'plan' ? tr('없음') : resultFile()}\n${tr('다음 카드가 알아야 할 것')}: ${tr('{id} 카드는 데모라 결과 파일 하나만 만들었어.', { id: card })}\n${tr('남은 것')}: ${tr('데모라 실제로 확인한 것은 없어.')}` : '';
       const body = phase ? meetingAnswer(phase, roleKey(agent.role), isOpposer(prompt), asksCheck(prompt), prompt) : goal ? goalAnswer(prompt) : review ? reviewAnswer(review)
         : prep ? prepAnswer(prep, prompt) : plan ? planAnswer(plan) : answer(roleKey(agent.role), agent.name, prompt) + tail;
       for (let i = 0; i < body.length && !stopped;) {

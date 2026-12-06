@@ -189,14 +189,16 @@ test('4. 통과: 일 단계 → 한 번 실행 검수 → 전부 통과 → done
   const m = s.mission;
   assert.deepEqual([m.status, m.round, m.returns, m.reviewerId, m.dropped, m.criteria.map((x) => x.status)], ['done', 1, 0, a.id, [], ['pass', 'pass']]);
   assert.ok(m.criteria.every((x) => x.evidence.startsWith('가짜 확인:')));
-  assert.equal(m.calls.used, 4, '목표 차례 1 + 일 단계 2 + 검수 1');
+  assert.equal(m.calls.used, 5, '목표 차례 1 + 일 단계 2 + 검수 1 + 진행자 정리 1(결정 0025 개정)');
   assert.deepEqual(m.log.filter((x) => ['review', 'done'].includes(x.kind)).map((x) => x.text), ['검수 1회차: 기준 2개 중 통과 2 · 불합격 0 · 확인 못 함 0', '기준 2개 중 2개 통과. 목표를 끝냈어.']);
   // 검수 답: 판정과 블록 자리(화면이 감춘다). 기준 문장은 코드가 가진 것
   const [rv] = s.messages.filter((x) => x.role === 'agent' && x.review);
   assert.deepEqual(rv.review, { round: 1, results: [{ id: 'c1', verdict: 'pass', evidence: '가짜 확인: c1 결과 파일을 열어 봤어', text: '가짜 기준 1' }, { id: 'c2', verdict: 'pass', evidence: '가짜 확인: c2 결과 파일을 열어 봤어', text: '가짜 기준 2' }], missing: false });
   assert.equal(hideReview(rv.text, rv.reviewBlock).trim(), '판정했어.');
   assert.equal(m.log.find((x) => x.kind === 'review').msgId, rv.id);
-  assert.equal(t.app.store.sessionMeta(s).preview, '판정했어.', '사이드바 미리보기에서 판정 블록을 자른다');
+  // 사이드바 미리보기는 글이 있는 마지막 메시지: 끝난 뒤 진행자 정리(결정 0025 개정)가 판정 답 뒤에 온다. 판정 답이 마지막이던 때의 미리보기로 블록 자르기를 본다
+  assert.equal(t.app.store.sessionMeta({ ...s, messages: s.messages.slice(0, s.messages.indexOf(rv) + 1) }).preview, '판정했어.', '사이드바 미리보기에서 판정 블록을 자른다');
+  assert.ok(t.app.store.sessionMeta(s).preview.startsWith('SUMANSWER p'), '끝난 목표의 미리보기는 진행자 정리의 앞부분');
   // 검수 CLI: --resume 없이, 프롬프트는 코드가 만든 것만(앞 대화·놓친 대화·사용자 요청·기억 없음), 시스템 지시에 질문 안내 없음
   const logs = t.fakeLog().slice(from).filter((l) => l.cli === 'claude');
   const at = logs.findIndex((l) => l.text !== undefined && promptBody(l.text).startsWith('[기준 판정 — 1번째 검수]'));
@@ -547,7 +549,7 @@ test('12. 호출 상한: 단계를 시작하기 전에 남은 수가 모자라�
   assert.equal((await ctl(sid, 'accept')).json.ok, false, '상한 대기는 받아들이기를 받지 않는다');
   assert.equal((await ctl(sid, 'more')).json.ok, true);
   await waitEnd(sid);
-  assert.deepEqual([S(sid).mission.status, S(sid).mission.calls], ['done', { used: 4, cap: 23 }]);
+  assert.deepEqual([S(sid).mission.status, S(sid).mission.calls], ['done', { used: 5, cap: 23 }]); // + 진행자 정리 1
   assert.ok(S(sid).mission.log.some((x) => x.kind === 'cap' && x.text === '호출 3번에 닿았어(상한 3번). 다음 단계에 1번이 들어서 물어봤어.'));
   assert.ok(S(sid).mission.log.some((x) => x.text === '호출 상한을 20번 늘렸어(이제 23번).'));
   // 그만 → stopped, 실행 컨텍스트 없음

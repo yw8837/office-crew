@@ -329,15 +329,15 @@ test('5. 통과로 끝: 완주 보고 카드 하나(AI 호출 0), 실제 호출�
   assert.deepEqual([r.end, r.status, r.text, r.missionId], ['done', 'done', '', s.mission.id]);
   assert.deepEqual(r.calls, { used: callsAtEnd, cap: 40 });
   assert.deepEqual(r.estimate, { min: s.mission.estimate.min, max: s.mission.estimate.max });
-  assert.deepEqual(r.answers, { goal: 1, research: 0, meeting: 0, plan: 1, cards: 2, work: 0, review: 1 });
+  assert.deepEqual(r.answers, { goal: 1, research: 0, meeting: 0, plan: 1, cards: 2, work: 0, review: 1, sum: 1 }, '진행자 정리(결정 0025 개정)는 보고를 만들기 전에 한 번');
   assert.deepEqual(r.criteria.map((c) => c.status), ['pass', 'pass']);
   assert.ok(r.user.some((x) => x.text.startsWith('사용자가 목표를 확인했어')));
   await t.waitFor(() => reports(S(sid))[0].filesState !== 'pending', 10000, '바뀐 파일 채우기');
   assert.equal(reports(S(sid))[0].filesState, 'none', 'git 저장소가 아닌 작업 폴더');
   assert.equal(S(sid).mission.calls.used, callsAtEnd, '보고는 AI 를 부르지 않는다');
-  // 계획 카드의 남은 호출 어림(카드 2장 + 판정 1, 되돌림 최대 1번)
+  // 계획 카드의 남은 호출 어림(카드 2장 + 판정 1 + 진행자 정리 1, 되돌림 최대 1번)
   const pc = planCard(s);
-  assert.deepEqual([pc.estimate.min, pc.estimate.max, pc.estimate.returns, pc.estimate.cap], [3, 6, 1, 40]);
+  assert.deepEqual([pc.estimate.min, pc.estimate.max, pc.estimate.returns, pc.estimate.cap], [4, 7, 1, 40]);
   assert.ok(pc.estimate.used >= 2);
   assert.ok(!s.runs.some((x) => x.hold?.kind === 'plan'), '어림이 상한 안이면 묻지 않는다');
 });
@@ -442,7 +442,7 @@ test('9. 계획 뒤 어림 다시 보기: 남은 호출 어림이 남은 상한�
   const run = await waitHold(sid, 'cap', 'plan');
   const first = run.stages.findIndex((x) => x.mission === 'cards');
   assert.equal(run.hold.stageIndex, first);
-  assert.deepEqual([run.hold.min, run.hold.max, run.hold.cap, run.hold.step], [3, 6, 6, 20]);
+  assert.deepEqual([run.hold.min, run.hold.max, run.hold.cap, run.hold.step], [4, 7, 6, 20]);
   assert.ok(!prompts(from).some((p) => /^\[일 카드 k\d\]$/m.test(p)), '카드는 아직 안 돌았다');
   assert.ok(S(sid).mission.log.some((x) => x.kind === 'cap' && x.text.includes('계획 뒤 어림')), JSON.stringify(S(sid).mission.log.map((x) => x.text)));
   assert.deepEqual(S(sid).mission.at.wait, { reason: 'cap', kind: 'plan' });

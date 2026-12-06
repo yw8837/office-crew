@@ -432,13 +432,13 @@ const cardRun = (status, hold) => ({ id: 'rc', missionId: 'G', status: 'waiting'
   { label: '계획', agentIds: ['p'], status: 'done', mission: 'plan' }, { label: '일 1/1', agentIds: ['m', 'w'], status, mission: 'cards', cardIds: ['k1', 'k2'] }, { label: '기준 판정', agentIds: ['q'], status: 'pending', mission: 'review' }] });
 const cardsM = (k1, at = { stageIndex: 1 }) => M({ at, cards: [{ id: 'k1', ownerId: 'm', status: k1 }, { id: 'k2', ownerId: 'w', status: 'done' }] });
 
-test('28. 일 카드 끝 두 칸 다시 요청 앞의 호출 상한은 이미 돈 단계라 역 안, 되돌림으로 다시 하기 전이면 단계 앞', () => {
+test('28. 일 카드 끝 세 칸 다시 요청 앞의 호출 상한은 이미 돈 단계라 역 안, 되돌림으로 다시 하기 전이면 단계 앞', () => {
   const cap = { reason: 'cap', used: 40, cap: 40 };
-  // 첫 바퀴: 서버는 단계를 done 으로 끝낸 뒤(#cardsAfter) 끝 두 칸이 없는 카드(아직 running)를 다시 부르기 전에 묻고, 이미 돈 단계라고 알린다(ran)
+  // 첫 바퀴: 서버는 단계를 done 으로 끝낸 뒤(#cardsAfter) 끝 세 칸이 다 있지 않은 카드(아직 running)를 다시 부르기 전에 묻고, 이미 돈 단계라고 알린다(ran)
   const tail = stageModel({ agents: AG, run: cardRun('done', { ...cap, ran: true }), mission: cardsM('running') });
   assert.deepEqual([tail.ask.kind, tail.ask.station, gates(tail), st(tail, 1).state, st(tail, 1).ask], ['cap', 1, [], 'wait', true]);
   assert.equal(tail.progress, '2/3 일 1/1 ×2 · 기다림');
-  // 되돌림 바퀴의 끝 두 칸 다시 요청도 역 안
+  // 되돌림 바퀴의 끝 세 칸 다시 요청도 역 안
   const backTail = stageModel({ agents: AG, run: cardRun('done', { ...cap, ran: true }), mission: cardsM('running', { stageIndex: 1, back: true }) });
   assert.deepEqual([backTail.ask.station, gates(backTail)], [1, []]);
   // 되돌림으로 다시 하기 전: 지난 바퀴의 done 이 남아 있어도 아직 시작 전이라 단계 앞 문

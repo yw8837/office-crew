@@ -7,7 +7,7 @@ import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 import { sumEstimate, limitRows, recordAge } from '../mission-numbers.js';
 import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 계정 한도와 같은 이름)
-import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
+import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
 
@@ -258,10 +258,14 @@ const waitWords = (c, cards) => {
   return left.length ? t('{ids}을(를) 기다림', { ids: left.join(', ') }) : t('차례를 기다림');
 };
 
-// 계획 뒤 남은 호출 어림 한 줄(결정 0025): 카드 단계·기준 판정·남은 자동 되돌림. 대략치
-const planEstimateWords = (e, n) => (e.returns
-  ? t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 기준 판정 · 자동 되돌림 최대 {r}번) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, r: e.returns, used: e.used, cap: e.cap })
-  : t('남은 호출 어림 {min}~{max}번(카드 {n}장) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, used: e.used, cap: e.cap }));
+// 계획 뒤 남은 호출 어림 한 줄(결정 0025): 카드 단계·기준 판정·남은 자동 되돌림, 진행자 정리(sum, 결정 0025 개정. 이 값이 없는 옛 계획 카드는 옛 문구). 대략치
+const planEstimateWords = (e, n) => (e.sum
+  ? (e.returns
+    ? t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 기준 판정 · 자동 되돌림 최대 {r}번 · 진행자 정리) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, r: e.returns, used: e.used, cap: e.cap })
+    : t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 진행자 정리) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, used: e.used, cap: e.cap }))
+  : e.returns
+    ? t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 기준 판정 · 자동 되돌림 최대 {r}번) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, r: e.returns, used: e.used, cap: e.cap })
+    : t('남은 호출 어림 {min}~{max}번(카드 {n}장) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, used: e.used, cap: e.cap }));
 
 // 계획 카드: 진행자가 쓴 일 카드 목록(코드가 다듬고 번호·단계를 붙임). 사용자 확인 없이 이어 간다. 지금 목표의 카드면 상태 칩도
 export function PlanCard({ m }) {
@@ -279,7 +283,8 @@ export function PlanCard({ m }) {
       const now = live.find((x) => x.id === c.id);
       const [label, cls] = now ? cardChip(now.status) : ['', ''];
       return html`<li>
-        <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${agentById(c.ownerId)?.name || c.owner} · ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
+        <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
+        <div class="small">${ownerLine(t, agentById(c.ownerId)?.name || c.owner, c.why)}</div>
         ${c.needs?.length > 0 && html`<div class="small muted">${t('{ids}의 결과를 기다려', { ids: c.needs.join(', ') })}</div>`}
         ${c.done && html`<div class="small muted">${t('끝 기준')}: ${c.done}</div>`}
         <div class="small muted">${t('맡을 파일')}: ${c.files?.length ? c.files.join(', ') : t('(적지 않음)')}${c.solo ? ` · ${t('파일을 안 적어서 혼자 돌아')}` : ''}</div>
@@ -344,7 +349,7 @@ export function ReportCard({ m }) {
         <div class="small muted">${t('끝났을 때 커밋 안 된 변경이야(이 목표 전부터 있던 변경도 섞일 수 있어).')}</div>`;
   return html`<div class="msg proposal"><div class="hire goal-card report-card" role="group" aria-label=${t('완주 보고')}>
     <div class="hire-head"><b>📊 ${t('완주 보고')}</b><span class=${`chip${m.end === 'stopped' ? ' warn' : ' ok'}`}>${goalEndWord(m.end) || m.end}</span>
-      <span class="small muted">${t('코드가 모은 기록 · AI 호출 없음')}</span></div>
+      <span class="small muted">${m.summary?.text ? t('코드가 모은 기록 · 맨 아래 정리만 에이전트가 씀') : t('코드가 모은 기록 · AI 호출 없음')}</span></div>
     <div class="small">${t('확인부터 끝까지 {t}', { t: durationWords(t, (m.to || 0) - (m.from || 0)) })} · ${calls} · ${t('기준 {pass}/{total} 통과', { pass, total: crit.length })}</div>
     <div class="hire-acts">
       <button type="button" class="btn ghost sm" aria-expanded=${open ? 'true' : 'false'} aria-controls=${bodyId} onClick=${() => setOpen(!open)}>${open ? t('보고 접기') : t('보고 펼치기')}</button>
@@ -368,6 +373,9 @@ export function ReportCard({ m }) {
         <div class="small muted">${t('카드 기록에서 코드가 모았어(넘기기는 질문 창에서 고른 것).')}</div></div>`}
       <div class="goal-sec"><div class="small muted"><b>${t('기준별 최종 판정')}</b></div>
         ${crit.length ? html`<div class="crit-table" role="list" aria-label=${t('기준별 최종 판정')}>${crit.map((c, i) => html`<${CritRow} c=${c} n=${i + 1} />`)}</div>` : html`<div class="small muted">${t('없음')}</div>`}</div>
+      ${m.cards?.length > 0 && html`<div class="goal-sec"><div class="small muted"><b>${t('일 카드')}</b> · ${t('카드 {n}장', { n: m.cards.length })}</div>
+        <ul class="small report-cards">${cardLines(t, m.cards).map((x) => html`<li>${x}</li>`)}</ul>
+        <div class="small muted">${t('카드 기록에서 코드가 모았어(남은 것·막힌 까닭은 카드 담당이 쓴 글).')}</div></div>`}
       ${m.cross && html`<div class="goal-sec"><div class="small muted"><b>${t('교차 검수')}</b></div>
         <ul class="small">${crossWords(t, m.cross).map((x) => html`<li>${x}</li>`)}</ul>
         <div class="small muted">${t('회차 기록과 기준의 표시에서 코드가 모았어(판정 카드의 고치기·접기·보류는 사용자가 고른 것).')}</div></div>`}
@@ -390,6 +398,11 @@ export function ReportCard({ m }) {
           ${x.dissent?.length > 0 && html`<div class="small">${t('남은 이견')}: ${x.dissent.join(' · ')}</div>`}
           ${x.msgId && html`<button type="button" class="btn ghost sm" onClick=${() => jump(x.msgId)}>${t('그 메시지로 가기')}</button>`}
         </div>`)}</div>`}
+      ${m.summary && html`<div class="goal-sec report-summary"><div class="small muted"><b>${t('진행자 정리')}</b>${m.summary.text ? html` · ${t('에이전트가 씀 · 사용자 확인 안 함')}` : ''}</div>
+        ${m.summary.text ? html`<div class="small">${m.summary.text}</div>
+          <div class="small muted">${t('{name}이(가) 위 사실 표와 카드 끝 칸을 읽고 쓴 한 단락이야. 사실 표와 다르면 사실 표가 맞아.', { name: agentById(m.summary.agentId)?.name || m.summary.name || '?' })}</div>
+          ${m.summary.msgId && html`<button type="button" class="btn ghost sm" onClick=${() => jump(m.summary.msgId)}>${t('그 메시지로 가기')}</button>`}`
+          : html`<div class="small muted">${m.summary.note || t('정리 없음')}</div>`}</div>`}
     </div>
   </div></div>`;
 }

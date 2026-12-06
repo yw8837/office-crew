@@ -37,11 +37,12 @@ const add = (a, u) => {
 };
 
 // 답 하나가 어디에 쓴 것인지(메시지에 코드가 단 표시로만). 완주 보고(server/report.js, 결정 0025)와 세션의 "어디에 썼는지"(결정 0026)가 같이 쓰는 하나의 함수:
-// 목표 잡기 · 기준 판정(검수) · 계획 · 조사(훑어보기·조사 질문·조사, 회의 중 조사) · 팀 초안(결정 0024) · 회의(회의 차례 전부와 준비 회의) · 일 카드(끝 두 칸 다시 쓰기 포함) ·
+// 목표 잡기 · 기준 판정(검수) · 계획 · 조사(훑어보기·조사 질문·조사, 회의 중 조사) · 팀 초안(결정 0024) · 회의(회의 차례 전부와 준비 회의) · 일 카드(끝 세 칸 다시 쓰기 포함) ·
 // 인수인계 메모 · 일 단계(목표의 일 실행 답: 단계표의 단계와 되돌림) · 보통 실행(그 밖).
 // goal: 부르는 쪽이 목표 실행의 답이라는 걸 이미 안다(완주 보고는 그 목표의 실행 기록으로 고른 답만 넘긴다). 목표 표시(missionId)가 없던 옛 답도 일 단계로 센다
 // 교차 검수(결정 0032)의 둘째 검수자(레드팀) 답은 검수와 따로 cross
-export const ANSWER_KINDS = ['normal', 'goal', 'research', 'meeting', 'plan', 'work', 'cards', 'review', 'cross', 'team', 'handoff', 'fork', 'lead'];
+// sum: 목표가 끝난 뒤 진행자가 쓴 정리 한 단락(결정 0025 개정)
+export const ANSWER_KINDS = ['normal', 'goal', 'research', 'meeting', 'plan', 'work', 'cards', 'review', 'cross', 'team', 'handoff', 'fork', 'lead', 'sum'];
 export function answerKind(m, { goal = false } = {}) {
   if (m?.goalDraft) return 'goal';
   if (m?.review) return m.review.role === 'red' ? 'cross' : 'review';
@@ -49,6 +50,7 @@ export function answerKind(m, { goal = false } = {}) {
   if (pk === 'plan') return 'plan';
   if (pk === 'fork') return 'fork'; // 두 갈래의 한 장 요약(결정 0031)
   if (pk === 'lead') return 'lead'; // 카드 질문에 진행자가 한 답(결정 0031)
+  if (pk === 'sum') return 'sum'; // 끝난 목표의 진행자 정리(결정 0025 개정)
   if (pk === 'scan' || pk === 'questions' || pk === 'research' || m?.meeting?.phase === 'research') return 'research';
   if (pk === 'team') return 'team';
   if (m?.meeting || pk === 'meeting' || pk === 'meet') return 'meeting'; // 작은 회의(결정 0031)도 회의

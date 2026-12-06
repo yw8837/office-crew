@@ -248,7 +248,9 @@ async function pump() {
   const leadAsk = (q) => [`CARDANSWER-${cardId || leadCont} 하다가 진행자에게 물어볼 게 있어.\n\n`, '```oc-lead\n' + JSON.stringify({ question: `${q} 어떻게 할까?`, context: '가짜 맥락: 두 방법이 있어' }) + '\n```'];
   const leadCont = text.match(/^\[진행자의 답 — 카드 (k\d+)/m)?.[1] || '';
   const leadContChunks = !leadCont ? null : text.includes('LEADQMORE') ? leadAsk('LEADQMORE') : [`LEADCONT-${leadCont} 진행자 답을 보고 이어서 했어.`, tailFor(leadCont)];
+  // ASKBY:<이름>@<카드>: 그 에이전트의 그 카드 첫 답이 사용자에게 묻는 질문 블록으로 끝난다(답을 받은 다음 차례는 아래 "[사용자 답변]" 답)
   const cardChunks = !cardId ? null
+    : by('ASKBY') ? [`CARDANSWER-${cardId} 먼저 확인할게.\n\n`, '```oc-ask\n{"questions":[{"question":"ASKBY 어느 쪽으로 할까?","options":["가 (추천)","나"]}]}\n```']
     : by('LEADQMORE') ? leadAsk('LEADQMORE')
     : by('LEADQ') ? leadAsk('LEADQ')
     : by('BLOCKBY') ? [`CARDANSWER-${cardId} ${myName} 해 보니 안 돼.\n\n`, blockedJson(`가짜 막힘: ${myName}은 이 카드를 못 해`)]
@@ -407,6 +409,12 @@ async function pump() {
   // SLOWPLAN·SLOWK2: 계획 대목·k2 카드 차례만 3초 늦게 끝남(끊김 흉내용). 환경 변수 FAKE_SLOW_MS 가 있으면 그만큼(화면을 손으로 볼 때 길게. 시험은 쓰지 않는다)
   if ((planTurn && goalLine.includes('SLOWPLAN')) || (cardId === 'k2' && goalLine.includes('SLOWK2')) || (cardId === 'k1' && goalLine.includes('SLOWK1') && !tailRetry)
     || (cardId === 'k1' && tailRetry && goalLine.includes('SLOWTAIL')) || by('SLOWBY')) await sleep(Number(process.env.FAKE_SLOW_MS) || 3000);
+  // GATE:<카드>:<이름표>: 그 카드의 첫 답(끝 세 칸 다시 쓰기는 빼고)이 FAKE_LOG 옆 ".gate-<이름표>" 파일이 생길 때까지 끝나지 않는다(최대 60초).
+  // 시험이 원하는 때에 그 파일을 만들어 풀어 준다(고정 시간에 기대지 않고 순서를 정하려고). 이름표는 목표마다 달리 쓴다
+  for (const [, gid, tag] of goalLine.matchAll(/(?:^|\s)GATE:(k\d+):([\w-]+)/g)) {
+    if (gid !== cardId || tailRetry || !process.env.FAKE_LOG) continue;
+    for (let k = 0; k < 2400 && !fs.existsSync(`${process.env.FAKE_LOG}.gate-${tag}`); k++) await sleep(25);
+  }
   if ((scanTurn && goalLine.includes('SLOWSCAN')) || (qTurn && goalLine.includes('SLOWQ')) || (rn === 2 && goalLine.includes('SLOWR2')) || (prepMeet && goalLine.includes('SLOWMEET'))) await sleep(3000);
   const forkBy = (w) => !!forkKey && !!myName && goalLine.split(/\s+/).includes(`${w}:${myName}`);
   if (forkBy('FORKSLOW')) await sleep(3000);

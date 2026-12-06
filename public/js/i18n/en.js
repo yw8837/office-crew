@@ -3187,7 +3187,8 @@ export default {
   "기다린 카드가 다 끝나서 이 단계 차례 전에 먼저 시작한 카드가 있어. 결과 판정과 질문은 이 단계 차례에 해.": "Some cards here started before this stage's turn because the cards they wait for are done. Results are checked and questions are asked at this stage's turn.",
   "{id}({name}): 기다린 카드가 다 끝나서 \"{label}\" 차례 전에 미리 시작했어.": "{id} ({name}): the cards it waits for are done, so it started before the \"{label}\" turn.",
   "{id}({name}): 기다린 카드가 다 끝나서 \"{label}\" 차례 전에 미리 시작했어 · 추가 지시 {n}개 넣음": "{id} ({name}): the cards it waits for are done, so it started before the \"{label}\" turn · {n} extra instructions included",
-  "미리 시작해 끝낸 카드 {ids}의 답은 다시 돌지 않고 그 카드 차례에 그대로 써.": "Cards {ids} started early and finished; their answers are used as they are at their turn, without running again.",
+  "미리 시작해 끝낸 카드 {ids}의 답은 다시 돌지 않고 그 카드 차례에 그 답으로 판정해.": "Cards {ids} started early and finished; they don't run again, and their answers are judged at their turn.",
+  "미리 시작한 카드 {ids}가 끝나면 일시정지해.": "Cards {ids} started early and are still running; the goal pauses once they finish.",
   "미리 시작했다가 오류로 끝난 카드 {ids}는 그 카드 차례에 오류로 물어.": "Cards {ids} started early and ended with an error; you'll be asked about the error at their turn.",
   "미리 시작했다가 끝나지 못한 카드 {ids}는 새 대화로 다시 해.": "Cards {ids} started early but didn't finish; they run again in a new conversation.",
 };

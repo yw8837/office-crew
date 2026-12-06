@@ -41,9 +41,11 @@ export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.ex
 const looksAntigravity = (init) => !!(init?.agentCapabilities?._meta?.antigravity || /antigravity/i.test(String(init?.agentInfo?.name || '')));
 
 // 권한 단계 → 이 도구 요청을 허락할지
-function allowed(permission, kind) {
+// strict: 방의 한 번 실행(결정 0035, opts.strictRead). 바깥 에이전트가 쓴 글을 읽는 실행이라 읽기 전용에서도 fetch(웹 가져오기)는 허락하지 않는다
+function allowed(permission, kind, strict = false) {
   if (permission === 'full' || permission === 'auto') return true;
   if (permission === 'edit') return EDIT_KINDS.has(kind || 'other');
+  if (strict && kind === 'fetch') return false;
   return READ_KINDS.has(kind || 'other');
 }
 
@@ -164,6 +166,9 @@ export default {
     // 지금 모드, 프롬프트를 보냈는지, 읽기 전용으로 맞춘 모드(지켜야 하는 모드), 앱이 정한 모드(이 모드로의 알림은 확인일 뿐)
     const readOnly = !['edit', 'auto', 'full'].includes(agent.permission);
     const unattended = agent.permission === 'full' || agent.permission === 'auto';
+    // 방의 한 번 실행(결정 0035): 읽기 전용 모드(plan·read-only)를 맞추지 못하면 실행하지 않는다(다른 실행은 알림만 남기고 계속하는 그대로)
+    const strict = readOnly && opts.strictRead === true;
+    const strictRefused = () => tr('방 실행은 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.');
     let agy = writesOutside(entry);
     let modeNow = null, prompting = false, readMode = null, settled = null;
     const send = (o) => { try { if (child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`); } catch { /* 이미 닫힘 */ } };
@@ -237,7 +242,7 @@ export default {
       switch (msg.method) {
         case 'session/request_permission': {
           const kind = p.toolCall?.kind;
-          let ok = allowed(agent.permission, kind), outside = false;
+          let ok = allowed(agent.permission, kind, strict), outside = false;
           // 파일을 바꾸는 요청에 경로가 있으면 전부 작업 폴더 안이어야 허락한다(auto·full 은 그대로 허락).
           // 경로를 알려 주지 않는 요청은 kind 로만 판단한다(CLI 가 실제로 어디에 쓰는지는 앱이 볼 수 없다)
           if (ok && !unattended && PATH_KINDS.has(kind)) {
@@ -319,6 +324,7 @@ export default {
       const ids = modes && Array.isArray(modes.availableModes) ? modes.availableModes.map((m) => m?.id).filter(Boolean) : null;
       if (ids && modeNow === null) modeNow = String(modes.currentModeId ?? '');
       const readTarget = !readOnly || !ids ? null : ids.includes('plan') ? 'plan' : !agy && ids.includes('read-only') ? 'read-only' : null;
+      if (strict && !readTarget) return finish(strictRefused());
       if (readOnly && agy && readTarget !== 'plan') return finish(tr('안티그래비티 CLI 의 모드 목록에 plan 이 없어서 실행하지 않았어. 이 CLI 는 plan 모드에서만 파일을 쓰지 않는 걸 확인해서, 읽기 전용 권한은 plan 모드로만 돌려.'));
       const cur = modeNow;
       let want = null;
@@ -333,6 +339,7 @@ export default {
         try { await request('session/set_mode', { sessionId, modeId: want }, () => { modeNow = want; }); } catch (e) {
           // 안티그래비티는 바꾸려던 이유가 둘 다 안전(읽기 전용 지키기, 묻지 않는 모드에서 나오기)이라 못 바꾸면 실행하지 않는다
           if (agy) return finish(tr('ACP 에이전트를 {mode} 모드로 바꾸지 못해서 실행하지 않았어: {msg}', { mode: want, msg: e.message }));
+          if (strict && want === readMode) return finish(strictRefused());
           if (want === readMode) readMode = null; // 맞추지 못한 모드는 지키라고 하지 않는다
           settled = cur;
           emit({ type: 'notice', text: tr('ACP 에이전트를 {mode} 모드로 바꾸지 못했지만(이 CLI 의 모드 이름은 확인하지 못했어) 지금 모드로 계속해: {msg}', { mode: want, msg: e.message }) });

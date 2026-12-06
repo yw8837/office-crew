@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { VERSION, PUBLIC_DIR, HOST, PORT, homeDir, dataDirs, ensureDirs, unsafeWorkdir } from './config.js';
+import { VERSION, ROOT, PUBLIC_DIR, HOST, PORT, homeDir, dataDirs, ensureDirs, unsafeWorkdir } from './config.js';
 import { cleanAvatar, cleanSkin } from './media.js';
 import { Store, newId, DEMO_AGENT_IDS } from './store.js';
 import { Bus } from './bus.js';
@@ -33,6 +33,7 @@ import { alive } from './mission.js';
 import { cleanTier, cleanLadder } from './mission.js';
 import { browserRoute, browserProfileRoute, cleanBrowserSettings } from './browser.js';
 import { exportRun } from './report.js';
+import { Rooms } from './room.js';
 import os from 'node:os';
 
 const MIME = {
@@ -247,6 +248,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const board = new Board({ store, orch, bus, appHome: dirs.home });
   const phone = new PhoneNotify({ store, bus, onError: () => bus.emit('settings', publicSettings()) });
   const token = loadToken(home);
+  // 방(결정 0035): 바깥 에이전트가 참가 코드로 들어오는 곳. 앱 토큰과 다른 길(아래 /api/room-bridge/)로만 닿는다
+  // secrets: 방에 올리기 전에 "답하게 하기"의 답에서 찾는 값(앱 토큰. 참가 코드는 방이 해시로 찾는다)
+  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: () => [token] });
   let actualPort = port;
 
   const publicSettings = () => {
@@ -990,6 +994,35 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     return { changed };
   });
 
+  // ── 방(결정 0035): 화면 쪽(앱 토큰). 바깥 에이전트는 아래 방 전용 길(/api/room-bridge/)로만 들어온다 ──
+  const ROOM = 'room-[a-z0-9]+';
+  const ROOM_BODY = 64 * 1024;
+  route('GET', '/api/rooms', () => rooms.list());
+  route('POST', '/api/rooms', async (req) => rooms.create((await readJson(req, ROOM_BODY)).name));
+  route('GET', `/api/rooms/(${ROOM})`, (req, url, [id]) => rooms.view(id));
+  route('POST', `/api/rooms/(${ROOM})/members`, async (req, url, [id]) => rooms.addMember(id, (await readJson(req, ROOM_BODY)).name));
+  // 참가 설정 복사(참가 코드가 든 유일한 응답): 누를 때마다 새 코드(옛 코드는 막힌다). 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
+  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js') }));
+  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/cut`, (req, url, [id, mid]) => rooms.cutMember(id, mid));
+  route('POST', `/api/rooms/(${ROOM})/posts`, async (req, url, [id]) => rooms.userPost(id, (await readJson(req, ROOM_BODY)).text));
+  route('POST', `/api/rooms/(${ROOM})/tasks`, async (req, url, [id]) => {
+    const b = await readJson(req, ROOM_BODY);
+    return rooms.createTask(id, { title: b.title, body: b.body, memberId: b.memberId, fromDraft: b.fromDraft === true });
+  });
+  route('POST', `/api/rooms/(${ROOM})/tasks/(task-[a-z0-9]+)/(reassign|cancel|answer)`, async (req, url, [id, tid, act]) => {
+    const b = await readJson(req, ROOM_BODY);
+    if (act === 'cancel') return rooms.cancelTask(id, tid);
+    if (act === 'answer') return rooms.answer(id, tid, { text: b.text, choice: b.choice }); // choice: 바깥 에이전트가 단 보기의 번호(1부터)
+    return rooms.reassign(id, tid, { memberId: b.memberId || null, confirm: b.confirm === true });
+  });
+  // 답하게 하기·과제 초안 쓰게 하기: 사용자가 누를 때만 한 번 실행(끝나면 room 이벤트)
+  route('POST', `/api/rooms/(${ROOM})/(reply|draft)`, async (req, url, [id, kind]) => {
+    const b = await readJson(req, ROOM_BODY);
+    const { started, sessionId } = rooms.startRun(id, { kind, agentId: b.agentId, hint: b.hint });
+    return { started, sessionId };
+  });
+  route('DELETE', `/api/rooms/(${ROOM})/draft`, (req, url, [id]) => rooms.clearDraft(id));
+
   // ── 저장공간(용량 보기·확인 후 정리) ──
   route('GET', '/api/storage', () => storageReport(dirs, store));
   route('POST', '/api/storage/cleanup', async (req) => {
@@ -1013,6 +1046,15 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       const origin = req.headers.origin;
       if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) throw new HttpError(403, tr('Origin 거부'));
 
+      // 방 전용 길(결정 0035): 앱 토큰 대신 참가 코드(X-Room-Code 머리글. 주소에는 받지 않는다)만 받고 방 도구 일곱만 한다. Host·Origin 검사는 위에서 그대로 했다.
+      // 앱 토큰으로는 이 길을 못 쓰고, 참가 코드로는 아래 기존 API 를 못 쓴다(토큰 검사에서 거절된다)
+      if (url.pathname.startsWith('/api/room-bridge/')) {
+        if (req.method !== 'POST') throw new HttpError(405, tr('허용 안 됨'));
+        const code = req.headers['x-room-code'];
+        const body = await readJson(req, ROOM_BODY);
+        send(res, 200, rooms.bridge(typeof code === 'string' ? code : '', url.pathname.slice('/api/room-bridge/'.length), body?.args));
+        return;
+      }
       if (url.pathname.startsWith('/api/')) {
         const t = req.headers['x-office-token'] || url.searchParams.get('token');
         if (t !== token) throw new HttpError(401, tr('토큰이 맞지 않아. 페이지를 새로고침해줘.'));
@@ -1069,7 +1111,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   }
 
   return {
-    server, store, bus, orch, providers, catalog, usage, token, dirs, scheduler, watch, board, phone, memory, notes,
+    server, store, bus, orch, providers, catalog, usage, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);

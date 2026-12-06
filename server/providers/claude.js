@@ -58,12 +58,13 @@ function permArgs(p) {
 // 절대 경로 → Claude Code 권한 규칙의 절대 경로 표기(//c/Users/…)
 const ruleRoot = (p) => `//${path.resolve(p).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/^\/+/, '')}`;
 
-// 에이전트가 로그인 파일과 앱 비밀(API 키가 든 설정·접속 토큰), 진짜 브라우저 방식의 앱 전용 프로필(로그인 쿠키·토큰, 결정 0034)을 읽지 못하게 한다(이 실행에만 더하는 설정, 기존 설정은 그대로).
+// 에이전트가 로그인 파일과 앱 비밀(API 키가 든 설정·접속 토큰), 진짜 브라우저 방식의 앱 전용 프로필(로그인 쿠키·토큰, 결정 0034),
+// 방 폴더(참가 코드의 해시·바깥 글, 결정 0035)를 읽지 못하게 한다(이 실행에만 더하는 설정, 기존 설정은 그대로).
 // Read 계열 도구만 막는다. 명령 실행까지 허락한 에이전트의 셸은 막지 못한다
 function crewSettings(appHome) {
   const app = ruleRoot(appHome);
   const paths = ['//**/.credentials.json', '//**/.codex/auth.json', '//**/.hermes/auth.json', '//**/.gemini/oauth_creds.json', '//**/.gemini/google_accounts.json',
-    `${app}/settings.json`, `${app}/.token`,`${app}/accounts/*/auth.json`, `${app}/browser-profile/**`];
+    `${app}/settings.json`, `${app}/.token`,`${app}/accounts/*/auth.json`, `${app}/browser-profile/**`, `${app}/rooms/**`];
   if (process.env.CODEX_HOME) paths.push(`${ruleRoot(process.env.CODEX_HOME)}/auth.json`);
   return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) } });
 }
@@ -148,12 +149,17 @@ export default {
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     // 앱이 붙인 내장 커넥터(결정 0029): 고른 도구만 도구 이름마다 묻지 않고 쓰게 하고(앱은 권한 질문을 받지 못한다), 위험 도구는 Claude 의 도구 목록에서 빼고,
     // 파일을 쓰는 인자(filename)를 준 호출은 거부한다(인자 규칙은 설정 파일에선 건너뛰어서 --disallowedTools 로만 준다). 전부 허용(건너뛰기)에서는 허용 목록이 아무것도 줄이지 않아 차단 목록만 남는다
+    const deny = [];
     for (const c of opts.connectors || []) {
       if (!c.tools) continue;
       if (c.tools.allow?.length) args.push('--allowedTools', ...c.tools.allow.map((n) => `mcp__${c.key}__${n}`));
-      const deny = [...(c.tools.deny || []).map((n) => `mcp__${c.key}__${n}`), ...(c.tools.denyArgs || []).map(({ tool, arg }) => `mcp__${c.key}__${tool}(${arg}:*)`)];
-      if (deny.length) args.push('--disallowedTools', ...deny);
+      deny.push(...(c.tools.deny || []).map((n) => `mcp__${c.key}__${n}`), ...(c.tools.denyArgs || []).map(({ tool, arg }) => `mcp__${c.key}__${tool}(${arg}:*)`));
     }
+    // 방(결정 0035): 사용자가 참가 명령을 Claude Code 의 사용자 범위에 넣었으면 앱이 띄운 이 실행에도 방 도구가 붙을 수 있어서, 지금 있는 방마다
+    // 그 서버의 도구를 통째로 뺀다(문서: 이름만 쓴 거부 규칙은 도구를 목록에서 빼고, mcp__<서버> 는 그 서버의 모든 도구에 맞는다).
+    // 방의 한 번 실행은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
+    deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead ? ['WebFetch', 'WebSearch'] : []));
+    if (deny.length) args.push('--disallowedTools', ...deny);
     for (const d of addDirs) args.push('--add-dir', d);
     if (agent.light) args.push('--safe-mode');
 

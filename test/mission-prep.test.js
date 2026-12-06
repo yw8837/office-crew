@@ -105,8 +105,8 @@ async function team3(tag) {
   const tm = await mkTeam(`${tag}팀`, [{ label: '조사', agentIds: [r.id] }, { label: '분석', agentIds: [a.id] }, { label: '빌드', agentIds: [b.id] }]);
   return { r, a, b, tm };
 }
-// 준비 대목이 다 붙은 기본 팀의 호출 수: 목표 1 + 훑어보기 1 + 질문 1 + 조사 3 + 회의(참석자 2명, 2바퀴) 4 + 일 3 + 검수 1
-const FULL = 1 + 1 + 1 + 3 + 4 + 3 + 1;
+// 준비 대목이 다 붙은 기본 팀의 호출 수: 목표 1 + 훑어보기 1 + 질문 1 + 조사 3 + 회의(참석자 2명, 2바퀴) 4 + 일 3 + 검수 1 + 끝난 뒤 진행자 정리 1(결정 0025 개정)
+const FULL = 1 + 1 + 1 + 3 + 4 + 3 + 1 + 1;
 
 // 같은 데이터 폴더로 앱을 새로 만든다(켜기·다시 켜기). 앱 하나를 다루는 손잡이를 돌려준다
 async function reopen() {
@@ -380,7 +380,7 @@ test('3. 조사·회의의 모든 호출은 --resume 없이 뜨고 세션의 CLI
   assert.ok(first.texts[0].includes('[사용자 추가 지시]\n- 표로 정리해 줘 노트1') && first.args.includes('--resume') && first.args.includes('claude-sess-r0'), '첫 일 단계는 이어 가던 대화로, 추가 지시와 함께');
   assert.ok(S(sid).mission.notes.every((n) => n.used));
   // 준비 답은 기억 대상에서 빠진다(기억을 켠 세션에서도 넣지 않는다: #remember 가 prep 표시를 본다)
-  assert.deepEqual(agentMsgs(S(sid), (x) => x.prep).map((x) => x.prep.kind), ['scan', 'questions', 'research', 'research', 'research', 'meeting', 'meeting', 'meeting', 'meeting'], '준비 회의 차례도 prep');
+  assert.deepEqual(agentMsgs(S(sid), (x) => x.prep).map((x) => x.prep.kind), ['scan', 'questions', 'research', 'research', 'research', 'meeting', 'meeting', 'meeting', 'meeting', 'sum'], '준비 회의 차례도 prep(맨 끝은 끝난 뒤 진행자 정리)');
   assert.ok(agentMsgs(S(sid), (x) => x.prep).every((x) => x.once));
 });
 
@@ -440,7 +440,7 @@ test('5. 질문 블록 깨짐: 한 번 깨지면 같은 실행에서 다시 요�
   assert.deepEqual([run.stages[1].status, run.stages[1].note, run.stages[2].count], ['done', '질문 하나로', 1]);
   assert.ok(m.log.some((x) => x.text === '조사 질문을 받지 못해서 질문 하나("이 목표를 이루려면 먼저 알아야 할 사실")로 조사해.'));
   assert.ok(agentMsgs(S(two), (x) => x.prep?.kind === 'questions').at(-1).blocks.some((b) => b.text === '다시 요청했는데도 조사 질문 블록을 읽지 못했어. 질문 하나로 조사할게.'));
-  assert.equal(m.calls.used, 1 + 1 + 2 + 1 + 4 + 3 + 1);
+  assert.equal(m.calls.used, 1 + 1 + 2 + 1 + 4 + 3 + 1 + 1);
 });
 
 test('6. 조사 역할이 없는 팀은 조사가 잠기고(켜서 보내면 409 와 지금 값), 회의만 할 수 있다. 참석자가 모자란 팀은 회의도 잠긴다', async () => {
@@ -488,7 +488,7 @@ test('7. prep 을 끈 확인은 지금처럼 바로 일한다(옛 화면처럼 p
   const off = await goal(tm.id, '', { prep: { research: false, meeting: false } });
   await done(off);
   assert.deepEqual(S(off).runs.at(-1).stages.map((x) => x.mission || x.label), ['조사', '분석', '빌드', 'review']);
-  assert.deepEqual([S(off).mission.status, S(off).mission.calls.used, S(off).mission.research], ['done', 1 + 3 + 1, null]);
+  assert.deepEqual([S(off).mission.status, S(off).mission.calls.used, S(off).mission.research], ['done', 1 + 3 + 1 + 1, null]);
   assert.ok(S(off).mission.log.some((x) => x.text === '조사·회의 없이 바로 일해.'));
   // prep 칸이 없는 확인(옛 화면): 조사·회의 없이, 그 줄도 남기지 않는다
   const old = await goal(tm.id, '', { prep: null });
@@ -641,7 +641,9 @@ test('12. 호출이 모자라면 부가 일부터: 남은 호출이 상한의 4�
   const conclude = prompts(from).find((p) => p.includes('[회의 — 결론 내기]') && p.includes('[회의 안건]'));
   assert.ok(conclude.includes('확인 못 함: 남은 호출이 적어서 회의 중 조사를 껐어.'));
   assert.ok(!prompts(from).some((p) => p.includes('[회의 — 차례 발언') && p.includes('이번 회의에서 남은 조사')), '차례 프롬프트에 질문 안내도 없다');
-  assert.equal(s.mission.calls.used, 27 + FULL - 1, '목표 차례 1번은 확인 전에 센 값(27)에 들어 있다');
+  // 목표 차례 1번은 확인 전에 센 값(27)에 들어 있다. 검수 뒤 40/40 이라 진행자 정리(결정 0025 개정)는 남은 호출이 없어 돌지 않는다
+  assert.equal(s.mission.calls.used, 27 + FULL - 2, '목표 차례 1번은 확인 전에 센 값(27)에 들어 있고, 진행자 정리는 호출 상한에 걸려 빠진다');
+  assert.equal(s.messages.find((x) => x.kind === 'report').summary?.why, 'cap');
 });
 
 test('13. 끊김 4대목 이어서: 훑어보기·조사 질문·조사·준비 회의 중에 끊기면 그 대목부터 다시(끝난 대목은 안 돌고, 조사는 안 끝난 질문만, 회의는 1바퀴부터). 저절로 안 돈다. 저장된 대화가 있어도 준비 대목은 새 대화이고 그 대화는 그대로, 일 단계에는 조사 글이 표식 안에만', async () => {
@@ -718,7 +720,8 @@ test('14. 조사·준비 회의의 답(훑어보기·조사 질문·조사·준�
     const hits = async (q) => (await mem.search(q, { budget: 8000 })).hits.filter((h) => h.sessionId === sid);
     assert.ok((await hits('은행나무 보고서')).some((h) => h.role === 'user'), '요청은 들어간다');
     const prepIds = new Set(agentMsgs(S(sid), (x) => x.prep).map((x) => x.id));
-    assert.equal(prepIds.size, 5 + 4, '훑어보기·질문·조사 3·준비 회의 4');
+    assert.equal(prepIds.size, 5 + 4 + 1, '훑어보기·질문·조사 3·준비 회의 4·끝난 뒤 진행자 정리 1');
+    assert.ok(!(await hits('가짜 정리 카드를 끝냈고')).some((h) => prepIds.has(h.messageId)), '진행자 정리(결정 0025 개정)도 안 들어간다');
     assert.ok(!(await hits('안녕하세요')).some((h) => prepIds.has(h.messageId)), '준비 회의 차례도 안 들어간다');
     for (const q of ['가짜 조사 찾은 사실이야', '가짜 훑어보기 주제는 정리야', '질문을 뽑았어 가짜 질문']) assert.ok(!(await hits(q)).some((h) => prepIds.has(h.messageId)), q);
     const work = agentMsgs(S(sid), (x) => x.runId === S(sid).runs.at(-1).id && x.stageIndex === 5)[0];

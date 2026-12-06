@@ -187,6 +187,11 @@ function planAnswer(roster) {
 }
 const cardTurn = (prompt) => String(prompt).match(new RegExp(`^${esc(tr('[일 카드 {id}]')).replace('\\{id\\}', '(k\\d+)')}$`, 'm'))?.[1] || null;
 
+// ── 진행자 정리(결정 0025 개정) ──
+// 정리 프롬프트는 머리 줄 "[완주 정리]"가 있는 읽기 전용 한 번 실행이다. 그 줄이 있으면 도구 없이(파일을 고치지 않는다) 정리 한 단락만 낸다
+const isSumTurn = (prompt) => String(prompt).split('\n').includes(tr('[완주 정리]'));
+const sumAnswer = () => tr('데모 목표를 끝냈어. 카드는 데모라 결과 파일만 만들었고 실제로 확인한 것은 없어. 먼저 완주 보고의 확인 못 한 것과 카드 줄을 봐 줘.');
+
 export default {
   id: 'mock', get label() { return tr('데모'); }, get sub() { return tr('가상 에이전트 · 사용량 0'); }, kind: 'mock', color: '#64748b',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -216,9 +221,11 @@ export default {
       const review = !phase && !goal ? reviewTurn(prompt) : null;
       const prep = !phase && !goal && !review ? prepTurn(prompt) : null;
       const plan = !phase && !goal && !review && !prep ? planTurn(prompt) : null;
-      const card = !phase && !goal && !review && !prep && !plan ? cardTurn(prompt) : null;
-      // 회의 중과 목표 잡기·기준 판정·조사 질문·일 계획 차례에는 도구를 쓰지 않는다(파일을 고치지 말라는 지시와 같게). 훑어보기·조사는 웹 검색만
-      for (const [name, input, ms] of (phase || goal || review || plan || prep?.kind === 'questions' ? [] : prep ? PLANS().조사.slice(0, 1) : PLANS()[roleKey(agent.role)] || [])) {
+      const sum = !phase && !goal && !review && !prep && !plan && isSumTurn(prompt);
+      const card = !phase && !goal && !review && !prep && !plan && !sum ? cardTurn(prompt) : null;
+      const quiet = phase || goal || review || plan || sum || prep?.kind === 'questions';
+      // 회의 중과 목표 잡기·기준 판정·조사 질문·일 계획·진행자 정리 차례에는 도구를 쓰지 않는다(파일을 고치지 말라는 지시와 같게). 훑어보기·조사는 웹 검색만
+      for (const [name, input, ms] of (quiet ? [] : prep ? PLANS().조사.slice(0, 1) : PLANS()[roleKey(agent.role)] || [])) {
         if (stopped) break;
         const id = `t${++n}`;
         emit({ type: 'tool', id, name, input, status: 'running' });
@@ -228,11 +235,11 @@ export default {
         }
         emit({ type: 'tool', id, name, status: 'done', output: tr('{name} 완료(데모)', { name }) });
       }
-      if ((phase || goal || review || plan || prep?.kind === 'questions') && !stopped) await wait(1200); // 읽고 생각하는 시간
-      // 일 카드 차례는 역할 답 뒤에 끝의 두 칸(바꾼 파일·다음 카드가 알아야 할 것)을 붙인다
-      const tail = card ? `\n\n${tr('바꾼 파일')}: ${agent.permission === 'plan' ? tr('없음') : resultFile()}\n${tr('다음 카드가 알아야 할 것')}: ${tr('{id} 카드는 데모라 결과 파일 하나만 만들었어.', { id: card })}` : '';
+      if (quiet && !stopped) await wait(1200); // 읽고 생각하는 시간
+      // 일 카드 차례는 역할 답 뒤에 끝의 세 칸(바꾼 파일·다음 카드가 알아야 할 것·남은 것)을 붙인다
+      const tail = card ? `\n\n${tr('바꾼 파일')}: ${agent.permission === 'plan' ? tr('없음') : resultFile()}\n${tr('다음 카드가 알아야 할 것')}: ${tr('{id} 카드는 데모라 결과 파일 하나만 만들었어.', { id: card })}\n${tr('남은 것')}: ${tr('데모라 실제로 확인한 것은 없어.')}` : '';
       const body = phase ? meetingAnswer(phase, roleKey(agent.role), isOpposer(prompt), asksCheck(prompt), prompt) : goal ? goalAnswer(prompt) : review ? reviewAnswer(review)
-        : prep ? prepAnswer(prep, prompt) : plan ? planAnswer(plan) : answer(roleKey(agent.role), agent.name, prompt) + tail;
+        : prep ? prepAnswer(prep, prompt) : plan ? planAnswer(plan) : sum ? sumAnswer() : answer(roleKey(agent.role), agent.name, prompt) + tail;
       for (let i = 0; i < body.length && !stopped;) {
         const step = 2 + Math.floor(Math.random() * 5);
         const piece = body.slice(i, i + step);

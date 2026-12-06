@@ -68,31 +68,32 @@ test('1. 어림 순수 함수: 단계표·일 카드 방식, 조사·회의 조�
   // 조사 → 분석(진행자) → 빌드 → 검수(기준 판정으로 대신해 빠질 수 있다). 목표 잡기에 1번 썼다
   const t1 = T(['l'], ['s'], ['b'], ['r']);
   const e = (o) => estimateCalls(t1, A, { lead: 'l', spent: 1, ...o });
-  const pick = (min, max) => ({ min, max, returns: RETURN_CAP, cap: MISSION_CALL_CAP, spent: 1 });
-  // 단계표: 1(목표) + 3(남은 일 단계) + 1(판정) = 5, 최대 + 되돌림 1번 × (마지막 일 단계 1 + 판정 1)
-  assert.deepEqual(e({ work: 'stages' }), pick(5, 7));
+  const pick = (min, max) => ({ min, max, returns: RETURN_CAP, cap: MISSION_CALL_CAP, spent: 1, sum: 1 }); // sum: 어림에 든 진행자 정리(결정 0025 개정)
+  // 단계표: 1(목표) + 3(남은 일 단계) + 1(판정) + 1(끝난 뒤 진행자 정리, 결정 0025 개정) = 6, 최대 + 되돌림 1번 × (마지막 일 단계 1 + 판정 1)
+  assert.deepEqual(e({ work: 'stages' }), pick(6, 8));
   // 조사 3~8(훑어보기 1 + 질문 뽑기 1 + 질문 1~6), 회의(참석자 2명·2바퀴 = 4, 회의 중 조사 최대 3)
-  assert.deepEqual(e({ work: 'stages', prep: { research: true } }), pick(8, 15));
-  assert.deepEqual(e({ work: 'stages', prep: { meeting: true } }), pick(9, 14));
-  assert.deepEqual(e({ work: 'stages', prep: { research: true, meeting: true } }), pick(12, 22));
+  assert.deepEqual(e({ work: 'stages', prep: { research: true } }), pick(9, 16));
+  assert.deepEqual(e({ work: 'stages', prep: { meeting: true } }), pick(10, 15));
+  assert.deepEqual(e({ work: 'stages', prep: { research: true, meeting: true } }), pick(13, 23));
   // 남긴 검수 단계는 한 단계로 돈다(되돌릴 곳은 그대로 빌드)
-  assert.deepEqual(e({ work: 'stages', keep: [3] }), pick(6, 8));
+  assert.deepEqual(e({ work: 'stages', keep: [3] }), pick(7, 9));
   // 일 카드: 계획 1 + 카드 1~CARD_COUNT, 되돌림은 마지막 카드 단계(한 단계에 한 사람 한 장 → 최대 명단 수 3) + 판정
-  assert.deepEqual(e({ work: 'cards' }), pick(1 + 2 + 1, 1 + 1 + CARD_COUNT + 1 + (3 + 1)));
-  assert.deepEqual(e({ work: 'cards', prep: { research: true, meeting: true } }), pick(4 + 3 + 4, 13 + 8 + 7));
+  assert.deepEqual(e({ work: 'cards' }), pick(1 + 2 + 1 + 1, 1 + 1 + CARD_COUNT + 1 + (3 + 1) + 1));
+  assert.deepEqual(e({ work: 'cards', prep: { research: true, meeting: true } }), pick(4 + 3 + 4 + 1, 13 + 8 + 7 + 1));
   // 회의 단계(참석자 3명 = 1바퀴 합의면 5, 아니면 7) + 승인 관문이 있는 검수 단계(빠지지 않는다). 일 카드는 못 쓴다(관문·회의)
   const t2 = T({ agentIds: ['l', 's', 'w'], meeting: { chairId: 'l', rounds: 2 } }, ['b', 'w'], { agentIds: ['r'], approve: true });
   const p2 = estimateParts(t2, A, { lead: 'l', spent: 1 });
   assert.equal(p2.cards, null);
   assert.deepEqual(p2.stages.map((x) => [x.index, x.min, x.max, x.review, x.drop, x.last]), [[0, 5, 7, false, false, 1], [1, 2, 2, false, false, 2], [2, 1, 1, true, false, 1]]);
-  // 1 + 회의 5~7 + 2 + 1 + 판정 1 = 10~12, 되돌림은 마지막 일 단계(빌드·작성 2명) + 판정 = 3
-  assert.deepEqual(estimateCalls(t2, A, { lead: 'l', spent: 1, work: 'cards' }), pick(10, 12 + 3), '일 카드를 못 쓰는 팀은 단계표로 센다');
+  // 1 + 회의 5~7 + 2 + 1 + 판정 1 + 정리 1 = 11~13, 되돌림은 마지막 일 단계(빌드·작성 2명) + 판정 = 3
+  assert.deepEqual(estimateCalls(t2, A, { lead: 'l', spent: 1, work: 'cards' }), pick(11, 13 + 3), '일 카드를 못 쓰는 팀은 단계표로 센다');
   // 검수 단계뿐인 팀: 남기기에 따라 되돌릴 곳이 바뀐다(남은 마지막 단계)
   const t3 = T({ agentIds: ['r'], approve: true }, ['r2', 'r3']);
-  assert.deepEqual(estimateCalls(t3, A, { lead: 'r', spent: 1 }), pick(3, 5));
-  assert.deepEqual(estimateCalls(t3, A, { lead: 'r', spent: 1, keep: [1] }), pick(5, 8));
-  // 검수자가 없으면 판정도 자동 되돌림도 없다
-  assert.deepEqual(estimateCalls(T(['l']), A, { lead: 'l', spent: 2 }), { min: 3, max: 3, returns: 0, cap: MISSION_CALL_CAP, spent: 2 });
+  assert.deepEqual(estimateCalls(t3, A, { lead: 'r', spent: 1 }), pick(4, 6));
+  assert.deepEqual(estimateCalls(t3, A, { lead: 'r', spent: 1, keep: [1] }), pick(6, 9));
+  // 검수자가 없으면 판정도 자동 되돌림도 없다(받아들여 끝내면 진행자 정리는 돈다). 진행자가 명단에 없으면 정리도 세지 않는다
+  assert.deepEqual([estimateCalls(T(['l']), A, { lead: '없음', spent: 2 }).min, estimateCalls(T(['l']), A, { spent: 2 }).min], [3, 3]);
+  assert.deepEqual(estimateCalls(T(['l']), A, { lead: 'l', spent: 2 }), { min: 4, max: 4, returns: 0, cap: MISSION_CALL_CAP, spent: 2, sum: 1 });
   // 화면의 더하기(sumEstimate)가 고르는 되돌릴 단계는 서버의 reviewPlan 과 같다(남기기 조합마다)
   for (const [team, lead] of [[t1, 'l'], [t2, 'l'], [t3, 'r']]) {
     const parts = estimateParts(team, A, { lead });
@@ -105,7 +106,7 @@ test('1. 어림 순수 함수: 단계표·일 카드 방식, 조사·회의 조�
     }
   }
   // 옛 카드(조각 없음)도 깨지지 않는다
-  assert.deepEqual(sumEstimate(undefined), { min: 0, max: 0, returns: 0, cap: 0, spent: 0 });
+  assert.deepEqual(sumEstimate(undefined), { min: 0, max: 0, returns: 0, cap: 0, spent: 0, sum: 0 });
 });
 
 test('2. 구독 한도 % 줄: 받은 기록 중 유효한 창만(지난 창·사용률 없는 창은 빼고, 보일 창이 없으면 줄이 없다), 몇 분 전 기록인지', () => {
@@ -140,11 +141,11 @@ test('3. 서버·화면 값 일치: 카드의 어림 조각을 화면처럼 더�
   assert.deepEqual(c.providers, ['claude'], '구독 한도 줄에 보일 프로바이더(팀원이 정한 AI)');
   const droppable = c.review.droppable.map((d) => d.index);
   assert.deepEqual([c.estimate.spent, droppable], [1, [3]]);
-  // 화면이 더한 값을 손으로 센 값과 대조(목표 1 · 조사 3~8 · 회의 참석자 2명 4~7 · 남은 일 단계 3 · 판정 1 · 되돌림 1번 × (빌드 1 + 판정 1) · 일 카드 2~7, 되돌림 때 명단 3명)
-  const S2 = (min, max) => ({ min, max, returns: 1, cap: MISSION_CALL_CAP, spent: 1 });
+  // 화면이 더한 값을 손으로 센 값과 대조(목표 1 · 조사 3~8 · 회의 참석자 2명 4~7 · 남은 일 단계 3 · 판정 1 · 되돌림 1번 × (빌드 1 + 판정 1) · 일 카드 2~7, 되돌림 때 명단 3명 · 진행자 정리 1)
+  const S2 = (min, max) => ({ min, max, returns: 1, cap: MISSION_CALL_CAP, spent: 1, sum: 1 });
   for (const [pick, want] of [
-    [{ work: 'stages' }, S2(5, 7)], [{ work: 'stages', research: true, meeting: true }, S2(12, 22)], [{ work: 'stages', kept: [3] }, S2(6, 8)],
-    [{ work: 'cards' }, S2(4, 13)], [{ work: 'cards', research: true, meeting: true }, S2(11, 28)], [{ work: 'stages', research: true }, S2(8, 15)],
+    [{ work: 'stages' }, S2(6, 8)], [{ work: 'stages', research: true, meeting: true }, S2(13, 23)], [{ work: 'stages', kept: [3] }, S2(7, 9)],
+    [{ work: 'cards' }, S2(5, 14)], [{ work: 'cards', research: true, meeting: true }, S2(12, 29)], [{ work: 'stages', research: true }, S2(9, 16)],
   ]) assert.deepEqual(sumEstimate(c.estimate, pick), want, JSON.stringify(pick));
   for (const work of ['stages', 'cards']) {
     for (const research of [false, true]) {

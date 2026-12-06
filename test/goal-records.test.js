@@ -211,7 +211,9 @@ test('4. 배정 기록(목표): 진행 기록의 배정 줄은 이유에 auto �
     });
     await done(sid);
     const s = S(sid);
-    const lines = s.mission.log.filter((x) => x.kind === 'route');
+    // 끝난 뒤 진행자 정리(결정 0025 개정)도 보통 답처럼 배정 줄을 남긴다(진행자가 지운 계정을 가리키면 그 답도 다른 AI 로 돈다). 여기서는 일 단계까지의 줄만 센다
+    const sumIds = new Set(agentMsgs(s, (m) => m.prep?.kind === 'sum').map((m) => m.id));
+    const lines = s.mission.log.filter((x) => x.kind === 'route' && !sumIds.has(x.msgId));
     const whose = (x) => agentMsgs(s, (m) => m.id === x.msgId)[0]?.agentId;
     const msgOf = (id) => agentMsgs(s, (m) => m.agentId === id && !m.goalDraft && !m.review)[0];
     // 자동 라우팅만: 답에는 남고 진행 기록에는 줄이 없다

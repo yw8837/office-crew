@@ -76,6 +76,9 @@ const calls = (from) => {
   return out;
 };
 const texts = (from) => calls(from).flatMap((x) => x.texts);
+// 끝난 뒤 진행자 정리(결정 0025 개정): 목표가 통과·받아들임으로 끝나면 맨 끝에 한 번 더 뜬다. 이어서 다시 돈 일을 세는 시험은 그 한 번을 확인하고 뺀다
+const isSum = (c) => !!c && c.texts.some((p) => /^\[완주 정리\]$/m.test(p));
+const untilSum = (from) => { const cs = calls(from); assert.ok(isSum(cs.at(-1)) && cs.filter(isSum).length === 1, '맨 끝에 진행자 정리 한 번'); return cs.slice(0, -1); };
 // 그 사람의 nth 번째 답이 지금 실행에서 도는 중인가(그 단계, 검수 답은 빼고)
 const running = (h, sid, agentId, stageIndex, nth = 1) => {
   const s = h.S(sid);
@@ -214,7 +217,7 @@ test('2. 일 단계 중 끊김 → 이어서: 끊긴 사람만 새 대화로(--r
   await done(h2, sid);
   const m = S2(sid).mission;
   assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-6)));
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 3, '분석·빌드·기준 판정만 돈다(정리는 다시 안 돈다)');
   assert.ok(cs.every((x) => !x.texts.some((p) => p.includes('"정리"를 네가 맡았어'))));
   const [cb, cc, cr] = cs;
@@ -229,7 +232,7 @@ test('2. 일 단계 중 끊김 → 이어서: 끊긴 사람만 새 대화로(--r
   assert.ok(cr.texts[0].includes('[기준 판정 — 1번째 검수]') && !cr.texts[0].includes('[이어서]'));
   assert.equal(cr.texts[0].match(/--- 결과 [0-9a-f]{8} 시작 ---/g).length, 3, '검수 자료에 세 단계 답');
   // 호출 수는 이어서 센다(얼린 디스크의 값부터). 정리 담당의 대화 번호는 끝까지 그대로(검수는 한 번 실행)
-  assert.equal(m.calls.used, snap.mission.calls.used + cs.length);
+  assert.equal(m.calls.used, snap.mission.calls.used + cs.length + 1); // + 진행자 정리
   assert.equal(S2(sid).providerSessions[a.id], aSess);
   assert.equal(S2(sid).runs.length, snap.runs.length + 1);
   const lines = m.log.map((x) => x.text);
@@ -258,7 +261,7 @@ test('3. 기준 판정 중 끊김 → 판정부터(같은 회차를 다시 센�
   await done(h2, sid);
   const m = h2.S(sid).mission;
   assert.deepEqual([m.status, m.round], ['done', 1]);
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 1, '판정 한 번만');
   assert.ok(cs[0].texts[0].startsWith('[기준 판정 — 1번째 검수]') && !cs[0].texts[0].includes('[이어서]'));
   assert.equal(cs[0].texts[0].match(/--- 결과 [0-9a-f]{8} 시작 ---/g).length, 2, '다시 모은 두 단계 답이 검수 자료로');
@@ -325,7 +328,7 @@ test('5. "반영 안 한 추가 지시" 질문에서 끊김 → 호출 0번으�
   assert.equal((await h2.ctl(sid, 'accept')).json.ok, true);
   await done(h2, sid);
   assert.equal(h2.S(sid).mission.status, 'done', '판정은 전부 통과였다');
-  assert.equal(calls(from).length, 0);
+  assert.deepEqual(calls(from).map(isSum), [true], '고른 뒤에는 진행자 정리 한 번만');
   await h2.app.close();
 });
 
@@ -349,8 +352,8 @@ test('6. 호출 상한 대기에서 끊김 → 호출 0번으로 같은 질문, 
   assert.equal((await h2.ctl(sid, 'more')).json.ok, true);
   await done(h2, sid);
   const m = h2.S(sid).mission;
-  assert.equal(calls(from).length, 2, '분석과 기준 판정');
-  assert.deepEqual([m.status, m.calls.cap, m.calls.used], ['done', 22, 2 + 2]);
+  assert.equal(untilSum(from).length, 2, '분석과 기준 판정');
+  assert.deepEqual([m.status, m.calls.cap, m.calls.used], ['done', 22, 2 + 3]);
   await h2.app.close();
 });
 
@@ -373,7 +376,7 @@ test('7. 되돌림 중 끊김 → 되돌림으로 이어 간다: 걸린 기준 �
   await done(h2, sid);
   const m = h2.S(sid).mission;
   assert.deepEqual([m.status, m.returns, m.round], ['done', 1, 2]);
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 2, '분석(되돌림)과 2회차 검수');
   const p = cs[0].texts[0];
   assert.ok(!cs[0].args.includes('--resume'), '끊긴 되돌림 담당은 새 대화');
@@ -415,7 +418,7 @@ test('8. 이어서 두 번: 다시 끊기면 또 이어 간다. 호출 수가 �
   assert.equal(calls(from).length - calls(mid).length, 2, '다시 켠 앱에서는 분석(끝까지)과 빌드(끊김)만 떴다');
   assert.equal(two.snap.mission.calls.used, one.snap.mission.calls.used + 2, '두 번째 끊김까지 센 호출 수가 디스크에 있다');
   assert.equal(m.calls.used, two.snap.mission.calls.used + calls(mid).length, '호출 수가 두 번의 이어서를 지나 이어진다');
-  const cs = calls(mid);
+  const cs = untilSum(mid);
   assert.equal(cs.length, 2, '빌드와 기준 판정');
   assert.ok(cs[0].texts[0].includes('"빌드"를 네가 맡았어') && cs[0].texts[0].includes('[이어서]') && !cs[0].args.includes('--resume'));
   assert.equal(h3.S(sid).providerSessions[b.id], bSess, '두 번째에 끊긴 단계가 아닌 분석 담당의 대화 번호는 그대로');
@@ -530,7 +533,7 @@ test('11. 승인 대기에서 끊김 → 호출 0번으로 같은 승인을 다�
   assert.equal((await h2.ctl(sid, 'approve')).json.ok, true);
   await done(h2, sid);
   assert.equal(h2.S(sid).mission.status, 'done');
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 2, '분석과 기준 판정');
   assert.ok(cs[0].texts[0].includes('"분석"를 네가 맡았어') && cs[0].texts[0].includes(aMsg.text) && !cs[0].texts[0].includes('[이어서]'), '승인한 답이 다음 단계로');
   await h2.app.close();
@@ -561,7 +564,7 @@ test('12. 오류 대기에서 끊김 → 호출 0번으로 같은 질문(다시�
   assert.equal((await h2.ctl(sid, 'skip')).json.ok, true);
   await done(h2, sid);
   assert.equal(h2.S(sid).mission.status, 'done');
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 1, '기준 판정만');
   assert.ok(cs[0].texts[0].startsWith('[기준 판정 — 1번째 검수]') && cs[0].texts[0].includes('정리 결과: 파란색'), '성공한 사람의 답이 검수 자료에');
   await h2.app.close();
@@ -590,7 +593,7 @@ test('13. 정상으로 끄기(app.close) → 다시 켜기 → 이어서: 끄는
   assert.equal((await h2.resume(sid, disk.mission.id)).status, 200);
   await done(h2, sid);
   assert.equal(h2.S(sid).mission.status, 'done');
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 2);
   assert.ok(cs[0].texts[0].includes('[이어서]') && cs[0].texts[0].includes('"분석"를 네가 맡았어'));
   await h2.app.close();
@@ -704,7 +707,7 @@ test('14. 거절과 그 이유(다른 목표·도는 실행·섞인 팀·지시�
   assert.equal((await h2.resume(ok, mid(ok))).status, 409, '이미 이어서 도는 중');
   await done(h2, ok);
   assert.equal(S2(ok).mission.status, 'done');
-  const cs = calls(from);
+  const cs = untilSum(from);
   assert.equal(cs.length, 2, '분석과 기준 판정');
   assert.ok(cs[0].texts[0].includes('정리 결과: 감나무 세 그루'), '디스크의 앞 단계 답을 다시 모아 넘긴다');
   assert.equal((await h2.resume(ok, mid(ok))).status, 409, '끝난 목표');

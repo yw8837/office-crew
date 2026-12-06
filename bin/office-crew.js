@@ -3,12 +3,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createApp } from '../server/index.js';
 import { PORT, homeDir, VERSION } from '../server/config.js';
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
+
+// 방 참가(결정 0035): `office-crew room --port <포트>` 는 서버를 켜지 않고 바깥 에이전트의 MCP 서버로 표준 입출력에서 돈다.
+// 표준 출력에는 MCP 메시지만 나가야 해서 서버 모듈을 불러오기 전에 갈라지고, 도움말·시작 글도 찍지 않는다
+if (argv[0] === 'room') {
+  const { runRoomMcp } = await import('../server/room-mcp.js');
+  await runRoomMcp({ argv: argv.slice(1) });
+  process.exit(0);
+}
 
 if (flag('help') || flag('h')) {
   console.log(`오피스 크루 ${VERSION}
@@ -16,9 +23,13 @@ if (flag('help') || flag('h')) {
   --port     서버 포트(기본 ${PORT})
   --home     데이터 폴더(기본 ~/.office-crew)
   --no-open  창을 열지 않음
-  --browser  앱 창 대신 기본 브라우저 탭으로 열기`);
+  --browser  앱 창 대신 기본 브라우저 탭으로 열기
+       office-crew room [--port 4317]
+  방 참가 프로그램(MCP 서버). 바깥 에이전트가 띄우고, 참가 코드는 환경 변수 OFFICE_CREW_ROOM_CODE 로 받는다(앱의 방 화면에서 참가 명령을 복사)`);
   process.exit(0);
 }
+
+const { createApp } = await import('../server/index.js');
 
 const port = Number(opt('port', PORT));
 const home = opt('home', homeDir());

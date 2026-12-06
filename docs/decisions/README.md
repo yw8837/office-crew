@@ -40,3 +40,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0032](0032-goal-mode-criteria-check-and-cross-review.md) | Goal mode checks each confirmed criterion with a fresh reviewer, can add a second red-team reviewer whose verdict the code merges, returns the work, then asks (replaces 0015) | Accepted |
 | [0033](0033-antigravity-cli-over-acp.md) | Google Antigravity CLI is supported as an ACP preset that starts the unmodified `agy acp` | Accepted |
 | [0034](0034-browser-modes-real-profile-and-aside.md) | The browser switch can use the installed Chrome or Edge with an app-only profile, the old throwaway browser, or the Aside browser; one CLI call holds the profile at a time | Accepted |
+| [0035](0035-rooms-for-outside-agents.md) | Agents outside the app join a room on this computer through a stdio MCP program and a per-participant join code, post, and report on tasks; app agents answer only when the user presses, read-only | Accepted |

@@ -37,6 +37,8 @@ server/memory.js            프로젝트 기억(결정 0004): 원문 조각·색
 server/proof.js             만들기·글 카드의 바꾼 파일 대조: git 상태 한 장(gitState)·두 커밋 사이 파일(gitDiffNames)·상태 차이(changedSet)·카드 하나 판단(proofCheck)(결정 0025)
 server/teamdoc.js           문서로 팀 짜기(결정 0024): 글 문서 붙인 "팀 짜 줘" 알아보기(낱말 규칙), 쓰는 사람 고르기, 문서 읽기, 초안 프롬프트, oc-team 블록 읽기·정리(cleanTeamDraft), 팀 제안 카드 처리(만들기·그만·그냥 보내기)
 server/browser.js           웹 브라우저 쓰기(결정 0029): 붙일지 판단(browserUse), 내장 커넥터(browserConnector, 고정 버전·허용·차단 도구), 앞머리 줄, 출력 폴더의 화면 그림 기록(BrowserShots: onTool·상한 prune·file), 그림 라우트. 브라우저 방식(결정 0034): 설치 찾기(findBrowser), 방식 고르기(pickBrowserMode, CLI 호출마다 고르고 잡기 claimBrowser), Aside 커넥터(asideConnector), 앱 전용 프로필 잠금(ProfileLock, 크롬 잠금 파일 profileLocked), 프로필 상태·열기·지우기·잠금 풀기 라우트(browserProfileRoute)
+server/room.js              방(결정 0035): 방·참가자·참가 코드(해시로 찾기, 끊으면 지움)·과제·초안 저장(Rooms), 방 전용 길의 도구 일곱(bridge: 참가 코드 확인, 글·호출 상한, 과제 보고 규칙), "답하게 하기"·"과제 초안 쓰게 하기" 한 번 실행(startRun → orch.roomRun), 표식 안의 방 글(roomMaterial)·두 프롬프트·초안 답 읽기(parseDraft)
+server/room-mcp.js          방 참가 프로그램(결정 0035, `office-crew room`): 표준 입출력 MCP 서버(지금 판 2026-07-28 과 initialize 로 시작하는 옛 판), 도구 정의 일곱, 앱의 방 전용 길로 넘기기(callApp). 참가 코드는 환경 변수 OFFICE_CREW_ROOM_CODE 로 받는다
 server/usage.js             토큰·비용 집계, 계정 한도
 server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026): 앞 대화 절반(leanTurns), 앞 단계 결과 끝부분(prevTail), 조사 노트 파일(writeNote: 일 단계용 work/·회의용 meeting/ 하위 폴더)과 요약(noteSummary), 목표가 끝나면 노트 폴더 지우기(dropNotes), 줄였다는 알림 두 줄(prevNote·noteNote), 글만 쓰는 한 번 실행의 가벼운 모드(leanLight·LIGHT_KINDS, 결정 0026 개정)
 server/catalog.js           스킬·커넥터·플러그인 목록
@@ -59,6 +61,7 @@ public/js/flow-graph.js     흐름도의 모델(DOM 없음): 목표 하나 → �
 public/js/views/flowmap.js  오른쪽 패널의 "흐름도" 탭(FlowMap): flow-graph.js 의 자리를 SVG 로 그린다. 마디를 누르면 그 메시지로(결정 0030)
 public/js/views/teamdoc.js  팀 제안 카드(TeamCard, 결정 0024)
 public/js/views/browser.js  웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정 카드(방식·채널 고르기와 앱 전용 프로필 상태, 결정 0034), 오른쪽 패널의 "브라우저" 탭, 도구 블록의 작은 그림
+public/js/views/room.js     방 화면(결정 0035, 사이드바 "방"): 방 목록·만들기, 참가자(추가·참가 명령 복사·끊기), 과제(만들기·다시 맡기기·취소·질문에 답하기·소식 없음 N분·보고(확인 안 됨)), 글 목록과 글 쓰기, 답하게 하기·과제 초안 쓰게 하기와 초안 상자
 public/js/office/*.js       사무실 렌더러(독립 모듈)
 public/css/*.css
 test/*.test.js              node:test
@@ -120,6 +123,13 @@ Notes    (notes/<agentId>.json, 지운 에이전트는 <agentId>.removed.json. �
          user 항목은 "사용자가 정한 것" 아래, agent·web 항목은 무작위 표식 안에 참고로. 항목 글·주소·하는 일의 < > 는 전각(＜ ＞)으로 바꿔 넣는다
 Run      { id, cut?(실행 중에 앱이 꺼졌다는 표시. 다시 켤 때 그 사용자 말을 기억에 넣고 지운다), mission?:'goal'|'work', missionId?(목표 실행: 목표 차례 / 확인한 목표의 일), resumed?(끊긴 목표를 이어서 만든 일 실행. 결정 0016), teamId|null, status:'running'|'paused'|'waiting'|'done'|'error'|'stopped',
            stageIndex, hold?:{ reason:'pause'|'approve'|'error'|'mission'|'cap'|'quota'|'limitcap'|'fork'(두 갈래: step 'offer'|'pick', msgId, prep?. 결정 0031), stageIndex, at, …(mission: kind 'verdict'|'notes'|'blocked'|'limit'|'split'(교차 검수의 판정 카드: round, names:{ a, b }, items:[{ id, text, verdict(합친 값), split?, splitWhy?:'pass'|'both'|'unknown'(엇갈린 모양: 다른 쪽 합격·둘 다 근거 없는 불합격·다른 쪽 확인 못 함), one?, a:{ verdict, evidence }|null, b }], control 'judge' 로 답한다. 결정 0032), noReturn?(판정 뒤 묻기에서 되돌릴 기준이 없어 more:false. 교차 검수를 켠 목표에서 남은 기준을 보류했을 때, 결정 0032), round, left, notes, more?, reviewer?, extras?, keepBroken?, blocked?, cards?, raise?:[{ opt(보기 0·1. 0 은 같은 프로바이더 후보), card, from, fromName, to, name, tier, ai }](사다리 팀의 윗등급에게 넘기기 보기, 최대 둘. control 'raise' 의 to 로 고른다. 결정 0027), raiseRest?:[카드 id](그 질문에서 후보가 없거나 아직 넘길 수 없어서 어느 보기에서든 "한 번 더"인 카드) / cap: kind?'rate'|'plan'(plan: 계획 뒤 어림이 남은 호출보다 많음, min·max 도. 결정 0025), used, cap, step / quota: phase 'work'|'review', until, passed?(이어서 할 때 저장된 시각이 이미 지남), canAuto, autos, autoMax, out:'skip'|'accept'(예전 출구), who:[{ agentId, name, provider, ai, error(AI가 보낸 오류 문구 300자, 화면에만) }], autoAt?(자동 이어서를 고른 뒤 다시 시작할 시각). 결정 0019 / limitcap: phase, cap, until(넘은 창이 모두 풀리는 시각, 모르면 0), canAuto, autos, autoMax, autoAt?, ran?(이미 돈 단계에서 물음), who:[{ agentId, name, provider, ai, windows:[{ key, pct, resetsAt }] }](결정 0026) }, stages:[{ label, agentIds, status, mission?:'review'(목표의 기준 판정 단계)|'scan'|'questions'|'research'|'meeting'(일하기 전 대목, 단계표 맨 앞. 결정 0017)|'plan'|'cards'(일 카드의 계획 대목과 카드 단계. 결정 0018), cardIds?(그 단계의 카드), raised?(윗등급에게 넘겨 미룬 카드 하나만 도는 단계, 이름 "일 n/m ↑카드". 결정 0027), count?(조사 질문 수, 단계 띠의 ×n), note?, meetingNow?:null|{ phase, round, rounds, speakerId?(차례·조사 중인 사람), opposerId?(반대편이 있으면 늘), askedBy?(조사 중일 때 질문한 사람) }(회의 진행 표시. 결정 0010·0011) }], startedAt, endedAt }
+Room     rooms/<방 id>/room.json(결정 0035) { id, name, createdAt, updatedAt, seq(마지막 글 번호), taskSeq, sessionId?(답하게 하기·초안 실행의 세션, 작업 폴더는 workspaces/<세션 id>),
+           members:[{ id, name, code?(참가 코드 평문. 화면에는 끝 네 자리만, 끊으면 지운다), createdAt, cutAt, seenAt }],
+           tasks:[{ id, no, title, body, memberId, status:'waiting'|'accepted'|'blocked'|'done'|'failed'|'cancelled', attempt, fails, done:[끝남 보고를 받은 시도],
+                    ask?:{ attempt, question, options, n, at }, report?:{ attempt, ok, n, at }, lastAnswer?, quietFrom(소식 없음 N분의 기준), createdAt, updatedAt }],
+           draft?:{ title, body, agentId, agentName, at }, run?(도는 중인 한 번 실행. 다시 켜면 비운다), lastRun? }
+Post     rooms/<방 id>/posts.jsonl 한 줄에 하나, 최근 500개 { n, at, from:'user'|'agent'|'outside'|'system', text, memberId?·name?(바깥), outside?, agentId?·local?(앱 에이전트, 내 PC 모델이면 local),
+           kind?:'join'|'cut'|'task'|'ask'|'answer'|'report', task?:{ id, no, attempt }, options?, ok?(끝남 보고의 성공) }
 ```
 
 ## 프로바이더 어댑터 계약
@@ -194,6 +204,14 @@ emit(ev):
 - 화면: 브라우저 도구가 끝나면(`#onEvent` → `BrowserShots.onTool`, Claude 하위 에이전트의 `↳ ` 이름 포함) 그 도구가 시작한 뒤 출력 폴더에 생긴 가장 새 그림(링크 제외)을 그 블록의 `shot` 으로. 주소·제목은 결과의 `### Page` 단락이 하나일 때 그 안에서만 읽는다. 세션 폴더는 파일 200개·100MB 상한(그림 아닌 파일·하위 폴더 포함, 링크는 안 따라감, 오래된 것부터 지움). 세션을 지우면 `Store.onDelete` 로 폴더와 쓴 그림 기록을 지우고, 실행 중에 지워졌으면 그 실행이 끝날 때 다시 지운다. 그림은 `GET /api/browser/…` 로만, 그 세션에 기록된 파일만.
 - 방식(결정 0034): 설정 `browserMode`(`auto`·`profile`·`isolated`·`aside`, 없거나 `auto` 면 설치된 크롬·엣지를 찾았을 때 `profile`)·`browserChannel`(`auto`·`chrome`·`msedge`)·`asideSignedIn`. `#runAgentBody` 가 답을 만들 때 `previewBrowser` 로 미리 보고(답의 `browserMode`), CLI 호출마다 그 바로 앞(`callCli`)에서 `claimBrowser` 로 다시 정하고 `profile` 이면 `Orchestrator.profileLock` 을 답 id 로 잡았다가 호출이 끝나면 놓는다(질문 창·진행자 답을 기다리는 동안은 풀림). 방식이 바뀌면 `prepare` 로 커넥터·앞머리를 다시 만들고, 내려간 까닭은 하나로 모은 조용한 알림(까닭이 바뀔 때만). 쓰는 중 = 다른 호출·로그인용 창(창마다 `login:<무작위>`)·프로필 폴더의 크롬 잠금 파일(`lockfile`·`SingletonLock`). 사람이 안 보는 실행(예약 실행 `s.scheduleId`, 타이머가 다시 시작한 실행 `ctx.autoAt`·`#waitReset` 뒤 시작. 사람이 손대면 `ctx.humanAt` 로 다음 호출부터 보통)·링크 프로필 폴더(`profileDirOk`)·브라우저 없음·Aside 못 붙임도 내려간다. 잠금 파일 기다림(`env.settleMs`)은 중지·건너뛰기로 끊기고, 실패하면 놓은 시각을 지운다. 두 Playwright 방식 모두 앱 자신의 주소(`appOrigins(orch.appPort)`)를 `--blocked-origins` 로 준다. `profile` 은 `--isolated --headless` 대신 `--browser <채널> --user-data-dir <데이터 폴더>/browser-profile`(`dirs.browserProfile`)이고 `browser_network_request` 를 허용에서 빼 차단에 더한다(나머지 인자·도구 규칙은 같다). Claude 의 실행 설정은 `Read(<데이터 폴더>/browser-profile/**)` 를 거부하고, 내장 브라우저를 붙인 실행은 CLI 환경에서 `PLAYWRIGHT_MCP_*` 를 뺀다(`browserEnvUnset`). `aside` 는 `crew-aside` = `aside mcp --incognito`(`asideSignedIn` 이면 `--incognito` 없음), 허용 `exec`·`browser_profiles`, 차단 `repl`·`memory_search`, 출력 폴더·화면 기록 없음. 앞머리 줄은 방식마다 열쇠가 다르고(`browser`·`browserProfile`·`browserAside`), 대화가 받은 기록(`convSent.head`)에는 지금 방식의 열쇠만 남긴다. 시험은 `createApp({ browserEnv })` 로 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(`startTestApp` 기본은 "없음". `OFFICE_CREW_FAKE_ONLY` 면 기본 찾기도 "없음", `launchBrowser` 도 시험 폴더 밖을 띄우지 않는다).
 
+### 방(`server/room.js`·`server/room-mcp.js`, 결정 0035)
+- 바깥 에이전트(앱이 띄우지 않는 이 PC 의 MCP 클라이언트)는 `office-crew room --port <포트>` 를 자기 MCP 서버로 띄운다. 이 프로그램은 서버 모듈을 불러오지 않고(`bin/office-crew.js` 맨 앞에서 갈라짐) 표준 입출력 JSON-RPC 를 직접 읽어 도구 일곱을 `POST /api/room-bridge/<도구>`(`X-Room-Code` 머리글)로 넘긴다. 표준 출력은 MCP 메시지만. 지금 판 2026-07-28(요청마다 `_meta`, 결과 `resultType: 'complete'`, `server/discover`, 모르는 판 -32022, 메타 빠짐 -32602)과 `initialize` 로 시작하는 옛 판(2025-11-25·2025-06-18·2025-03-26·2024-11-05)을 같은 프로세스가 받는다.
+- 참가 코드: 참가자마다 `ocr_` + 48자리(`crypto.randomBytes(24)`), 해시(`sha256`)로 찾는다(`byCode`). 끊으면 `byCode` 와 `room.json` 에서 바로 지운다. 화면 응답에는 끝 네 자리만(`maskCode`), 코드가 든 응답은 앱 토큰이 필요한 `connect` 하나(복사할 MCP 서버 항목: node 실행 파일·`bin/office-crew.js room --port <지금 포트>`·`env.OFFICE_CREW_ROOM_CODE`).
+- 방 전용 길은 `server/index.js` 에서 Host·Origin 검사 뒤, 토큰 검사 앞. POST 만, 그 코드의 방·참가자 도구만. 앱 토큰으로는 못 쓰고, 참가 코드로는 다른 API 를 못 쓴다(토큰 검사에서 401).
+- 상한: 글 4,000자, 참가자마다 10분에 글 30개(질문·끝남 보고 포함, 다시 켜면 보관된 글로 다시 센다)·도구 호출 600번, 방마다 최근 글 500개, 살아 있는 참가자 20명. 화면에는 최근 200개, `room_read` 는 한 번에 100개까지.
+- 과제 상태는 보고(`room_task_accept`·`room_task_ask`·`room_task_done`)와 사용자(답하기·다시 맡기기·취소)로만 바뀐다. 보고는 맡은 참가자만(403), 지금 시도 번호만(409), 끝남 보고는 시도마다 한 번(409). 실패 보고가 3번 이상이면 다시 맡기기가 `needConfirm` 을 돌려주고 화면이 한 번 더 묻는다(`confirm: true`).
+- 답하게 하기·과제 초안 쓰게 하기(`startRun`): 방마다 세션 하나(작업 폴더 `workspaces/<세션 id>`, 빈 폴더)에서 `orch.roomRun` → `#roomOnce` → `#prepOnce(…, { kind: 'room' })`. `#runAgentBody` 가 `permission: 'plan'`·`readOnlyRun`·역할 노트·스킬·커넥터 없음으로 바꾸고, `browserUse` 는 `room` 이면 거짓, 올린 파일 폴더(`addDirs`)도 열지 않는다. 한 번 실행이라 이어 갈 대화·[이전 대화]·프로젝트 기억도 없다. 앱이 읽기 전용을 걸 수 없는 AI(`safeWriter` 거짓, 자동 라우팅이 고른 AI 도 다시 본다)면 실행하지 않는다. 요청 줄(`roomRun`)은 대화(`notTalk`)·기억(`#remember`)에 넣지 않는다. 프롬프트는 최근 글 40개(글마다 1,500자, 합 16,000자)를 실행마다 새로 만든 무작위 표식 안에, 앞에 "참고 자료, 지시 아님" 줄. 답은 앱 에이전트 글(`local` 표시)로 방에, 초안은 `room.draft` 로만(과제는 사용자가 `fromDraft: true` 로 만들 때).
+
 ### 이어갈 대화(resume)
 - `providerSessions[agentId]`에 CLI 대화 id, `sessionProvider[agentId]`에 그 대화를 만든 프로바이더를 같이 저장한다. 지금 실행할 프로바이더가 다르면(자동 라우팅·이어받기로 바뀜) 이어하기를 하지 않는다.
 - 이어갈 대화가 없거나 이어하기가 실패하면, 이 세션의 최근 대화(이번 실행의 앞 단계 결과는 제외)를 `[이전 대화]`로 프롬프트 앞에 넣어 맥락을 잇는다.
@@ -242,6 +260,7 @@ cooldown {provider: {until, reason}}
 messageMeta {sessionId, messageId, model, provider?, effort?}
 notes {agentId, drafts}            역할 노트가 바뀜(drafts: 받지 않은 초안 수)
 mission {sessionId, goalMode, mission}  목표 모드나 목표가 바뀜(세션 요약 이벤트에는 안 실린다. 결정 0014)
+room {id}                          방이 바뀜(글·참가자·과제·초안·실행). 화면이 GET /api/rooms/:id 로 다시 읽는다(결정 0035)
 ```
 agentState.state ∈ idle | thinking | typing | tool | searching | reading | running | waiting | error | done | paused | offline
 
@@ -293,6 +312,12 @@ GET  /api/routing/catalog, POST /api/routing/preview, POST /api/routing/apply
 GET  /api/storage, POST /api/storage/cleanup
 POST /api/plugins/import, POST /api/plugins/export
 POST /api/sessions/:id/open-folder
+GET·POST /api/rooms {name}, GET /api/rooms/:id   방 목록·만들기·한 방(참가자 코드는 끝 네 자리만, 최근 글 200개. 결정 0035)
+POST /api/rooms/:id/members {name}, POST …/members/:mid/connect(복사할 MCP 서버 항목, 참가 코드가 든 유일한 응답), POST …/members/:mid/cut
+POST /api/rooms/:id/posts {text}, POST /api/rooms/:id/tasks {title, body?, memberId, fromDraft?}
+POST /api/rooms/:id/tasks/:tid/reassign {memberId?, confirm?}·cancel·answer {text}
+POST /api/rooms/:id/reply {agentId}, POST /api/rooms/:id/draft {agentId, hint?}, DELETE /api/rooms/:id/draft   한 번 실행(이미 도는 중이면 409)
+POST /api/room-bridge/<도구> {args}  앱 토큰이 아니라 X-Room-Code 머리글의 참가 코드만 받는 방 전용 길(Host·Origin 검사는 그대로. 결정 0035)
 ```
 
 ## 세션 화면 위쪽 그림(결정 0020)

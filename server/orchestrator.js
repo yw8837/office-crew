@@ -69,7 +69,8 @@ const noteLine = (s) => wide(String(s ?? '').replace(/\s+/g, ' ').trim());
 // 일 카드(결정 0018)의 답도 그 목표가 살아 있는 동안은 싣지 않는다(뒤 카드에는 기다린 카드의 결과만 표식 안으로 간다. 끊긴 목표를 이어서 할 때도).
 // 목표가 끝난 뒤에는 보통 답처럼 대화에 남는다. 긴 세션의 보통 회의 차례(freshMeet, 결정 0023)는 한 번 실행이어도 보통 답처럼 싣는다
 // 문서로 팀 짜기(결정 0024)의 사용자 말(teamDoc)도 싣지 않는다(영입 말과 같다. 초안 답은 prep 표시로 빠진다)
-const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
+// 방(결정 0035)의 "답하게 하기"·"과제 초안" 요청 줄(roomRun)도 싣지 않는다(답은 prep 표시로 빠진다)
+const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
 // 그 에이전트의 세션 CLI 대화에 없는 답: 한 번 실행(once)과 넘겨받은 카드를 카드 전용 대화로 한 답(cardConv, 결정 0027).
 // 놓친 대화·인수인계 메모 자격·기억에서 뺄 것을 셀 때 "그 대화가 모르는 답"으로 본다(목표가 끝난 뒤 다음 말이 놓친 대화로 받는다)
 const offConv = (m) => !!m.once || !!m.cardConv;
@@ -902,6 +903,53 @@ export class Orchestrator {
     this.#systemNote(s, text);
   }
 
+  // 방(결정 0035)의 "답하게 하기"·"과제 초안 쓰게 하기": 사용자가 누를 때만, 고른 에이전트 혼자 한 번 실행(prep kind 'room').
+  // #runAgentBody 가 그 실행을 읽기 전용으로 돌리고 대화 id·기억·역할 노트·스킬·커넥터·브라우저·올린 파일 폴더를 붙이지 않는다.
+  // 세션에는 방 글이 든 프롬프트 대신 짧은 요청 줄(label)만 남긴다. → Promise<{ text, error, stopped, provider }>
+  roomRun(sessionId, { agentId, prompt, label }) {
+    const s = this.store.getSession(sessionId);
+    if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
+    if (this.ctx.has(sessionId)) throw Object.assign(new Error(tr('이 방의 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.')), { status: 409 });
+    return new Promise((resolve) => {
+      const userMsg = { id: newId('m'), role: 'user', text: String(label || ''), mention: null, createdAt: Date.now(), status: 'done', roomRun: { agentId: String(agentId) } };
+      (this.roomJobs ||= new Map()).set(userMsg.id, { prompt: String(prompt || ''), resolve });
+      s.messages.push(userMsg);
+      this.store.saveSession(s, 50);
+      this.bus.emit('message', { sessionId: s.id, message: userMsg });
+      this.bus.emit('session', this.store.sessionMeta(s));
+      this.#start(s, userMsg);
+      // 계획을 못 세웠으면(에이전트가 지워짐) 실행이 없다: 그 이유는 세션에 한 줄로 남았다
+      if (this.roomJobs.has(userMsg.id) && !this.ctx.has(s.id)) {
+        this.roomJobs.delete(userMsg.id);
+        resolve({ error: tr('에이전트가 삭제됐어.') });
+      }
+    });
+  }
+
+  async #roomOnce(ctx) {
+    const { run, userMsg } = ctx;
+    const st = run.stages[0];
+    const id = st.agentIds[0];
+    const job = this.roomJobs?.get(userMsg.id);
+    this.roomJobs?.delete(userMsg.id);
+    st.status = 'running';
+    this.#emitRun(ctx);
+    let out = { error: tr('방 실행을 시작하지 못했어.') };
+    try {
+      if (job) {
+        const { r, msg } = await this.#prepOnce(ctx, 0, id, job.prompt, { kind: 'room' });
+        const stopped = !!(r?.stopped || ctx.stopped || msg?.status === 'stopped');
+        out = { text: msg?.status === 'done' ? msg.text || '' : '', error: stopped ? null : (r?.error || (msg?.status === 'error' ? msg.error : null) || (msg ? null : tr('에이전트가 삭제됐어.'))), stopped, provider: msg?.provider || null };
+      }
+    } finally {
+      const end = out.stopped ? 'stopped' : out.error ? 'error' : 'done';
+      st.status = end;
+      run.status = end;
+      if (end === 'done') this.#state(ctx.s.id, id, 'done', tr('완료'));
+      job?.resolve(out);
+    }
+  }
+
   // 제안 카드의 '그대로 보내기': 새 메시지를 만들지 않고, 대화에 이미 있는 그 말로 실행한다(같은 말이 두 번 남지 않게)
   sendProposed(sessionId, userMessageId) {
     const s = this.store.getSession(sessionId);
@@ -984,6 +1032,11 @@ export class Orchestrator {
         if (why) throw new Error(why);
         goal = true;
         plan = this.#goalPlan(s);
+      } else if (userMsg.roomRun) {
+        // 방의 한 번 실행(결정 0035): 사용자가 고른 에이전트 혼자
+        const id = String(userMsg.roomRun.agentId || '');
+        if (!this.store.get('agents', id)) throw new Error(tr('에이전트가 삭제됐어.'));
+        plan = { teamId: null, stages: [{ label: tr('방 실행'), agentIds: [id], approve: false, instruction: '' }] };
       } else plan = userMsg.teamDoc ? teamPlan(this.store, s, this.#loggedIn) : this.#plan(s, userMsg.mention); // 팀 초안(결정 0024)은 쓰는 사람 혼자
     } catch (e) {
       this.#systemNote(s, e.message);
@@ -1037,7 +1090,7 @@ export class Orchestrator {
     this.store.pin(s.id); // 실행 중엔 메모리에서 내리지 않는다
     for (const st of run.stages) for (const id of st.agentIds) this.#state(s.id, id, 'idle', tr('대기 중'));
     this.#emitRun(ctx);
-    (goal ? this.#goalTurn(ctx) : work ? this.#missionRun(ctx, resume?.at || null) : userMsg.teamDoc ? this.#teamDraft(ctx) : this.#execute(ctx))
+    (goal ? this.#goalTurn(ctx) : work ? this.#missionRun(ctx, resume?.at || null) : userMsg.roomRun ? this.#roomOnce(ctx) : userMsg.teamDoc ? this.#teamDraft(ctx) : this.#execute(ctx))
       .catch((e) => { run.status = 'error'; this.#systemNote(s, tr('실행 오류: {msg}', { msg: e.message })); })
       .finally(() => {
         run.endedAt = Date.now();
@@ -4128,8 +4181,9 @@ export class Orchestrator {
     // savedPermission: 시스템 지시의 권한 문장은 저장된 권한으로 고정한다(결정 0023. 이 실행만 읽기 전용이라는 문장은 프롬프트 앞머리로)
     // 문서로 팀 짜기의 초안(결정 0024)도 그 실행만 읽기 전용이고, 역할 노트·스킬·커넥터 없이(코드의 지시와 문서만) 돈다
     // 두 갈래의 한 장 요약(결정 0031)도 그 실행만 읽기 전용(파일을 고치지 않는다). 교차 검수의 두 검수자(결정 0032, given.readOnly)도 그 실행만 읽기 전용(한 명 검수는 지금처럼 자기 권한)
-    if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
-    if (base && given?.prep?.kind === 'team') base = { ...base, noNotes: true, skills: [], connectors: [] };
+    // 방의 한 번 실행(결정 0035, kind 'room')도 원래 권한과 상관없이 읽기 전용이고, 팀 초안처럼 역할 노트·스킬·커넥터 없이 돈다(브라우저는 readOnlyRun 이라 안 붙는다)
+    if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet', 'room'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
+    if (base && ['team', 'room'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
     // 배정 기록의 "요청한 AI"(결정 0022)는 아래에서 바꾸기 전의 설정으로 적는다
     const asked = base;
     // 뺀 Codex 계정을 가리키는 에이전트는 기본 Codex 로 실행한다(배정 기록의 이유: 지운 계정 account-gone)
@@ -4209,9 +4263,12 @@ export class Orchestrator {
     }
     // 문서로 팀 짜기의 초안(결정 0024)은 앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 로만 쓴다(남이 쓴 문서가 들어간다).
     // 쓰는 사람을 고를 때 본 것과 별개로, 자동 라우팅이 실제로 고른 AI 를 여기서 다시 본다. 아래 이어받기도 같은 기준이다
-    const teamRun = given?.prep?.kind === 'team';
+    // 방의 한 번 실행(결정 0035)도 바깥 에이전트가 쓴 글을 읽으니 같은 기준이다
+    const roomRun = given?.prep?.kind === 'room';
+    const teamRun = given?.prep?.kind === 'team' || roomRun;
     if (teamRun && !safeWriter(prov.caps)) {
-      finish('error', tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 팀 초안을 쓰지 않았어(남이 쓴 문서를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider }));
+      finish('error', roomRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 방 글을 주지 않았어(바깥 에이전트가 쓴 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
+        : tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 팀 초안을 쓰지 않았어(남이 쓴 문서를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider }));
       this.#state(s.id, agentId, 'error', msg.error.slice(0, 80));
       return { agent, error: msg.error };
     }
@@ -4255,7 +4312,8 @@ export class Orchestrator {
       // 사용자에게 물어도 되는 실행인지: 사람이 안 보는 예약 실행, 회의, 인수인계 메모 쓰기, 한 번 실행(기준 판정)에서는 묻지 않는다
       const askOk = settings.agentAsks !== false && !s.scheduleId && !ctx.userMsg?.handoffAsk && !meet && !s.agentOverride && !once;
       // 에이전트가 읽을 수 있게 여는 폴더. 대화 전체 파일을 건네면 그 폴더가 여기에 더해진다
-      const addDirs = [this.dirs.uploads];
+      // 방의 한 번 실행(결정 0035)에는 올린 파일 폴더도 열지 않는다(답이 바깥에 올라간다)
+      const addDirs = roomRun ? [] : [this.dirs.uploads];
       const extraDirs = []; // 대화 전체 파일 폴더만(Codex·Gemini 처럼 올린 파일 폴더를 따로 열지 않는 CLI 용)
       (ctx.talkOut ||= new Map()).set(agentId, { addDirs, extraDirs, msg, files: null });
       // 에이전트 설정 하나로 실행 준비(이어받기 때는 다른 AI 설정으로 다시 만든다)
@@ -5084,6 +5142,7 @@ ${lead.reply}`;
     if (m.review) return; // 목표의 기준 판정 답도 넣지 않는다(결정 0015)
     if (m.prep) return; // 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의)도 넣지 않는다(결정 0017)
     if (m.teamDoc) return; // 문서로 팀을 짜 달라던 말(결정 0024). "그냥 보내기"로 표시가 지워지면 그 실행이 끝날 때 넣는다
+    if (m.roomRun) return; // 방의 한 번 실행 요청 줄(결정 0035. 답은 prep 표시로 위에서 빠진다)
     if (m.role === 'user') { if (m.remembered) return; m.remembered = true; } // 같은 말을 두 번 넣지 않는다(끊긴 실행을 다시 켠 뒤 정리할 때)
     const job = this.memory.of(this.memoryFolder(s))
       .then((mem) => mem.add(m.text, { sessionId: s.id, messageId: m.id, agentId: m.agentId || '', role: m.role, provider: m.provider || (m.local ? 'local' : ''), at: m.createdAt || Date.now(), title: s.titleLocal ? '' : (s.title || '') }))

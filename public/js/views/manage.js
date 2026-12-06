@@ -240,7 +240,7 @@ export function TeamsPage() {
         <div class="nm">👥 ${tm.name}</div>
         <div class="desc">${tm.description}</div>
         <div class="row wrap" style="gap:4px">${tm.stages.map((st, i) => html`${i > 0 && html`<span class="stage-arrow">→</span>`}<span class="stage">${st.label}${st.meeting ? ` · ${t('회의')}` : ''}${st.approve ? ' ✋' : ''}</span>`)}</div>
-        <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${a.model}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
+        <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${agentModelText(a)}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
       </div>`)}
       <div class="gcard add" onClick=${() => setEdit({ name: '', description: '', stages: [{ label: t('{n}단계', { n: 1 }), agentIds: [], instruction: '', approve: false }] })}><${Icon} name="plus" size=${22} />${t('새 팀')}</div>
     </div>
@@ -316,7 +316,7 @@ function TeamEditor({ team, onClose }) {
           <div class="grid2" style="grid-template-columns:180px 1fr">
             <div class="field" style="margin-bottom:8px"><label>${t('단계 이름')}</label><input class="input" value=${st.label} onInput=${(e) => setStage(i, 'label', e.target.value)} /></div>
             <div class="field" style="margin-bottom:8px"><label>${t('담당 에이전트')} ${st.agentIds.length > 1 ? html`<span class="chip accent">${st.meeting ? t('회의 {n}명', { n: st.agentIds.length }) : t('병렬 {n}명', { n: st.agentIds.length })}</span>` : ''}</label>
-              <div class="pick">${state.agents.map((a) => html`<span class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}>${a.emoji} ${a.name}<span class="muted">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></span>`)}</div>
+              <div class="pick">${state.agents.map((a) => html`<span class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} title=${`${a.role} · ${agentModelText(a)}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}>${a.emoji} ${a.name}<span class="muted">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></span>`)}</div>
             </div>
           </div>
           <div class="field" style="margin-bottom:6px"><label>${t('이 단계 지시 (선택)')}</label><input class="input" value=${st.instruction} onInput=${(e) => setStage(i, 'instruction', e.target.value)} placeholder=${t('예: 출처 링크를 꼭 붙여')} /></div>

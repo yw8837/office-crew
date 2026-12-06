@@ -337,7 +337,7 @@ function Defaults() {
     <div class="card">
       <div class="grid2">
         <div class="field"><label>${t('새 세션 기본 팀')}</label><select class="select" value=${s.defaultTeamId || ''} onChange=${(e) => saveSettings({ defaultTeamId: e.target.value || null })}><option value="">${t('(팀 없이 기본 에이전트)')}</option>${state.teams.map((tm) => html`<option value=${tm.id}>${tm.name}</option>`)}</select></div>
-        <div class="field"><label>${t('기본 에이전트 (팀 없을 때)')}</label><select class="select" value=${s.defaultAgentId || ''} onChange=${(e) => saveSettings({ defaultAgentId: e.target.value })}>${state.agents.map((a) => html`<option value=${a.id}>${a.name} (${a.model})</option>`)}</select></div>
+        <div class="field"><label>${t('기본 에이전트 (팀 없을 때)')}</label><select class="select" value=${s.defaultAgentId || ''} onChange=${(e) => saveSettings({ defaultAgentId: e.target.value })}>${state.agents.map((a) => html`<option value=${a.id}>${a.name} ${a.model ? `(${a.model})` : a.routing === 'auto' ? `(${t('자동 라우팅')})` : t('(CLI 기본 모델)')}</option>`)}</select></div>
       </div>
       <div class="field"><label>${t('기본 작업 폴더')}</label>
         <div class="row"><input class="input mono" value=${cwd} onInput=${(e) => setCwd(e.target.value)} placeholder=${t('비우면 세션마다 {path}', { path: `${state.home}\\workspaces\\<${t('세션')}>` })} /><button class="btn" onClick=${() => saveSettings({ defaultCwd: cwd.trim() }).then((ok) => ok && toast(t('저장했어'), 'ok'))}>${t('저장')}</button></div>
@@ -354,7 +354,7 @@ function Defaults() {
             <li>${t('에이전트에게 주는 최근 대화를 위 설정의 절반(올림, 최소 1)만: 기억 못 하는 모델에는 매번, 대화를 이어 가는 모델(Claude·Codex)에는 처음 맡을 때')}</li>
             <li>${t('목표의 조사 노트는 파일로 두고, 파일을 읽을 수 있는 AI 에는 질문마다 첫 줄과 파일 경로만(파일을 못 읽는 AI 에는 지금처럼 전문)')}</li>
             <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 끝부분 {n}자만', { n: (1500).toLocaleString(locale()) })}</li>
-            <li>${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의·팀 초안)는 Claude·Codex 의 가벼운 모드로: 이 PC 의 CLI 에 깔린 플러그인·훅 같은 것을 싣지 않아(커넥터가 붙은 실행은 빼)')}</li>
+            <li>${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)는 Claude·Codex 의 가벼운 모드로: 이 PC 의 CLI 에 깔린 플러그인·훅 같은 것을 싣지 않아')}<br />${t('가벼운 모드는 커넥터나 "웹 브라우저 쓰기"가 붙은 실행에는 쓰지 않아(그런 실행은 보통대로 돌아).')}</li>
           </ul>
           ${t('기준 판정(검수) 자료는 줄이지 않아. 줄인 곳은 에이전트에게 한 줄로 알려. 넘겨받는 글이 줄어서 답의 질이 떨어질 수 있어.')}</div></div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.autoHandoff === true} onChange=${(v) => saveSettings({ autoHandoff: v })} title=${t('인수인계 메모 자동 작성')} /><b>${t('인수인계 메모 자동 작성')}</b></div>

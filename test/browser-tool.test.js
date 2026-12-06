@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots, appOrigins,
+  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots, appOrigins, browserHead,
 } from '../server/browser.js';
 import { LIGHT_OFF } from '../server/providers/codex.js';
 import { startTestApp } from './helpers.js';
@@ -13,7 +13,7 @@ import { startTestApp } from './helpers.js';
 // 내장 브라우저 커넥터가 붙은 Codex 실행에서 끄는 Codex 자체 기능(가벼운 모드의 LIGHT_OFF 가운데 브라우저·컴퓨터 사용에 해당하는 넷만)
 const CODEX_BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use', 'in_app_browser'];
 const disabled = (args) => args.filter((x, i) => args[i - 1] === '--disable');
-const PNG =Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const HEAD = '브라우저: ';
 
 // ── 순수 함수 ──
@@ -239,6 +239,32 @@ test('Codex 의 자체 브라우저 기능 끄기: 브라우저 커넥터가 붙
   const light = await mk('코덱스가벼움', { provider: 'codex', model: 'gpt-6.1-sol', light: true });
   r = await runOnce(light, '안녕');
   assert.deepEqual(disabled(r.log.find((l) => l.cli === 'codex').args), LIGHT_OFF);
+  // 사용자 커넥터만 붙은 실행: 끄지 않는다(내장 브라우저 커넥터 builtin 'browser' 일 때만)
+  // (뒤 시험이 "저장된 커넥터가 없다"를 보니 쓴 커넥터는 지운다)
+  const con = (await t.api('POST', '/api/connectors', { name: 'Notes', type: 'stdio', command: 'npx', args: 'notes-mcp' })).json;
+  try {
+    const mine = await mk('코덱스내커넥터', { provider: 'codex', model: 'gpt-6.1-sol', connectors: [con.id] });
+    r = await runOnce(mine, 'BROWSE 열어 봐');
+    const args = r.log.find((l) => l.cli === 'codex').args;
+    assert.ok(args.some((x, i) => args[i - 1] === '-c' && x.startsWith(`mcp_servers.${con.key}.command=`)), '사용자 커넥터는 붙었다');
+    assert.deepEqual(disabled(args), [], '사용자 커넥터만이면 Codex 자체 브라우저 기능을 끄지 않는다');
+  } finally { assert.equal((await t.api('DELETE', `/api/connectors/${con.id}`)).status, 200); }
+});
+
+test('영어 앞머리: 웹 페이지를 다루는 커넥터의 도구 이름이 영어 줄에도 그대로 들어간다(Playwright 두 방식은 crew-browser 의 browser_*, Aside 는 crew-aside 의 exec)', async () => {
+  const was = t.app.store.settings.lang;
+  t.app.store.settings.lang = 'en';
+  try {
+    for (const m of ['isolated', 'profile']) assert.ok(browserHead(m).startsWith("Browser: open and work with web pages only through crew-browser's browser_* tools. "), browserHead(m));
+    assert.ok(browserHead('aside').startsWith("Browser: hand web page work to the Aside browser only through crew-aside's exec tool (use browser_profiles only to see Aside's profile list). "), browserHead('aside'));
+    // 실제 실행의 앞머리(영어로 쓰는 사용자)
+    const a = await mk('EnglishBrowser', { provider: 'codex', model: 'gpt-6.1-sol', browser: true });
+    const { log, msg } = await runOnce(a, 'BROWSE open the example page');
+    assert.equal(msg.browser, true);
+    const line = log.find((l) => l.cli === 'codex').prompt.split('\n').find((l) => l.startsWith('Browser: '));
+    assert.equal(line, browserHead('isolated'));
+    assert.match(line, /crew-browser's browser_\* tools/);
+  } finally { t.app.store.settings.lang = was; }
 });
 
 const noBrowser = (log) => {

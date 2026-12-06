@@ -2,7 +2,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { startTestApp, addMockTeam, MOCK } from './helpers.js';
+import { Store } from '../server/store.js';
+import { seedData } from '../server/seed.js';
+import { dataDirs, ensureDirs } from '../server/config.js';
 
 let t;
 before(async () => { t = await startTestApp(); await addMockTeam(t.api); });
@@ -130,6 +135,20 @@ test('Codex 어댑터 + 실제 기본 팀(조사→정리→분석→빌드) 흐
   assert.match(codexRun.prompt, /읽기 전용이야/, '권한 안내가 지침에 들어감');
   const analystRetry = log.filter((l) => l.cli === 'claude' && l.text).find((l) => /위험 요소를 더 써줘/.test(l.text));
   assert.ok(analystRetry, '거절 피드백이 프롬프트에 들어감');
+});
+
+test('기본 정리 담당(Codex)의 모델: 새 설치는 비워 두고(Codex 가 정한 기본 모델), 이미 저장된 에이전트의 모델은 켤 때 바꾸지 않는다', () => {
+  assert.equal(seedData().agents.find((a) => a.id === 'organizer').model, '');
+  const home = fs.mkdtempSync(path.join(t.root, 'oc-seed-'));
+  const dirs = dataDirs(home);
+  ensureDirs(dirs);
+  const old = seedData().agents.map((a) => ({ ...a, routing: a.routing || 'manual', ...(a.id === 'organizer' ? { model: 'gpt-6.1-sol' } : {}) }));
+  fs.writeFileSync(path.join(home, 'agents.json'), JSON.stringify(old, null, 2));
+  const st = new Store(dirs).init();
+  try {
+    assert.equal(st.get('agents', 'organizer').model, 'gpt-6.1-sol', '저장된 모델 그대로');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'agents.json'), 'utf8')).find((a) => a.id === 'organizer').model, 'gpt-6.1-sol', '파일도 그대로');
+  } finally { st.close(); }
 });
 
 test('중지·건너뛰기·대기열', async () => {

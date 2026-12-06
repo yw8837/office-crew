@@ -692,8 +692,8 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .feed-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .feed-title { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--text); }
 .feed-kind { font-size: 12px; font-weight: 700; color: var(--text-2); }
-.feed-row.k-ask .feed-kind { color: color-mix(in srgb, var(--warn) 55%, var(--text)); }
-.feed-row.k-failed .feed-kind { color: color-mix(in srgb, var(--err) 70%, var(--text)); }
+.feed-row.k-ask .feed-kind, .feed-row.k-quota .feed-kind { color: color-mix(in srgb, var(--warn) 55%, var(--text)); }
+.feed-row.k-blocked .feed-kind, .feed-row.k-failed .feed-kind { color: color-mix(in srgb, var(--err) 70%, var(--text)); }
 .feed-prev { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .feed-me { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: var(--panel-3); color: var(--text-2); font-size: 11px; font-weight: 700; }
 .feed-when { flex: none; white-space: nowrap; line-height: 20px; }

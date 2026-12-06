@@ -6,14 +6,16 @@ import { PageHead } from './manage.js';
 import { t, locale } from '../i18n/index.js';
 import { feedList } from '../feed.js';
 
-// 종류는 아이콘과 글로 같이 보인다(색만으로 가르지 않는다)
-const KIND = () => ({ working: ['⚙️', t('일하는 중')], ask: ['🙋', t('질문')], failed: ['🛑', t('막힘')], paused: ['⏸️', t('일시정지됨')], done: ['✅', t('끝남')] });
-// 나를 기다리는 줄의 자세한 종류: 사이드바 "기다리는 일"과 같은 말(끝난 실행에는 붙이지 않는다)
+// 종류는 아이콘과 글로 같이 보인다(색만으로 가르지 않는다). 질문·한도 대기는 묶음마다 아이콘 하나, 막힘·오류로 멈춤·일시정지는 사이드바 "기다리는 일"과 같은 아이콘:
+// 결정을 기다리는 오류는 "막힘", 오류로 끝난 실행은 "오류로 멈춤"
+const KIND = () => ({ working: ['⚙️', t('일하는 중')], ask: ['🙋', t('질문')], quota: ['⏳', t('한도 대기')], blocked: ['⚠️', t('막힘')], failed: ['🛑', t('오류로 멈춤')], paused: ['⏸️', t('일시정지됨')], done: ['✅', t('끝남')] });
+// 나를 기다리는 줄의 자세한 종류: 사이드바 "기다리는 일"과 같은 말(끝난 실행에는 붙이지 않는다. 종류 이름과 같으면 되풀이하지 않는다)
 const DETAIL = () => ({ ask: t('답 필요'), approve: t('승인 필요'), verdict: t('목표 판정 확인'), cap: t('호출 상한'), quota: t('한도 대기'), limitcap: t('구독 한도 상한'), fork: t('두 갈래 고르기'), decide: t('결정 필요') });
 
 function FeedRow({ r }) {
   const [icon, label] = KIND()[r.kind] || ['•', ''];
-  const detail = DETAIL()[r.detail] || '';
+  const d = DETAIL()[r.detail] || '';
+  const detail = d !== label ? d : '';
   const open = () => { go('session', r.id); if (matchMedia(NARROW_SIDE).matches) { state.ui.side = false; changed(); } };
   return html`<div class=${`feed-row k-${r.kind}`} role="button" tabindex="0" onClick=${open} onKeyDown=${onActivate(open)}>
     <span class="feed-ic" aria-hidden="true">${icon}</span>
@@ -21,7 +23,7 @@ function FeedRow({ r }) {
       <span class="feed-top"><b class="feed-title" title=${r.title}>${r.title}</b><span class="feed-kind">${label}${detail ? ` · ${detail}` : ''}</span></span>
       ${r.preview && html`<span class="feed-prev">${r.mine && html`<span class="feed-me">${t('내 메시지')}</span>`}${r.preview}</span>`}
     </span>
-    ${r.at > 0 && html`<span class="feed-when small muted" title=${new Date(r.at).toLocaleString(locale())}>${ago(r.at)}</span>`}
+    ${r.when > 0 && html`<span class="feed-when small muted" title=${new Date(r.when).toLocaleString(locale())}>${ago(r.when)}</span>`}
   </div>`;
 }
 

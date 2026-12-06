@@ -506,7 +506,8 @@ class Message extends Component {
 
 function ToolBlock({ b }) {
   const arg = typeof b.input === 'string' ? b.input : b.input ? Object.values(b.input).map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ').slice(0, 200) : '';
-  const icon = b.status === 'running' ? html`<span class="spin"></span>` : b.status === 'error' ? '⚠' : '✓';
+  // stopped: 호출이 끝날 때 도는 중으로 남아 앱이 닫은 도구(결과를 못 받았다)
+  const icon = b.status === 'running' ? html`<span class="spin"></span>` : b.status === 'error' ? '⚠' : b.status === 'stopped' ? html`<span title=${t('끝나지 않음')}>⏹</span>` : '✓';
   return html`<details class="blk"><summary><span class="st">${icon}</span><span class="nm">${b.name}</span><span class="arg">${arg}</span></summary>
     ${b.input && html`<pre>${typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)}</pre>`}
     ${b.output && html`<pre>${b.output}</pre>`}

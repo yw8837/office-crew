@@ -779,3 +779,38 @@ test('40. (서버 모양) Claude 서브에이전트: 하위 도구 블록에 sub
   assert.equal(end.n, 0, '끝나면 사라진다');
   assert.ok(end.s.messages.flatMap((x) => x.blocks || []).some((b) => b.sub && b.parent), '블록의 sub·parent 는 저장된 세션에 남는다');
 });
+
+test('41. (서버 모양) Task 도중 한도로 끝난 Claude 호출의 서브에이전트는, 같은 답을 다른 AI 가 이어 쓰는 동안 세지 않는다(남은 도구 블록은 끝나지 않음으로 닫힌다)', async () => {
+  await app();
+  // 이어받기가 되게 Claude·Codex 를 로그인된 것으로 두고 모델 목록을 고정한다(끝나면 되돌린다)
+  const reg = t.app.providers;
+  const set = t.app.store.settings;
+  const keep = { detected: reg.detected, modelCache: reg.modelCache, failover: set.failover, wait: set.waitForResetMin };
+  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+  reg.modelCache = {
+    claude: { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top' }] },
+    codex: { at: Date.now(), version: '', list: [{ id: 'gpt-6-astra', label: 'GPT-6 Astra', tier: 'top', efforts: ['low', 'medium', 'high'] }] },
+  };
+  Object.assign(set, { failover: true, waitForResetMin: 0 });
+  try {
+    const a = (await t.api('POST', '/api/agents', { name: '무대한도', role: '빌드', provider: 'claude', model: 'opus', effort: 'high' })).json;
+    const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'SUBQUOTA SLOW 나눠서 찾아 줘' });
+    const last = () => t.app.store.getSession(sid).messages.filter((x) => x.role === 'agent').at(-1);
+    // 가짜 Codex 는 SLOW 면 1.5초 동안 명령을 돌린다: 그동안(같은 답, 쓰는 중) 본다
+    const seen = await t.waitFor(() => { const m = last(); return m?.provider === 'codex' && m.status === 'streaming' && structuredClone(m); }, 30000, 'Codex 가 이어 쓰는 중');
+    const left = seen.blocks.filter((b) => b.kind === 'tool' && (b.name === 'Task' || b.sub));
+    assert.deepEqual(left.map((b) => [b.name, b.status]), [['Task', 'stopped'], ['↳ Grep', 'stopped']], 'Claude 호출이 남긴 Task 와 하위 도구는 끝나지 않음으로 닫혔다');
+    assert.equal(left[1].parent, left[0].id, '하위 도구는 그 Task 를 가리킨다(닫지 않으면 1로 센다)');
+    assert.equal(seen.agentId, a.id);
+    assert.deepEqual(subAgentCounts([seen]), {}, '다른 AI 가 이어 쓰는 동안 수는 0');
+    await t.waitFor(() => idle(sid) && t.app.store.getSession(sid).runs.at(-1)?.endedAt, 30000, '실행 끝');
+    const m = last();
+    assert.deepEqual([m.status, m.provider], ['done', 'codex'], m.error);
+    assert.ok(m.blocks.some((b) => b.kind === 'tool' && !b.sub && b.name !== 'Task' && b.status === 'done'), 'Codex 가 정상으로 끝낸 도구는 끝남 그대로');
+  } finally {
+    Object.assign(reg, { detected: keep.detected, modelCache: keep.modelCache });
+    Object.assign(set, { failover: keep.failover, waitForResetMin: keep.wait });
+    t.app.orch.cooldown.map.clear();
+  }
+});

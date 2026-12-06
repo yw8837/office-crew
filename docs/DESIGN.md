@@ -52,7 +52,7 @@ public/index.html           앱 셸(import map)
 public/js/*.js              UI(Preact+htm)
 public/js/mission-numbers.js 목표 카드의 숫자: 호출 어림 더하기(sumEstimate, 서버 estimateCalls 도 이 함수를 부른다), 받은 한도 기록에서 보일 창 고르기(limitRows), 기록 나이 단위(recordAge)(결정 0019)
 public/js/stage-model.js    흐름 무대의 모델(DOM 없음): 마지막 실행·실시간 상태·목표·질문·팀 → 역·사람·내 차례·문 자리·끝 깃발. 회의 차례 이름(meetLabel)·목표 대기 표시(goalWait)·끝 깃발 이름(goalEndWord, 완주 보고 카드도 쓴다)도 여기(결정 0020). 지금 도는 서브에이전트 수(subAgentCounts: 쓰는 중인 답의 sub 도구 블록을 띄운 Task·Agent 호출별로 센다. 무대와 마을 이름표가 같이 쓴다)
-public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음): 세션 목록 값(attention·preview·previewRole·updatedAt)과 도는 세션 → 위에 고정할 줄(나를 기다리는 것·일하는 중)과 최근 일(끝남·막힘). 화면은 public/js/views/feed.js(사이드바 메뉴의 "세션 피드")
+public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음): 세션 목록 값(attention·preview·previewRole·updatedAt)과 도는 세션 → 위에 고정할 줄(나를 기다리는 것: 질문·한도 대기·막힘·일시정지, 그리고 일하는 중)과 최근 일(끝남·오류로 멈춤). 화면은 public/js/views/feed.js(사이드바 메뉴의 "세션 피드")
 public/js/report-lines.js   완주 보고의 글줄(확인 못 한 것·실패 종류·걸린 시간·종류 이름). 화면과 서버가 번역 함수만 바꿔 같이 쓴다(결정 0025)
 public/js/usage-numbers.js  사용량 숫자(결정 0026): 환산(weighted = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 meetingSpend 도 이 함수), 나눠 보기(split), 캐시 적중률(cacheHit), 답의 종류(answerKind: 완주 보고 server/report.js 도 같은 함수로 센다. 보통 실행·목표 잡기·조사·회의·계획·일 단계·일 카드·검수·교차 검수(레드팀 답, 결정 0032)·팀 초안·인수인계 메모)와 종류별·에이전트별 묶기(usageBreakdown, "이 목표 것만"은 답의 missionId 로), 구독 한도 상한을 넘은 창(overCap, 초기화 시각을 모르는 창은 받은 뒤 30분까지 UNTIMED_MS). 화면의 한 숫자는 환산(오른쪽 아래 표시·사용량 화면·세션의 사용량·한도 탭·메시지 아래·진행 바·팀 현황 카드, 나눈 값과 1:1 합은 도움말), 사무실 이름표의 토큰 숫자만 1:1 합 그대로
 public/js/views/stage.js    흐름 무대(나눠 보기의 위쪽 그림, FlowStage)와 접은 한 줄 띠(StageStrip)(결정 0020)
@@ -107,7 +107,7 @@ Message  { id, role:'user'|'agent'|'system'|'proposal'(kind 'hire': 영입 제�
            route?:{ asked:{ provider(자동 라우팅이면 'auto'), model, effort }, ran:{ provider, model, effort }, why:['auto'|'near-limit'|'daily-budget'|'daily-pace'|'takeover'|'wait-reset'|'account-gone'|'raised'(넘겨받은 카드를 새 담당이 처음 맡는 차례. 이것만으로는 route 진행 기록 줄을 따로 적지 않는다, 결정 0027)], light?:'lean'(절약 프로필이 그 실행을 가벼운 모드로 돌림. 원래 가벼운 모드인 에이전트에는 없다, 결정 0026 개정) }(배정 기록: 에이전트 설정이 요청한 AI(지운 Codex 계정이면 그 계정 그대로), 실제로 돈 AI, 코드가 한 일의 이유 코드. 이어받으면 고친다. 돌지 못한 답에는 없다. 결정 0022),
            attachments:[{id,name,mime,size,path}], blocks:[Block], status:'streaming'|'done'|'error'|'stopped',
            usage?:{input,output,cacheRead,cacheWrite,cost,durationMs, partial?(true: 하위 에이전트 몫이 빠졌을 수 있다), sub?(주 에이전트 밖에서 쓴 토큰: 하위 에이전트 등, 네 값 1:1 합. 결정 0012), subW?(같은 몫의 환산. 화면 도움말이 옆 숫자와 같은 단위로 쓴다. 결정 0026)}, createdAt }
-Block    { id, kind:'tool'|'thinking'|'notice', name?, input?, output?, status:'running'|'done'|'error',
+Block    { id, kind:'tool'|'thinking'|'notice', name?, input?, output?, status:'running'|'done'|'error'|'stopped'(CLI 호출이 끝날 때 도는 중으로 남아 앱이 닫은 도구. 실패로 치지 않고 인계서는 "안 끝남"),
            sub?:true, parent?(Claude 서브에이전트의 도구 블록과 그 서브에이전트를 띄운 Task·Agent 호출 id. 화면이 지금 도는 서브에이전트 수를 센다),
            shot?:{ file, agentId, sid(그 메시지의 세션), at, url, title }(브라우저 도구가 끝난 뒤 출력 폴더에 생긴 가장 새 그림. 주소·제목은 그 호출의 결과·입력에서 읽은 만큼만, 결정 0029) }
 Notes    (notes/<agentId>.json, 지운 에이전트는 <agentId>.removed.json. 결정 0013)

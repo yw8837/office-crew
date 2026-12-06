@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { startTestApp } from './helpers.js';
-import { pickEarlier, writeConversation } from '../server/handoff.js';
+import { pickEarlier, writeConversation, NOTE_MAX } from '../server/handoff.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-handoff-'));
 const proj = path.join(root, 'work', 'proj');
@@ -186,7 +186,7 @@ test('인수인계 메모: 원래 맡던 AI가 쓰고, 다른 AI는 이어받을
   assert.deepEqual([memo.handoff, memo.agentId, memo.status], [true, imported, 'done']);
   assert.match(codexLast().prompt, /인수인계 메모로 정리해 줘/);
   // 이어받는 AI 가 끝난 일을 다시 하지 않게 묻는 것(결정 0008 개정): 끝났거나 대체된 것, 계속 지킬 것, 지시가 누구에게서 왔는지, 모르는 것, 언제 일인지
-  for (const w of ['다른 것으로 대체된 것', '사용자가 계속 지키라고 한 것', '사용자에게서 왔는지 다른 에이전트에게서 왔는지', '모르는 것·확인 못 한 것', '언제 일인지']) assert.ok(codexLast().prompt.includes(w), w);
+  for (const w of ['다른 것으로 대체된 것', '사용자가 계속 지키라고 한 것', '사용자에게서 왔는지 다른 에이전트에게서 왔는지', '모르는 것·확인 못 한 것', '언제 일인지', '짧게, 약 6,000자 안으로 써.']) assert.ok(codexLast().prompt.includes(w), w);
   assert.doesNotMatch(codexLast().prompt, /\[프로젝트 기억\]/);
   assert.notEqual(s.title, ask.text.slice(0, 40), '메모 요청으로 제목을 짓지 않는다');
   assert.ok(codexLast().args.includes(X2), '원래 Codex 대화를 이어서 쓴다(앞부분까지 아는 쪽)');
@@ -199,6 +199,7 @@ test('인수인계 메모: 원래 맡던 AI가 쓰고, 다른 AI는 이어받을
   assert.ok(mark && p.includes(`--- 메모 ${mark} 끝 ---`), '무작위 표시로 감싼다');
   assert.ok(p.indexOf('[인수인계 메모]') < p.indexOf('[앞 대화에서 고른 부분]'), '맨 앞에 둔다');
   assert.ok(p.includes(memo.text.slice(0, 20)), '메모 원문이 들어간다');
+  assert.ok(!p.includes('위 메모는 길어서'), '짧은 메모에는 잘림 표시가 없다');
   assert.ok(!p.includes('새 작업은 하지 말고 메모만 써'), '메모를 써 달라는 요청 문구는 넣지 않는다');
   assert.ok(!fs.readFileSync(path.join(handoffDir(sid), 'cloud', 'conversation.md'), 'utf8').includes('새 작업은 하지 말고 메모만 써'), '대화 파일에도 넣지 않는다');
 
@@ -217,6 +218,29 @@ test('인수인계 메모: 원래 맡던 AI가 쓰고, 다른 AI는 이어받을
   assert.equal(r2.json.agentId, imported, '불러온 대화 250번을 답한 쪽');
   assert.equal((await t.api('POST', `/api/sessions/${sid}/handoff`, {})).status, 409, '쓰는 중엔 또 받지 않는다');
   await t.waitFor(() => !t.app.orch.ctx.has(sid), 15000, '메모 작성 끝');
+});
+
+test('인수인계 메모가 길면(NOTE_MAX 넘음) 앞부분만 넣고, 메모 표시 바깥에 잘렸다는 줄을 한 줄 붙인다', async () => {
+  // 다른 시험의 세션을 건드리지 않게 새 세션에서: 원래 AI 가 한 번 답하고 메모를 쓴다
+  const own = (await t.api('POST', '/api/sessions', { teamId: null, agentId: claudeA.id })).json.id;
+  await say(own, '로그인 화면 고쳐줘');
+  const n = t.app.store.getSession(own).runs.length;
+  const r = await t.api('POST', `/api/sessions/${own}/handoff`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  await t.waitFor(() => { const s = t.app.store.getSession(own); return s.runs.length > n && s.runs.at(-1).endedAt && !t.app.orch.ctx.has(own); }, 15000, '메모 작성 끝');
+  const memo = lastAgent(own);
+  assert.deepEqual([memo.handoff, memo.status], [true, 'done']);
+  // 메모가 NOTE_MAX 를 넘었다고 친다(가짜 CLI 는 짧게 쓴다)
+  memo.text = `메모머리 ${'가'.repeat(NOTE_MAX)} 메모꼬리`;
+  const next = (await t.api('POST', '/api/agents', { name: '긴메모담당', role: '검토', provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual' })).json;
+  await say(own, `@${next.name} 이어서 정리해줘`);
+  // 가짜 CLI 기록은 긴 글의 앞 5000자(text)와 끝 6000자(tail)를 남긴다
+  const rec = t.fakeLog().filter((l) => l.cli === 'claude' && l.text).at(-1);
+  assert.ok(rec.text.includes('[인수인계 메모]') && rec.text.includes('메모머리'), '메모 앞부분이 들어간다');
+  const end = rec.tail?.match(/--- 메모 [0-9a-f]{8} 끝 ---\n/);
+  assert.ok(end, '메모 표시로 감싼다');
+  assert.ok(!rec.text.includes('메모꼬리') && !rec.tail.includes('메모꼬리'), '앞부분만 넣는다');
+  assert.ok(rec.tail.slice(end.index + end[0].length).startsWith(`위 메모는 길어서 앞 ${NOTE_MAX}자만 넣었어. 뒤쪽 항목(남은 일·모르는 것 등)이 빠졌을 수 있어.\n`), '끝 표시 바로 뒤(표시 바깥)에 한 줄');
 });
 
 test('메모 자동 작성(설정, 기본 꺼짐): 다른 AI가 처음 맡기 전에 원래 AI가 메모를 먼저 쓰고, 요청은 그 뒤에 이어서 돈다', async () => {

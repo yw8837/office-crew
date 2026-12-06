@@ -77,7 +77,8 @@ async function pump() {
   const content = m.message.content;
   const text = content.find((c) => c.type === 'text')?.text || '';
   const imgs = content.filter((c) => c.type === 'image').length;
-  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, turn, text: text.slice(0, 5000), imgs })}\n`);
+  // 긴 글은 앞 5000자와 끝 6000자(tail)를 남긴다(긴 인수인계 메모 뒤의 잘림 표시를 시험이 본다)
+  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, turn, text: text.slice(0, 5000), ...(text.length > 5000 ? { tail: text.slice(-6000) } : {}), imgs })}\n`);
   out({ type: 'stream_event', event: { type: 'message_start' } });
   if (turn === 1) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `tu${turn}`, name: 'WebSearch', input: { query: '검색어' } }] } });
@@ -431,6 +432,12 @@ async function pump() {
   } else if ((text.includes('QUOTAFAIL') || (reviewTurn && goalLine.includes('REVIEWQUOTA') && !lifted) || (redTurn && goalLine.includes('REDQUOTA') && !lifted)) && !text.includes('[이어받기]')) {
     // REVIEWQUOTA: 기준 판정 차례만 한도 오류(확정 목표 줄은 일 단계 프롬프트에도 들어가서 QUOTAFAIL 을 쓰면 일 단계까지 걸린다)
     // 실측 형식: 한도 초과 시 rate_limit_event(rejected) 뒤 오류 결과
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', unifiedWindows: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Claude AI usage limit reached', session_id: sid, usage: {} });
+  } else if (req.includes('SUBQUOTA') && !text.includes('[이어받기]')) {
+    // 서브에이전트(Task)를 띄우고 그 하위 도구(parent_tool_use_id 를 단 Grep)가 도는 중에 한도에 걸림: 둘 다 결과 없이 호출이 끝난다
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `tq${turn}`, name: 'Task', input: { description: '가짜 조사' } }] } });
+    out({ type: 'assistant', parent_tool_use_id: `tq${turn}`, message: { content: [{ type: 'tool_use', id: `tq${turn}g`, name: 'Grep', input: { pattern: 'q' } }] } });
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', unifiedWindows: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Claude AI usage limit reached', session_id: sid, usage: {} });
   } else if (req.includes('QUOTATOOLS') && !text.includes('[이어받기]')) {

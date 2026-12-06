@@ -1,10 +1,10 @@
-// 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색): 검색 칸에 친 말로 모든 세션의 사용자 말·에이전트 답을 서버(GET /api/search)에서 찾는다.
+// 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색): 검색 칸에 친 말로 모든 세션의 사용자 말·에이전트 답을 서버(POST /api/search, 본문 { q })에서 찾는다.
 // 질의어 규칙·상한은 ../body-search.js(서버와 같은 함수). 치기를 멈추고 SEARCH_DELAY 뒤에 한 번 묻고, 새 글자를 치면 묻던 요청을 취소하며
 // 늦게 온 옛 응답은 번호(latestGate)로 버린다. 결과를 누르면(Enter·Space) 그 세션을 열고 그 메시지로 가서(진행 기록·흐름도와 같은 jump) 초점도 그 메시지로 옮긴다
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, ago } from '../ui.js';
 import { state, go, changed, agentById } from '../state.js';
-import { get } from '../api.js';
+import { post } from '../api.js';
 import { t } from '../i18n/index.js';
 import { NARROW_SIDE } from '../a11y.js';
 import { searchQuery, latestGate, SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS, SEARCH_DELAY } from '../body-search.js';
@@ -46,7 +46,7 @@ export function BodySearch({ q }) {
     let ctl = null;
     const timer = setTimeout(() => {
       ctl = new AbortController();
-      get(`/api/search?q=${encodeURIComponent(query.text)}`, { signal: ctl.signal })
+      post('/api/search', { q: query.text }, { signal: ctl.signal })
         .then((data) => { if (gate.current.current(my)) setRes({ key, data }); })
         .catch((e) => { if (!ctl.signal.aborted && gate.current.current(my)) setRes({ key, error: e.message }); });
     }, SEARCH_DELAY);
@@ -60,14 +60,15 @@ export function BodySearch({ q }) {
     : query.error === 'long' ? t('본문 검색은 {n}자까지야.', { n: SEARCH_MAX })
       : query.error === 'words' ? t('본문 검색은 낱말 {n}개까지야.', { n: SEARCH_WORDS })
         : !mine ? t('본문에서 찾는 중…')
-          : mine.error ? ''
+          : mine.error ? t('본문을 찾지 못했어: {msg}', { msg: mine.error })
             : !d.sessions.length ? t('본문에서 찾은 게 없어.') : t('세션 {n}개에서 찾았어.', { n: d.total });
   // 다시 시도 단추는 누르면 사라지니 초점을 이 칸의 제목으로 옮긴다(키보드로 누른 사람이 자리를 잃지 않고 Tab 으로 결과에 가게)
   const again = () => { label.current?.focus(); setRes(null); setRetry((n) => n + 1); };
+  // 상태 줄(찾는 중·없음·오류·짧음)은 늘 있는 한 칸(role=status)에 쓴다: 오류도 이 칸이 읽는다(칸이 비어 숨겨졌다가 다시 나타나면 낭독기가 놓칠 수 있다)
   return html`<section class="side-hits" aria-labelledby="side-hits-label">
     <div class="side-label" id="side-hits-label" tabindex="-1" ref=${label}>${t('본문에서 찾은 것')}</div>
-    <div class="hit-note" role="status">${status}</div>
-    ${mine?.error && html`<div class="hit-note err" role="alert">${t('본문을 찾지 못했어: {msg}', { msg: mine.error })} <button type="button" class="btn sm" onClick=${again}>${t('다시 시도')}</button></div>`}
+    <div class=${`hit-note${mine?.error ? ' err' : ''}`} role="status">${status}</div>
+    ${mine?.error && html`<div class="hit-note"><button type="button" class="btn sm" onClick=${again}>${t('다시 시도')}</button></div>`}
     ${d?.sessions.length > 0 && html`<ul class="hit-list">
       ${d.sessions.map((s) => html`<li class="hit-sess" key=${s.id}>
         <div class="hit-head"><span class="t" title=${s.title}>${s.title}</span><span class="small muted">${t('메시지 {n}개', { n: s.count })}</span></div>
@@ -80,7 +81,7 @@ export function BodySearch({ q }) {
     </ul>`}
     ${d?.words.length > 1 && html`<div class="hit-note">${t('낱말 {n}개 중 {k}개 이상이 든 메시지야.', { n: d.words.length, k: d.need })}</div>`}
     ${d && d.total > d.sessions.length && html`<div class="hit-note">${t('맞은 세션 {total}개 중 {n}개만 보여 줘. 낱말을 더 붙여 좁혀 봐.', { total: d.total, n: d.sessions.length })}</div>`}
-    ${d?.partial && html`<div class="hit-note">${t('세션이 많아서 최근 세션 {n}개까지만 찾았어(전체 {all}개).', { n: d.scanned, all: d.all })}</div>`}
-    ${d?.skipped > 0 && html`<div class="hit-note">${t('너무 큰 세션 {n}개는 건너뛰었어.', { n: d.skipped })}</div>`}
+    ${d?.partial && html`<div class="hit-note">${t('일부만 찾았어: 세션 {all}개 중 최근 {n}개까지 봤어.', { n: d.scanned, all: d.all })}</div>`}
+    ${d?.skipped > 0 && html`<div class="hit-note">${t('너무 크거나 읽지 못한 세션 {n}개는 건너뛰었어.', { n: d.skipped })}</div>`}
   </section>`;
 }

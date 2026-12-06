@@ -2971,7 +2971,7 @@ export default {
   "이 세션에서 {n}개 더 맞았어.": "More matches in this session: {n}.",
   "낱말 {n}개 중 {k}개 이상이 든 메시지야.": "Messages that contain at least {k} of the {n} words.",
   "맞은 세션 {total}개 중 {n}개만 보여 줘. 낱말을 더 붙여 좁혀 봐.": "Showing {n} of {total} matching sessions. Add words to narrow it down.",
-  "세션이 많아서 최근 세션 {n}개까지만 찾았어(전체 {all}개).": "Too many sessions: searched only the latest {n} of {all}.",
-  "너무 큰 세션 {n}개는 건너뛰었어.": "Sessions skipped as too large: {n}.",
+  "일부만 찾았어: 세션 {all}개 중 최근 {n}개까지 봤어.": "Partial search: looked at the latest {n} of {all} sessions.",
+  "너무 크거나 읽지 못한 세션 {n}개는 건너뛰었어.": "Sessions skipped as too large or unreadable: {n}.",
   "찾을 말을 넣어줘.": "Enter something to search for.",
 };

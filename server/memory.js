@@ -21,9 +21,12 @@ export const FAIL_KEEP = 100;
 export const FAIL_LINE_MAX = 160;
 export const FAIL_GOALS = 10;
 
-// 글에 섞인 흔한 토큰 모양은 저장 전에 가린다(모든 비밀을 잡지는 못한다). 반복 실패 줄과 실행 기록 내보내기도 이 함수로 가린다(결정 0030)
-export const redact = (s) => String(s).replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|xox[abprs]-[\w-]{8,}|AKIA[0-9A-Z]{12,}|eyJ[\w-]{10,}\.[\w.-]+)\b/g, '•••')
-  .replace(/([?&](?:[\w-]*(?:token|key|secret|auth|password)[\w-]*)=)[^\s&]+/gi, '$1•••');
+// 글에 섞인 흔한 토큰 모양은 저장 전에 가린다(모든 비밀을 잡지는 못한다). 반복 실패 줄과 실행 기록 내보내기도 이 함수로 가린다(결정 0030).
+// JWT(eyJ…): 앞이 줄 처음·빈칸 같은 글자(붙임표 몇 개는 괜찮다)면 머리 길이에 제한이 없고, "글자-eyJ"처럼 [\w-] 줄 한가운데서 시작하면 머리를 1024자까지만 본다.
+// 그렇게 묶지 않으면 "eyJ-eyJ-…" 같은 긴 줄에서 자리마다 줄 끝까지 다시 읽어 길이의 제곱만큼 느려진다
+export const redact = (s) => String(s).replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|xox[abprs]-[\w-]{8,}|AKIA[0-9A-Z]{12,}|eyJ(?:(?<=(?:^|[^\w-])-*eyJ)[\w-]{10,}|[\w-]{10,1024})\.[\w.-]+)\b/g, '•••')
+  // 주소의 ?…token…=값: 이름 줄([\w-])은 한 번에 잡는다(앞보기 + 되짚기). 낱말이 여러 번 든 긴 이름에서 자리마다 끝까지 다시 읽지 않게
+  .replace(/([?&](?=[\w-]*?(?:token|key|secret|auth|password))(?=([\w-]*))\2=)[^\s&]+/gi, '$1•••');
 
 const CJK = /[぀-ヿ㐀-鿿가-힣]/;
 

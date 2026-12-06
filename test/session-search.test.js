@@ -1,18 +1,22 @@
-// 세션 본문 검색(GET /api/search, server/search.js, public/js/body-search.js): 제목에 없는 낱말을 본문에서 찾고, 글자 그대로(대소문자 무시·정규식 아님) 찾으며,
+// 세션 본문 검색(POST /api/search 본문 { q }, server/search.js, public/js/body-search.js): 제목에 없는 낱말을 본문에서 찾고, 글자 그대로(대소문자 무시·정규식 아님) 찾으며,
 // 상한(질의어 길이·낱말 수·세션 수·세션당 발췌·읽는 양)을 지키고, 메모리에서 내려간 세션도 파일에서 찾되 캐시에 올리지 않고, 발췌의 비밀을 가린다.
 // 임시 데이터 폴더와 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { startTestApp } from './helpers.js';
 import { newId } from '../server/store.js';
 import { searchSessions, excerpt, SEARCH_LIMITS } from '../server/search.js';
 import { searchQuery, needOf, latestGate, SEARCH_MAX } from '../public/js/body-search.js';
+import { redact } from '../server/memory.js';
+import { maskMore, failKey } from '../server/mission.js';
+import { exportCleaner } from '../server/report.js';
 
 let t;
 before(async () => { t = await startTestApp(); });
 after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } });
 
-const find = (q, headers) => t.api('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, headers);
+const find = (q, headers) => t.api('POST', '/api/search', { q }, headers);
 const found = async (q) => { const r = await find(q); assert.equal(r.status, 200, r.text); return r.json; };
 const one = async (q, sid) => (await found(q)).sessions.find((x) => x.id === sid);
 const textOf = (h) => `${h.pre ? '…' : ''}${h.parts.join('')}${h.post ? '…' : ''}`;
@@ -48,17 +52,26 @@ test('1. 질의어 규칙과 발췌(순수 함수): 빈·짧은·긴·낱말 많
   assert.deepEqual([g.current(a), g.current(b)], [false, true], '늦게 온 옛 응답은 버린다');
 });
 
-test('2. 토큰 없이는 거절', async () => {
-  for (const url of ['/api/search?q=hello', '/api/search?q=hello&token=wrong']) assert.equal((await fetch(t.base + url)).status, 401, url);
+test('2. 토큰 없이는 거절, 질의어는 주소가 아니라 본문으로 받는다', async () => {
+  const body = JSON.stringify({ q: 'hello' });
+  for (const url of ['/api/search', '/api/search?token=wrong']) {
+    assert.equal((await fetch(t.base + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 401, url);
+  }
   assert.equal((await find('hello', { 'X-Office-Token': 'wrong' })).status, 401);
+  assert.equal((await t.api('GET', '/api/search?q=hello')).status, 404, '주소의 질의어(GET)는 받지 않는다');
 });
 
-test('3. 빈·짧은 질의어와 긴 질의어·낱말이 많은 질의어는 400 과 이유', async () => {
+test('3. 빈·짧은 질의어와 긴 질의어·낱말이 많은 질의어는 400 과 이유, 본문 크기 상한', async () => {
   for (const [q, msg] of [['', '찾을 말을 넣어줘.'], ['   ', '찾을 말을 넣어줘.'], ['a', '본문 검색은 2글자 이상부터야.'], ['x'.repeat(SEARCH_MAX + 1), '본문 검색은 200자까지야.'], ['a b c d e f g h i', '본문 검색은 낱말 8개까지야.']]) {
     const r = await find(q);
     assert.deepEqual([r.status, r.json?.error], [400, msg], JSON.stringify(q.slice(0, 20)));
   }
-  assert.equal((await t.api('GET', '/api/search')).status, 400, 'q 가 없으면 빈 질의어');
+  assert.equal((await t.api('POST', '/api/search')).status, 400, '본문이 없으면 빈 질의어');
+  for (const q of [123, ['hello'], { a: 1 }]) assert.equal((await t.api('POST', '/api/search', { q })).status, 400, `글이 아닌 q: ${JSON.stringify(q)}`);
+  assert.equal((await t.api('POST', '/api/search', Buffer.from('{"q":'))).status, 400, 'JSON 이 아닌 본문');
+  // 다른 API 와 같은 규칙: 상한을 넘는 본문은 413(서버가 받던 요청을 끊어 응답 전에 연결이 닫힐 수도 있다)
+  const big = await find('x'.repeat(20 * 1024)).catch(() => ({ status: 'cut' }));
+  assert.ok([413, 'cut'].includes(big.status), String(big.status));
 });
 
 test('4. 본문에서 찾기: 제목에 없는 낱말을 에이전트 답(가짜 CLI)에서 찾고, 도구 입력·출력은 찾지 않는다', async () => {
@@ -178,4 +191,147 @@ test('10. 발췌의 비밀: 설정의 API 키·알림 주소·앱 토큰은 설�
   const byKey = await one('TESTKEYabcdef', s.id);
   assert.ok(byKey?.count >= 2);
   for (const h of byKey.hits) assert.equal(leak(textOf(h), KEY), null, textOf(h));
+});
+
+const leakOf = (text, secret) => { for (let i = 0; i + 6 <= secret.length; i++) if (text.includes(secret.slice(i, i + 6))) return secret.slice(i, i + 6); return null; };
+
+test('11. 가리는 값 종류마다: API 프로필 키·ACP 에이전트의 비밀 환경 값·커넥터의 비밀 환경 값과 헤더 값(끝 4자리), Bearer 글자', async () => {
+  const PROF = 'plainprofilevalue2211', ACP = 'plainacpenvvalue4433', CENV = 'plainconnenvvalue7781', CHEAD = 'plainconnheadval5566', BEAR = 'opaquebearerval9988';
+  assert.equal((await t.api('PUT', '/api/settings', { apiProfiles: [{ name: '시험 API', baseUrl: 'http://127.0.0.1:9/v1', apiKey: PROF, model: 'tiny' }] })).status, 200);
+  assert.equal((await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'k', name: 'K', command: 'fake-acp', args: [], env: { API_KEY: ACP, MODE: 'fastmode' } }] })).status, 200);
+  const con = (await t.api('POST', '/api/connectors', { name: 'Masked', type: 'stdio', command: 'npx', args: 'x', env: { MY_TOKEN: CENV, ROOT_DIR: 'workdir' }, headers: { 'X-Api-Key': CHEAD } })).json;
+  try {
+    const s = mk('가리는 값 종류', [`프로필 ${PROF} needleprof`, `에이전트 ${ACP} needleacp`, `커넥터 ${CENV} needlecenv`, `헤더 ${CHEAD} needlehead`, `헤더 Authorization: Bearer ${BEAR} needlebear`, '모드 fastmode needleplain']);
+    const ex = async (q) => textOf((await one(q, s.id)).hits[0]);
+    for (const [q, secret] of [['needleprof', PROF], ['needleacp', ACP], ['needlecenv', CENV], ['needlehead', CHEAD]]) {
+      const e = await ex(q);
+      assert.ok(e.includes(`••••••••${secret.slice(-4)}`) && !leakOf(e, secret), `${q}: ${e}`);
+    }
+    const eb = await ex('needlebear');
+    assert.ok(eb.includes('Bearer •••') && !leakOf(eb, BEAR), eb);
+    assert.ok((await ex('needleplain')).includes('fastmode'), '비밀 이름이 아닌 값(MODE)은 그대로');
+  } finally {
+    await t.api('DELETE', `/api/connectors/${con.id}`);
+    await t.api('PUT', '/api/settings', { apiProfiles: [], acpAgents: [] });
+  }
+});
+
+test('12. 인수인계 요청 말과 앱 알림은 찾지 않고, 맞은 낱말이 많은 세션이 최근 세션보다 먼저', async () => {
+  const s = mk('찾지 않는 메시지', ['시작']);
+  s.messages.push(
+    { id: newId('m'), role: 'user', handoffAsk: true, text: '인수인계 메모 써 줘 ospreyword', createdAt: clock++, status: 'done' },
+    { id: newId('m'), role: 'system', text: '앱 알림 ospreyword', createdAt: clock++, status: 'done' },
+    { id: newId('m'), role: 'agent', agentId: 'researcher', text: '답 ospreyword', createdAt: clock++, status: 'done', blocks: [] },
+  );
+  t.app.store.saveSessionNow(s);
+  const hit = await one('ospreyword', s.id);
+  assert.deepEqual([hit?.count, hit?.hits.map((h) => h.id)], [1, [s.messages[3].id]], '에이전트 답만');
+  const older = mk('세 낱말 다', ['ternwordx puffinwordx gannetwordx']);
+  const newer = mk('두 낱말만', ['ternwordx puffinwordx']);
+  assert.ok(newer.updatedAt > older.updatedAt);
+  const r = await found('ternwordx puffinwordx gannetwordx');
+  assert.deepEqual(r.sessions.map((x) => x.id), [older.id, newer.id]);
+});
+
+test('13. 발췌(가리기)는 돌려줄 세션의 보여 줄 메시지에만 만든다', async () => {
+  for (let i = 0; i < 5; i++) mk(`왜가리 ${i}`, [`heronword ${i}`, `heronword again ${i}`]);
+  let calls = 0;
+  const r = await searchSessions({ store: t.app.store, q: 'heronword', clean: (x) => { calls++; return x; }, limits: { ...SEARCH_LIMITS, sessions: 2 } });
+  assert.deepEqual([r.total, r.sessions.length], [5, 2]);
+  assert.deepEqual([calls, r.sessions.reduce((n, x) => n + x.hits.length, 0)], [4, 4], '맞은 5개 세션이 아니라 돌려준 2개 세션의 발췌 4개만 가린다');
+});
+
+test('14. 찾는 사이에 지워진 세션은 결과에서 뺀다', async () => {
+  const store = t.app.store;
+  const kept = mk('남는 세션', ['cormorantword 여기']);
+  const doomed = mk('곧 지울 세션', ['cormorantword 저기']); // 가장 최근이라 먼저 본다
+  let n = 0;
+  const r = await searchSessions({ store, q: 'cormorantword', gone: () => { if (++n === 2) store.deleteSession(doomed.id); return false; } }); // 둘째 세션을 보기 전에 지운다
+  assert.ok(n >= 2);
+  assert.deepEqual([r.total, r.sessions.map((x) => x.id)], [1, [kept.id]]);
+});
+
+test('15. 못 읽은 세션 파일은 건너뛴 수에 들고, 본 수(scanned)에도 든다', async () => {
+  const store = t.app.store;
+  const bad = mk('깨진 파일', ['grebeword']);
+  for (let i = 0; i < 13; i++) mk(`밀어내기 ${i}`, ['아무 말']);
+  assert.equal(store.sessions.has(bad.id), false, '메모리에서 내려갔다');
+  const file = `${store.dirs.sessions}/${bad.id}.json`;
+  fs.writeFileSync(file, '{"messages":[{"text":"grebeword"'); // 낱말은 들었지만 JSON 이 깨졌다
+  try {
+    const r = await searchSessions({ store, q: 'grebeword' });
+    assert.deepEqual([r.total, r.skipped, r.scanned, r.partial], [0, 1, r.all, false]);
+  } finally { store.deleteSession(bad.id); }
+});
+
+test('16. 요청이 끊기면(응답이 닫히면) 찾기를 멈춘다', async () => {
+  const store = t.app.store;
+  for (let i = 0; i < 14; i++) mk(`파일에만 ${i}`, ['아무 말']);
+  const onDisk = store.listSessions().filter((m) => !store.sessions.has(m.id)).length;
+  assert.ok(onDisk > 3, `파일에만 있는 세션 ${onDisk}개`);
+  const fsp = fs.promises;
+  const realOpen = fsp.open;
+  let opens = 0, closes = 0, release = () => {}, closed = false;
+  const gate = new Promise((r) => { release = r; });
+  // 세션 파일 열기를 세고, 둘째 파일은 문을 열어 줄 때까지 붙잡는다(그사이에 요청을 끊는다)
+  fsp.open = async function open(file, ...rest) {
+    if (!String(file).startsWith(store.dirs.sessions)) return realOpen.call(this, file, ...rest);
+    if (++opens === 2) await gate;
+    const fh = await realOpen.call(this, file, ...rest);
+    const close = fh.close.bind(fh);
+    fh.close = () => { closes++; return close(); };
+    return fh;
+  };
+  const onReq = (req, res) => { if (req.url.startsWith('/api/search')) res.on('close', () => { closed = true; }); };
+  t.app.server.on('request', onReq);
+  try {
+    const ctl = new AbortController();
+    const p = fetch(`${t.base}/api/search`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Office-Token': t.app.token }, body: JSON.stringify({ q: 'nowhereword' }), signal: ctl.signal }).catch((e) => e);
+    await t.waitFor(() => opens >= 2, 10000, '둘째 세션 파일을 여는 중');
+    ctl.abort();
+    assert.equal((await p)?.name, 'AbortError');
+    await t.waitFor(() => closed, 10000, '서버 쪽 응답이 닫혔다');
+    release();
+    await t.waitFor(() => closes >= 2, 10000, '붙잡았던 둘째 파일을 닫았다');
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); // 닫은 뒤 이어지는 동기 단계까지
+    assert.equal(opens, 2, `끊긴 뒤에는 다음 파일을 열지 않는다(파일에만 있는 세션 ${onDisk}개)`);
+  } finally {
+    fsp.open = realOpen;
+    t.app.server.off('request', onReq);
+    release();
+  }
+});
+
+test('17. 빈칸 없는 긴 줄(같은 글자·hex·a. 반복·= 반복·eyJ- 반복 등)에서도 가리기가 금방 끝난다(옛 정규식은 길이의 제곱으로 느려졌다)', async () => {
+  const N = 200_000;
+  const hex = Array.from({ length: N }, (_, i) => '0123456789abcdef'[(i * 7 + (i >> 4)) % 16]).join('');
+  const inputs = { same: 'a'.repeat(N), hex, dots: 'a.'.repeat(N / 2), zeros: '0.'.repeat(N / 2), eq: '='.repeat(N), dash: '-'.repeat(N), slash: '/'.repeat(N),
+    back: '\\'.repeat(N), plus: 'a+'.repeat(N / 2), eyj: 'eyJ-'.repeat(N / 4), token: '?token'.repeat(N / 6), mailish: 'a.b@'.repeat(N / 4) };
+  const cleaner = exportCleaner({ home: '/home/u' }); // 드라이브 없는 경로 가리기(rootPattern)까지
+  const fns = { redact, maskMore, failKey, cleaner };
+  const LIMIT = 3000; // 넉넉하게: 지금은 가장 느린 것도 0.2초 안팎, 옛 정규식은 이 길이에서 수십 초
+  for (const [fname, fn] of Object.entries(fns)) {
+    for (const [iname, s] of Object.entries(inputs)) {
+      const t0 = performance.now();
+      fn(s);
+      const ms = performance.now() - t0;
+      assert.ok(ms < LIMIT, `${fname}(${iname}) ${Math.round(ms)}ms`);
+    }
+  }
+  // 결과는 그대로: 붙은 메일 둘, 낱말 뒤에 붙은 JWT, 줄 처음의 긴 JWT, 주소의 두 번째 ?token=, 드라이브 없는 경로, 상대 경로
+  const two = maskMore('a@b.c+d@e.f');
+  assert.ok(!two.includes('a@b') && !two.includes('d@e'), two);
+  assert.equal(maskMore('메일은 someone@example.com 야'), '메일은 •••@••• 야');
+  assert.equal(redact('x-eyJabcdefghijk.payload.sig'), 'x-•••');
+  assert.equal(redact(`eyJ${'a'.repeat(5000)}.b.c 끝`), '••• 끝');
+  assert.equal(redact('https://h/p?a=b?token=secretval&x=1'), 'https://h/p?a=b?token=•••&x=1');
+  assert.equal(cleaner('x//home/u/a 와 /home/u/b'), 'x/~/a 와 ~/b');
+  assert.match(failKey('cannot open src/app/main.js now').line, /\[path\]/);
+  // 검색 길에서도: 긴 줄이 든 메시지가 있어도 검색이 금방 끝난다
+  const s = mk('긴 줄', [`${'eyJ-'.repeat(50_000)} ${hex} ${'-'.repeat(N)} ${'a.'.repeat(N / 2)} longlineword`]);
+  const t0 = performance.now();
+  const hit = await one('longlineword', s.id);
+  const ms = performance.now() - t0;
+  assert.equal(hit?.count, 1);
+  assert.ok(ms < 5000, `검색 ${Math.round(ms)}ms`);
 });

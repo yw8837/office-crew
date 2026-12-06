@@ -545,7 +545,10 @@ function Chat({ s, run }) {
     if (i < 0) return;
     stick.current = false;
     jump.current = id;
-    if (i < hidden) setShown(s.messages.length - i + 2); else force((n) => n + 1); // 이미 그려져 있으면 다시 그리기만 해서 아래 effect 가 그 자리로 가게 한다
+    // 안 그린 메시지인지는 이 그리기의 hidden 이 아니라 그때의 shown 으로 본다: 세션이 바뀐 차례에는 아래 [s.id] effect 가 먼저 shown 을 되돌린다
+    // (앞 세션에서 더 보기를 많이 눌러 둔 채 다른 세션의 앞 메시지로 가면, 옛 shown 으로는 그려진 것처럼 보여서 안 그린 채 가기가 풀렸다)
+    setShown((n) => (i < s.messages.length - n ? s.messages.length - i + 2 : n));
+    force((n) => n + 1); // 이미 그려져 있으면 다시 그리기만 해서 아래 effect 가 그 자리로 가게 한다
   };
   const [, force] = useState(0);
   useEffect(() => {

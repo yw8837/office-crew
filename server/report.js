@@ -113,8 +113,10 @@ export function rootPattern(p) {
   const drive = /^[A-Za-z]:$/.test(parts[0] || '') ? parts.shift()[0] : '';
   if (!parts.length) return null;
   const rest = parts.map(escRe).join(SEP);
-  const head = drive ? `(?:${drive}:|/${drive}|/mnt/${drive})` : '';
-  return new RegExp(`(?<![\\w.~-])${head}${SEP}${rest}${AFTER}`, drive ? 'gi' : 'g');
+  if (drive) return new RegExp(`(?<![\\w.~-])(?:${drive}:|/${drive}|/mnt/${drive})${SEP}${rest}${AFTER}`, 'gi');
+  // 드라이브 없는 경로는 구분자로 시작한다: 구분자 줄의 자리마다 시작하면 긴 / 줄에서 길이의 제곱만큼 느려지므로, 결과가 같은 가장 왼쪽 자리에서만 시작한다
+  // (줄의 첫 구분자, 그 앞이 글자·숫자·점·물결·붙임표라 막혔으면 둘째 구분자)
+  return new RegExp(`(?:(?<![\\w.~\\\\/-])|(?<=[\\w.~-][\\\\/]))${SEP}${rest}${AFTER}`, 'g');
 }
 const ENV_SECRET = /(\b[A-Za-z][A-Za-z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s"'&,;]+)/gi;
 export function exportCleaner({ secrets = [], roots = [], dataDir = '', home = '' } = {}) {

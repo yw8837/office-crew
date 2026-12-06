@@ -35,7 +35,7 @@ import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIME
 import { buildReport, reportText, reportLocal } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
-import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight } from './savings.js';
+import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
@@ -936,7 +936,16 @@ export class Orchestrator {
     this.#emitRun(ctx);
     let out = { error: tr('방 실행을 시작하지 못했어.') };
     try {
-      if (job) {
+      // 구독 한도 상한(결정 0026): 실제로 돌 AI(#capTarget)가 상한을 넘었거나 한도가 다 찼으면 돌리지 않는다. 목표 실행처럼 묻는 창을 띄우지 않는다:
+      // 사용자가 누른 한 번짜리라 기다릴 일이 없고, 까닭을 보고 다시 누르면 된다(팀 초안은 목표 실행이 아니라 이 검사가 없다)
+      const cap = Number(this.store.settings.limitCap);
+      const pv = job ? await this.#capTarget(ctx, 0, id, null) : null;
+      const full = !!pv && this.#capFull(pv);
+      if (full || (pv && cap > 0 && overCap(this.store.usage.limits?.[pv], cap))) {
+        const ai = PROVIDERS[pv]?.label || pv;
+        out = { error: full ? tr('{ai}의 구독 한도가 다 차서 방 실행을 하지 않았어.', { ai }) : tr('{ai}의 구독 한도가 상한 {cap}%를 넘어서 방 실행을 하지 않았어.', { ai, cap }) };
+        this.#systemNote(ctx.s, out.error);
+      } else if (job) {
         const { r, msg } = await this.#prepOnce(ctx, 0, id, job.prompt, { kind: 'room' });
         const stopped = !!(r?.stopped || ctx.stopped || msg?.status === 'stopped');
         out = { text: msg?.status === 'done' ? msg.text || '' : '', error: stopped ? null : (r?.error || (msg?.status === 'error' ? msg.error : null) || (msg ? null : tr('에이전트가 삭제됐어.'))), stopped, provider: msg?.provider || null };
@@ -4338,11 +4347,14 @@ export class Orchestrator {
         if (sys.notesError && !notesWarned) { notesWarned = true; this.#notice(s, msg, `📒 ${tr('역할 노트 파일을 읽지 못해서 이번 실행은 역할 노트 없이 했어.')}`); }
         // 절약 프로필의 가벼운 모드(결정 0026 개정): 글만 쓰는 한 번 실행이면 CLI 에만 light 를 켜서 넘긴다(저장된 에이전트·시스템 지시·라우팅·이어받기 고르기는 그대로).
         // 이어받는 AI 도 여기서 다시 정한다(가벼운 모드를 모르는 AI 면 끈다)
-        const light = leanLight({ settings, once, agent: ag, prov: pv, connectors });
+        // 방의 한 번 실행(결정 0035)은 절약 설정과 상관없이 가벼운 모드(roomLight). 배정 기록의 light 에 어느 쪽인지('lean'·'room')
+        const light = leanLight({ settings, once, agent: ag, prov: pv, connectors }) ? 'lean' : roomLight({ once, agent: ag, prov: pv }) ? 'room' : false;
         const base = {
           agent: light ? { ...ag, light: true } : ag, cwd, settings, connectors, tmpDir: this.dirs.tmp, addDirs, extraDirs,
           system: sys.text, images: pv.caps.images && !teamRun ? atts.filter((a) => a.mime?.startsWith('image/')).map((a) => a.path) : [], // 팀 초안에는 그림을 넘기지 않는다(그림 속 글도 남이 쓴 것, 결정 0024)
           mcpConfigPath, history: !once && ag.provider === 'openai' ? this.#history(s, msg, agentId, ag.provider) : [],
+          // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로)
+          ...(roomRun ? { strictRead: true } : {}),
         };
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다
@@ -4406,7 +4418,7 @@ export class Orchestrator {
       };
       cur = prepare(agent);
       // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
-      if (msg.route && cur.light) msg.route.light = 'lean';
+      if (msg.route && cur.light) msg.route.light = cur.light;
       // CLI 호출 하나(결정 0034): 그 호출 바로 앞에서 브라우저 방식을 다시 정하고(설정·잠금·설치를 그때 본다) 진짜 브라우저면 앱 전용 프로필을 잡고, 호출이 끝나면 놓는다.
       // 방식이 바뀌었으면 그 방식으로 다시 준비한다(커넥터·앞머리 줄). 내려간 까닭은 앞 알림과 다를 때만 조용한 알림으로
       let told = '';
@@ -4474,7 +4486,7 @@ export class Orchestrator {
         if (msg.route) {
           msg.route.ran = aiOf(next);
           for (const w of ['takeover', ...(fo.paced ? ['daily-pace'] : [])]) if (!msg.route.why.includes(w)) msg.route.why.push(w);
-          if (cur.light) msg.route.light = 'lean'; else delete msg.route.light; // 이어받은 AI 기준(가벼운 모드를 모르는 AI 면 지운다)
+          if (cur.light) msg.route.light = cur.light; else delete msg.route.light; // 이어받은 AI 기준(가벼운 모드를 모르는 AI 면 지운다)
         }
         this.bus.emit('messageMeta', { sessionId: s.id, messageId: msg.id, model: next.model, provider: next.provider, effort: next.effort, ...(msg.route ? { route: msg.route } : {}) });
         if (roleKind(agent.role) === 'review' || once?.phase === 'review') this.#flagSameAi(ctx, stageIdx, msg, next);

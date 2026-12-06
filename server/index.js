@@ -249,7 +249,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const phone = new PhoneNotify({ store, bus, onError: () => bus.emit('settings', publicSettings()) });
   const token = loadToken(home);
   // 방(결정 0035): 바깥 에이전트가 참가 코드로 들어오는 곳. 앱 토큰과 다른 길(아래 /api/room-bridge/)로만 닿는다
-  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs });
+  // secrets: 방에 올리기 전에 "답하게 하기"의 답에서 찾는 값(앱 토큰. 참가 코드는 방이 해시로 찾는다)
+  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: () => [token] });
   let actualPort = port;
 
   const publicSettings = () => {
@@ -1000,7 +1001,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/rooms', async (req) => rooms.create((await readJson(req, ROOM_BODY)).name));
   route('GET', `/api/rooms/(${ROOM})`, (req, url, [id]) => rooms.view(id));
   route('POST', `/api/rooms/(${ROOM})/members`, async (req, url, [id]) => rooms.addMember(id, (await readJson(req, ROOM_BODY)).name));
-  // 참가 설정 복사(참가 코드가 든 유일한 응답): 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
+  // 참가 설정 복사(참가 코드가 든 유일한 응답): 누를 때마다 새 코드(옛 코드는 막힌다). 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
   route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js') }));
   route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/cut`, (req, url, [id, mid]) => rooms.cutMember(id, mid));
   route('POST', `/api/rooms/(${ROOM})/posts`, async (req, url, [id]) => rooms.userPost(id, (await readJson(req, ROOM_BODY)).text));
@@ -1011,7 +1012,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', `/api/rooms/(${ROOM})/tasks/(task-[a-z0-9]+)/(reassign|cancel|answer)`, async (req, url, [id, tid, act]) => {
     const b = await readJson(req, ROOM_BODY);
     if (act === 'cancel') return rooms.cancelTask(id, tid);
-    if (act === 'answer') return rooms.answer(id, tid, b.text);
+    if (act === 'answer') return rooms.answer(id, tid, { text: b.text, choice: b.choice }); // choice: 바깥 에이전트가 단 보기의 번호(1부터)
     return rooms.reassign(id, tid, { memberId: b.memberId || null, confirm: b.confirm === true });
   });
   // 답하게 하기·과제 초안 쓰게 하기: 사용자가 누를 때만 한 번 실행(끝나면 room 이벤트)

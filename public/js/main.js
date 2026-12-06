@@ -14,6 +14,7 @@ import { WatchPage } from './views/watch.js';
 import { BoardPage } from './views/board.js';
 import { FeedPage } from './views/feed.js';
 import { MemoryPage } from './views/memory.js';
+import { BodySearch } from './views/search.js'; // 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색)
 import { RoomPage } from './views/room.js';
 import { ImportModal } from './views/import.js';
 import { t, setLang } from './i18n/index.js';
@@ -120,7 +121,8 @@ function Sidebar() {
       ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}`}
       <div class="side-label">${t('최근')}</div>
       ${rest.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}
-      ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('검색 결과 없음') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
+      ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('제목·미리보기에서 찾은 게 없어.') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
+      ${q.trim() && html`<${BodySearch} q=${state.ui.search} />`}
     </div>
     <div class="side-nav">
       ${NAV().map(([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`)}

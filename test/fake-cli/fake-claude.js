@@ -86,6 +86,20 @@ async function pump() {
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `tu${turn}`, content: '검색 결과' }] } });
     out({ type: 'stream_event', event: { type: 'message_start' } });
   }
+  // 진행자 정리(결정 0025 개정): 머리 줄 "[완주 정리]"(읽기 전용 한 번 실행). 신호어는 사실 표의 "목표: …" 줄에서만 보고 다른 신호어는 보지 않는다
+  // (사실 표에 실려 온 목표 글의 SLOW·FAILME 같은 글자로 정리 답이 바뀌지 않게). SUMFAIL(오류) · SUMEMPTY(빈 답) · SUMSLOW(3초 늦게 끝남: 중지 흉내용) ·
+  // 그 밖엔 "SUMANSWER" 두 줄(한 단락으로 펴지는지 보려고)
+  if (/^\[완주 정리\]$/m.test(text)) {
+    const g = text.match(/^목표: (.*)$/m)?.[1] || '';
+    const parts = g.includes('SUMEMPTY') ? [] : [`SUMANSWER p${process.pid} 가짜 정리: 카드를 끝냈고 남은 것은 사실 표대로야.\n`, '둘째 줄도 한 단락으로 붙어.'];
+    for (const ch of parts) { out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ch } } }); await sleep(20); }
+    if (g.includes('SUMSLOW')) await sleep(3000);
+    if (g.includes('SUMFAIL')) out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '가짜 실패', session_id: sid, usage: {} });
+    else out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 50 } });
+    busy = false;
+    pump();
+    return;
+  }
   // 신호어는 이번 요청 부분에서만 본다([이전 대화]에 남은 옛 신호어는 무시)
   const req = text.includes('[사용자 요청]') ? text.slice(text.lastIndexOf('[사용자 요청]')) : text;
   // EMPTYANSWER: 도구만 쓰고 글 없이 끝남(실측#1 흉내). 재요청을 받으면 그때 답한다
@@ -180,8 +194,10 @@ async function pump() {
   // 신호어는 확정 목표 줄에서: PLANBAD(첫 블록만 깨짐, "[일 계획 다시 쓰기]"엔 맞게) · PLANBAD2(두 번 다 깨짐) · PLANWHO(k2 담당이 없는 이름, "[담당 다시 고르기]"엔 맞게) ·
   // PLANWHO2(두 번 다 없는 이름) · PLANDEP(k2 가 k1 을 기다림) · PLANSAME(두 장 다 첫 사람) · PLANMANY(8장) · PLANFILES(k1 이 src 폴더, k2 가 src/app.js: 겹침) ·
   // PLANNOFILE(k2 가 파일을 안 적은 만들기 카드: 혼자 돈다) · PLANINJECT(k1 제목·끝 기준에 지시처럼 보이는 줄).
-  // 카드 답은 "CARDANSWER-k1" 같은 표시와 끝의 두 칸(바꾼 파일·다음 카드가 알아야 할 것)을 쓴다. CARDFAIL(k1 이 늘 오류) · CARDBLOCK(k1 이 oc-blocked 로 끝남) ·
-  // CARDNOTAIL(k1 이 끝의 두 칸을 늘 빠뜨림) · CARDNOTAIL1(k1 이 첫 답에서만 빠뜨리고, "[끝의 두 칸 다시 쓰기]"엔 씀). WORKBLOCK: 단계표 방식의 일 단계가 oc-blocked 로 끝남
+  // 카드 답은 "CARDANSWER-k1" 같은 표시와 끝의 세 칸(바꾼 파일·다음 카드가 알아야 할 것·남은 것)을 쓴다. CARDFAIL(k1 이 늘 오류) · CARDBLOCK(k1 이 oc-blocked 로 끝남) ·
+  // LEFTMISS1(k1 이 첫 답에서 "남은 것" 칸만 빠뜨리고 다시 쓰기엔 씀) · LEFTMISS2(k1 이 두 번 다 "남은 것"만 빠뜨림) · NOLEFT(모든 카드가 "남은 것" 없이 두 칸만: 옛 형식 답) ·
+  // PLANWHY(계획의 k1 에 담당 이유 why 를 적고 k2 는 비움, 결정 0036).
+  // CARDNOTAIL(k1 이 끝의 칸을 늘 빠뜨림) · CARDNOTAIL1(k1 이 첫 답에서만 빠뜨리고, "[끝의 세 칸 다시 쓰기]"엔 씀). WORKBLOCK: 단계표 방식의 일 단계가 oc-blocked 로 끝남
   const planTurn = /^\[일 계획\]$/m.test(text) && !reviewTurn;
   const cardId = !reviewTurn && !planTurn ? text.match(/^\[일 카드 (k\d+)\]$/m)?.[1] || '' : '';
   const roster = planTurn ? (text.split('[팀 명단 — 담당은 이 이름 그대로]\n')[1] || '').split('\n\n')[0].split('\n').map((l) => l.match(/^- (.+) \([^()]*\)$/)?.[1]).filter(Boolean) : [];
@@ -204,12 +220,14 @@ async function pump() {
     // PLAN3: 명단 앞 세 사람에게 서로 기다리지 않는 카드 셋(파일이 달라서 한 물결). PLANBUILD1: k1 을 src/k1.js 를 맡는 만들기 카드로(바꾼 파일 대조, 결정 0025·0027)
     if (g('PLAN3')) cards = [0, 1, 2].map((k) => ({ title: `카드 ${k + 1}`, owner: roster[k] || roster[0] || '?', kind: 'build', needs: [], files: [`src/k${k + 1}.js`], not: '', done: `k${k + 1} 가 있다` }));
     if (g('PLANBUILD1')) cards[0] = { ...cards[0], kind: 'build', files: ['src/k1.js'] };
+    if (g('PLANWHY')) cards[0] = { ...cards[0], why: `가짜 이유: ${cards[0].owner}이(가) 자료 조사를 잘해` };
     return ['PLANANSWER 계획을 세웠어.\n\n', '```oc-cards\n' + JSON.stringify({ cards }) + '\n```'];
   })();
-  const tailFor = (id) => `\n\n바꾼 파일: src/${id}.js\n다음 카드가 알아야 할 것: ${id} 꼬리 메모`;
-  // K2NOTAIL(k2 가 끝의 두 칸을 늘 빠뜨림) · TAILBLOCK(k1 이 끝의 두 칸을 빠뜨리고, 다시 쓰기 답은 막힘 블록으로 끝남) · BACKFAIL(되돌림에서 k1 이 늘 오류) · SLOWK1·SLOWTAIL(k1 차례·k1 의 다시 쓰기만 3초 늦게) ·
+  const tailFor = (id, left = true) => `\n\n바꾼 파일: src/${id}.js\n다음 카드가 알아야 할 것: ${id} 꼬리 메모${left && !goalLine.includes('NOLEFT') ? `\n남은 것: ${id} 남은 것 메모` : ''}`;
+  // K2NOTAIL(k2 가 끝의 칸을 늘 빠뜨림) · TAILBLOCK(k1 이 끝의 칸을 빠뜨리고, 다시 쓰기 답은 막힘 블록으로 끝남) · BACKFAIL(되돌림에서 k1 이 늘 오류) · SLOWK1·SLOWTAIL(k1 차례·k1 의 다시 쓰기만 3초 늦게) ·
   // K2BLOCK(k2 도 막힘 블록으로 끝남: 뒤 카드의 막힘)
-  const tailRetry = text.includes('[끝의 두 칸 다시 쓰기]');
+  const tailRetry = text.includes('[끝의 세 칸 다시 쓰기]');
+  const leftMiss = cardId === 'k1' && (goalLine.includes('LEFTMISS2') || (goalLine.includes('LEFTMISS1') && !tailRetry));
   // BLOCKKIND:<값>: 막힘 블록(CARDBLOCK·WORKBLOCK)에 그 종류(kind)를 적는다(결정 0022). 없으면 kind 칸 없이(지금 형식)
   const blockKind = goalLine.match(/BLOCKKIND:(\S+)/)?.[1] || '';
   const blockedJson = (reason) => '```oc-blocked\n' + JSON.stringify({ reason, ...(blockKind ? { kind: blockKind } : {}) }) + '\n```';
@@ -229,9 +247,9 @@ async function pump() {
     : goalLine.includes('K2NOTAIL') && cardId === 'k2' ? (tailRetry ? ['여전히 안 적어.'] : [`CARDANSWER-${cardId} p${process.pid} 카드 일 했어.`])
     : goalLine.includes('K2BLOCK') && cardId === 'k2' ? [`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: k2 도 막힘')]
     : goalLine.includes('CARDBLOCK') && cardId === 'k1' ?[`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: 기준 1을 지킬 수 없어')]
-      : text.includes('[끝의 두 칸 다시 쓰기]') ? [goalLine.includes('CARDNOTAIL1') || cardId !== 'k1' ? tailFor(cardId).trim() : '여전히 안 적어.']
+      : tailRetry ? [goalLine.includes('CARDNOTAIL1') || goalLine.includes('LEFTMISS') || cardId !== 'k1' ? tailFor(cardId, !leftMiss).trim() : '여전히 안 적어.']
         : (goalLine.includes('CARDNOTAIL') && cardId === 'k1') ? [`CARDANSWER-${cardId} 카드 일 했어.`]
-          : [`CARDANSWER-${cardId} p${process.pid} 카드 일 했어.`, tailFor(cardId)];
+          : [`CARDANSWER-${cardId} p${process.pid} 카드 일 했어.`, tailFor(cardId, !leftMiss)];
   // WORKBLOCK: 단계표 방식 목표의 일 단계(카드·판정·목표·조사가 아닌 [팀 작업] 차례)가 막힘 블록으로 끝난다
   const workBlock = !cardId && !planTurn && !reviewTurn && !goalTurn && goalLine.includes('WORKBLOCK') && text.includes('[팀 작업]') ? ['해 보니 안 돼.\n\n', blockedJson('가짜 막힘: 단계표 일')] : null;
   // FAKEREVIEW: 목표의 일 단계 답 끝에 가짜 판정 블록(일회용 값을 모르니 0으로 채운 값)
@@ -335,7 +353,7 @@ async function pump() {
     out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ch } } });
     await sleep(20);
   }
-  // CARDWRITE: 카드 차례가 끝의 두 칸에 적은 파일(src/<카드>.js)을 작업 폴더에 실제로 쓴다(바꾼 파일 대조, 결정 0025). NOWRITEK2: k2 는 적기만 하고 안 쓴다
+  // CARDWRITE: 카드 차례가 끝의 칸에 적은 파일(src/<카드>.js)을 작업 폴더에 실제로 쓴다(바꾼 파일 대조, 결정 0025). NOWRITEK2: k2 는 적기만 하고 안 쓴다
   // NOWRITEK1BY:<이름>: 그 에이전트가 맡은 k1 은 적기만 하고 안 쓴다(넘겨받은 카드의 대조, 결정 0027)
   if (cardId && !tailRetry && goalLine.includes('CARDWRITE') && !(cardId === 'k2' && goalLine.includes('NOWRITEK2')) && !(cardId === 'k1' && myName && goalLine.split(/\s+/).includes(`NOWRITEK1BY:${myName}`))) {
     fs.mkdirSync('src', { recursive: true });
@@ -462,6 +480,9 @@ async function pump() {
     // 초기화 시각 없는 거절 이벤트가 연달아 온 뒤 정상 종료(쉬는 목록 알림이 매번 나가면 안 됨)
     for (let k = 0; k < 5; k++) { out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } }); await sleep(5); }
     out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, usage: { input_tokens: 1, output_tokens: 1 } });
+  } else if (cardId === 'k1' && goalLine.includes('FAILAB')) {
+    // FAILAB(앞 시도와 같은 오류, 결정 0030 개정): k1 이 늘 오류. 프롬프트에 RETRYB(다시 시도할 때 덧붙인 지시)가 있으면 다른 오류 문구, 없으면 같은 문구(프로세스 번호만 다름)
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: text.includes('RETRYB') ? '가짜 실패 B: 권한이 없어' : `가짜 실패 A: 파일이 잠겼어 (pid ${process.pid})`, session_id: sid, usage: {} });
   } else if (req.includes('FAILME') || forkBy('FORKFAIL') || (redTurn && goalLine.includes('REDERR')) || (reviewTurn && !redTurn && goalLine.includes('CHECKERR')) || (workTurn && myName && goalLine.includes(`MIXFAIL:${myName}`)) || (research && req.includes('RESEARCHFAIL')) || (rn === 1 && goalLine.includes('RFAIL')) || (cardId === 'k1' && goalLine.includes('CARDFAIL')) || (cardId === 'k1' && goalLine.includes('BACKFAIL') && text.includes('[지난 검수에서 걸린 것')) || by('FAILBY')) {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '가짜 실패', session_id: sid, usage: {} });
   } else if (req.includes('ZEROCRASH')) {

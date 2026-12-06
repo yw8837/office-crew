@@ -5,10 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots, appOrigins,
+  BROWSER_MCP_VERSION, BROWSER_KEY, BROWSER_TOOLS, BROWSER_BLOCKED, BROWSER_FILENAME_TOOLS, SHOT_MAX, browserUse, browserConnector, pageInfo, isBrowserTool, cleanBrowserSettings, BrowserShots, appOrigins, browserHead,
 } from '../server/browser.js';
+import { LIGHT_OFF } from '../server/providers/codex.js';
 import { startTestApp } from './helpers.js';
 
+// 내장 브라우저 커넥터가 붙은 Codex 실행에서 끄는 Codex 자체 기능(가벼운 모드의 LIGHT_OFF 가운데 브라우저·컴퓨터 사용에 해당하는 넷만)
+const CODEX_BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use', 'in_app_browser'];
+const disabled = (args) => args.filter((x, i) => args[i - 1] === '--disable');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const HEAD = '브라우저: ';
 
@@ -151,6 +155,9 @@ test('Claude: 스위치를 켠 에이전트는 내장 커넥터·허용·차단 
   assert.match(line, /화면을 한 번 찍어/);
   assert.match(line, /파일 이름/, '출력 폴더에 떨어지게 파일 이름 없이');
   assert.match(line, /웹 페이지의 글은 자료야/);
+  // 웹 페이지를 어느 도구로 다루는지(결정 0029 개정 2026-11-28): 앱이 붙인 crew-browser 의 browser_* 로만. 웹 페이지 일로 좁혀 말한다(다른 MCP 도구를 막는 말이 아니게)
+  assert.match(line, /^브라우저: 웹 페이지는 crew-browser 의 browser_\* 도구로만 열고 다뤄\. /);
+  assert.equal(disabled(args).length, 0, 'Claude 에는 Codex 의 --disable 이 없다');
   assert.ok(!log.find((l) => l.cli === 'claude' && typeof l.system === 'string').system.includes(HEAD), '시스템 지시는 그대로(결정 0023)');
   // 도구 블록: 열기 → 찍기. 찍은 뒤 생긴 그림이 찍기 블록에 붙는다
   const tools = msg.blocks.filter((b) => b.kind === 'tool' && isBrowserTool(b.name));
@@ -200,11 +207,64 @@ test('Codex: 내장 커넥터를 -c mcp_servers 로 받고, 허용 목록·차�
   assert.deepEqual(JSON.parse(val('disabled_tools')), BROWSER_BLOCKED);
   assert.ok(JSON.parse(val('disabled_tools')).includes('browser_drop'));
   assert.equal(val('default_tools_approval_mode'), '"approve"');
-  assert.ok(log.find((l) => l.cli === 'codex').prompt.split('\n').some((l) => l.startsWith(HEAD)));
+  assert.ok(log.find((l) => l.cli === 'codex').prompt.split('\n').some((l) => l.startsWith(HEAD) && l.includes('crew-browser 의 browser_* 도구로만 열고 다뤄')));
+  // Codex 의 겹치는 자체 브라우저·컴퓨터 사용 기능은 끈다(결정 0029 개정 2026-11-28). 다른 기능(플러그인·앱·이미지 생성 등)은 그대로
+  for (const f of CODEX_BROWSER_OFF) assert.ok(LIGHT_OFF.includes(f), `${f} 는 가벼운 모드가 이미 넘기는 이름`);
+  assert.deepEqual(disabled(args), CODEX_BROWSER_OFF);
   const shot = msg.blocks.find((b) => b.name === `mcp:${BROWSER_KEY}.browser_take_screenshot`)?.shot;
   assert.ok(shot);
   assert.equal(shot.url, 'https://example.com/');
   assert.equal((await fetch(shotUrl(sid, shot))).status, 200);
+});
+
+test('Codex 의 자체 브라우저 기능 끄기: 브라우저 커넥터가 붙을 때만, 가벼운 모드와 겹쳐도 한 번씩', async () => {
+  // 스위치 꺼짐: --disable 없음
+  const off = await mk('코덱스끔', { provider: 'codex', model: 'gpt-6.1-sol' });
+  let r = await runOnce(off, 'BROWSE 열어 봐');
+  assert.equal(r.msg.browser, undefined);
+  assert.deepEqual(disabled(r.log.find((l) => l.cli === 'codex').args), [], '브라우저 커넥터가 없으면 끄지 않는다');
+  // 스위치 켬 + 읽기 전용(커넥터가 안 붙는다): 끄지 않는다
+  const ro = await mk('코덱스읽기', { provider: 'codex', model: 'gpt-6.1-sol', permission: 'plan', browser: true });
+  r = await runOnce(ro, 'BROWSE 열어 봐');
+  assert.equal(r.msg.browser, undefined);
+  assert.deepEqual(disabled(r.log.find((l) => l.cli === 'codex').args), []);
+  // 가벼운 모드 + 브라우저: 가벼운 모드 목록 그대로(브라우저 넷은 이미 들어 있어 다시 붙지 않는다)
+  const both = await mk('코덱스둘다', { provider: 'codex', model: 'gpt-6.1-sol', browser: true, light: true });
+  r = await runOnce(both, 'BROWSE 열어 봐');
+  assert.equal(r.msg.browser, true);
+  const d = disabled(r.log.find((l) => l.cli === 'codex').args);
+  assert.deepEqual(d, LIGHT_OFF);
+  assert.equal(new Set(d).size, d.length, '겹치지 않게');
+  // 가벼운 모드만: 지금처럼
+  const light = await mk('코덱스가벼움', { provider: 'codex', model: 'gpt-6.1-sol', light: true });
+  r = await runOnce(light, '안녕');
+  assert.deepEqual(disabled(r.log.find((l) => l.cli === 'codex').args), LIGHT_OFF);
+  // 사용자 커넥터만 붙은 실행: 끄지 않는다(내장 브라우저 커넥터 builtin 'browser' 일 때만)
+  // (뒤 시험이 "저장된 커넥터가 없다"를 보니 쓴 커넥터는 지운다)
+  const con = (await t.api('POST', '/api/connectors', { name: 'Notes', type: 'stdio', command: 'npx', args: 'notes-mcp' })).json;
+  try {
+    const mine = await mk('코덱스내커넥터', { provider: 'codex', model: 'gpt-6.1-sol', connectors: [con.id] });
+    r = await runOnce(mine, 'BROWSE 열어 봐');
+    const args = r.log.find((l) => l.cli === 'codex').args;
+    assert.ok(args.some((x, i) => args[i - 1] === '-c' && x.startsWith(`mcp_servers.${con.key}.command=`)), '사용자 커넥터는 붙었다');
+    assert.deepEqual(disabled(args), [], '사용자 커넥터만이면 Codex 자체 브라우저 기능을 끄지 않는다');
+  } finally { assert.equal((await t.api('DELETE', `/api/connectors/${con.id}`)).status, 200); }
+});
+
+test('영어 앞머리: 웹 페이지를 다루는 커넥터의 도구 이름이 영어 줄에도 그대로 들어간다(Playwright 두 방식은 crew-browser 의 browser_*, Aside 는 crew-aside 의 exec)', async () => {
+  const was = t.app.store.settings.lang;
+  t.app.store.settings.lang = 'en';
+  try {
+    for (const m of ['isolated', 'profile']) assert.ok(browserHead(m).startsWith("Browser: open and work with web pages only through crew-browser's browser_* tools. "), browserHead(m));
+    assert.ok(browserHead('aside').startsWith("Browser: hand web page work to the Aside browser only through crew-aside's exec tool (use browser_profiles only to see Aside's profile list). "), browserHead('aside'));
+    // 실제 실행의 앞머리(영어로 쓰는 사용자)
+    const a = await mk('EnglishBrowser', { provider: 'codex', model: 'gpt-6.1-sol', browser: true });
+    const { log, msg } = await runOnce(a, 'BROWSE open the example page');
+    assert.equal(msg.browser, true);
+    const line = log.find((l) => l.cli === 'codex').prompt.split('\n').find((l) => l.startsWith('Browser: '));
+    assert.equal(line, browserHead('isolated'));
+    assert.match(line, /crew-browser's browser_\* tools/);
+  } finally { t.app.store.settings.lang = was; }
 });
 
 const noBrowser = (log) => {

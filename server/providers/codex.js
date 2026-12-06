@@ -15,7 +15,11 @@ const FALLBACK_MODELS = [
   { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
 ];
 
-const LIGHT_OFF = ['plugins', 'apps', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation', 'multi_agent', 'goals', 'skill_search', 'tool_suggest', 'remote_plugin'];
+export const LIGHT_OFF = ['plugins', 'apps', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation', 'multi_agent', 'goals', 'skill_search', 'tool_suggest', 'remote_plugin'];
+// 앱이 붙인 내장 브라우저 커넥터(crew-browser·crew-aside, 결정 0029·0034)와 겹치는 Codex 자체 브라우저·컴퓨터 사용 기능(LIGHT_OFF 가운데 그 넷만. 플러그인·앱·이미지 생성 등은 건드리지 않는다).
+// 진짜 Codex 가 우리 도구 대신 자체 도구(cua_repl 등)를 먼저 집은 것을 봤다(2026-11-28, 2번 중 2번). Codex 0.172.0 의 도움말에 --disable <FEATURE>(= -c features.<이름>=false)가 있고
+// 기능 목록에 넷 다 있다(읽기 명령으로 확인). 끈 뒤 그 도구가 실제로 빠지는지, 옛 Codex 가 모르는 이름에 오류를 내는지는 진짜 실행으로 확인 못 했다(결정 0029 개정)
+export const BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use', 'in_app_browser'];
 
 function sandbox(p) {
   if (p === 'full') return null;
@@ -150,7 +154,9 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     if (sb === 'read-only') args.push('-c', 'features.hooks=false');
     // 가벼운 모드: 설정(로그인·모델 경로)은 유지하고, 매 실행마다 큰 설명을 붙이는 무거운 기능만 끈다
     // (--ignore-user-config 는 사용자 전용 model_provider 까지 빠져 모델 오류가 나는 것을 실측으로 확인)
-    if (agent.light) for (const f of LIGHT_OFF) args.push('--disable', f);
+    // 내장 브라우저 커넥터(builtin 'browser': Playwright 두 방식·Aside, 결정 0034)가 붙으면 겹치는 자체 브라우저·컴퓨터 사용 기능도 끈다. 사용자 커넥터만이면 안 끈다. 가벼운 모드와 겹치면 한 번씩만
+    const off = new Set([...(agent.light ? LIGHT_OFF : []), ...(connectors.some((c) => c?.builtin === 'browser') ? BROWSER_OFF : [])]);
+    for (const f of off) args.push('--disable', f);
     for (const c of connectors) {
       const key = `mcp_servers.${c.key}`;
       if (c.type === 'http') args.push('-c', `${key}.url=${tomlStr(c.url)}`);

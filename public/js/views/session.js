@@ -244,7 +244,7 @@ export function exportMarkdown(s) {
     if (m.role === 'user') lines.push(`## 🙋 ${t('나')}${m.mention ? ` → @${agentById(m.mention)?.name || ''}` : ''}`, '', m.text, '');
     else if (m.role === 'agent') {
       const a = agentById(m.agentId);
-      lines.push(`## ${a?.emoji || '🤖'} ${a?.name || m.agentId}${m.stageLabel ? ` · ${m.stageLabel}` : ''} (${m.model || ''})`, '', m.text || '', '');
+      lines.push(`## ${a?.emoji || '🤖'} ${a?.name || m.agentId}${m.stageLabel ? ` · ${m.stageLabel}` : ''} ${m.model ? `(${m.model})` : t('(CLI 기본 모델)')}`, '', m.text || '', ''); // 모델을 비운 에이전트는 CLI 가 정한 기본 모델로 돈다
       if (m.error) lines.push(`> ⚠ ${m.error}`, '');
     } else if (m.text) lines.push(`*${m.text}*`, ''); // 영입 제안 카드처럼 글이 없는 것은 내보내지 않는다
   }

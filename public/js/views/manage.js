@@ -247,7 +247,7 @@ export function TeamsPage() {
         <div class="nm">👥 ${tm.name}</div>
         <div class="desc">${tm.description}</div>
         <div class="row wrap" style="gap:4px">${tm.stages.map((st, i) => html`${i > 0 && html`<span class="stage-arrow">→</span>`}<span class="stage">${st.label}${st.meeting ? ` · ${t('회의')}` : ''}${st.approve ? ' ✋' : ''}</span>`)}</div>
-        <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${a.model}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
+        <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${agentModelText(a)}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
       </div>`)}
       <div class="gcard add" role="button" tabindex="0" onClick=${newTeam} onKeyDown=${onActivate(newTeam)}><${Icon} name="plus" size=${22} />${t('새 팀')}</div>
     </div>
@@ -323,7 +323,7 @@ function TeamEditor({ team, onClose }) {
           <div class="grid2 stage-fields">
             <div class="field" style="margin-bottom:8px"><label>${t('단계 이름')}</label><input class="input" value=${st.label} onInput=${(e) => setStage(i, 'label', e.target.value)} /></div>
             <div class="field" style="margin-bottom:8px"><label>${t('담당 에이전트')} ${st.agentIds.length > 1 ? html`<span class="chip accent">${st.meeting ? t('회의 {n}명', { n: st.agentIds.length }) : t('병렬 {n}명', { n: st.agentIds.length })}</span>` : ''}</label>
-              <div class="pick" role="group" aria-label=${t('담당 에이전트')}>${state.agents.map((a) => html`<button type="button" class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} aria-pressed=${st.agentIds.includes(a.id) ? 'true' : 'false'} aria-label=${`${a.name} · ${PROVIDER_SHORT[a.provider] || a.provider}`} title=${`${a.role} · ${a.model} · ${EFFORT_LABEL[a.effort] || ''}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}><span aria-hidden="true">${a.emoji}</span> ${a.name}<span class="muted" aria-hidden="true">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></button>`)}</div>
+              <div class="pick" role="group" aria-label=${t('담당 에이전트')}>${state.agents.map((a) => html`<button type="button" class=${`chip${st.agentIds.includes(a.id) ? ' on' : ''}`} aria-pressed=${st.agentIds.includes(a.id) ? 'true' : 'false'} aria-label=${`${a.name} · ${PROVIDER_SHORT[a.provider] || a.provider}`} title=${`${a.role} · ${agentModelText(a)}`} onClick=${() => setStage(i, 'agentIds', st.agentIds.includes(a.id) ? st.agentIds.filter((x) => x !== a.id) : [...st.agentIds, a.id])}><span aria-hidden="true">${a.emoji}</span> ${a.name}<span class="muted" aria-hidden="true">·${({ claude: 'C', codex: 'G', gemini: 'Gm', hermes: 'H', openai: 'API', mock: t('데모') })[a.provider] || ''}</span></button>`)}</div>
             </div>
           </div>
           <div class="field" style="margin-bottom:6px"><label>${t('이 단계 지시 (선택)')}</label><input class="input" value=${st.instruction} onInput=${(e) => setStage(i, 'instruction', e.target.value)} placeholder=${t('예: 출처 링크를 꼭 붙여')} /></div>

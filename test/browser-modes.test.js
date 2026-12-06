@@ -195,8 +195,15 @@ test('앞머리 줄: 방식마다. 진짜 브라우저는 로그인용 창에서
   assert.match(browserHead('profile'), /로그인이나 사람 확인\(캡차\)이 나오면 직접 풀거나 비밀번호를 묻거나 입력하지 말고/);
   assert.match(browserHead('profile'), /"설정 → 기본값 → 로그인용으로 브라우저 열기"에서 로그인한 뒤 다시 시켜 달라고 말하고 멈춰/);
   assert.doesNotMatch(browserHead('profile'), /열린 브라우저 창/, '호출이 끝나면 닫히는 창에서 하라고 하지 않는다');
-  assert.match(browserHead('aside'), /exec 도구로 Aside 브라우저에 맡겨/);
+  assert.match(browserHead('aside'), /exec 도구로만 Aside 브라우저에 맡겨/);
   assert.match(browserHead('aside'), /비밀번호를 묻거나 입력하지 마/);
+  // 웹 페이지를 어느 커넥터의 도구로 다루는지(결정 0029 개정 2026-11-28): Playwright 두 방식은 crew-browser 의 browser_*, Aside 는 crew-aside 의 exec(browser_profiles 는 목록만)
+  for (const m of ['isolated', 'profile']) {
+    assert.ok(browserHead(m).startsWith('브라우저: 웹 페이지는 crew-browser 의 browser_* 도구로만 열고 다뤄. '), m);
+    assert.doesNotMatch(browserHead(m), /crew-aside|exec/, m);
+  }
+  assert.ok(browserHead('aside').startsWith('브라우저: 웹 페이지 일은 crew-aside 의 exec 도구로만 Aside 브라우저에 맡겨(browser_profiles 는 Aside 의 프로필 목록을 볼 때만 써). '));
+  assert.doesNotMatch(browserHead('aside'), /crew-browser|browser_\*/, 'Aside 방식에는 Playwright 도구 이름이 없다');
 });
 
 test('설정 검증: browserMode(auto 포함)·browserChannel 은 정한 값만, asideSignedIn 은 true/false 만(그 밖은 400)', () => {

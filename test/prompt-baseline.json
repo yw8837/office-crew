@@ -35,7 +35,10 @@
       "leadPrompt": 781,
       "leadReply": 252,
       "smallOpinion": 330,
-      "smallConclude": 251
+      "smallConclude": 251,
+      "browserHead": 134,
+      "browserHeadProfile": 242,
+      "browserHeadAside": 204
     },
     "en": {
       "blockedRule": 572,
@@ -71,8 +74,11 @@
       "leadPrompt": 1478,
       "leadReply": 520,
       "smallOpinion": 675,
-      "smallConclude": 523
+      "smallConclude": 523,
+      "browserHead": 269,
+      "browserHeadProfile": 497,
+      "browserHeadAside": 370
     }
   },
-  "_how": "Korean and English characters of goal mode's fixed instruction text per item, measured from the functions that assemble it (exported pieces and prompts called with empty input; the goal draft, the confirmed-goal head and the meeting turns taken from prompts a fake CLI received, with the values and the marked text left out). Checked by test/prompt-size.test.js, which fails when an item grows above its value x (1 + slack). If the growth is meant, raise that item; when an item shrinks, lower it. reviewRedPrompt (decision 0032) is the second, red-team reviewer of cross-review: the check prompt with its reviewer sentence swapped for the red-team one (113 more characters in Korean, 215 in English), sent once more per check only when cross-review is on."
+  "_how": "Korean and English characters of goal mode's fixed instruction text per item, measured from the functions that assemble it (exported pieces and prompts called with empty input; the goal draft, the confirmed-goal head and the meeting turns taken from prompts a fake CLI received, with the values and the marked text left out). Checked by test/prompt-size.test.js, which fails when an item grows above its value x (1 + slack). If the growth is meant, raise that item; when an item shrinks, lower it. reviewRedPrompt (decision 0032) is the second, red-team reviewer of cross-review: the check prompt with its reviewer sentence swapped for the red-team one (113 more characters in Korean, 215 in English), sent once more per check only when cross-review is on. browserHead, browserHeadProfile and browserHeadAside (decisions 0029 and 0034) are the one line at the front of a new conversation's first prompt when a built-in browser connector is attached (also outside goal mode), for the empty browser, the real browser and Aside; the revision of 0029 of 2026-11-28 added where web pages are handled (only crew-browser's browser_* tools, or only crew-aside's exec in Aside): Korean 90 to 134, 198 to 242 and 147 to 204 characters, English 195 to 269, 423 to 497 and 297 to 370."
 }

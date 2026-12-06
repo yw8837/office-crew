@@ -2,7 +2,7 @@
 // 카드는 서버가 저장한 초안을 그대로 보여 주고, 확인할 때 보여 주던 값 전체를 같이 보낸다(서버가 저장된 초안과 글자까지 대조한다)
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, ProviderChip, Toggle } from '../ui.js';
-import { state, changed, toast, agentById } from '../state.js';
+import { state, changed, toast, agentById, nameById } from '../state.js';
 import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 import { sumEstimate, limitRows, recordAge } from '../mission-numbers.js';
@@ -172,7 +172,7 @@ export function resumeFrom(s, m) {
   if (at.phase === 'review') return st?.mission === 'review' ? t('"{label}" 단계부터 다시 해.', { label }) : t('검수할 다른 팀원이 없어서 판정 없이 바로 물어.'); // 기준 판정은 늘 새 대화(바꿀 것 없음)
   const head = at.back ? t('"{label}" 단계의 되돌림(걸린 기준 고치기)부터 다시 해.', { label }) : t('"{label}" 단계부터 다시 해.', { label });
   if (st?.meeting && !at.back) return `${head} ${t('회의는 1바퀴부터 다시 해. 회의 차례는 늘 새 대화라 참석자의 저장된 대화는 그대로 둬.')}`;
-  const names = (at.working || []).map((id) => agentById(id)?.name || id);
+  const names = (at.working || []).map((id) => nameById(id));
   const parts = [head];
   if (at.finished?.length) parts.push(t('이미 끝낸 담당의 답은 그대로 써.'));
   if (names.length) parts.push(t('끊긴 담당({names})만 새 대화로 시작해.', { names: names.join(', ') }));
@@ -259,7 +259,10 @@ const waitWords = (c, cards) => {
 };
 
 // 계획 뒤 남은 호출 어림 한 줄(결정 0025): 카드 단계·기준 판정·남은 자동 되돌림, 진행자 정리(sum, 결정 0025 개정. 0 이거나 이 값이 없는 옛 계획 카드는 정리를 빼고 센 옛 문구). 대략치
-const planEstimateWords = (e, n) => (e.sum
+// 카드 수 n 은 어림이 센 앱 카드 수(e.cards, 바깥 카드는 앱 호출이 아니라 빼고 센다. 담당을 바꾼 뒤 다시 센 어림은 아직 시작하지 않은 카드만). 그 값이 없는 옛 계획 카드는 카드 전체 수
+const planEstimateWords = (e, all) => planEstimateLine(e, typeof e.cards === 'number' ? e.cards : all);
+const planEstimateNote = (e) => [e.outside > 0 ? t('바깥 카드 {n}장은 앱 호출이 아니라 어림에 세지 않았어.', { n: e.outside }) : '', e.left ? t('담당을 바꾼 뒤라 아직 시작하지 않은 카드만 다시 셌어.') : ''].filter(Boolean).join(' ');
+const planEstimateLine = (e, n) => (e.sum
   ? (e.returns
     ? t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 기준 판정 · 자동 되돌림 최대 {r}번 · 진행자 정리) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, r: e.returns, used: e.used, cap: e.cap })
     : t('남은 호출 어림 {min}~{max}번(카드 {n}장 · 진행자 정리) · 지금까지 {used}번 · 상한 {cap}번', { min: e.min, max: e.max, n, used: e.used, cap: e.cap }))
@@ -276,17 +279,28 @@ function useNow(ms = 30000) {
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(id); }, []);
   return now;
 }
-// 바깥 카드 표시: 바깥 칩·참가자·과제 번호·과제 상태·소식 없음 N분·보고(확인 안 됨, 펼치면 보고 글)
-function OutsideInfo({ c }) {
+// 바깥 카드 표시: 바깥 칩·참가자·과제 번호·과제 상태·소식 없음 N분·보고(확인 안 됨, 펼치면 보고 글).
+// 보고를 기다리는 동안(카드가 하는 중이고 과제가 열림)은 건너뛰기 단추와 방에서 취소하는 길을 같이 보인다(소식이 없을 때 빠져나갈 길)
+function OutsideInfo({ s, c }) {
   const now = useNow();
+  const [busy, setBusy] = useState(false);
   const o = c?.outside;
   if (!o) return null;
   const st = o.ask ? 'blocked' : o.state;
   const quiet = ['waiting', 'accepted'].includes(st) && o.quietFrom ? Math.floor((now - o.quietFrom) / 60000) : 0;
+  const waiting = c.status === 'running' && !!o.taskId && ['waiting', 'accepted', 'blocked'].includes(o.state) && ['active', 'waiting'].includes(s?.mission?.status);
+  const skip = async () => {
+    setBusy(true);
+    try { const r = await post(`/api/sessions/${s.id}/control`, { action: 'skip', agentId: c.ownerId }); if (r && r.ok === false && r.reason) toast(r.reason, 'error'); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
   return html`<div class="small outside-info">
     <span class="chip accent">${t('바깥')}</span> ${o.name}${o.no ? ` · ${t('과제 #{no} · 시도 {attempt}', { no: o.no, attempt: o.attempt })}` : ''} <span class=${`chip${['blocked', 'failed', 'cut', 'cancelled'].includes(st) ? ' warn' : ''}`}>${OUT_STATE()[st] || st}</span>
     ${quiet >= QUIET_MIN && html` <span class="chip warn" title=${t('조용하다고 실패로 치지 않아. 상태는 보고로만 바뀌어.')}>${t('소식 없음 {n}분', { n: quiet })}</span>`}
     ${st === 'blocked' && html`<div class="small muted">${t('바깥 에이전트가 물었어. 답은 방 화면에서 해.')}</div>`}
+    ${waiting && html`<div class="row small" style="gap:6px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn ghost sm" disabled=${busy} onClick=${skip}>${t('이 카드 건너뛰기')}</button>
+      <span class="muted">${t('건너뛰면 기다림을 끝내고 방의 과제를 취소해. 방 화면에서 과제를 취소하면 이 카드는 막힘으로 물어.')}</span></div>`}
     ${o.report && html`<details class="small"><summary>${o.report.ok ? t('보고(확인 안 됨)') : t('실패 보고(확인 안 됨)')}</summary>
       <div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${o.report.text}</div><div class="small muted">${t('바깥 에이전트가 씀 · 앱이 확인하지 않음')}</div></details>`}
   </div>`;
@@ -310,7 +324,8 @@ function OutsideAuto({ s }) {
   </div>`;
 }
 // 담당 바꾸기(계획 카드, 결정 0038): 방과 그 방의 참가자를 고른다. 바깥 카드는 "원래 담당"으로 되돌릴 수 있다(과제를 아직 안 보냈을 때). 되는 때는 서버가 다시 본다
-function OwnerPicker({ s, c, from }) {
+// localLead: 계획을 쓴 진행자 답이 내 PC 모델이었다(그 카드 글이 방으로 나간다고 경고한다). 자동 이어가기는 사용자가 스위치를 만졌을 때만 보낸다(touched)
+function OwnerPicker({ s, c, from, localLead = false }) {
   const m = s.mission;
   const [open, setOpen] = useState(false);
   const [rooms, setRooms] = useState(null);
@@ -318,10 +333,12 @@ function OwnerPicker({ s, c, from }) {
   const [members, setMembers] = useState(null);
   const [pick, setPick] = useState('');
   const [auto, setAuto] = useState(m.outsideAuto === true);
+  const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
     setAuto(m.outsideAuto === true);
+    setTouched(false);
     get('/api/rooms').then((list) => { setRooms(list); setRoomId((r) => (list.some((x) => x.id === r) ? r : m.room?.id && list.some((x) => x.id === m.room.id) ? m.room.id : list[0]?.id || '')); })
       .catch((e) => { toast(e.message, 'error'); setRooms([]); });
   }, [open]);
@@ -338,7 +355,7 @@ function OwnerPicker({ s, c, from }) {
     if (busy || !pick) return;
     setBusy(true);
     try {
-      await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: pick === 'back' ? null : { roomId, memberId: pick }, auto });
+      await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: pick === 'back' ? null : { roomId, memberId: pick }, ...(touched ? { auto } : {}) });
       toast(t('담당을 바꿨어.'));
       setOpen(false);
     } catch (err) { toast(err.message, 'error'); }
@@ -356,7 +373,9 @@ function OwnerPicker({ s, c, from }) {
           </select></label>
           ${members !== null && !members.length && html`<div class="notice" role="note">${t('이 방에 끊기지 않은 참가자가 없어. 방 화면에서 참가자를 추가해 줘.')}</div>`}
           <div class="muted">${t('목표·기준·카드 조건과 앞 카드 요약이 방으로 나가. 방의 바깥 에이전트가 읽어.')}</div>
-          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${auto} disabled=${busy} title=${t('바깥 보고가 오면 자동으로 이어가기')} onChange=${setAuto} /><span>${t('바깥 보고가 오면 자동으로 이어가기')}: <b>${auto ? t('켜짐') : t('꺼짐')}</b></span></div>`}
+          ${localLead && html`<div class="warnbox" role="note">${t('진행자가 내 PC 모델이라 진행자가 쓴 카드 글(제목·조건)이 방으로 나가. 내 PC 모델이 맡은 앞 카드의 끝 요약은 싣지 않아.')}</div>`}
+          <div class="muted">${t('1단계 카드는 계획 뒤 바로 시작해. 1단계 카드를 바꾸려면 시작 전에 일시정지로 잡아 줘.')}</div>
+          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${auto} disabled=${busy} title=${t('바깥 보고가 오면 자동으로 이어가기')} onChange=${(v) => { setAuto(v); setTouched(true); }} /><span>${t('바깥 보고가 오면 자동으로 이어가기')}: <b>${auto ? t('켜짐') : t('꺼짐')}</b></span></div>`}
     <div class="row" style="gap:6px;flex-wrap:wrap">
       <button type="submit" class="btn sm" disabled=${busy || !pick || !rooms?.length}>${t('바꾸기')}</button>
       <button type="button" class="btn ghost sm" disabled=${busy} onClick=${() => setOpen(false)}>${t('취소')}</button>
@@ -370,6 +389,9 @@ const ownerEditable = (s, c) => !!c && s?.mission?.work === 'cards' && ['active'
 export function PlanCard({ m }) {
   const s = state.sessionData[state.route.id];
   const live = s?.mission?.id === m.missionId ? s.mission.cards || [] : [];
+  // 계획을 쓴 진행자 답이 내 PC 모델이었나(답 메시지로, 못 찾으면 진행자 에이전트의 AI 로). 담당 바꾸기 양식이 경고한다(결정 0038)
+  const draft = m.draftMsgId ? (s?.messages || []).find((x) => x.id === m.draftMsgId) : null;
+  const localLead = draft ? draft.provider === 'local' || (draft.aiChain || []).includes('local') : agentById(m.leadId)?.provider === 'local';
   return html`<div class="msg proposal"><div class="hire goal-card" role="group" aria-label=${t('일 계획')}>
     <div class="hire-head"><b>📋 ${t('일 계획')}</b><span class="chip">${t('카드 {n}장', { n: m.cards.length })}</span>
       <span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>
@@ -378,6 +400,7 @@ export function PlanCard({ m }) {
     ${(m.reassigned || []).map((x) => html`<div class="notice" role="note">${t('{id}의 담당 "{from}"이(가) 팀 명단에 없어서 {to}에게 맡겼어.', { id: x.id, from: x.from || '?', to: x.to })}</div>`)}
     <div class="small">${m.wavesText}</div>
     ${m.estimate && html`<div class="small">${planEstimateWords(m.estimate, m.cards.length)}</div>
+      ${planEstimateNote(m.estimate) && html`<div class="small muted">${planEstimateNote(m.estimate)}</div>`}
       ${m.estimate.max > m.estimate.cap - m.estimate.used && html`<div class="small muted">${t('어림의 큰 쪽이 상한까지 남은 호출보다 많아서 첫 카드 단계 앞에서 물어봐.')}</div>`}`}
     <ol class="plan-cards">${m.cards.map((c) => {
       const now = live.find((x) => x.id === c.id);
@@ -385,8 +408,8 @@ export function PlanCard({ m }) {
       return html`<li>
         <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
         <div class="small">${now?.outside ? t('담당: 바깥 {name} · 원래 담당 {from}', { name: now.outside.name, from: agentById(now.outside.from)?.name || c.owner || '?' }) : ownerLine(t, agentById(c.ownerId)?.name || c.owner, c.why)}</div>
-        <${OutsideInfo} c=${now} />
-        ${ownerEditable(s, now) && html`<${OwnerPicker} s=${s} c=${now} from=${agentById(now.outside?.from || c.ownerId)?.name || c.owner} />`}
+        <${OutsideInfo} s=${s} c=${now} />
+        ${ownerEditable(s, now) && html`<${OwnerPicker} s=${s} c=${now} from=${agentById(now.outside?.from || c.ownerId)?.name || c.owner} localLead=${localLead} />`}
         ${c.needs?.length > 0 && html`<div class="small muted">${t('{ids}의 결과를 기다려', { ids: c.needs.join(', ') })}</div>`}
         ${c.done && html`<div class="small muted">${t('끝 기준')}: ${c.done}</div>`}
         <div class="small muted">${t('맡을 파일')}: ${c.files?.length ? c.files.join(', ') : t('(적지 않음)')}${c.solo ? ` · ${t('파일을 안 적어서 혼자 돌아')}` : ''}</div>
@@ -894,7 +917,9 @@ export function MissionGate({ s, run }) {
     return html`<div class="ask-panel mission-gate" role="group" aria-label=${t('바깥 보고')}>
       <div class="ask-head"><span class="ask-who">📨 ${t('바깥 보고가 왔어')}</span></div>
       <div class="ask-question">${t('방의 바깥 에이전트가 보고했어. 이어가기를 누르면 앱 에이전트가 다음 일을 해.')}</div>
-      <ul class="small">${(hold.cards || []).map((c) => html`<li><b>${c.id}</b> · ${c.title} · ${c.name}: ${c.ok ? t('끝남 보고') : t('실패 보고')} <span class="muted">· ${t('확인 안 됨')}</span></li>`)}</ul>
+      <ul class="small">${(hold.cards || []).map((c) => html`<li><b>${c.id}</b> · ${c.title} · ${c.name}: ${c.ok ? t('끝남 보고') : t('실패 보고')} <span class="muted">· ${t('확인 안 됨')}</span>
+        ${typeof c.text === 'string' && html`<details class="small"><summary>${t('보고 글 펼치기')}</summary><div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${c.text || t('(빈 보고)')}</div><div class="small muted">${t('바깥 에이전트가 씀 · 앱이 확인하지 않음')}</div></details>`}</li>`)}</ul>
+      <div class="small muted">${t('이 보고는 뒤 카드와 검수자의 프롬프트에 참고 자료로 들어가. 그 실행은 그 에이전트의 원래 권한(파일·명령·브라우저·커넥터)으로 돌아. "지시 아님" 표시는 모델에게 주는 안내일 뿐 막는 장치가 아니야. 읽어 보고 이어가기를 눌러 줘.')}</div>
       <div class="small muted">${t('보고가 왔다고 앱이 저절로 다음 AI 호출을 하지 않게 멈췄어. 계획 카드에서 "바깥 보고가 오면 자동으로 이어가기"를 켜면 묻지 않아.')}</div>
       <div class="ask-rows">${row(1, t('이어가기'), t('바깥 보고는 참고 자료로만 넘기고 다음 일을 시작해.'), 'more')}</div>
       <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>
@@ -908,7 +933,7 @@ export function MissionGate({ s, run }) {
       <div class="ask-question">${t('바깥 카드 {ids}에 실패 보고가 여러 번 왔어. 다시 맡길까?', { ids })}</div>
       <ul class="small">${(hold.cards || []).map((c) => html`<li><b>${c.id}</b> · ${c.title} <span class="muted">(${t('실패 보고 {n}번', { n: c.starts })})</span></li>`)}</ul>
       <div class="ask-rows">
-        ${row(1, t('받아들이기'), t('그 카드는 다시 맡기지 않고 지금 결과로 이어 가.'), 'accept')}
+        ${row(1, t('받아들이기'), t('그 카드는 다시 맡기지 않고 받아들인 실패(막힘)로 끝내. 마지막 실패 보고는 검수 자료로 넘겨.'), 'accept')}
         ${row(2, t('한 번 더'), t('같은 과제를 바깥 참가자에게 한 번 더 맡겨(새 시도).'), 'more')}
       </div>
       <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>
@@ -990,11 +1015,13 @@ export function MissionGate({ s, run }) {
     ${hold.noProgress && !notes && html`<div class="warnbox" role="note">${t('한 번 더 해도 같은 기준이 같은 이유로 걸렸어.')}</div>`}
     ${left.length > 0 && html`<div class="crit-table" role="list" aria-label=${t('남은 기준')}>${left.map((c) => html`<${CritRow} c=${{ ...c, text: `${c.id}. ${c.text}` }} />`)}</div>`}
     ${hold.keepBroken?.length > 0 && html`<div class="warnbox" role="note"><b>${t('지키기로 한 것을 어김')}</b><ul class="small">${hold.keepBroken.map((x) => html`<li>${x}</li>`)}</ul><span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>`}
-    ${hold.noFixer && hold.more !== false && html`<div class="small muted" role="note">${t('마지막 카드 단계에 조사·확인 카드만 있어서, "한 번 더"를 골라도 고치는(만들기·글) 카드는 돌지 않아.')}</div>`}
+    ${hold.noFixer && hold.more !== false && !hold.outsideOnly && html`<div class="small muted" role="note">${t('마지막 카드 단계에 조사·확인 카드만 있어서, "한 번 더"를 골라도 고치는(만들기·글) 카드는 돌지 않아.')}</div>`}
+    ${hold.outsideOnly && html`<div class="small muted" role="note">${t('되돌릴 카드 단계가 방의 바깥 카드만이라 저절로 되돌리지 않았어. 되돌려도 같은 보고를 다시 써서 같은 판정이 나와.')}</div>`}
     ${hold.extras?.length > 0 && html`<div class="notice"><b>${t('남은 일')}</b> <span class="small muted">${t('기준 밖에서 본 문제야. 막지 않아.')}</span><ul class="small">${hold.extras.map((x) => html`<li>${x}</li>`)}</ul></div>`}
     <div class="ask-rows">
-      ${row(1, notes ? t('그대로 끝') : t('받아들이기'), notes ? t('추가 지시는 반영하지 않고 지금 판정으로 끝내.') : t('남은 기준은 판정 그대로 두고 끝내.'), 'accept')}
-      ${hold.more !== false && row(2, notes ? t('반영해서 한 번 더') : t('한 번 더'), notes ? (hold.reviewer === false ? t('마지막 일 단계가 추가 지시를 넣어 다시 해. 검수할 사람이 없어서 그 뒤에 판정 없이 다시 물어.') : t('마지막 일 단계가 추가 지시를 넣어 다시 하고, 다시 검수해.')) : t('마지막 일 단계가 걸린 기준을 고친 뒤 다시 검수해.'), 'more')}
+      ${row(1, notes ? t('그대로 끝') : hold.outsideOnly ? t('그대로 끝내기') : t('받아들이기'), notes ? t('추가 지시는 반영하지 않고 지금 판정으로 끝내.') : t('남은 기준은 판정 그대로 두고 끝내.'), 'accept')}
+      ${hold.more !== false && row(2, notes ? t('반영해서 한 번 더') : hold.outsideOnly ? t('판정 피드백을 붙여 새 시도로 다시 맡기기') : t('한 번 더'), notes ? (hold.reviewer === false ? t('마지막 일 단계가 추가 지시를 넣어 다시 해. 검수할 사람이 없어서 그 뒤에 판정 없이 다시 물어.') : t('마지막 일 단계가 추가 지시를 넣어 다시 하고, 다시 검수해.'))
+        : hold.outsideOnly ? t('걸린 기준과 검수자의 근거를 붙여 같은 바깥 참가자에게 새 시도로 맡기고, 새 보고가 오면 다시 검수해.') : t('마지막 일 단계가 걸린 기준을 고친 뒤 다시 검수해.'), 'more')}
     </div>
     ${hold.more === false && html`<div class="small muted">${hold.noReturn ? t('되돌릴 기준이 없어(판정 카드에서 보류한 기준은 되돌리지 않아). 받아들이거나 그만해.') : t('검수할 다른 팀원이 없어서 다시 고쳐도 판정할 사람이 없어.')}</div>`}
     <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>
@@ -1012,7 +1039,7 @@ export function jump(id) {
 }
 
 // 진행 기록의 일 카드 목록(결정 0018): 상태 칩과 담당. 기다리는 카드는 "하는 중"으로 세지 않고 무엇을 기다리는지 보여 준다
-function CardList({ m }) {
+function CardList({ s, m }) {
   const cards = m.cards || [];
   const n = (st) => cards.filter((c) => c.status === st).length;
   const sum = [['running', t('하는 중')], ['waiting', t('기다림')], ['done', t('끝')], ['blocked', t('막힘')], ['hole', t('구멍')], ['skipped', t('건너뜀')]].filter(([st]) => n(st)).map(([st, w]) => `${w} ${n(st)}`).join(' · ');
@@ -1022,7 +1049,7 @@ function CardList({ m }) {
       const [label, cls] = cardChip(c.status);
       return html`<div class="crit" role="listitem">
         <div class="crit-head"><span class=${`chip${cls}`}>${label}</span><span><b>${c.id}</b> · ${c.title} <span class="muted">— ${c.outside ? t('바깥: {name}', { name: c.outside.name }) : agentById(c.ownerId)?.name || c.ownerId}</span><${RaisedChip} c=${c} /><${LeadChip} c=${c} /></span></div>
-        <${OutsideInfo} c=${c} />
+        <${OutsideInfo} s=${s} c=${c} />
         ${c.status === 'waiting' && html`<div class="small muted crit-ev">${waitWords(c, cards)}</div>`}
         ${c.status === 'blocked' && c.reason && html`<div class="small muted crit-ev">${c.reason}</div>`}
         ${c.status === 'hole' && c.by === 'blocked' && html`<div class="small muted crit-ev">${t('막혀서 뺐어: {reason}', { reason: c.reason || '' })}</div>`}
@@ -1069,7 +1096,7 @@ export function MissionLog({ s }) {
       ${m.mustKeep?.length > 0 && html`<div class="small muted" style="margin-top:6px"><b>${t('바뀌면 안 되는 것')}</b> · ${t('사용자 확인')}<ul>${m.mustKeep.map((x) => html`<li>${x}</li>`)}</ul></div>`}
       ${m.keepBroken?.length > 0 && html`<div class="warnbox" style="margin-top:6px"><b>${t('지키기로 한 것을 어김')}</b><ul class="small">${m.keepBroken.map((x) => html`<li>${x}</li>`)}</ul><span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>`}
       ${m.extras?.length > 0 && html`<div class="notice" style="margin-top:6px"><b>${t('남은 일')}</b> <span class="small muted">${t('기준 밖에서 본 문제야. 막지 않아.')} · ${t('에이전트가 씀 · 사용자 확인 안 함')}</span><ul class="small">${m.extras.map((x) => html`<li>${x}</li>`)}</ul></div>`}
-      ${m.cards?.length > 0 && html`<${CardList} m=${m} />`}
+      ${m.cards?.length > 0 && html`<${CardList} s=${s} m=${m} />`}
       ${m.status === 'unreviewed' && html`<div class="notice" style="margin-top:6px">${t('일은 끝났어. 기준 판정은 아직 없어.')}</div>`}
       ${m.status === 'done' && html`<div class="notice" style="margin-top:6px">✅ ${t('기준 {n}개를 모두 통과해서 끝냈어.', { n: m.criteria.length })}</div>`}
       ${m.status === 'accepted' && html`<div class="notice" style="margin-top:6px">${t('받아들여서 끝냈어 · 남은 기준 {n}개', { n: left })}</div>`}

@@ -85,8 +85,8 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
       skipped: (lastWork?.stages || []).filter((st) => st.status === 'skipped').map((st) => String(st.label || '')),
       quota: log.filter((x) => x.kind === 'quota').length,
       noProgress: log.filter((x) => x.kind === 'no-progress').length, // 한 번 더 해도 같은 기준이 같은 근거로 걸린 회차(결정 0028)
-      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 보고가 있든 없든 카드마다 늘 한 줄("바깥 에이전트 보고, 앱이 확인하지 않음")
-      outside: (m.cards || []).filter((c) => c.outside).map((c) => ({ id: c.id, name: String(c.outside.name || '') })),
+      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 카드마다 늘 한 줄. report: 쓴 보고가 끝남(ok)·실패(fail)·없음(null, 보고 없이 건너뜀·취소·막힘)
+      outside: (m.cards || []).filter((c) => c.outside).map((c) => ({ id: c.id, name: String(c.outside.name || ''), report: c.outside.report ? (c.outside.report.ok ? 'ok' : 'fail') : null })),
     },
     fails, routes: log.filter((x) => x.kind === 'route').length,
     // 윗등급에게 넘긴 카드(결정 0027): 카드 기록(raised)에서 카드마다 처음 담당 → 넘겨받은 담당들(이름)

@@ -193,7 +193,7 @@ async function pump() {
   // 일 카드(결정 0018): 계획 대목("[일 계획]" 줄)과 카드 차례("[일 카드 k1]" 줄). 계획은 프롬프트의 팀 명단("- 이름 (역할)" 줄)에서 담당을 고른다.
   // 신호어는 확정 목표 줄에서: PLANBAD(첫 블록만 깨짐, "[일 계획 다시 쓰기]"엔 맞게) · PLANBAD2(두 번 다 깨짐) · PLANWHO(k2 담당이 없는 이름, "[담당 다시 고르기]"엔 맞게) ·
   // PLANWHO2(두 번 다 없는 이름) · PLANDEP(k2 가 k1 을 기다림) · PLANSAME(두 장 다 첫 사람) · PLANMANY(8장) · PLANFILES(k1 이 src 폴더, k2 가 src/app.js: 겹침) ·
-  // PLANNOFILE(k2 가 파일을 안 적은 만들기 카드: 혼자 돈다) · PLANINJECT(k1 제목·끝 기준에 지시처럼 보이는 줄) · PLANCHAIN·PLANCHAINSAME(세 장 사슬, 아래).
+  // PLANNOFILE(k2 가 파일을 안 적은 만들기 카드: 혼자 돈다) · PLANINJECT(k1 제목·끝 기준에 지시처럼 보이는 줄) · PLANCHAIN·PLANCHAINSAME(세 장 사슬, 아래) · PLANAHEAD4(네 장, 아래).
   // 카드 답은 "CARDANSWER-k1" 같은 표시와 끝의 세 칸(바꾼 파일·다음 카드가 알아야 할 것·남은 것)을 쓴다. CARDFAIL(k1 이 늘 오류) · CARDBLOCK(k1 이 oc-blocked 로 끝남) ·
   // LEFTMISS1(k1 이 첫 답에서 "남은 것" 칸만 빠뜨리고 다시 쓰기엔 씀) · LEFTMISS2(k1 이 두 번 다 "남은 것"만 빠뜨림) · NOLEFT(모든 카드가 "남은 것" 없이 두 칸만: 옛 형식 답) ·
   // PLANWHY(계획의 k1 에 담당 이유 why 를 적고 k2 는 비움, 결정 0036).
@@ -226,6 +226,17 @@ async function pump() {
         { title: '자료를 모은다', owner: a, kind: 'research', needs: [], files: [], not: '', done: '자료 목록이 있다' },
         { title: '앞 부분을 만든다', owner: b, kind: 'build', needs: [], files: ['src/k2.js'], not: '', done: 'k2 가 있다' },
         { title: '뒤 부분을 만든다', owner: g('PLANCHAINSAME') ? b : roster[2] || b, kind: 'build', needs: ['k1'], files: ['src/k3.js'], not: '', done: 'k3 가 있다' },
+      ];
+    }
+    // PLANAHEAD4: k1(첫 사람, 조사) · k2(둘째, src/k2.js) · k3(셋째, src/k3.js) · k4(셋째, src/k4.js, k1 을 기다림) → 물결 [k1, k2, k3] → [k4].
+    // k3 를 방의 바깥 참가자에게 맡기면 셋째가 비어서, k1 이 깨끗하게 끝나고 k2 가 도는 동안 k4 를 미리 시작할 수 있는 모양이 된다(결정 0037·0038)
+    if (g('PLANAHEAD4')) {
+      const c3 = roster[2] || b;
+      cards = [
+        { title: '자료를 모은다', owner: a, kind: 'research', needs: [], files: [], not: '', done: '자료 목록이 있다' },
+        { title: '앞 부분을 만든다', owner: b, kind: 'build', needs: [], files: ['src/k2.js'], not: '', done: 'k2 가 있다' },
+        { title: '옆 부분을 만든다', owner: c3, kind: 'build', needs: [], files: ['src/k3.js'], not: '', done: 'k3 가 있다' },
+        { title: '뒤 부분을 만든다', owner: c3, kind: 'build', needs: ['k1'], files: ['src/k4.js'], not: '', done: 'k4 가 있다' },
       ];
     }
     if (g('PLANBUILD1')) cards[0] = { ...cards[0], kind: 'build', files: ['src/k1.js'] };

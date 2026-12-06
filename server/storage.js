@@ -80,7 +80,8 @@ export async function storageReport(dirs, store) {
   };
 }
 
-export async function cleanup(dirs, store, { target, days = 90 }) {
+// drop(id): 세션을 지우기 전에 부른다(그 세션 목표가 방에 낸 열린 과제 취소, 결정 0038). 없으면 부르지 않는다
+export async function cleanup(dirs, store, { target, days = 90, drop = null }) {
   let freed = 0, removed = 0;
   if (target === 'uploads-unused') {
     for (const u of await unusedUploads(dirs)) { for (const f of u.files) fs.rmSync(f, { force: true }); freed += u.bytes; removed++; }
@@ -90,6 +91,7 @@ export async function cleanup(dirs, store, { target, days = 90 }) {
     const d = Math.max(1, Number(days) || 90);
     for (const m of oldSessions(store, d)) {
       try { freed += fs.statSync(path.join(dirs.sessions, `${m.id}.json`)).size; } catch { /* 없음 */ }
+      try { drop?.(m.id); } catch { /* 취소하지 못해도 지우기는 그대로 */ }
       store.deleteSession(m.id);
       removed++;
     }

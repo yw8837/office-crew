@@ -11,7 +11,7 @@ import { newId, writeAtomic } from './store.js';
 import { tr } from './i18n.js';
 import { TOOL_NAMES, CODE_ENV } from './room-mcp.js';
 // 프롬프트에 넣는 바깥·에이전트 글은 글 하나가 한 줄(quote.js. 목표의 바깥 카드도 같은 함수를 쓴다)
-import { quote } from './quote.js';
+import { quote, cutSafe } from './quote.js';
 
 export const POST_MAX = 4000; // 글 하나(글자)
 export const RATE_N = 30; // 참가자마다 RATE_MS 안에 쓸 수 있는 글(질문·끝남 보고 포함)
@@ -294,12 +294,14 @@ export class Rooms {
     return t;
   }
   // 다시 맡기기: 새 시도 번호(옛 시도의 보고는 거절된다). 실패 보고가 FAIL_ASK 번 이상이면 confirm 없이는 바꾸지 않고 needConfirm 을 준다(화면이 한 번 더 묻는다)
-  reassign(id, taskId, { memberId = null, confirm = false } = {}) {
+  // body: 새 시도의 과제 내용(목표의 바깥 카드가 판정 피드백을 붙여 다시 맡길 때만, 결정 0038. 서버 코드만 넘긴다. 화면 길은 넘기지 않는다)
+  reassign(id, taskId, { memberId = null, confirm = false, body = null } = {}) {
     const r = this.#room(id);
     const t = this.#task(r, taskId);
     if (t.status === 'cancelled') fail(409, tr('취소한 과제는 다시 맡길 수 없어. 새 과제로 만들어 줘.'));
     if (t.fails >= FAIL_ASK && confirm !== true) return { needConfirm: true, fails: t.fails, task: t };
     const m = this.#liveMember(r, memberId || t.memberId);
+    if (typeof body === 'string' && body.trim()) t.body = postText(body, tr('과제 내용'));
     Object.assign(t, { memberId: m.id, attempt: t.attempt + 1, status: 'waiting', ask: null, updatedAt: Date.now(), quietFrom: Date.now() });
     this.#append(r, { from: 'system', kind: 'task', task: { id: t.id, no: t.no, attempt: t.attempt }, text: tr('과제 #{no}을(를) {name}에게 다시 맡겼어(시도 {attempt}). 앞 시도의 보고는 이제 받지 않아.', { no: t.no, name: m.name, attempt: t.attempt }) });
     this.#tell(r, t);
@@ -583,10 +585,11 @@ export class Rooms {
     const text = String(out?.text || '').trim();
     let error = out?.error || (out?.stopped ? tr('실행이 중지됐어.') : '');
     if (!error && !text) error = tr('답이 비어 있어서 방에 올리지 않았어.');
-    // 검사는 실제로 남길 글에: 답은 잘린 글, 초안은 제목·본문 각각과 둘을 이은 글(제목과 본문에 나눠 쓴 코드도 잡게)
-    const reply = kind === 'reply' ? cut(text, POST_MAX) : '';
+    // 검사는 자르기 전 글과 실제로 남길 글 둘 다에: 답은 잘린 글, 초안은 제목·본문 각각과 둘을 이은 글(제목과 본문에 나눠 쓴 코드도 잡게).
+    // 자를 때는 잘린 자리의 토큰 꼴 조각을 버린다(cutSafe. 경계에 걸린 값의 앞부분이 남지 않게, 결정 0038 과 같다)
+    const reply = kind === 'reply' ? cutSafe(text, POST_MAX) : '';
     const draft = kind === 'reply' ? null : parseDraft(text);
-    if (!error && (reply ? this.leaks(reply) : this.leaks(draft.title, draft.body, `${draft.title}${draft.body}`))) {
+    if (!error && (this.leaks(text) || (reply ? this.leaks(reply) : this.leaks(draft.title, draft.body, `${draft.title}${draft.body}`)))) {
       error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
         : tr('초안에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
     }
@@ -666,7 +669,9 @@ export function parseDraft(text) {
   const deco = '[ \\t]*(?:\\*+[ \\t]*)?';
   const title = s.match(new RegExp(`^${deco}TITLE${deco}:${deco}(?:\\n[ \\t]*)?(.+)$`, 'im'))?.[1];
   const body = s.match(new RegExp(`^${deco}BODY${deco}:${deco}([\\s\\S]*)$`, 'im'))?.[1];
-  if (title) return { title: oneLine(title.slice(0, TITLE_MAX * 4).replace(/\*+$/, ''), TITLE_MAX), body: cut((body || '').trim(), POST_MAX) };
+  // 자르기는 cutSafe(잘린 자리의 토큰 꼴 조각을 버린다. 결정 0038)
+  const line = (x) => cutSafe(String(x ?? '').replace(BREAKS, ' ').trim(), TITLE_MAX);
+  if (title) return { title: line(title.slice(0, TITLE_MAX * 4).replace(/\*+$/, '')), body: cutSafe((body || '').trim(), POST_MAX) };
   const [first = '', ...rest] = s.split('\n');
-  return { title: oneLine(first.replace(/^#+\s*/, ''), TITLE_MAX), body: cut(rest.join('\n').trim(), POST_MAX) };
+  return { title: line(first.replace(/^#+\s*/, '')), body: cutSafe(rest.join('\n').trim(), POST_MAX) };
 }

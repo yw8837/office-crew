@@ -51,8 +51,13 @@ export function unverifiedLines(t, r) {
   if (u.skipped?.length) out.push(t('건너뛴 단계: {labels}', { labels: u.skipped.join(', ') }));
   if (u.quota) out.push(t('사용량 한도에 걸려 멈춘 횟수: {n}', { n: u.quota }));
   if (u.noProgress) out.push(t('한 번 더 해도 같은 기준이 같은 이유로 걸린 회차: {n}', { n: u.noProgress })); // 진전 없음(결정 0028)
-  // 방의 바깥 에이전트가 맡은 카드(결정 0038): 보고가 왔든 안 왔든 카드마다 늘 한 줄
-  for (const c of u.outside || []) out.push(t('카드 {id}: 바깥 에이전트 보고({name}), 앱이 확인하지 않음', { id: c.id, name: c.name || '?' }));
+  // 방의 바깥 에이전트가 맡은 카드(결정 0038): 카드마다 늘 한 줄. 쓴 보고가 끝남·실패·없음에 따라 말이 다르다(report 가 없는 옛 보고는 끝남 줄 그대로)
+  for (const c of u.outside || []) {
+    const v = { id: c.id, name: c.name || '?' };
+    out.push(c.report === 'fail' ? t('카드 {id}: 바깥 에이전트 실패 보고({name}), 앱이 확인하지 않음', v)
+      : c.report === null ? t('카드 {id}: 바깥 에이전트({name})의 보고 없이 끝났어', v)
+        : t('카드 {id}: 바깥 에이전트 보고({name}), 앱이 확인하지 않음', v));
+  }
   return out;
 }
 

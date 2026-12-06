@@ -125,6 +125,17 @@ async function resync() {
 function noteDraftsOf(agents) { return Object.fromEntries((agents || []).map((a) => [a.id, a.noteDrafts || 0])); }
 
 export const agentById = (id) => state.agents.find((a) => a.id === id);
+// 화면에 보일 이름: 에이전트 이름. 방의 바깥 카드 담당(room:<참가자 id>, 결정 0038)은 불러온 세션의 목표 카드에 적힌 참가자 이름(못 찾으면 "바깥 참가자"). 날 id 를 보이지 않는다
+export const nameById = (id) => {
+  const a = agentById(id);
+  if (a) return a.name;
+  if (!String(id ?? '').startsWith('room:')) return id;
+  for (const s of Object.values(state.sessionData || {})) {
+    const c = (s?.mission?.cards || []).find((x) => x.ownerId === String(id) && x.outside?.name);
+    if (c) return c.outside.name;
+  }
+  return t('바깥 참가자');
+};
 export const teamById = (id) => state.teams.find((t) => t.id === id);
 export const providerById = (id) => state.providers.find((p) => p.id === id);
 export const currentSession = () => state.sessionData[state.route.id] || null;

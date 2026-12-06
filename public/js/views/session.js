@@ -3,7 +3,7 @@ import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
 import { onActivate, nextIndex } from '../a11y.js';
-import { state, changed, toast, agentById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
+import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
 import { post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
@@ -72,7 +72,7 @@ const logs = {};
 onServerEvent((type, d) => {
   if (type !== 'agentState' && type !== 'handoff') return;
   const L = (logs[d.sessionId] ||= []);
-  if (type === 'handoff') L.push({ at: Date.now(), agentId: d.from, text: `📄 ${t('{name}에게 결과 전달 ({label})', { name: agentById(d.to)?.name || d.to, label: d.label })}` });
+  if (type === 'handoff') L.push({ at: Date.now(), agentId: d.from, text: `📄 ${t('{name}에게 결과 전달 ({label})', { name: nameById(d.to), label: d.label })}` });
   else {
     const prev = [...L].reverse().find((x) => x.agentId === d.agentId);
     const text = `${STATE_LABEL[d.state] || d.state}${d.tool ? ` · ${d.tool}` : ''}`;
@@ -1086,7 +1086,7 @@ export function RightPanel({ s }) {
           ${!Object.keys(today).length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}
         </div>`}
       ${tab === 'log' && html`<div class="log">
-        ${L.map((x) => html`<div class="li"><span class="tm">${new Date(x.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).slice(-8)}</span><span><b>${agentById(x.agentId)?.name || x.agentId}</b> ${x.text}</span></div>`)}
+        ${L.map((x) => html`<div class="li"><span class="tm">${new Date(x.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).slice(-8)}</span><span><b>${nameById(x.agentId)}</b> ${x.text}</span></div>`)}
         ${!L.length && html`<div class="muted small">${t('이 세션에서 아직 활동이 없어. (새로고침하면 초기화)')}</div>`}
       </div>`}
       ${tab === 'mission' && html`<${MissionLog} s=${s} />`}

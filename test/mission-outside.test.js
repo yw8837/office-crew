@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
 import { outsideTask, outsideLine, outsideCard, cardPrompt, reviewPrompt, planEstimate, planWaves, OUTSIDE_TASK_MAX, OUTSIDE_NEED_MAX } from '../server/mission.js';
-import { exportCleaner } from '../server/report.js';
-import { quote } from '../server/quote.js';
+import { exportCleaner, SECRET_MASK } from '../server/report.js';
+import { quote, cutSafe } from '../server/quote.js';
+import { parseDraft, POST_MAX } from '../server/room.js';
 import { CODE_ENV } from '../server/room-mcp.js';
 import { unverifiedLines } from '../public/js/report-lines.js';
 import { stageModel } from '../public/js/stage-model.js';
@@ -67,12 +68,15 @@ const streaming = (s, ids) => ids.every((id) => s.messages.find((x) => x.card?.i
 const holdOf = (get, sid) => get(sid).runs.at(-1)?.hold || null;
 const waitHold = (sid, pred, what, get = S) => t.waitFor(() => { const h = holdOf(get, sid); return h && pred(h) && structuredClone(h); }, 30000, what);
 const OUT_WAIT = '바깥 보고가 왔어. 앱 에이전트를 다시 부르기 전에 이어가기를 기다려.';
+const outWaits = (m) => (m.log || []).filter((x) => x.text === OUT_WAIT).length; // 이어가기를 물은 수
+const tt = (k, v = {}) => k.replace(/\{(\w+)\}/g, (_, x) => v[x]); // 보고 줄 문구(한국어 원문)
+const roomTasks = (rooms, roomId) => rooms.rooms.get(roomId)?.tasks || [];
 
-// 요청 → 목표 카드 → 확인(일 카드로, 일하기 전 조사·회의는 끈다). extra: 확인 본문에 덧붙일 값
-async function goal(teamId, signal, { h = null, extra = {} } = {}) {
+// 요청 → 목표 카드 → 확인(일 카드로, 일하기 전 조사·회의는 끈다). extra: 확인 본문에 덧붙일 값, cwd: 세션 작업 폴더(없으면 기본)
+async function goal(teamId, signal, { h = null, extra = {}, cwd = null } = {}) {
   const api = h ? h.api : t.api;
   const get = h ? h.S : S;
-  const s = (await api('POST', '/api/sessions', { teamId })).json;
+  const s = (await api('POST', '/api/sessions', { teamId, ...(cwd ? { cwd } : {}) })).json;
   assert.equal((await api('PATCH', `/api/sessions/${s.id}`, { goalMode: true })).status, 200);
   await api('POST', `/api/sessions/${s.id}/messages`, { text: '정리해 줘' });
   await t.waitFor(() => get(s.id).mission?.status === 'draft' && (h ? h.idle(s.id) : idle(s.id)), 20000, '목표 카드');
@@ -191,6 +195,33 @@ async function handOut(tag, { auto, signal = () => '' } = {}) {
   assert.equal(r.status, 200, JSON.stringify(r.json));
   return { sid, room, who, g1, g2, b2 };
 }
+// 1물결 카드까지 바꾸기: 계획 중에 일시정지로 1물결 앞을 잡고 담당을 바꾼다(다시 시작은 부르는 쪽이). moves: [[카드, 방, 참가자, 양식 값]]
+async function pauseOwn(teamId, signal, moves, { cwd = null } = {}) {
+  const sid = await goal(teamId, `${signal} SLOWPLAN`, { cwd });
+  await t.waitFor(() => S(sid).messages.some((x) => x.prep?.kind === 'plan' && x.status === 'streaming'), 20000, '계획 중');
+  assert.equal((await ctl(sid, 'pause')).json?.ok, true);
+  await waitHold(sid, (h) => h.reason === 'pause', '일시정지');
+  for (const [card, room, who, form = {}] of moves) {
+    const r = await owner(sid, card, { roomId: room.id, memberId: who.id }, form);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+  }
+  return sid;
+}
+// 방에 참가자 하나 더(참가 코드까지)
+async function addMember(room, name, api = t.api) {
+  const m = await api('POST', `/api/rooms/${room.id}/members`, { name });
+  assert.equal(m.status, 200, JSON.stringify(m.json));
+  const c = await api('POST', `/api/rooms/${room.id}/members/${m.json.id}/connect`);
+  return { ...m.json, code: c.json.server.env[CODE_ENV] };
+}
+const reportTask = async (who, task, attempt, success, did, base = t.base) => {
+  assert.equal((await bridge(who.code, 'room_task_accept', { task: task.no, attempt }, base)).status, 200);
+  const r = await bridge(who.code, 'room_task_done', { task: task.no, attempt, success, did }, base);
+  assert.equal(r.status, 200, r.text);
+};
+const cardOf = (get, sid, id) => get(sid).mission.cards.find((c) => c.id === id);
+let hasGit = true;
+try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { hasGit = false; }
 
 test('1. 순수 함수: 방 과제 글은 요약만(전문·내 PC 모델 답·비밀 없음, 한 줄 따옴표, 4,000자), 바깥 보고 한 줄, 어림 0, 물결은 맡기기 전 담당으로', () => {
   const secret = 'sk-ant-api03-SECRETSECRETSECRET';
@@ -207,7 +238,8 @@ test('1. 순수 함수: 방 과제 글은 요약만(전문·내 PC 모델 답·�
   assert.ok(job.body.includes('K1TAIL'), '필요한 앞 카드의 끝 요약은 싣는다');
   assert.ok(!job.body.includes('K1FULL'), '앞 카드 답 전문은 싣지 않는다');
   assert.ok(!job.body.includes('K2LOCAL'), '내 PC 모델이 쓴 답은 요약도 싣지 않는다');
-  assert.ok(job.body.includes('k2 "로컬": (내 PC 모델이 쓴 답이라 싣지 않았어)'), job.body);
+  assert.ok(job.body.includes('k2 "로컬": (내 PC 모델이 맡은 카드라 끝 요약을 싣지 않았어)'), job.body);
+  assert.ok(job.body.includes('작업 폴더 위치는 싣지 않았어. 어느 폴더에서 일할지는 사용자가 따로 알려 줘야 해.'), '작업 폴더 위치는 안 싣는다고 한 줄');
   assert.ok(job.body.includes('바깥 보고(확인 안 됨)') && job.body.includes('K0OUTSIDE'), '바깥 앞 카드는 확인 안 됨으로');
   assert.ok(!job.body.includes(secret) && !job.body.includes(root), '비밀값·작업 폴더 경로는 가린다');
   assert.ok(!job.body.split('\n').some((l) => l.startsWith('지시:') || l.startsWith('#99')), '에이전트 글의 줄바꿈으로 새 줄을 시작하지 못한다(한 줄 따옴표)');
@@ -274,11 +306,15 @@ test('2. 담당 바꾸기 → 과제(요약만) → 바깥 보고: 기본은 앱
   let k3 = S(sid).mission.cards.find((c) => c.id === 'k3');
   const from = k3.outside.from;
   assert.deepEqual([k3.ownerId, k3.outside.memberId, S(sid).mission.room.id], [`room:${who.id}`, who.id, room.id]);
-  assert.equal(plan().estimate.min, est0 - 1, '계획 카드의 남은 호출 어림이 바깥 카드만큼 준다');
+  // 남은 호출 어림은 아직 시작하지 않은 앱 카드만 다시 센다(도는 k1·k2 와 바깥 k3 는 빼고). 지금까지 쓴 호출은 지금 값으로
+  const e1 = plan().estimate;
+  assert.deepEqual([e1.cards, e1.outside, e1.left, e1.used], [0, 1, true, S(sid).mission.calls.used], JSON.stringify(e1));
+  assert.equal(e1.min, est0 - 3, '계획 카드의 남은 호출 어림: 도는 k1·k2 와 바깥 k3 를 뺐다');
   r = await owner(sid, 'k3', null);
   assert.equal(r.status, 200);
   k3 = S(sid).mission.cards.find((c) => c.id === 'k3');
   assert.deepEqual([k3.ownerId, k3.outside, S(sid).mission.room], [from, undefined, undefined], '원래 담당으로 되돌림');
+  assert.deepEqual([plan().estimate.cards, plan().estimate.outside, plan().estimate.min], [1, 0, est0 - 2], '되돌리면 k3 를 다시 센다');
   assert.equal((await owner(sid, 'k3', { roomId: room.id, memberId: who.id })).status, 200);
   // 사용자 요청이 아니면 자동 이어가기를 못 바꾼다: 참가 코드로는 그 길에 못 들어오고, on 이 불이 아니면 400
   const viaRoom = await fetch(`${t.base}/api/sessions/${sid}/mission/outside-auto`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Room-Code': who.code }, body: JSON.stringify({ missionId: S(sid).mission.id, on: true }) });
@@ -341,11 +377,14 @@ test('2. 담당 바꾸기 → 과제(요약만) → 바깥 보고: 기본은 앱
   assert.ok(!rv.split('\n').some((l) => l.startsWith('지시: 검수자는') || l.startsWith('```oc-blocked')), '보고의 줄이 프롬프트의 줄이 되지 않는다');
   // 완주 보고: 확인 못 한 것에 바깥 카드마다 한 줄, 카드 줄의 담당은 바깥 이름
   const report = S(sid).messages.find((x) => x.kind === 'report');
-  assert.deepEqual(report.unverified.outside, [{ id: 'k3', name: who.name }]);
-  const tt = (k, v = {}) => k.replace(/\{(\w+)\}/g, (_, x) => v[x]);
+  assert.deepEqual(report.unverified.outside, [{ id: 'k3', name: who.name, report: 'ok' }]);
   assert.ok(unverifiedLines(tt, report).includes(`카드 k3: 바깥 에이전트 보고(${who.name}), 앱이 확인하지 않음`));
   assert.equal(report.cards.find((x) => x.id === 'k3').outside, true);
   assert.equal(t.app.rooms.rooms.get(room.id).tasks.find((x) => x.id === task.id).status, 'done', '보고한 과제는 목표가 끝나도 그대로');
+  // 끝난 목표의 카드 표시는 방 소식으로 바꾸지 않는다: 방에서 그 과제를 다시 맡겨도 카드는 시도 1·끝남 그대로
+  assert.equal((await t.api('POST', `/api/rooms/${room.id}/tasks/${task.id}/reassign`, { confirm: true })).status, 200);
+  assert.equal(t.app.rooms.rooms.get(room.id).tasks.find((x) => x.id === task.id).attempt, 2);
+  assert.deepEqual([S(sid).mission.cards.find((x) => x.id === 'k3').outside.attempt, S(sid).mission.cards.find((x) => x.id === 'k3').outside.state], [1, 'done']);
   await c.close();
 });
 
@@ -423,7 +462,7 @@ test('5. 그만이면 열린 과제를 취소하고, 참가자가 끊기면 막�
   S(a.sid).messages.find((x) => x.card?.id === 'k1').provider = 'local'; // k1 답이 내 PC 모델 답이었다고 친다
   openGate(a.g2);
   const ta = await t.waitFor(() => taskOf(t.app.rooms, a.room.id, a.sid, 'k3'), 30000, '방 과제');
-  assert.ok(ta.body.includes('(내 PC 모델이 쓴 답이라 싣지 않았어)') && !ta.body.includes('k1 꼬리 메모'), ta.body);
+  assert.ok(ta.body.includes('(내 PC 모델이 맡은 카드라 끝 요약을 싣지 않았어)') && !ta.body.includes('k1 꼬리 메모'), ta.body);
   await ctl(a.sid, 'stop');
   await done(a.sid);
   assert.equal(t.app.rooms.rooms.get(a.room.id).tasks.find((x) => x.id === ta.id).status, 'cancelled', '그만이면 열린 바깥 과제를 취소');
@@ -493,4 +532,322 @@ test('7. 흐름 무대: 바깥 보고 뒤 이어가기 대기와 바깥 카드 �
   assert.deepEqual([out.ask.title, out.ask.short], ['바깥 보고가 왔어', 'k3']);
   const lim = stageModel({ agents, run: run({ reason: 'mission', kind: 'limit', outside: true, stageIndex: 1, cards: [{ id: 'k3' }] }), mission });
   assert.deepEqual([lim.ask.title, lim.ask.short], ['바깥 카드 실패 보고', 'k3']);
+});
+
+test('8. 섞인 물결: 바깥 보고 뒤에는 이어가기 전까지 앱 CLI 를 새로 띄우지 않는다(뒤 물결 카드 미리 시작·끝 세 칸 다시 요청). 한 물결에 한 번만 묻는다', async () => {
+  await app();
+  const { tm } = await team4('섞임');
+  const { room, who } = await roomWith('섞임');
+  const [g1, g2] = [gate(), gate()];
+  // 물결 [k1(조사), k2(빌드1), k3(빌드2 → 바깥)] → [k4(빌드2, k1 을 기다림)]. k2 는 끝 세 칸을 늘 빠뜨린다(다시 요청이 온다)
+  const sid = await pauseOwn(tm.id, `PLANAHEAD4 K2NOTAIL GATE:k1:${g1} GATE:k2:${g2}`, [['k3', room, who]]);
+  const n00 = mark();
+  await ctl(sid, 'resume');
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  await t.waitFor(() => cardPrompts(n00, 'k1').length === 1 && cardPrompts(n00, 'k2').length === 1, 20000, 'k1·k2 도는 중');
+  await reportTask(who, task, 1, true, 'MIXREPORT 했어');
+  await t.waitFor(() => cardOf(S, sid, 'k3').outside.used === 1, 10000, '보고 받음');
+  const n0 = mark();
+  // k1 이 깨끗하게 끝나도(k2 는 아직 돈다) 뒤 물결의 k4 를 미리 시작하지 않는다
+  openGate(g1);
+  const ctx = () => t.app.orch.ctx.get(sid);
+  await t.waitFor(() => ctx()?.cardDone?.has('k1') && !ctx().aheadPumping, 20000, 'k1 끝, 미리 시작 판단 끝');
+  assert.equal(cliRuns(n0), 0, '바깥 보고 뒤 이어가기 전에는 뒤 물결 카드를 미리 시작하지 않는다');
+  // k2 가 끝 세 칸 없이 끝나면 다시 요청하기 전에 이어가기를 묻는다
+  openGate(g2);
+  const hold = await waitHold(sid, (h) => h.reason === 'mission' && h.kind === 'outside', '이어가기 대기');
+  assert.equal(cliRuns(n0), 0, '보고와 이어가기 사이에 띄운 앱 CLI 0');
+  assert.deepEqual(hold.cards.map((x) => [x.id, x.ok, x.text.includes('MIXREPORT')]), [['k3', true, true]], '창에는 이번 물결 보고와 그 글');
+  assert.equal(cardOf(S, sid, 'k4').ahead, undefined);
+  const n1 = mark();
+  assert.equal((await ctl(sid, 'more')).json?.ok, true);
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(outWaits(m), 1, '한 물결에 한 번만 묻는다');
+  assert.ok(prompts(n1).some((p) => p.includes('[끝의 세 칸 다시 쓰기]')), '이어가기 뒤에 k2 다시 요청');
+  assert.equal(cardPrompts(n1, 'k4').length, 1, 'k4 는 자기 물결 차례에 돈다');
+  assert.ok(['done', 'accepted'].includes(m.status), m.status);
+});
+
+test('9. 섞인 물결: 바깥 보고를 받은 물결이면 일시 장애 자동 다시도 이어가기 뒤에 한다', async (tc) => {
+  if (!hasGit) { tc.skip('git 이 없어 일시 장애 자동 다시가 돌지 않음(바뀐 파일을 확인할 수 없어 자동 다시 없이 오류로 묻는다)'); return; }
+  await app();
+  const { tm, r } = await team4('장애');
+  const { room, who } = await roomWith('장애');
+  const cwd = path.join(t.root, 'net-mixed');
+  fs.mkdirSync(cwd, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd });
+  fs.writeFileSync(path.join(cwd, 'README.md'), 'x');
+  // 물결 [k1(조사, 일시 장애 한 번), k2(빌드1 → 바깥)] → [k3]. k1 은 실패 직전에 멈춘다(NETHOLD)
+  const sid = await pauseOwn(tm.id, `PLANCHAIN NETFAIL1:${r.name} NETHOLD`, [['k2', room, who]], { cwd });
+  await ctl(sid, 'resume');
+  await t.waitFor(() => fs.existsSync(`${process.env.FAKE_LOG}.held-${r.name}-1`), 30000, 'k1 이 실패 직전에 멈춤');
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k2'), 30000, '방 과제');
+  await reportTask(who, task, 1, true, 'NETREPORT 했어');
+  await t.waitFor(() => cardOf(S, sid, 'k2').outside.used === 1, 10000, '보고 받음');
+  const n0 = mark();
+  fs.writeFileSync(`${process.env.FAKE_LOG}.go-${r.name}-1`, '1');
+  const hold = await waitHold(sid, (h) => h.reason === 'mission' && h.kind === 'outside', '이어가기 대기');
+  assert.equal(cliRuns(n0), 0, '일시 장애 자동 다시도 이어가기 뒤에');
+  assert.ok(S(sid).mission.log.some((x) => x.kind === 'transient' && x.fail === 'transient'), '자동 다시는 하기로 했다');
+  assert.deepEqual(hold.cards.map((x) => x.id), ['k2']);
+  const n1 = mark();
+  assert.equal((await ctl(sid, 'more')).json?.ok, true);
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(outWaits(m), 1, '한 물결에 한 번만 묻는다');
+  assert.equal(cardPrompts(n1, 'k1').length, 1, '이어가기 뒤에 k1 을 한 번 다시');
+  assert.equal(cardOf(S, sid, 'k1').starts, 2);
+  assert.ok(['done', 'accepted'].includes(m.status), m.status);
+});
+
+test('10. 잘림 조각: 가린 뒤에 자르고, 800·4,000자 경계에 걸린 토큰 꼴 값은 앞부분 조각도 남기지 않는다. 유출 검사 글에는 자르기 전 글도 있다. 방 초안·답도 같다', () => {
+  const hex = '9f3a7c1e5b2d'.repeat(4); // 48자 16진수(참가 코드 꼴)
+  const key = `sk-live-${'Q7w9xZ'.repeat(6)}`; // API 키 꼴
+  assert.equal(hex.length, 48);
+  const card = { id: 'k3', title: '뒤', kind: 'build', files: [], needs: ['k1'] };
+  const one = (tail, clean = (s) => s) => outsideTask({ goal: 'g', criteria: [], card, needs: [{ id: 'k1', title: 'a', status: 'done', tail, local: false }], clean });
+  const lineOf = (body) => body.split('\n').find((l) => l.startsWith('k1 '));
+  // 800자(앞 카드 끝 요약 한 장): 값의 앞부분 9자가 남을 자리(8자 이상), 2자가 남을 자리(값 한가운데서 잘림) 둘 다
+  for (const v of [hex, key]) {
+    for (const before of [OUTSIDE_NEED_MAX - 11, OUTSIDE_NEED_MAX - 4]) {
+      const job = one(`${'가'.repeat(before)} ${v} PASTCUT`);
+      const line = lineOf(job.body);
+      assert.ok(line.endsWith('가 …"'), `${v.slice(0, 6)} @${before}: ${line.slice(-30)}`);
+      assert.ok(!job.body.includes('PASTCUT'), '잘린 뒤쪽은 본문에 없다');
+      assert.ok(job.checks.some((x) => x.includes(v) && x.includes('PASTCUT')), '유출 검사 글에는 자르기 전 글이 있다');
+    }
+  }
+  // 경계에 딱 맞게 끝난 12자 토큰도 버리고(8자 이상), 짧은 낱말은 남긴다
+  assert.ok(lineOf(one(`${'가'.repeat(OUTSIDE_NEED_MAX - 14)} abcdef123456 뒤`).body).endsWith('가 …"'));
+  assert.ok(lineOf(one(`${'가'.repeat(OUTSIDE_NEED_MAX - 6)} v1.2 뒤`).body).endsWith('v1.2…"'));
+  // 가리기가 먼저: 비밀값은 가린 표시로만 남는다
+  const secret = 'oc-secret-ABCDEFGHIJKLMNOP';
+  const masked = lineOf(one(`${'가'.repeat(OUTSIDE_NEED_MAX - 12)} ${secret} 끝`, exportCleaner({ secrets: [secret], roots: [], dataDir: '', home: '' })).body);
+  assert.ok(masked.includes(SECRET_MASK) && !masked.includes('oc-secret'), masked.slice(-40));
+  // 4,000자(과제 본문): 값이 본문 3,991번째 글자부터 시작하게 놓는다(앞부분 9자가 남을 자리)
+  const bare = { ...card, needs: [] };
+  const probe = outsideTask({ goal: 'ZQZQ', criteria: [], card: bare, needs: [], clean: (s) => s });
+  const at = [...probe.body.slice(0, probe.body.indexOf('ZQZQ'))].length;
+  for (const v of [hex, key]) {
+    const big = outsideTask({ goal: `${'나'.repeat(OUTSIDE_TASK_MAX - 10 - at - 1)} ${v} ${'다'.repeat(OUTSIDE_TASK_MAX)}`, criteria: [], card: bare, needs: [], clean: (s) => s });
+    assert.ok([...big.body].length <= OUTSIDE_TASK_MAX);
+    assert.ok(big.body.endsWith('나 …') && !big.body.includes(v.slice(0, 4)), big.body.slice(-20));
+    assert.ok(big.full.includes(v) && big.checks.some((x) => x.includes(v)), '유출 검사 글(자르기 전)에는 값이 그대로');
+  }
+  // 방의 과제 초안(제목 120자·본문 4,000자)과 답(4,000자)도 같은 자르기
+  const draft = parseDraft(`TITLE: ${'가'.repeat(109)} ${key}\nBODY:\n${'나'.repeat(POST_MAX - 10)} ${hex} 끝`);
+  assert.ok(draft.title.endsWith('가 …') && !draft.title.includes('sk-'), draft.title.slice(-20));
+  assert.ok(draft.body.endsWith('나 …') && !draft.body.includes(hex.slice(0, 4)), draft.body.slice(-20));
+  const reply = cutSafe(`${'다'.repeat(POST_MAX - 3)} ${key}`, POST_MAX);
+  assert.ok(reply.endsWith('다 …') && !reply.includes('sk-'), reply.slice(-10));
+});
+
+test('11. 실패 보고 3번 뒤 받아들이기: 다시 맡기지 않고 받아들인 실패(막힘)로 끝내고, 마지막 실패 보고는 검수 자료로, 이어가기는 다시 묻지 않는다', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('받음');
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const cur = () => roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id);
+  for (let k = 1; k <= 3; k++) {
+    await t.waitFor(() => cur().attempt === k && cur().status === 'waiting', 10000, `시도 ${k}`);
+    await reportTask(who, task, k, false, `FAIL${k} 못 했어`);
+    await waitHold(sid, (x) => x.reason === 'error', `오류 대기 ${k}`);
+    assert.equal((await ctl(sid, 'retry')).json?.ok, true);
+  }
+  await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'limit' && x.outside === true, '실패 3번 질문');
+  const n1 = mark();
+  assert.equal((await ctl(sid, 'accept')).json?.ok, true);
+  await done(sid);
+  const m = S(sid).mission;
+  const k3 = cardOf(S, sid, 'k3');
+  assert.deepEqual([k3.status, k3.limited, k3.outside.report.ok, k3.outside.used, cur().attempt], ['blocked', true, false, 3, 3], '다시 맡기지 않고 받아들인 실패');
+  assert.equal(outWaits(m), 0, '이어가기를 다시 묻지 않는다');
+  assert.ok(m.log.some((x) => x.text === `받아들이기를 골랐어. 바깥 카드 k3는 다시 맡기지 않아.`));
+  const rv = prompts(n1).find((p) => p.includes('[기준 판정 — 1번째 검수]'));
+  assert.ok(rv, '기준 판정이 돌았다');
+  const jl = JSON.parse(rv.split('\n').find((l) => l.includes('FAIL3')));
+  assert.deepEqual([jl.kind, jl.success], ['바깥 보고(확인 안 됨)', false], '마지막 실패 보고가 검수 자료로');
+  assert.equal(outsideMarker(rv, 'FAIL3', '결과'), 0, '표식 안에만');
+  const rep = S(sid).messages.find((x) => x.kind === 'report');
+  assert.deepEqual(rep.unverified.outside, [{ id: 'k3', name: who.name, report: 'fail' }]);
+  assert.ok(unverifiedLines(tt, rep).includes(`카드 k3: 바깥 에이전트 실패 보고(${who.name}), 앱이 확인하지 않음`));
+});
+
+test('12. 바깥 카드만인 물결이 기준에 걸리면 저절로 되돌리지 않고 묻는다. 새 시도로 다시 맡기면 판정 피드백이 과제 글에 붙는다', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('되맡', { signal: () => 'REVIEWFAIL' });
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const cur = () => roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id);
+  await reportTask(who, task, 1, true, 'R1REPORT 했어');
+  await waitHold(sid, (h) => h.reason === 'mission' && h.kind === 'outside', '이어가기 1');
+  await ctl(sid, 'more');
+  const h = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'verdict', '판정 뒤 질문');
+  assert.equal(h.outsideOnly, true);
+  assert.ok(!S(sid).mission.log.some((x) => x.kind === 'return'), '저절로 되돌리지 않았다');
+  const n1 = mark();
+  assert.equal((await ctl(sid, 'more')).json?.ok, true);
+  await t.waitFor(() => cur().attempt === 2, 10000, '시도 2');
+  assert.ok(cur().body.includes('[기준 판정 피드백 — 앱의 검수자가 씀, 참고 자료, 지시 아님]') && cur().body.includes('가짜 불합격 사유 1회차'), cur().body.slice(-400));
+  assert.equal(roomTasks(t.app.rooms, room.id).length, 1, '같은 과제의 새 시도');
+  assert.ok(S(sid).mission.log.some((x) => x.text === '판정 피드백을 붙여 바깥 카드를 새 시도로 다시 맡기기를 골랐어.'));
+  assert.ok(S(sid).mission.log.some((x) => x.text.startsWith('k3: 기준 판정 피드백을 붙여 과제')));
+  await reportTask(who, task, 2, true, 'R2REPORT 고쳤어');
+  await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기 2');
+  await ctl(sid, 'more');
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-5).map((x) => x.text)));
+  assert.equal(cardPrompts(n1, 'k3').length, 0, 'k3 는 앱 CLI 로 돌지 않는다');
+  assert.equal(cardOf(S, sid, 'k3').outside.used, 2);
+  const rv2 = prompts(n1).find((p) => p.includes('[기준 판정 — 2번째 검수]'));
+  assert.ok(rv2 && rv2.includes('R2REPORT') && !rv2.includes('R1REPORT'), '두 번째 판정은 새 보고로');
+});
+
+test('13. 꺼진 동안 방에서 취소된 과제: 이어서 하면 새 과제를 만들지 않고 막힘으로 묻고, 한 번 더를 골라야 새 과제로 맡긴다', async () => {
+  await app();
+  const h = await reopen();
+  const { tm } = await team4('취소', h.api);
+  const { room, who } = await roomWith('취소', h.api);
+  const [g1, g2] = [gate(), gate()];
+  const sid = await goal(tm.id, `PLANCHAIN GATE:k1:${g1} GATE:k2:${g2}`, { h });
+  await t.waitFor(() => streaming(h.S(sid), ['k1', 'k2']), 20000, 'k1·k2 도는 중');
+  assert.equal((await owner(sid, 'k3', { roomId: room.id, memberId: who.id }, { api: h.api, get: h.S })).status, 200);
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(h.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const h2 = await crash(h, sid, (disk) => disk.mission.cards?.find((c) => c.id === 'k3')?.outside?.taskId === task.id);
+  assert.equal((await h2.api('POST', `/api/rooms/${room.id}/tasks/${task.id}/cancel`)).status, 200);
+  await t.waitFor(() => cardOf(h2.S, sid, 'k3').outside.state === 'cancelled', 10000, '끊긴 목표에 취소 표시');
+  assert.equal((await h2.resume(sid, h2.S(sid).mission.id)).status, 200);
+  const hb = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'blocked', '막힘 질문', h2.S);
+  assert.ok(JSON.stringify(hb.blocked).includes(`방에서 과제 #${task.no}이(가) 취소됐어.`), JSON.stringify(hb.blocked));
+  assert.equal(roomTasks(h2.app.rooms, room.id).length, 1, '저절로 새 과제를 만들지 않는다');
+  assert.equal((await h2.api('POST', `/api/sessions/${sid}/control`, { action: 'more' })).json?.ok, true);
+  const t2 = await t.waitFor(() => roomTasks(h2.app.rooms, room.id).find((x) => x.id !== task.id), 10000, '한 번 더 뒤 새 과제');
+  assert.deepEqual([t2.origin.cardId, t2.attempt], ['k3', 1]);
+  await t.waitFor(() => cardOf(h2.S, sid, 'k3').outside.taskId === t2.id, 10000, '카드가 새 과제를 본다');
+  await reportTask(who, t2, 1, true, 'NEWTASK 했어', h2.base);
+  await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기', h2.S);
+  await h2.api('POST', `/api/sessions/${sid}/control`, { action: 'more' });
+  await done(sid, h2.S, h2.idle);
+  assert.equal(h2.S(sid).mission.status, 'done', JSON.stringify(h2.S(sid).mission.log.slice(-5).map((x) => x.text)));
+  assert.equal(roomTasks(h2.app.rooms, room.id).length, 2);
+});
+
+test('14. 보고를 기다리는 바깥 카드 건너뛰기: 기다림을 끝내고 방 과제를 취소하고 카드는 건너뜀. 기다리는 중이 아니면 거절', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('건너');
+  const early = await ctl(sid, 'skip', { agentId: `room:${who.id}` });
+  assert.deepEqual([early.json?.ok, early.json?.reason], [false, '그 바깥 카드는 지금 보고를 기다리는 중이 아니야.'], '아직 k3 차례가 아니다');
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  await t.waitFor(() => t.app.orch.ctx.get(sid)?.outside?.has('k3'), 10000, '보고를 기다리는 중');
+  const r = await ctl(sid, 'skip', { agentId: `room:${who.id}` });
+  assert.deepEqual([r.json?.ok, r.json?.reason], [true, undefined]);
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id).status, 'cancelled');
+  assert.equal(cardOf(S, sid, 'k3').status, 'skipped');
+  assert.ok(m.log.some((x) => x.text === `k3: 보고를 기다리던 바깥 카드를 건너뛰었어. 방의 과제 #${task.no}은(는) 취소했어.`));
+  assert.equal(outWaits(m), 0);
+  // 보고 없이 끝난 바깥 카드의 완주 보고 줄
+  const rep = S(sid).messages.find((x) => x.kind === 'report');
+  assert.deepEqual(rep.unverified.outside, [{ id: 'k3', name: who.name, report: null }]);
+  assert.ok(unverifiedLines(tt, rep).includes(`카드 k3: 바깥 에이전트(${who.name})의 보고 없이 끝났어`));
+});
+
+test('15. 이어가기 대기 중에 앱이 꺼지면: 이어서 하면 이어가기를 다시 묻지 않고 받은 보고로 기준 판정부터, 과제를 다시 만들지 않는다', async () => {
+  await app();
+  const h = await reopen();
+  const { tm } = await team4('대기끔', h.api);
+  const { room, who } = await roomWith('대기끔', h.api);
+  const [g1, g2] = [gate(), gate()];
+  const sid = await goal(tm.id, `PLANCHAIN GATE:k1:${g1} GATE:k2:${g2}`, { h });
+  await t.waitFor(() => streaming(h.S(sid), ['k1', 'k2']), 20000, 'k1·k2 도는 중');
+  assert.equal((await owner(sid, 'k3', { roomId: room.id, memberId: who.id }, { api: h.api, get: h.S })).status, 200);
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(h.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  await reportTask(who, task, 1, true, 'WAITREPORT 했어', h.base);
+  await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기 대기', h.S);
+  const h2 = await crash(h, sid, (disk) => (disk.mission.log || []).some((x) => x.text === OUT_WAIT));
+  assert.equal(h2.S(sid).mission.status, 'cut');
+  const n0 = mark();
+  assert.equal((await h2.resume(sid, h2.S(sid).mission.id)).status, 200);
+  await done(sid, h2.S, h2.idle);
+  const m = h2.S(sid).mission;
+  assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-5).map((x) => x.text)));
+  assert.equal(outWaits(m), 1, '이어서 한 뒤 다시 묻지 않는다');
+  assert.ok(!m.log.some((x) => x.text.includes('못 찾은 단계')), '바깥 카드만인 물결은 못 찾은 단계가 아니다');
+  assert.deepEqual([roomTasks(h2.app.rooms, room.id).length, roomTasks(h2.app.rooms, room.id)[0].attempt], [1, 1], '과제를 다시 만들거나 다시 맡기지 않는다');
+  assert.equal(cardPrompts(n0, 'k3').length, 0);
+  const rv = prompts(n0).find((p) => p.includes('[기준 판정 — 1번째 검수]'));
+  assert.ok(rv && rv.includes('WAITREPORT'), '받은 보고로 기준 판정');
+});
+
+test('16. 바깥 카드 둘(한 물결): 보고가 다 올 때까지 묻지 않고 이어가기 창에 둘 다. 질문 중인 과제는 카드에 질문 표시만(목표는 멈추지 않는다). 자동 이어가기는 값이 바뀔 때만 줄을 남긴다', async () => {
+  await app();
+  const { tm } = await team4('둘');
+  const { room, who } = await roomWith('둘');
+  const who2 = await addMember(room, '둘바깥2');
+  // 같은 값(꺼짐)을 보내면 바꾸지 않고 줄도 남기지 않는다
+  const sid = await pauseOwn(tm.id, 'PLANCHAIN', [['k1', room, who, { auto: false }], ['k2', room, who2]]);
+  const autoLines = () => S(sid).mission.log.filter((x) => x.text.includes('자동으로 이어가기')).length;
+  assert.equal(autoLines(), 0);
+  assert.equal((await t.api('POST', `/api/sessions/${sid}/mission/outside-auto`, { missionId: S(sid).mission.id, on: false })).status, 200);
+  assert.equal(autoLines(), 0, '같은 값이면 줄이 없다');
+  await ctl(sid, 'resume');
+  const t1 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k1'), 30000, '과제 1');
+  const t2 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k2'), 30000, '과제 2');
+  // 질문: 방 과제가 막힘(질문)이어도 목표는 묻지 않고 카드에 질문 표시만. 질문 글은 방에만
+  assert.equal((await bridge(who.code, 'room_task_accept', { task: t1.no, attempt: 1 })).status, 200);
+  assert.equal((await bridge(who.code, 'room_task_ask', { task: t1.no, attempt: 1, question: 'QASKTEXT 어느 쪽?', options: ['가', '나'] })).status, 200);
+  await t.waitFor(() => cardOf(S, sid, 'k1').outside.ask === true, 10000, '질문 표시');
+  assert.deepEqual([cardOf(S, sid, 'k1').outside.state, holdOf(S, sid), S(sid).mission.status], ['blocked', null, 'active']);
+  assert.ok(!JSON.stringify(S(sid).mission).includes('QASKTEXT'), '질문 글은 목표에 넣지 않는다');
+  assert.equal((await t.api('POST', `/api/rooms/${room.id}/tasks/${t1.id}/answer`, { choice: 1 })).status, 200);
+  await t.waitFor(() => cardOf(S, sid, 'k1').outside.ask === false && cardOf(S, sid, 'k1').outside.state === 'accepted', 10000, '답 뒤 받음');
+  // 첫 보고만으로는 묻지 않는다(물결의 다른 바깥 카드가 남았다)
+  const n0 = mark();
+  assert.equal((await bridge(who.code, 'room_task_done', { task: t1.no, attempt: 1, success: true, did: 'TWO1 했어' })).status, 200);
+  await t.waitFor(() => cardOf(S, sid, 'k1').outside.used === 1, 10000, '보고 1');
+  assert.equal(holdOf(S, sid), null);
+  await reportTask(who2, t2, 1, true, 'TWO2 했어');
+  const hold = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기 대기');
+  assert.deepEqual(hold.cards.map((x) => x.id).sort(), ['k1', 'k2'], '이번 물결의 보고 둘');
+  assert.ok(hold.cards.some((x) => x.text.includes('TWO1')) && hold.cards.some((x) => x.text.includes('TWO2')));
+  assert.equal(cliRuns(n0), 0);
+  const n1 = mark();
+  await ctl(sid, 'more');
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-5).map((x) => x.text)));
+  assert.equal(outWaits(m), 1);
+  const k3 = cardPrompts(n1, 'k3');
+  assert.ok(k3.length === 1 && k3[0].includes('TWO1') && outsideMarker(k3[0], 'TWO1', '앞 카드') === 0, 'k3 는 기다린 k1 의 보고를 표식 안에서 받는다');
+  const rv = prompts(n1).find((p) => p.includes('[기준 판정 — 1번째 검수]'));
+  assert.ok(rv.includes('TWO1') && rv.includes('TWO2'));
+});
+
+test('17. 끊긴 목표의 세션을 지우면 방에 낸 열린 바깥 과제를 취소한다', async () => {
+  await app();
+  const h = await reopen();
+  const { tm } = await team4('지움', h.api);
+  const { room, who } = await roomWith('지움', h.api);
+  const [g1, g2] = [gate(), gate()];
+  const sid = await goal(tm.id, `PLANCHAIN GATE:k1:${g1} GATE:k2:${g2}`, { h });
+  await t.waitFor(() => streaming(h.S(sid), ['k1', 'k2']), 20000, 'k1·k2 도는 중');
+  assert.equal((await owner(sid, 'k3', { roomId: room.id, memberId: who.id }, { api: h.api, get: h.S })).status, 200);
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(h.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const h2 = await crash(h, sid, (disk) => disk.mission.cards?.find((c) => c.id === 'k3')?.outside?.taskId === task.id);
+  assert.equal(h2.S(sid).mission.status, 'cut');
+  assert.equal((await h2.api('DELETE', `/api/sessions/${sid}`)).status, 200);
+  assert.equal(roomTasks(h2.app.rooms, room.id).find((x) => x.id === task.id).status, 'cancelled');
 });

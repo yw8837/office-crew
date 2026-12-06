@@ -606,6 +606,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       orch.ctx.get(id).queue.length = 0; // 대기열 메시지가 삭제 뒤에 다시 실행되지 않게
       orch.control(id, { action: 'stop' });
     }
+    orch.outsideDrop(id); // 그 세션 목표가 방에 낸 열린 과제를 취소한다(끊긴 목표도, 결정 0038)
     store.deleteSession(id);
     bus.emit('sessionDeleted', { id });
     return { ok: true };
@@ -1066,7 +1067,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/storage/cleanup', async (req) => {
     const b = await readJson(req);
     let r;
-    try { r = await cleanup(dirs, store, b); } catch (e) { throw new HttpError(400, e.message); }
+    try { r = await cleanup(dirs, store, { ...b, drop: (sid) => orch.outsideDrop(sid) }); } catch (e) { throw new HttpError(400, e.message); }
     if (b.target === 'sessions-older') bus.emit('sessionsReset', {});
     return r;
   });

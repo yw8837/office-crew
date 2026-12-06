@@ -3062,7 +3062,6 @@ export default {
   "success 는 true(성공) 또는 false(실패)여야 해.": "success 必须是 true（成功）或 false（失败）。",
   "한 것": "做了什么",
   "찾은 것": "发现了什么",
-  "남은 것": "还剩什么",
   "did·found·left 는 글이어야 해.": "did、found、left 必须是文字。",
   "보고": "报告",
   "모르는 실행 종류야.": "未知的运行类型。",

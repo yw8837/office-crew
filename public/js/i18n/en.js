@@ -3062,7 +3062,6 @@ export default {
   "success 는 true(성공) 또는 false(실패)여야 해.": "success must be true (succeeded) or false (failed).",
   "한 것": "Did",
   "찾은 것": "Found",
-  "남은 것": "Left",
   "did·found·left 는 글이어야 해.": "did, found and left must be strings.",
   "보고": "The report",
   "모르는 실행 종류야.": "Unknown run kind.",

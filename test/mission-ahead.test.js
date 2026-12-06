@@ -496,20 +496,24 @@ test('12. 아직 넣지 않은 추가 지시는 미리 시작한 카드 프롬�
   assert.equal(cardPrompts(from, 'k3').length, 1);
 });
 
-test('13. 호출 상한에 여유가 없으면 미리 시작하지 않는다(남은 호출 3 이면 안 하고 4 면 한다)', async () => {
+test('13. 호출 상한에 여유가 없으면 미리 시작하지 않는다(남은 호출 1 이면 안 하고 2 면 한다)', async () => {
   await app();
   const { tm } = await team4('호출');
   const one = async (room) => {
     const [g1, g2] = [gate(), gate()];
     const from = mark();
     const sid = await goal(tm.id, `PLANCHAIN GATE:k1:${g1} GATE:k2:${g2}`);
-    await t.waitFor(() => streaming(S(sid), ['k1', 'k2']), 20000, 'k1·k2 도는 중');
+    // 두 카드의 CLI 를 띄운 뒤에 읽는다(호출은 CLI 를 띄울 때 세고 그 뒤에 실행 손잡이를 등록한다. 메시지가 streaming 이 된 것만으로는 아직 안 셌을 수 있다)
+    await t.waitFor(() => streaming(S(sid), ['k1', 'k2']) && t.app.orch.ctx.get(sid)?.handles?.size >= 2, 20000, 'k1·k2 도는 중');
     const m = S(sid).mission;
     m.calls.cap = m.calls.used + room; // 지금 남은 호출 = room(k1·k2 호출은 이미 셌다)
     open(g1);
     await cardIn(sid, 'k1');
-    // 도는 카드 1(k2) + 고른 카드 1: 1 + 2×1 + 1 = 4 ≤ 남은 호출이어야 시작한다
-    if (room >= 4) await t.waitFor(() => S(sid).mission.log.some((x) => AHEAD_LOG.test(x.text)), 20000, 'k3 미리 시작');
+    // 도는 카드 1(k2) + 1 = 2 ≤ 남은 호출이어야 첫 장을 시작한다(aheadCards 의 room)
+    if (room >= 2) await t.waitFor(() => S(sid).mission.log.some((x) => AHEAD_LOG.test(x.text)), 20000, 'k3 미리 시작');
+    // 미리 시작 판단이 끝난 뒤 상한을 되돌린다(조인 상한 그대로면 뒤 단계가 상한 질문에 걸린다)
+    await t.waitFor(() => !t.app.orch.ctx.get(sid)?.aheadPumping, 20000, '미리 시작 판단 끝');
+    m.calls.cap = m.calls.used + 30;
     open(g2);
     await done(sid);
     const early = S(sid).mission.log.some((x) => AHEAD_LOG.test(x.text)); // 끝난 뒤에 본다(미리 시작은 git 상태를 찍은 뒤에 시작해 판단보다 늦게 적힌다)
@@ -517,6 +521,6 @@ test('13. 호출 상한에 여유가 없으면 미리 시작하지 않는다(남
     assert.equal(cardPrompts(from, 'k3').length, 1);
     return early;
   };
-  assert.equal(await one(3), false, '남은 호출 3: 미리 시작하지 않고 k3 는 자기 물결 차례에');
-  assert.equal(await one(4), true, '남은 호출 4: 미리 시작');
+  assert.equal(await one(1), false, '남은 호출 1: 미리 시작하지 않고 k3 는 자기 물결 차례에');
+  assert.equal(await one(2), true, '남은 호출 2: 미리 시작');
 });

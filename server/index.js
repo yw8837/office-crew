@@ -251,8 +251,17 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const phone = new PhoneNotify({ store, bus, onError: () => bus.emit('settings', publicSettings()) });
   const token = loadToken(home);
   // 방(결정 0035): 바깥 에이전트가 참가 코드로 들어오는 곳. 앱 토큰과 다른 길(아래 /api/room-bridge/)로만 닿는다
-  // secrets: 방에 올리기 전에 "답하게 하기"의 답에서 찾는 값(앱 토큰. 참가 코드는 방이 해시로 찾는다)
-  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: () => [token] });
+  // secrets: 방에 올리기 전에 "답하게 하기"의 답·초안과 바깥 카드의 과제 글에서 찾는 값(참가 코드는 방이 해시로 찾는다): 앱 토큰과 설정의 비밀값
+  // (API 키·API 프로필 키·알림 주소, ACP 에이전트·커넥터의 비밀값 이름인 환경 변수·헤더 값). 흔한 글과 우연히 맞아 올리기를 막지 않게 앱 토큰 말고는 LEAK_MIN 자 이상만
+  const LEAK_MIN = 16;
+  const leakSecrets = () => {
+    const st = store.settings;
+    const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
+    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+      ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
+      .map((x) => String(x ?? '')).filter((x) => x.length >= LEAK_MIN)])];
+  };
+  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: leakSecrets });
   // 목표의 바깥 카드(결정 0038): 오케스트레이터가 방에 과제를 내고, 방 과제가 바뀌면 그 카드를 깨운다
   orch.rooms = rooms;
   rooms.onTask = (r, t) => orch.onRoomTask(r, t);

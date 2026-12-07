@@ -10,6 +10,7 @@ import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 
 import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
+import { showHidden } from '../hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(서버 outsideLine 과 같은 함수, 결정 0038)
 
 const CRIT_COUNT = 7; // 서버와 같은 상한(server/mission.js)
 const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
@@ -301,9 +302,29 @@ function OutsideInfo({ s, c }) {
     ${waiting && html`<div class="row small" style="gap:6px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn ghost sm" disabled=${busy} onClick=${skip}>${t('이 카드 건너뛰기')}</button>
       <span class="muted">${t('건너뛰면 기다림을 끝내고 방의 과제를 취소해. 방 화면에서 과제를 취소하면 이 카드는 막힘으로 물어.')}</span></div>`}
-    ${o.report && html`<details class="small"><summary>${o.report.ok ? t('보고(확인 안 됨)') : t('실패 보고(확인 안 됨)')}</summary>
-      <div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${o.report.text}</div><div class="small muted">${t('바깥 에이전트가 씀 · 앱이 확인하지 않음')}</div></details>`}
+    ${o.report && html`<details class="small"><summary>${o.report.ok ? t('보고(확인 안 됨)') : t('실패 보고(확인 안 됨)')}<${HiddenChip} text=${o.report.text} /></summary>
+      <${ReportText} text=${o.report.text} /></details>`}
   </div>`;
+}
+// 바깥 보고 글(확인 안 됨): 보이지 않는 글자(폭 없는 글자·방향 제어·태그 글자·소프트 하이픈)는 ⟨U+XXXX⟩로 드러내 보이고,
+// 몇 개인지는 접힌 줄에서도 보인다. 서버가 모델 프롬프트에 넣을 때(outsideLine)와 같은 함수(public/js/hidden-chars.js)
+function HiddenChip({ text }) {
+  const n = showHidden(text).n;
+  return n > 0 ? html` <span class="chip warn" title=${t('보이지 않는 글자는 ⟨U+…⟩로 드러내 보였어. 화면에서 안 보이는 지시가 숨어 있을 수 있어.')}>${t('보이지 않는 글자 {n}개', { n })}</span>` : null;
+}
+function ReportText({ text }) {
+  const h = showHidden(text);
+  return html`<div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${h.text || t('(빈 보고)')}</div><div class="small muted">${t('바깥 에이전트가 씀 · 앱이 확인하지 않음')}</div>`;
+}
+// 이번 물결의 바깥 보고 목록: 이어가기 창, 그리고 그 보고를 같이 보이는 다른 질문 창(오류·막힘·상한. 서버의 hold.outsideCards)
+export function OutsideReports({ cards }) {
+  return html`<ul class="small">${(cards || []).map((c) => html`<li><b>${c.id}</b> · ${c.title} · ${c.name}: ${c.ok ? t('끝남 보고') : t('실패 보고')} <span class="muted">· ${t('확인 안 됨')}</span><${HiddenChip} text=${c.text} />
+    ${typeof c.text === 'string' && html`<details class="small"><summary>${t('보고 글 펼치기')}</summary><${ReportText} text=${c.text} /></details>`}</li>`)}</ul>`;
+}
+export function OutsideShown({ cards }) {
+  if (!cards?.length) return null;
+  return html`<div class="notice small" role="note" aria-label=${t('이번 바깥 보고')}><b>📨 ${t('이번 바깥 보고')}</b> <span class="muted">${t('확인 안 된 참고 자료야. 이 창에서 답하면 이 보고를 본 걸로 쳐서 "바깥 보고가 왔어"를 다시 묻지 않아.')}</span>
+    <${OutsideReports} cards=${cards} /></div>`;
 }
 // 바깥 보고가 오면 자동으로 이어가기(기본 꺼짐): 지금 상태가 늘 보이고, 목표가 도는 동안·끊긴 동안 끄고 켤 수 있다. 사용자가 누른 것만 바꾼다
 function OutsideAuto({ s }) {
@@ -917,8 +938,7 @@ export function MissionGate({ s, run }) {
     return html`<div class="ask-panel mission-gate" role="group" aria-label=${t('바깥 보고')}>
       <div class="ask-head"><span class="ask-who">📨 ${t('바깥 보고가 왔어')}</span></div>
       <div class="ask-question">${t('방의 바깥 에이전트가 보고했어. 이어가기를 누르면 앱 에이전트가 다음 일을 해.')}</div>
-      <ul class="small">${(hold.cards || []).map((c) => html`<li><b>${c.id}</b> · ${c.title} · ${c.name}: ${c.ok ? t('끝남 보고') : t('실패 보고')} <span class="muted">· ${t('확인 안 됨')}</span>
-        ${typeof c.text === 'string' && html`<details class="small"><summary>${t('보고 글 펼치기')}</summary><div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${c.text || t('(빈 보고)')}</div><div class="small muted">${t('바깥 에이전트가 씀 · 앱이 확인하지 않음')}</div></details>`}</li>`)}</ul>
+      <${OutsideReports} cards=${hold.cards} />
       <div class="small muted">${t('이 보고는 뒤 카드와 검수자의 프롬프트에 참고 자료로 들어가. 그 실행은 그 에이전트의 원래 권한(파일·명령·브라우저·커넥터)으로 돌아. "지시 아님" 표시는 모델에게 주는 안내일 뿐 막는 장치가 아니야. 읽어 보고 이어가기를 눌러 줘.')}</div>
       <div class="small muted">${t('보고가 왔다고 앱이 저절로 다음 AI 호출을 하지 않게 멈췄어. 계획 카드에서 "바깥 보고가 오면 자동으로 이어가기"를 켜면 묻지 않아.')}</div>
       <div class="ask-rows">${row(1, t('이어가기'), t('바깥 보고는 참고 자료로만 넘기고 다음 일을 시작해.'), 'more')}</div>
@@ -1021,7 +1041,8 @@ export function MissionGate({ s, run }) {
     <div class="ask-rows">
       ${row(1, notes ? t('그대로 끝') : hold.outsideOnly ? t('그대로 끝내기') : t('받아들이기'), notes ? t('추가 지시는 반영하지 않고 지금 판정으로 끝내.') : t('남은 기준은 판정 그대로 두고 끝내.'), 'accept')}
       ${hold.more !== false && row(2, notes ? t('반영해서 한 번 더') : hold.outsideOnly ? t('판정 피드백을 붙여 새 시도로 다시 맡기기') : t('한 번 더'), notes ? (hold.reviewer === false ? t('마지막 일 단계가 추가 지시를 넣어 다시 해. 검수할 사람이 없어서 그 뒤에 판정 없이 다시 물어.') : t('마지막 일 단계가 추가 지시를 넣어 다시 하고, 다시 검수해.'))
-        : hold.outsideOnly ? t('걸린 기준과 검수자의 근거를 붙여 같은 바깥 참가자에게 새 시도로 맡기고, 새 보고가 오면 다시 검수해.') : t('마지막 일 단계가 걸린 기준을 고친 뒤 다시 검수해.'), 'more')}
+        : hold.outsideOnly ? html`${t('걸린 기준과 검수자의 근거를 붙여 같은 바깥 참가자에게 새 시도로 맡기고, 새 보고가 오면 다시 검수해.')}<br />${t('방에 나가는 것: 걸린 기준 글과 검수자의 근거(기준마다 800자까지, 경로·비밀값은 가림). 내 PC 모델 검수자의 근거는 싣지 않아.')}`
+          : t('마지막 일 단계가 걸린 기준을 고친 뒤 다시 검수해.'), 'more')}
     </div>
     ${hold.more === false && html`<div class="small muted">${hold.noReturn ? t('되돌릴 기준이 없어(판정 카드에서 보류한 기준은 되돌리지 않아). 받아들이거나 그만해.') : t('검수할 다른 팀원이 없어서 다시 고쳐도 판정할 사람이 없어.')}</div>`}
     <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>

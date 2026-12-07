@@ -85,7 +85,7 @@ function posInt(v, name) {
 const OPEN = new Set(['waiting', 'accepted', 'blocked']);
 
 export class Rooms {
-  // orch·store·dirs: "답하게 하기"·"과제 초안 쓰게 하기" 실행(startRun)에만 쓴다. secrets: 방에 올리면 안 되는 값(앱 토큰)을 돌려주는 함수.
+  // orch·store·dirs: "답하게 하기"·"과제 초안 쓰게 하기" 실행(startRun)에만 쓴다. secrets: 방에 올리면 안 되는 값(앱 토큰과 설정의 비밀값, server/index.js 의 leakSecrets)을 돌려주는 함수.
   // onTask(r, t): 과제가 바뀔 때마다(맡김·다시 맡김·취소·답·끊기·받음·질문·보고) 부른다. 목표의 바깥 카드(결정 0038)가 기다림을 깨우는 데 쓴다
   constructor({ dir, bus, store = null, orch = null, dirs = null, secrets = () => [], onTask = null }) {
     this.dir = dir;
@@ -560,7 +560,7 @@ export class Rooms {
     const done = job.then((out) => this.#finish(r, kind, agent, out)).catch((e) => this.#finish(r, kind, agent, { error: e.message }));
     return { started: true, sessionId: s.id, done };
   }
-  // 올릴 글(답, 초안의 제목·본문)에 지금 쓰는 참가 코드나 앱 토큰이 들었나(방에 올리면 바깥 에이전트가 읽는다).
+  // 올릴 글(답, 초안의 제목·본문)에 지금 쓰는 참가 코드나 앱이 아는 비밀값(앱 토큰·API 키·알림 주소·비밀 이름의 환경 변수·머리글 값)이 들었나(방에 올리면 바깥 에이전트가 읽는다).
   // 비밀값: 원문 그대로, 그리고 편 글끼리(16진수 값은 16진수만, 그 밖의 값은 영숫자만). 참가 코드: 16진수만 남긴 글에서 48자 창을 한 칸씩 밀며
   // "ocr_ + 창"의 해시가 살아 있는 코드인지 본다(글은 POST_MAX 자까지라 창 4천 개 안팎, 재 보니 한 번 5ms 쯤)
   // 목표의 바깥 카드(결정 0038)도 과제를 보내기 전에 같은 검사를 거친다
@@ -590,8 +590,8 @@ export class Rooms {
     const reply = kind === 'reply' ? cutSafe(text, POST_MAX) : '';
     const draft = kind === 'reply' ? null : parseDraft(text);
     if (!error && (this.leaks(text) || (reply ? this.leaks(reply) : this.leaks(draft.title, draft.body, `${draft.title}${draft.body}`)))) {
-      error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
-        : tr('초안에 지금 쓰는 참가 코드나 앱 토큰이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
+      error = kind === 'reply' ? tr('답에 지금 쓰는 참가 코드나 앱 토큰·설정의 비밀값이 들어 있어서 방에 올리지 않았어. 그 세션에서 답을 확인해 줘.')
+        : tr('초안에 지금 쓰는 참가 코드나 앱 토큰·설정의 비밀값이 들어 있어서 초안으로 두지 않았어. 그 세션에서 답을 확인해 줘.');
     }
     if (!error && kind === 'reply') {
       this.#append(r, { from: 'agent', agentId: agent.id, name: agent.name, local: out.provider === 'local', text: reply });
@@ -669,9 +669,11 @@ export function parseDraft(text) {
   const deco = '[ \\t]*(?:\\*+[ \\t]*)?';
   const title = s.match(new RegExp(`^${deco}TITLE${deco}:${deco}(?:\\n[ \\t]*)?(.+)$`, 'im'))?.[1];
   const body = s.match(new RegExp(`^${deco}BODY${deco}:${deco}([\\s\\S]*)$`, 'im'))?.[1];
-  // 자르기는 cutSafe(잘린 자리의 토큰 꼴 조각을 버린다. 결정 0038)
+  // 자르기는 cutSafe 한 번만(잘린 자리의 토큰 꼴 조각을 버린다. 결정 0038). 앞에서 글자 수로 미리 자르면 그 자리의 조각이 남을 수 있어서(앞 공백이 trim 으로 빠지면 조각만 남는다) 미리 자르지 않는다.
+  // 끝 별표는 뒤에서부터 세어 지운다(정규식 \*+$ 은 별표가 긴 줄에서 길이의 제곱만큼 느려질 수 있다)
   const line = (x) => cutSafe(String(x ?? '').replace(BREAKS, ' ').trim(), TITLE_MAX);
-  if (title) return { title: line(title.slice(0, TITLE_MAX * 4).replace(/\*+$/, '')), body: cutSafe((body || '').trim(), POST_MAX) };
+  const unstar = (x) => { let k = x.length; while (k > 0 && x[k - 1] === '*') k--; return x.slice(0, k); };
+  if (title) return { title: line(unstar(title.trimEnd())), body: cutSafe((body || '').trim(), POST_MAX) };
   const [first = '', ...rest] = s.split('\n');
   return { title: line(first.replace(/^#+\s*/, '')), body: cutSafe(rest.join('\n').trim(), POST_MAX) };
 }

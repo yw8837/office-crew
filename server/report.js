@@ -85,7 +85,8 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
       skipped: (lastWork?.stages || []).filter((st) => st.status === 'skipped').map((st) => String(st.label || '')),
       quota: log.filter((x) => x.kind === 'quota').length,
       noProgress: log.filter((x) => x.kind === 'no-progress').length, // 한 번 더 해도 같은 기준이 같은 근거로 걸린 회차(결정 0028)
-      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 카드마다 늘 한 줄. report: 쓴 보고가 끝남(ok)·실패(fail)·없음(null, 보고 없이 건너뜀·취소·막힘)
+      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 카드마다 늘 한 줄. report: 마지막으로 맡긴 시도에서 쓴 보고가 끝남(ok)·실패(fail)·없음(null: 그 시도를 보고 없이
+      // 건너뜀·취소·막힘. 다시 맡기거나 새 과제를 내면 앞 시도의 보고는 카드에서 지운다)
       outside: (m.cards || []).filter((c) => c.outside).map((c) => ({ id: c.id, name: String(c.outside.name || ''), report: c.outside.report ? (c.outside.report.ok ? 'ok' : 'fail') : null })),
     },
     fails, routes: log.filter((x) => x.kind === 'route').length,

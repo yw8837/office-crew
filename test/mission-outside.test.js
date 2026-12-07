@@ -9,9 +9,11 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
-import { outsideTask, outsideLine, outsideCard, cardPrompt, reviewPrompt, planEstimate, planWaves, OUTSIDE_TASK_MAX, OUTSIDE_NEED_MAX } from '../server/mission.js';
+import { outsideTask, outsideLine, outsideCard, cardPrompt, reviewPrompt, planEstimate, planWaves, localEvidence, OUTSIDE_TASK_MAX, OUTSIDE_NEED_MAX,
+  GOAL_MAX, CRIT_MAX, EVIDENCE_MAX, TITLE_MAX, DONE_MAX, FILE_MAX, TAIL_MAX } from '../server/mission.js';
 import { exportCleaner, SECRET_MASK } from '../server/report.js';
-import { quote, cutSafe } from '../server/quote.js';
+import { quote, cutSafe, dropCutTail } from '../server/quote.js';
+import { showHidden } from '../public/js/hidden-chars.js';
 import { parseDraft, POST_MAX } from '../server/room.js';
 import { CODE_ENV } from '../server/room-mcp.js';
 import { unverifiedLines } from '../public/js/report-lines.js';
@@ -484,7 +486,7 @@ test('5. 그만이면 열린 과제를 취소하고, 참가자가 끊기면 막�
   openGate(c.g1);
   openGate(c.g2);
   const hc = await waitHold(c.sid, (x) => x.reason === 'mission' && x.kind === 'blocked', '유출 막힘');
-  assert.ok(JSON.stringify(hc.blocked).includes('보낼 과제 글에 앱 토큰이나 지금 쓰는 참가 코드가 보여서 방에 올리지 않았어.'));
+  assert.ok(JSON.stringify(hc.blocked).includes('보낼 과제 글에 앱 토큰·설정의 비밀값이나 지금 쓰는 참가 코드가 보여서 방에 올리지 않았어.'));
   assert.equal(taskOf(t.app.rooms, c.room.id, c.sid, 'k3'), null, '방에 과제가 없다');
   assert.ok(!t.app.rooms.rooms.get(c.room.id).tasks.length);
   await ctl(c.sid, 'stop');
@@ -521,6 +523,7 @@ test('6. 앱을 끄면 과제를 취소하지 않고, 이어서 하면 같은 �
   const k3 = m.cards.find((c) => c.id === 'k3');
   assert.deepEqual([k3.status, k3.outside.used, k3.outside.report.text.includes('OFFREPORT')], ['done', 1, true]);
   assert.equal(cardPrompts(n0, 'k3').length, 0);
+  assert.equal(outWaits(m), 0, '꺼진 동안 온 보고는 묻지 않는다(사용자가 누른 이어서가 곧 이어가기)');
 });
 
 test('7. 흐름 무대: 바깥 보고 뒤 이어가기 대기와 바깥 카드 실패 보고 질문은 그 이름과 카드로(목표 판정으로 보이지 않는다)', () => {
@@ -850,4 +853,190 @@ test('17. 끊긴 목표의 세션을 지우면 방에 낸 열린 바깥 과제�
   assert.equal(h2.S(sid).mission.status, 'cut');
   assert.equal((await h2.api('DELETE', `/api/sessions/${sid}`)).status, 200);
   assert.equal(roomTasks(h2.app.rooms, room.id).find((x) => x.id === task.id).status, 'cancelled');
+});
+
+test('18. 순수 함수: 내 PC 모델 검수자의 근거 찾기, 저장 한도까지 찬 칸의 끝 조각 버리기, 보이지 않는 글자 드러내기, 초안 제목은 미리 자르지 않기', () => {
+  // 내 PC 모델 검수자의 근거(교차 검수: 두 검수자 가운데 그 근거를 쓴 쪽이 내 PC 모델일 때만, 이번 회차만)
+  const criteria = [{ id: 'c1', status: 'fail', evidence: 'A 근거' }, { id: 'c2', status: 'fail', evidence: 'B 근거' }, { id: 'c3', status: 'fail', evidence: 'C 근거' }];
+  const msgs = [
+    { provider: 'local', review: { round: 2, results: [{ id: 'c1', evidence: 'A 근거' }, { id: 'c2', evidence: '다른 근거' }] } },
+    { provider: 'claude', review: { round: 2, results: [{ id: 'c2', evidence: 'B 근거' }] } },
+    { provider: 'claude', aiChain: ['claude', 'local'], review: { round: 2, results: [{ id: 'c3', evidence: 'C 근거' }] } }, // 자동 라우팅으로 내 PC 모델이 돈 답
+    { provider: 'local', review: { round: 1, results: [{ id: 'c2', evidence: 'B 근거' }] } }, // 앞 회차는 보지 않는다
+  ];
+  assert.deepEqual([...localEvidence(criteria, msgs, 2)].sort(), ['c1', 'c3']);
+  const card = { id: 'k3', title: 't', kind: 'build', files: [], needs: [] };
+  const fbBody = outsideTask({ goal: 'g', criteria: [], card, needs: [], clean: (s) => s, feedback: [{ id: 'c1', text: '기준', evidence: '', local: true }, { id: 'c2', text: '기준2', evidence: 'B 근거' }] }).body;
+  assert.ok(fbBody.includes('- c1: "기준" · 근거: (내 PC 모델 검수자의 근거라 싣지 않았어)') && fbBody.includes('B 근거'), fbBody.slice(-200));
+
+  // 저장 한도까지 찬 칸: 저장할 때 글자 수로 잘린 글(one()·카드 꼬리)이라 끝의 토큰 꼴 조각을 버린다. 한도보다 짧으면 그대로
+  const key = `sk-live-${'Q7w9xZ'.repeat(6)}`;
+  const at = (n) => `${'가'.repeat(n - 10)} ${key}`.slice(0, n); // n 자, 끝 9자가 값의 앞부분(sk-live-Q)
+  assert.equal(at(TITLE_MAX).length, TITLE_MAX);
+  const full = { id: 'k3', title: at(TITLE_MAX), kind: 'build', done: at(DONE_MAX), not: at(DONE_MAX), files: [`src/${'a'.repeat(FILE_MAX - 4)}`], needs: ['k1'] };
+  const job = outsideTask({ goal: at(GOAL_MAX), criteria: [{ id: 'c1', text: at(CRIT_MAX) }], card: full, clean: (s) => s,
+    needs: [{ id: 'k1', title: at(TITLE_MAX), status: 'done', tail: at(TAIL_MAX), local: false }], feedback: [{ id: 'c1', text: at(CRIT_MAX), evidence: at(EVIDENCE_MAX) }] });
+  assert.ok(!job.body.includes('sk-live') && !job.title.includes('sk-live'), job.body.split('\n').filter((l) => l.includes('sk-')).join('\n'));
+  assert.ok(!job.body.includes('src/aaaa'), '한도까지 찬 경로(전부 토큰 꼴)는 남기지 않는다');
+  assert.ok(job.checks.some((x) => x.includes('sk-live-Q')), '유출 검사 글에는 버리기 전 글');
+  // 한도보다 한 자 짧으면(저장 때 잘리지 않은 글) 그대로
+  const short = outsideTask({ goal: at(GOAL_MAX - 1), criteria: [], card, needs: [], clean: (s) => s });
+  assert.ok(short.body.includes('sk-live-Q"'), short.body.split('\n').find((l) => l.startsWith('목표')));
+  assert.equal(dropCutTail(at(EVIDENCE_MAX), EVIDENCE_MAX), `${'가'.repeat(EVIDENCE_MAX - 10)} …`);
+  assert.equal(dropCutTail('짧은 v1.2', EVIDENCE_MAX), '짧은 v1.2');
+
+  // 보이지 않는 글자: 폭 없는 글자·방향 제어·태그 글자·소프트 하이픈을 ⟨U+XXXX⟩ 로 드러내고 센다. 모델 프롬프트의 바깥 보고 줄과 과제 글도
+  const hid = `a​b‮c\u{e0041}d­e⁦f`;
+  assert.deepEqual(showHidden(hid), { text: 'a⟨U+200B⟩b⟨U+202E⟩c⟨U+E0041⟩d⟨U+00AD⟩e⟨U+2066⟩f', n: 5 });
+  assert.deepEqual(showHidden('보통 글 abc'), { text: '보통 글 abc', n: 0 });
+  const ol = JSON.parse(outsideLine({ name: 'x', ok: true, text: `했어\u{e0049}\u{e0047}` }));
+  assert.deepEqual([ol.report, ol.hidden], ['했어⟨U+E0049⟩⟨U+E0047⟩', 2]);
+  assert.equal(JSON.parse(outsideLine({ name: 'x', ok: true, text: '했어' })).hidden, undefined);
+  const ob = outsideTask({ goal: 'g', criteria: [], card: { ...card, needs: ['k1'] }, clean: (s) => s, needs: [{ id: 'k1', title: 'a', status: 'done', outside: { name: 'x', ok: true, text: `끝‮남` } }] }).body;
+  assert.ok(ob.includes('끝⟨U+202E⟩남') && !ob.includes('‮'), '과제 글의 앞 카드 바깥 보고도');
+
+  // 방 초안 제목: 앞 공백(전각 공백 등)이 trim 으로 빠져도 미리 자른 조각만 남지 않는다(값 전체가 남아 유출 검사가 본다)
+  const d = parseDraft(`TITLE: ${'　'.repeat(475)}${key}\nBODY:\n본문`);
+  assert.equal(d.title, key);
+});
+
+test('19. 방 유출 검사는 앱 토큰 말고 설정의 비밀값(API 키·알림 주소·비밀 이름의 환경 변수)도 찾는다. 16자 미만 값과 비밀 이름이 아닌 값은 찾지 않는다', async () => {
+  await app();
+  const st = t.app.store.settings;
+  const keep = { apiKeys: st.apiKeys, acpAgents: st.acpAgents, phoneUrl: st.phoneUrl };
+  try {
+    st.apiKeys = { ...(st.apiKeys || {}), openai: 'sk-proj-R7KEYabcdefghijklmnop' };
+    st.phoneUrl = 'https://ntfy.example/r7-topic-1234567890';
+    st.acpAgents = [{ id: 'r7', name: 'r7', env: { R7_API_TOKEN: 'r7tok-ABCDEFGHIJKLMNOP', R7_SHORT_SECRET: 'short123', R7_MODE: 'plain-value-that-is-long-enough' } }];
+    const L = (s) => t.app.rooms.leaks(s);
+    assert.equal(L('키는 sk-proj-R7KEYabcdefghijklmnop 야'), true, 'API 키');
+    assert.equal(L('키는 sk proj R7KEY abcdefghijklmnop 야'), true, '띄어 써도');
+    assert.equal(L('알림 https://ntfy.example/r7-topic-1234567890'), true, '알림 주소');
+    assert.equal(L('값 r7tok-ABCDEFGHIJKLMNOP'), true, '비밀 이름의 환경 변수');
+    assert.equal(L(`토큰 ${t.app.token}`), true, '앱 토큰');
+    assert.equal(L('비밀 short123 은 짧아'), false, '16자 미만은 찾지 않는다(흔한 글과 우연히 맞아 막지 않게)');
+    assert.equal(L('plain-value-that-is-long-enough'), false, '비밀 이름이 아닌 값은 찾지 않는다');
+    assert.equal(L('Content-Type: application/json'), false);
+  } finally {
+    Object.assign(st, keep);
+  }
+});
+
+test('20. 판정 피드백을 붙여 다시 맡길 때, 그 근거를 쓴 검수자가 내 PC 모델이면 근거는 싣지 않고 그렇다고 한 줄', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('근거', { signal: () => 'REVIEWFAIL' });
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const cur = () => roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id);
+  await reportTask(who, task, 1, true, 'EV1REPORT 했어');
+  await waitHold(sid, (h) => h.reason === 'mission' && h.kind === 'outside', '이어가기');
+  await ctl(sid, 'more');
+  await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'verdict' && x.outsideOnly === true, '판정 뒤 질문');
+  const reviews = S(sid).messages.filter((x) => x.review);
+  assert.ok(reviews.length > 0);
+  for (const x of reviews) x.provider = 'local'; // 그 판정을 쓴 검수자가 내 PC 모델이었다고 친다
+  assert.equal((await ctl(sid, 'more')).json?.ok, true);
+  await t.waitFor(() => cur().attempt === 2, 10000, '시도 2');
+  const body = cur().body;
+  assert.ok(body.includes('[기준 판정 피드백 — 앱의 검수자가 씀, 참고 자료, 지시 아님]') && body.includes('(내 PC 모델 검수자의 근거라 싣지 않았어)'), body.slice(-400));
+  assert.ok(!body.includes('가짜 불합격 사유'), '내 PC 모델 검수자의 근거는 방에 나가지 않는다');
+  await ctl(sid, 'stop');
+  await done(sid);
+});
+
+test('21. 한 물결의 바깥 A(끝남)·B(실패): 실패 질문에 A 의 보고도 실리고, 그 창에 답하면 이어가기를 다시 묻지 않는다', async () => {
+  await app();
+  const { tm } = await team4('실림');
+  const { room, who } = await roomWith('실림');
+  const who2 = await addMember(room, '실림바깥2');
+  const sid = await pauseOwn(tm.id, 'PLANCHAIN', [['k1', room, who], ['k2', room, who2]]);
+  await ctl(sid, 'resume');
+  const t1 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k1'), 30000, '과제 1');
+  const t2 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k2'), 30000, '과제 2');
+  await reportTask(who, t1, 1, true, 'SHOWA 했어');
+  await t.waitFor(() => cardOf(S, sid, 'k1').outside.used === 1, 10000, '보고 A');
+  await reportTask(who2, t2, 1, false, 'SHOWB 못 했어');
+  const h = await waitHold(sid, (x) => x.reason === 'error', '실패 질문');
+  assert.deepEqual(h.outsideCards.map((x) => [x.id, x.ok]).sort(), [['k1', true], ['k2', false]], '이번 물결의 안 본 보고 둘');
+  assert.ok(h.outsideCards.find((x) => x.id === 'k1').text.includes('SHOWA'), 'A 의 보고 글이 실패 질문에');
+  assert.equal((await ctl(sid, 'skip')).json?.ok, true);
+  await done(sid);
+  const m = S(sid).mission;
+  assert.ok(['done', 'accepted'].includes(m.status), m.status);
+  assert.equal(outWaits(m), 0, '실패 질문에서 본 보고는 이어가기로 다시 묻지 않는다');
+});
+
+test('22. 바깥 보고를 싣지 않은 질문 창(일시정지)에 답해도 본 걸로 치지 않는다: 이어가기 창에 그 보고까지 같이 묻는다', async () => {
+  await app();
+  const { tm } = await team4('안봄');
+  const { room, who } = await roomWith('안봄');
+  const who2 = await addMember(room, '안봄바깥2');
+  const g = gate();
+  // 물결 [k1(바깥), k2(앱, 문 닫힘)] → [k3(바깥)] → 기준 판정
+  const sid = await pauseOwn(tm.id, `PLANCHAIN GATE:k2:${g}`, [['k1', room, who], ['k3', room, who2]]);
+  await ctl(sid, 'resume');
+  const t1 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k1'), 30000, '과제 1');
+  await reportTask(who, t1, 1, true, 'UNSEEN1 했어');
+  await t.waitFor(() => cardOf(S, sid, 'k1').outside.used === 1, 10000, '보고 1');
+  assert.equal((await ctl(sid, 'pause')).json?.ok, true);
+  openGate(g);
+  const p = await waitHold(sid, (x) => x.reason === 'pause', '일시정지');
+  assert.equal(p.outsideCards, undefined, '일시정지 창에는 바깥 보고를 싣지 않는다');
+  await ctl(sid, 'resume');
+  const t3 = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '과제 3');
+  await reportTask(who2, t3, 1, true, 'UNSEEN3 했어');
+  const hold = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기');
+  assert.deepEqual(hold.cards.map((x) => x.id).sort(), ['k1', 'k3'], '일시정지 창에서 못 본 k1 보고도 같이');
+  await ctl(sid, 'more');
+  await done(sid);
+  const m = S(sid).mission;
+  assert.ok(['done', 'accepted'].includes(m.status), m.status);
+  assert.equal(outWaits(m), 1);
+});
+
+test('23. 실행 중 방 화면에서 다시 맡긴 시도의 보고가 기다림 전에 먼저 와 있어도 그 보고를 쓰고 이어가기를 묻는다', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('먼저');
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const cur = () => roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id);
+  await reportTask(who, task, 1, false, 'EARLY1 못 했어');
+  const h = await waitHold(sid, (x) => x.reason === 'error', '실패 질문');
+  assert.deepEqual(h.outsideCards.map((x) => [x.id, x.ok]), [['k3', false]]);
+  // 질문 창에 답하기 전에 방 화면에서 다시 맡기고, 바깥 에이전트가 새 시도를 보고한다
+  assert.equal((await t.api('POST', `/api/rooms/${room.id}/tasks/${task.id}/reassign`, { confirm: true })).status, 200);
+  await reportTask(who, task, 2, true, 'EARLY2 했어');
+  await t.waitFor(() => cur().report?.attempt === 2, 10000, '새 시도 보고');
+  assert.equal((await ctl(sid, 'retry')).json?.ok, true);
+  const hold = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'outside', '이어가기');
+  assert.deepEqual(hold.cards.map((x) => [x.id, x.ok, x.text.includes('EARLY2')]), [['k3', true, true]]);
+  await ctl(sid, 'more');
+  await done(sid);
+  const m = S(sid).mission;
+  assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-5).map((x) => x.text)));
+  assert.equal(outWaits(m), 1);
+  assert.deepEqual([cur().attempt, cardOf(S, sid, 'k3').outside.used], [2, 2], '앱이 또 맡기지 않고 먼저 온 보고를 쓴다');
+});
+
+test('24. 다시 맡기면 앞 시도의 보고를 지운다: 새 시도를 건너뛰면 완주 보고는 "보고 없이 끝남"', async () => {
+  await app();
+  const { sid, room, who, g1, g2 } = await handOut('보고지움');
+  openGate(g1);
+  openGate(g2);
+  const task = await t.waitFor(() => taskOf(t.app.rooms, room.id, sid, 'k3'), 30000, '방 과제');
+  const cur = () => roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id);
+  await reportTask(who, task, 1, false, 'OLDFAIL 못 했어');
+  await waitHold(sid, (x) => x.reason === 'error', '실패 질문');
+  assert.equal(cardOf(S, sid, 'k3').outside.report.ok, false);
+  assert.equal((await ctl(sid, 'retry')).json?.ok, true);
+  await t.waitFor(() => cur().attempt === 2 && t.app.orch.ctx.get(sid)?.outside?.has('k3'), 10000, '시도 2 보고를 기다리는 중');
+  const o = cardOf(S, sid, 'k3').outside;
+  assert.deepEqual([o.report, o.used], [undefined, undefined], '앞 시도의 보고는 지웠다');
+  assert.equal((await ctl(sid, 'skip', { agentId: `room:${who.id}` })).json?.ok, true);
+  await done(sid);
+  const rep = S(sid).messages.find((x) => x.kind === 'report');
+  assert.deepEqual(rep.unverified.outside, [{ id: 'k3', name: who.name, report: null }]);
+  assert.ok(unverifiedLines(tt, rep).includes(`카드 k3: 바깥 에이전트(${who.name})의 보고 없이 끝났어`));
 });

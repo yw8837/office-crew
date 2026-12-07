@@ -17,3 +17,12 @@ export function cutSafe(s, n) {
   if (m && (m[0].length >= 8 || TOKEN_CHAR.test(a[n - 1] || ''))) head = head.slice(0, head.length - m[0].length);
   return `${head}…`;
 }
+// 저장할 때 이미 글자 수로 잘린 칸(결정 0038: 카드 글·끝 요약·검수 근거 등). 저장 한도(storedMax)까지 찬 칸은 잘린 것으로 보고 끝에 붙은 토큰 꼴 조각을 버린다.
+// 잘린 자리 뒤 글자를 이제는 모르니 조각 길이와 상관없이 버린다(그 칸의 마지막 낱말이 빠질 수 있다). 버렸으면 끝에 …
+export function dropCutTail(s, storedMax) {
+  const a = [...String(s ?? '')];
+  const x = a.join('');
+  if (!(storedMax > 0) || a.length < storedMax) return x;
+  const m = x.match(TOKEN_TAIL);
+  return m ? `${x.slice(0, x.length - m[0].length)}…` : x;
+}

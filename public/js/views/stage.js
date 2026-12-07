@@ -230,12 +230,14 @@ function Say({ m }) {
 
 function Station({ st, small }) {
   const info = stationInfo(st.state);
-  const tip = [st.names.join(', '), st.memo, ...(st.cards || []).map((c) => `${c.id} · ${c.title}${c.lead ? ` · ${t('진행자에게 질문 중')}` : ''}`)].filter(Boolean).join('\n');
+  const tip = [st.names.join(', '), st.memo, ...(st.cards || []).map((c) => `${c.id} · ${c.title}${c.lead ? ` · ${t('진행자에게 질문 중')}` : ''}${c.ahead ? ` · ${t('미리 시작함')}` : ''}`)].filter(Boolean).join('\n');
   // 정체(결정 0028): 입장이 앞 바퀴와 그대로라 판정 없이 결론으로 간 회의. 결론 차례 동안은 회의 표식 뒤에, 끝난 뒤에는 표식 하나로
   const tag = st.meeting ? html`<span class="tag">${st.meeting.label}${st.stall ? ` · ${t('정체')}` : ''}</span>`
     : st.ret ? html`<span class="tag ret"><${Ico} n="ret" />${t('되돌림 {n}/{of}', st.ret)}</span>`
       : st.note === 'question' ? html`<span class="tag me"><${Ico} n="ask" />${t('질문')}</span>`
         : st.note === 'merged' ? html`<span class="tag ok">${t('합침')}</span>`
+        // 준비된 카드 미리 시작(결정 0037): 이 물결 차례 전에 카드가 먼저 돌고 있다
+        : st.note === 'ahead' ? html`<span class="tag plain" title=${t('기다린 카드가 다 끝나서 이 단계 차례 전에 먼저 시작한 카드가 있어. 결과 판정과 질문은 이 단계 차례에 해.')}>${t('미리 시작')}</span>`
           : st.stall ? html`<span class="tag plain" title=${t('반대편을 뺀 참석자의 입장이 앞 바퀴와 그대로라서 판정 없이 결론을 냈어.')}>${t('정체')}</span>`
           : st.memo ? html`<span class="tag plain">${st.memo}</span>`
             : st.isMeeting ? html`<span class="tag plain">${t('회의')}</span>` : '';

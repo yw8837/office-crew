@@ -630,11 +630,16 @@ export class Orchestrator {
       m.outsideAuto = body.auto;
       userLine(m, 'answer', body.auto ? tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 켰어.') : tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 껐어.'));
     }
+    // 바깥 보고는 읽기 전용 검수자만 읽기(결정 0039)도 같은 규칙: 사용자가 이 양식의 스위치를 만졌을 때만 guard 가 오고, 값이 실제로 바뀔 때만 바꾸고 한 줄 남긴다
+    if (typeof body.guard === 'boolean' && body.guard !== (m.outsideGuard === true)) {
+      m.outsideGuard = body.guard;
+      userLine(m, 'answer', body.guard ? tr('사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 켰어.') : tr('사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 껐어.'));
+    }
     this.#syncCards(ctx);
     this.#planEstimateAgain(s, m);
     this.store.saveSessionNow(s);
     this.emitMission(s);
-    return { ok: true, card: c, outsideAuto: m.outsideAuto === true };
+    return { ok: true, card: c, outsideAuto: m.outsideAuto === true, outsideGuard: m.outsideGuard === true };
   }
 
   // 바깥 보고가 오면 자동으로 이어가기(결정 0038): 사용자가 계획 카드의 스위치로 켜고 끈다(기본 꺼짐. 바깥 글·진행자 답으로는 바뀌지 않는다)
@@ -651,6 +656,23 @@ export class Orchestrator {
     this.store.saveSessionNow(s);
     this.emitMission(s);
     return { ok: true, outsideAuto: m.outsideAuto };
+  }
+
+  // 바깥 보고는 읽기 전용 검수자만 읽기(결정 0039): 켜면 뒤 카드 프롬프트에 바깥 보고 글을 넣지 않고(카드는 원래 권한), 바깥 보고가 든 기준 판정은 그 실행만 읽기 전용.
+  // outsideAuto 와 같은 규칙: 사용자가 계획 카드의 스위치로 켜고 끈다(기본 꺼짐. 확정 본문·진행자 답·바깥 글로는 바뀌지 않는다). 도는 중에 바꾸면 다음에 시작하는 실행부터
+  outsideGuard(sessionId, body = {}) {
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const m = s.mission;
+    if (!m || m.id !== String(body.missionId || '') || m.work !== 'cards' || !['active', 'waiting', 'cut'].includes(m.status)) throw fail(409, tr('일 카드로 도는 목표가 아니라서 바꿀 수 없어.'));
+    if (typeof body.on !== 'boolean') throw fail(400, tr('켤지 끌지(on)를 보내 줘.'));
+    if (body.on === (m.outsideGuard === true)) return { ok: true, outsideGuard: m.outsideGuard === true }; // 값이 같으면 바꾸지 않고 줄도 남기지 않는다
+    m.outsideGuard = body.on;
+    userLine(m, 'answer', body.on ? tr('사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 켰어.') : tr('사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 껐어.'));
+    this.store.saveSessionNow(s);
+    this.emitMission(s);
+    return { ok: true, outsideGuard: m.outsideGuard };
   }
 
   // 담당을 바꾼 뒤 계획 카드의 남은 호출 어림을 다시 적는다: 아직 시작하지 않은 카드만 세고(바깥 카드는 세지 않는다), 지금까지 쓴 호출·상한은 지금 값으로(결정 0038)
@@ -2386,8 +2408,9 @@ export class Orchestrator {
     const m = ctx.mission;
     const c = (m.cards || []).find((x) => x.id === id);
     if (!c) return { id, status: 'skipped' };
-    // 방의 바깥 에이전트가 끝남을 보고한 카드(결정 0038): 답 대신 그 보고(뒤 카드 프롬프트에는 표식 안 JSON 한 줄, 확인 안 됨)
-    if (outsideCard(c) && c.status === 'done' && c.outside?.report?.ok) return { id, status: 'done', title: c.title, outside: { name: c.outside.name || '', ok: true, text: c.outside.report.text || '' } };
+    // 방의 바깥 에이전트가 끝남을 보고한 카드(결정 0038): 답 대신 그 보고(뒤 카드 프롬프트에는 표식 안 JSON 한 줄, 확인 안 됨).
+    // 바깥 보고는 읽기 전용 검수자만 읽기(m.outsideGuard, 결정 0039)가 켜져 있으면 보고 글은 빼고 held 표시만(이 프롬프트를 만드는 때의 값. 카드는 원래 권한 그대로)
+    if (outsideCard(c) && c.status === 'done' && c.outside?.report?.ok) return { id, status: 'done', title: c.title, outside: m.outsideGuard === true ? { held: true } : { name: c.outside.name || '', ok: true, text: c.outside.report.text || '' } };
     // 아직 판정하지 않았지만 깨끗하게 끝난 카드(결정 0037: 같은 물결의 다른 카드가 도는 동안 뒤 카드를 미리 시작할 때): 그 결과를 끝난 카드처럼 넘긴다.
     // 카드 상태는 그 물결 차례의 판정(#cardsAfter)이 정한다(여기서 바꾸지 않는다)
     const early = ['running', 'waiting'].includes(c.status) ? ctx.cardDone?.get(id) : null;
@@ -3427,9 +3450,12 @@ export class Orchestrator {
     if (changed?.tests.length) logLine(m, 'git', tr('테스트로 보이는 파일이 바뀌었어: {files}', { files: changed.tests.slice(0, 5).join(', ') + (changed.tests.length > 5 ? ` …(+${changed.tests.length - 5})` : '') }));
     // 검수자 한 명의 판정(형식이 깨지면 새 일회용 값으로 한 번 다시). role: ''(한 명 검수: 지금 그대로) | 'check'(교차 검수의 검증) | 'red'(레드팀).
     // 교차 검수의 두 검수자는 그 실행만 읽기 전용으로 돈다(저장된 권한은 그대로). 두 사람의 프롬프트는 같은 자료로 따로 만들어서 서로의 답이 들어갈 길이 없다.
-    // ro: 그 실행만 읽기 전용(교차 검수를 켠 목표에서 둘째를 못 써 한 명이 검수하는 회차도 카드·기록이 말한 대로 읽기 전용)
+    // ro0: 그 실행만 읽기 전용(교차 검수를 켠 목표에서 둘째를 못 써 한 명이 검수하는 회차도 카드·기록이 말한 대로 읽기 전용)
+    // 바깥 보고는 읽기 전용 검수자만 읽기(m.outsideGuard, 결정 0039)가 켜져 있고 자료에 바깥 보고가 있으면 그 실행도 읽기 전용이고 사용자 커넥터도 붙이지 않는다
+    // (실행을 띄우는 때의 값으로 본다. ro0 만으로 읽기 전용인 실행은 커넥터가 그대로 붙는다)
     // → { agentId, p(받은 판정: parseReview 결과) | null, last(마지막 판정 답), why(마지막 실패 까닭. 판정을 받았으면 ''), quotaHit, r }
-    const side = async (agentId, role, ro = !!role) => {
+    const outsideIn = works.some((x) => x.outside);
+    const side = async (agentId, role, ro0 = !!role) => {
       let base = this.store.get('agents', agentId);
       if (base && s.agentOverride && typeof s.agentOverride === 'object') base = { ...base, ...s.agentOverride };
       let p0 = null;
@@ -3438,11 +3464,13 @@ export class Orchestrator {
       let quotaHit = null; // 검수자가 사용량 한도에 걸렸고 이어받을 AI 도 없었다(결정 0019)
       let r = null;
       for (let n = 0; n < 2 && !ctx.stopped; n++) {
+        const guard = outsideIn && m.outsideGuard === true;
+        const ro = ro0 || guard;
         const nonce = randomBytes(8).toString('hex');
         const prompt = reviewPrompt({ goal: m.goal, criteria: m.criteria.map((c) => ({ id: c.id, text: c.text, ...(c.check ? { check: c.check } : {}) })), outOfScope: m.outOfScope || [], keep: m.mustKeep || [], cwd: this.cwdOf(s), round, works, readOnly: ro || base?.permission === 'plan', nonce, retry: n > 0, changed, decided: m.decided || [], role: role === 'red' ? 'red' : '' });
         const mark = s.messages.length;
         ctx.onceAgents.add(agentId); // 그사이 이 에이전트를 골라 보낸 지시는 검수에 넣지 않고 목표의 추가 지시로 받는다(control steer)
-        r = await this.#runAgent(ctx, i, agentId, null, { once: { prompt, phase: 'review', round, retried: n > 0, ...(role ? { role } : {}), ...(ro ? { readOnly: true } : {}) } })
+        r = await this.#runAgent(ctx, i, agentId, null, { once: { prompt, phase: 'review', round, retried: n > 0, ...(role ? { role } : {}), ...(ro ? { readOnly: true } : {}), ...(guard ? { noConnectors: true } : {}) } })
           .catch((e) => ({ agent: base, error: tr('내부 오류: {msg}', { msg: e.message }) }))
           .finally(() => ctx.onceAgents.delete(agentId));
         const msg = s.messages.slice(mark).find((x) => x.role === 'agent' && x.runId === run.id && x.stageIndex === i && x.agentId === agentId);
@@ -4998,9 +5026,10 @@ export class Orchestrator {
     // 두 갈래의 한 장 요약(결정 0031)도 그 실행만 읽기 전용(파일을 고치지 않는다). 교차 검수의 두 검수자(결정 0032, given.readOnly)도 그 실행만 읽기 전용(한 명 검수는 지금처럼 자기 권한)
     // 방의 한 번 실행(결정 0035, kind 'room')도 원래 권한과 상관없이 읽기 전용이고, 팀 초안처럼 역할 노트·스킬·커넥터 없이 돈다(브라우저는 readOnlyRun 이라 안 붙는다)
     // 진행자 정리(결정 0025 개정, prep 'sum')도 그 실행만 읽기 전용이고 커넥터 없이 돈다(브라우저는 읽기 전용 차례라 붙지 않는다)
+    // 바깥 보고를 읽는 기준 판정(결정 0039, given.noConnectors)도 정리처럼 커넥터만 뺀다(작업 폴더·역할 노트·스킬은 그대로. 읽기 전용은 given.readOnly 로)
     if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet', 'sum', 'room'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
     if (base && ['team', 'room'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
-    if (base && given?.prep?.kind === 'sum') base = { ...base, connectors: [] };
+    if (base && (given?.prep?.kind === 'sum' || given?.noConnectors === true)) base = { ...base, connectors: [] };
     // 배정 기록의 "요청한 AI"(결정 0022)는 아래에서 바꾸기 전의 설정으로 적는다
     const asked = base;
     // 뺀 Codex 계정을 가리키는 에이전트는 기본 Codex 로 실행한다(배정 기록의 이유: 지운 계정 account-gone)

@@ -5207,8 +5207,9 @@ export class Orchestrator {
           // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로).
           // Claude 는 이 실행에서 WebFetch·WebSearch 를 뺀다
           ...(roomRun ? { strictRead: true } : {}),
-          // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다
-          ...(once?.outsideRead ? { noWeb: true } : {}),
+          // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
+          // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
+          ...(once?.outsideRead || (once?.prep?.kind === 'sum' && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
           // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 사용자 범위에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게(Claude 만 막는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
         };

@@ -1057,6 +1057,8 @@ const procs = (from) => {
 const permOf = (p) => p.args[p.args.indexOf('--permission-mode') + 1];
 const cardProcs = (from, id) => procs(from).filter((p) => p.texts.some((x) => new RegExp(`^\\[일 카드 ${id}\\]$`, 'm').test(promptBody(x)) && !x.includes('[끝의 세 칸 다시 쓰기]')));
 const reviewProcs = (from) => procs(from).filter((p) => p.texts.some((x) => x.includes('[기준 판정 — ')));
+// 진행자 정리 한 번(사실 표에 검수 근거가 들어간다. 진행자 정리 시험과 같은 머리 줄)
+const sumProcs = (from) => procs(from).filter((p) => p.texts.some((x) => /^\[완주 정리\]$/m.test(x)));
 const HELD = '(방의 바깥 에이전트가 맡은 카드야. 바깥 에이전트가 끝났다고 보고했지만 앱이 확인하지 않았고, 보고 글은 이 목표의 설정으로 빼 두었어. 작업 폴더에서 직접 확인해.)';
 const GUARD_ON = '사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 켰어.';
 const GUARD_OFF = '사용자가 "바깥 보고는 읽기 전용 검수자만 읽기"를 껐어.';
@@ -1130,6 +1132,9 @@ test('26. 꺼짐(기본): 확인 본문·진행자 답(계획 블록)·바깥 �
   assert.equal(permOf(rv[0]), 'acceptEdits', '검수자는 자기 권한(꺼져 있으면 지금처럼)');
   assert.ok(hasMcp(rv[0]) && hasMcp(k3), '꺼져 있으면 검수자와 뒤 카드에 사용자 커넥터가 붙는다(지금처럼)');
   assert.ok(!noWeb(rv[0]) && !noWeb(k3), '꺼져 있으면 웹 가져오기를 막지 않는다(지금처럼)');
+  const sum = sumProcs(n0);
+  assert.equal(sum.length, 1, '진행자 정리가 돌았다');
+  assert.ok(!noWeb(sum[0]), `꺼져 있으면 진행자 정리의 웹 가져오기도 막지 않는다(지금처럼): ${sum[0].args.join(' ')}`);
   assert.ok(promptBody(rv[0].texts[0]).includes('필요하면 명령·테스트를 돌려서 확인해도 돼. 파일은 고치지 마.'));
   assert.ok(rv[0].texts[0].includes('GUARDOFF'));
   assert.equal(t.app.store.get('agents', v.id).permission, 'edit');
@@ -1194,6 +1199,10 @@ test('27. 켜짐(담당 바꾸기 양식): 뒤 카드(끝 세 칸 다시 요청 
     assert.equal(outsideMarker(rb, 'GUARDON', '결과'), 0, '보고는 표식 안에만');
   }
   assert.equal(t.app.store.get('agents', v.id).connectors?.length, 1, '저장된 검수자의 커넥터는 그대로');
+  // 진행자 정리: 사실 표에 검수 근거(보고 글을 옮겼을 수 있음)가 들어가니 켜져 있고 바깥 보고가 있으면 웹 가져오기도 막는다(읽기 전용·커넥터 없음은 원래)
+  const sum = sumProcs(n0);
+  assert.equal(sum.length, 1, '진행자 정리가 돌았다');
+  assert.ok(noWeb(sum[0]) && permOf(sum[0]) === 'plan' && !hasMcp(sum[0]), `진행자 정리는 읽기 전용·커넥터 없음·웹 막기: ${sum[0].args.join(' ')}`);
   assert.equal(t.app.store.get('agents', v.id).permission, 'edit', '저장된 권한은 그대로');
   // 이어가기 창·완주 보고는 그대로(보고 전문은 카드에, 완주 보고에는 바깥 카드 줄)
   assert.ok(cardOf(S, sid, 'k1').outside.report.text.includes('GUARDON'));
@@ -1237,6 +1246,9 @@ test('28. 켜져 있어도 자료에 바깥 보고가 없는 기준 판정은 �
   assert.equal(permOf(rv[0]), 'acceptEdits', '바깥 보고가 없는 판정은 자기 권한');
   assert.ok(hasMcp(rv[0]), '바깥 보고가 없는 판정에는 사용자 커넥터가 붙는다');
   assert.ok(!noWeb(rv[0]), '바깥 보고가 없는 판정은 웹 가져오기를 막지 않는다');
+  const sum = sumProcs(n0);
+  assert.equal(sum.length, 1, '진행자 정리가 돌았다');
+  assert.ok(!noWeb(sum[0]), `켜져 있어도 바깥 보고가 없는 목표의 진행자 정리는 웹 가져오기를 막지 않는다: ${sum[0].args.join(' ')}`);
   assert.ok(!S(sid).messages.find((x) => x.review && x.role === 'agent').outsideRead, '바깥 보고를 읽지 않은 판정 답에는 표시가 없다');
   assert.ok(promptBody(rv[0].texts[0]).includes('필요하면 명령·테스트를 돌려서 확인해도 돼.'));
   assert.ok(!rv[0].texts[0].startsWith('권한: 이번 차례는 읽기 전용이야.'));

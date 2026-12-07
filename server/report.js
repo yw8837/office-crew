@@ -85,6 +85,9 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
       skipped: (lastWork?.stages || []).filter((st) => st.status === 'skipped').map((st) => String(st.label || '')),
       quota: log.filter((x) => x.kind === 'quota').length,
       noProgress: log.filter((x) => x.kind === 'no-progress').length, // 한 번 더 해도 같은 기준이 같은 근거로 걸린 회차(결정 0028)
+      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 카드마다 늘 한 줄. report: 마지막으로 맡긴 시도에서 쓴 보고가 끝남(ok)·실패(fail)·없음(null: 그 시도를 보고 없이
+      // 건너뜀·취소·막힘. 다시 맡기거나 새 과제를 내면 앞 시도의 보고는 카드에서 지운다)
+      outside: (m.cards || []).filter((c) => c.outside).map((c) => ({ id: c.id, name: String(c.outside.name || ''), report: c.outside.report ? (c.outside.report.ok ? 'ok' : 'fail') : null })),
     },
     fails, routes: log.filter((x) => x.kind === 'route').length,
     // 윗등급에게 넘긴 카드(결정 0027): 카드 기록(raised)에서 카드마다 처음 담당 → 넘겨받은 담당들(이름)
@@ -95,7 +98,8 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     // 두 갈래(결정 0031): 회의마다 사용자가 고른 안과 버린 안(입장 글은 에이전트가 쓴 것), 팀에 맡긴 것. 있을 때만
     ...(m.forks?.length ? { forks: m.forks.map((f) => ({ label: f.label || '', picked: f.picked, chosen: f.chosen || '', dropped: [...(f.dropped || [])], msgId: f.msgId })) } : {}),
     // 일 카드(결정 0018): 끝난 카드까지 모든 카드 한 줄씩(카드·담당·상태). 끝난 카드는 꼬리의 "남은 것"(에이전트가 씀, 그 칸이 없던 옛 카드는 칸 없음), 막힌 카드는 막힘 이유
-    ...(m.cards?.length ? { cards: m.cards.map((c) => ({ id: c.id, title: cut(c.title, 120), owner: String(nameOf(c.ownerId) || c.ownerId || ''), status: c.status,
+    // 바깥 카드(결정 0038)의 담당은 방의 참가자 이름에 바깥 표시를 붙인다(outside: true)
+    ...(m.cards?.length ? { cards: m.cards.map((c) => ({ id: c.id, title: cut(c.title, 120), owner: c.outside ? String(c.outside.name || '') : String(nameOf(c.ownerId) || c.ownerId || ''), ...(c.outside ? { outside: true } : {}), status: c.status,
       ...(c.status === 'done' && typeof c.left === 'string' ? { left: cut(c.left, REPORT_LEFT) } : {}), ...(c.status === 'blocked' && c.reason ? { reason: cut(c.reason, REPORT_LEFT) } : {}) })) } : {}),
   };
 }

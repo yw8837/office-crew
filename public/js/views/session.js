@@ -3,14 +3,14 @@ import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
 import { onActivate, nextIndex } from '../a11y.js';
-import { state, changed, toast, agentById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
+import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
 import { post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
 import { DraftChip } from './rolenotes.js';
 import { continueList, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
-import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard } from './mission.js';
+import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard } from './teamdoc.js';
 import { researcherOf, meetingView, boardCards } from '../office/meeting.js';
@@ -72,7 +72,7 @@ const logs = {};
 onServerEvent((type, d) => {
   if (type !== 'agentState' && type !== 'handoff') return;
   const L = (logs[d.sessionId] ||= []);
-  if (type === 'handoff') L.push({ at: Date.now(), agentId: d.from, text: `📄 ${t('{name}에게 결과 전달 ({label})', { name: agentById(d.to)?.name || d.to, label: d.label })}` });
+  if (type === 'handoff') L.push({ at: Date.now(), agentId: d.from, text: `📄 ${t('{name}에게 결과 전달 ({label})', { name: nameById(d.to), label: d.label })}` });
   else {
     const prev = [...L].reverse().find((x) => x.agentId === d.agentId);
     const text = `${STATE_LABEL[d.state] || d.state}${d.tool ? ` · ${d.tool}` : ''}`;
@@ -710,7 +710,8 @@ function Gate({ s, run }) {
   }
   if (run.status !== 'waiting' || !hold) return null;
   // 목표의 판정 뒤 묻기·호출 상한(결정 0015)·한도 대기(결정 0019)는 질문 창 모양으로 따로 그린다
-  if (hold.reason === 'mission' || hold.reason === 'cap' || hold.reason === 'quota' || hold.reason === 'limitcap') return html`<${MissionGate} s=${s} run=${run} key=${hold.at} />`; // 구독 한도 상한(결정 0026)도
+  // 이번 물결의 바깥 보고(hold.outsideCards, 결정 0038)는 그 위에 펼칠 수 있게 같이 보인다(이 창에서 답하면 본 걸로 친다)
+  if (hold.reason === 'mission' || hold.reason === 'cap' || hold.reason === 'quota' || hold.reason === 'limitcap') return html`<${OutsideShown} cards=${hold.outsideCards} /><${MissionGate} s=${s} run=${run} key=${hold.at} />`; // 구독 한도 상한(결정 0026)도
   const st = run.stages[hold.stageIndex];
   // 두 갈래(결정 0031): 답은 채팅의 두 갈래 카드에서. 여기는 그 카드로 가는 한 줄
   if (hold.reason === 'fork') {
@@ -739,6 +740,7 @@ function Gate({ s, run }) {
   return html`<div class="gate err">
     <b>⚠ ${t('"{label}" 단계에서 오류가 났어', { label: st.label })}</b>
     <div class="small mono" style="white-space:pre-wrap">${hold.message}</div>
+    <${OutsideShown} cards=${hold.outsideCards} />
     ${hold.same?.length > 0 && html`<div class="small" role="note">↻ ${t('앞 시도와 같은 오류야: {names}. 다시 해도 같을 수 있어.', { names: hold.same.join(', ') })}</div>`}
     <textarea class="textarea" style="min-height:44px" placeholder=${t('(선택) 다시 시도할 때 덧붙일 지시')} value=${text} onInput=${(e) => setText(e.target.value)}></textarea>
     <div class="row">
@@ -1086,7 +1088,7 @@ export function RightPanel({ s }) {
           ${!Object.keys(today).length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}
         </div>`}
       ${tab === 'log' && html`<div class="log">
-        ${L.map((x) => html`<div class="li"><span class="tm">${new Date(x.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).slice(-8)}</span><span><b>${agentById(x.agentId)?.name || x.agentId}</b> ${x.text}</span></div>`)}
+        ${L.map((x) => html`<div class="li"><span class="tm">${new Date(x.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).slice(-8)}</span><span><b>${nameById(x.agentId)}</b> ${x.text}</span></div>`)}
         ${!L.length && html`<div class="muted small">${t('이 세션에서 아직 활동이 없어. (새로고침하면 초기화)')}</div>`}
       </div>`}
       ${tab === 'mission' && html`<${MissionLog} s=${s} />`}

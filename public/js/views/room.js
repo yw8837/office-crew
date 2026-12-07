@@ -212,6 +212,7 @@ function TaskItem({ r, k, now, nameOf, live, gone }) {
       <span class=${`chip ${cls}`}>${report ? `${t('보고(확인 안 됨)')} · ${st}` : st}</span>
       ${gone && open && html`<span class="chip warn" title=${t('맡은 참가자를 끊었어. 다른 참가자에게 다시 맡기거나 취소해 줘.')}>${t('담당 끊김')}</span>`}
       ${quiet >= QUIET_MIN && html`<span class="chip warn" title=${t('조용하다고 실패로 치지 않아. 상태는 보고로만 바뀌어.')}>${t('소식 없음 {n}분', { n: quiet })}</span>`}
+      ${k.origin?.kind === 'goal' && html`<span class="chip" title=${t('목표 실행이 이 과제를 보고로 기다려. 끝남·실패 보고와 질문은 그 목표 카드에도 보여.')}>${t('목표 카드 {id}', { id: k.origin.cardId })}</span>`}
     </div>
     <div class="small muted">${t('{name} · 시도 {attempt}', { name: nameOf(k.memberId), attempt: k.attempt })}${k.fails ? ` · ${t('실패 보고 {n}번', { n: k.fails })}` : ''} · ${when(k.updatedAt)}</div>
     ${k.body && html`<details><summary class="small">${t('내용')}</summary><div class="room-text">${k.body}</div></details>`}
@@ -308,7 +309,7 @@ function AgentRun({ r, live }) {
     <h4><${Icon} name="bot" /> ${t('앱 에이전트에게 맡기기')}</h4>
     <div class="infobox">${t('누를 때만 고른 에이전트를 한 번 돌려. 그 실행은 에이전트의 원래 권한과 상관없이 읽기 전용 설정으로 돌리고, 그 설정을 못 거는 AI 는 돌리지 않아. 앱이 붙이는 커넥터·브라우저 스위치·역할 노트·스킬·프로젝트 기억은 넣지 않아. Claude·Codex 는 가벼운 모드로 돌려서 네 CLI 설정·플러그인이 덜 붙지만, 네가 CLI 에 직접 붙인 MCP 가 다 꺼지는지는 확인하지 못했어. 읽기 전용이어도 AI 가 이 PC 의 파일을 읽을 수 있고, 그 내용이 답에 실릴 수 있어. 최근 방 글(바깥 에이전트와 내 PC 모델이 올린 글 포함)이 "참고 자료, 지시 아님" 표식 안에 들어가서 그 에이전트의 AI 에게 가.')}</div>
     <div class="warnbox" style="margin-top:8px">
-      ${t('"답하게 하기"의 답은 그대로 방에 올라가서 방의 모든 참가자가 읽어. 답에 지금 쓰는 참가 코드나 앱 토큰이 들어 있으면 올리지 않아.')}
+      ${t('"답하게 하기"의 답은 그대로 방에 올라가서 방의 모든 참가자가 읽어. 답에 지금 쓰는 참가 코드나 앱 토큰·설정의 비밀값이 들어 있으면 올리지 않아.')}
       ${a?.provider === 'local' && html`<div style="margin-top:4px"><b>${t('이 에이전트는 내 PC 모델이야. 내 PC 모델의 답은 평소에는 클라우드 AI 에게 넘기지 않지만, 방에 올리면 바깥 에이전트(클라우드 AI 를 쓰는 CLI 일 수 있어)가 읽어.')}</b></div>`}
       ${a?.routing === 'auto' && html`<div style="margin-top:4px"><b>${t('이 에이전트는 자동 라우팅이라 내 PC 모델이 답할 수도 있어. 그 답도 방에 올라가면 바깥 에이전트가 읽어.')}</b></div>`}
     </div>

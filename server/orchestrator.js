@@ -1,5 +1,6 @@
 // 실행 엔진: 팀 단계를 순서대로(단계 안은 병렬) 돌리고, 이벤트를 메시지·사무실 상태로 바꾸고, 사람 개입을 처리한다
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { newId } from './store.js';
@@ -32,9 +33,11 @@ import { LEAD_MAX, SMALL_MEET_MAX, parseLead, parseMeet, leadPrompt, leadRule, l
 import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_WORST, EXTRA_COUNT } from './mission.js'; // 교차 검수(결정 0032)
 import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
+import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
+import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
-import { buildReport, reportText, reportLocal } from './report.js';
+import { buildReport, reportText, reportLocal, exportCleaner } from './report.js';
 import { projectKey } from './memory.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
@@ -570,9 +573,93 @@ export class Orchestrator {
     if (fc && ['offer', 'writing', 'open'].includes(fc.status)) { fc.status = 'cancelled'; fc.resolvedAt = Date.now(); this.bus.emit('message', { sessionId: s.id, message: fc }); }
     delete m.forkAt;
     delete m.split; // 교차 검수의 판정 카드에서 끊겼으면(결정 0032) 그 카드 값도 지운다(흐름도·내보내기에 대기 중으로 남지 않게)
+    this.#outsideCancel(m); // 방에 낸 열린 바깥 과제도 취소한다(결정 0038)
     dropNotes(this.dirs.handoff, s.id, m.id); // 조사 노트 파일(결정 0026)
     this.emitMission(s, true);
     return { ok: true };
+  }
+
+  // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기(결정 0038). 사용자가 화면에서 누른 요청으로만 온다.
+  // body: { missionId, cardId, to: { roomId, memberId } | null(원래 팀원 담당으로), auto?: boolean(바깥 보고가 오면 자동으로 이어가기. 사용자가 이 양식에서 켠 값) }
+  // 받는 때: 살아 있는 일 카드 실행에서 그 카드가 아직 기다림이고(미리 시작·되풀이 상한·윗등급 넘김 카드가 아님), 그 물결이 아직 시작하지 않았거나(지금 단계보다 뒤)
+  // 그 물결 앞의 일시정지 대기일 때. 목표 하나에 방 하나. 한 물결에 같은 참가자는 카드 하나(물결 하나에 담당 하나와 같다). 되돌리기는 과제를 아직 안 보낸 카드만
+  cardOwner(sessionId, body = {}) {
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const m = s.mission;
+    const ctx = this.ctx.get(s.id);
+    if (!m || m.id !== String(body.missionId || '') || m.work !== 'cards' || !ctx || ctx.mission !== m || ctx.missionTurn !== 'work') throw fail(409, tr('지금 도는 일 카드 목표가 아니라서 담당을 바꿀 수 없어.'));
+    const c = (m.cards || []).find((x) => x.id === String(body.cardId || ''));
+    if (!c) throw fail(404, tr('그 카드가 없어.'));
+    if (c.status !== 'waiting' || c.ahead || c.limited || c.raised?.length) throw fail(409, tr('이미 시작했거나 끝난 카드는 담당을 바꿀 수 없어.'));
+    const run = ctx.run;
+    const k = run.stages.findIndex((st) => st.mission === 'cards' && (st.cardIds || []).includes(c.id));
+    const pausedHere = run.hold?.reason === 'pause' && run.hold.stageIndex === k && run.stages[k]?.status === 'pending';
+    // 계획을 쓴 뒤 1단계 물결은 확인을 기다리지 않고 바로 시작한다(계획 확인 대기가 없다). 그래서 1단계 카드는 시작 전에 일시정지로 잡아야 바꿀 수 있다
+    if (k < 0 || !(k > run.stageIndex || pausedHere)) throw fail(409, tr('그 카드의 물결이 이미 시작해서 담당을 바꿀 수 없어. 다음 물결의 카드는 바꿀 수 있어. 1단계 카드는 시작 전에 일시정지로 잡아야 바꿀 수 있어.'));
+    const to = body.to;
+    let line;
+    if (to === null || to === undefined) {
+      if (!c.outside) throw fail(400, tr('이미 팀원이 맡은 카드야.'));
+      if (c.outside.taskId) throw fail(409, tr('이미 방에 과제를 보낸 카드라 되돌릴 수 없어.'));
+      c.ownerId = String(c.outside.from);
+      delete c.outside;
+      line = tr('{id}의 담당을 원래대로 {name}에게 되돌렸어.', { id: c.id, name: this.store.get('agents', c.ownerId)?.name || c.ownerId });
+      if (!(m.cards || []).some(outsideCard)) delete m.room;
+    } else {
+      const roomId = String(to?.roomId || '');
+      const memberId = String(to?.memberId || '');
+      const room = this.rooms?.rooms.get(roomId);
+      if (!room) throw fail(404, tr('방이 없어.'));
+      const mem = room.members.find((x) => x.id === memberId);
+      if (!mem || mem.cutAt) throw fail(400, tr('맡길 참가자를 골라 줘(끊긴 참가자에게는 못 맡겨).'));
+      if (m.room && m.room.id !== room.id && (m.cards || []).some((x) => outsideCard(x) && x !== c)) throw fail(409, tr('목표 하나는 방 하나에만 맡길 수 있어. 이 목표는 방 "{name}"에 맡기고 있어.', { name: m.room.name }));
+      const owner = `room:${mem.id}`;
+      if ((run.stages[k].cardIds || []).some((id) => id !== c.id && m.cards.find((x) => x.id === id)?.ownerId === owner)) throw fail(409, tr('같은 물결에서 {name}은(는) 이미 카드를 하나 맡았어.', { name: mem.name }));
+      const from = c.outside ? c.outside.from : c.ownerId;
+      if (c.outside?.taskId) throw fail(409, tr('이미 방에 과제를 보낸 카드야. 다른 참가자에게는 방 화면에서 다시 맡겨 줘.'));
+      c.ownerId = owner;
+      c.outside = { memberId: mem.id, name: mem.name, taskId: null, no: null, attempt: 0, state: 'new', report: null, ask: false, quietFrom: null, from: String(from) };
+      m.room = { id: room.id, name: room.name };
+      line = tr('{id}을(를) 방 "{room}"의 바깥 참가자 {name}에게 맡겼어. 목표·기준·카드 조건과 앞 카드 요약이 방으로 나가.', { id: c.id, room: room.name, name: mem.name });
+    }
+    userLine(m, 'answer', line);
+    // 자동 이어가기는 사용자가 이 양식·스위치에서 정한 값으로만 바뀐다. 화면은 사용자가 스위치를 만졌을 때만 auto 를 보내고, 값이 실제로 바뀔 때만 바꾸고 한 줄 남긴다
+    if (typeof body.auto === 'boolean' && body.auto !== (m.outsideAuto === true)) {
+      m.outsideAuto = body.auto;
+      userLine(m, 'answer', body.auto ? tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 켰어.') : tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 껐어.'));
+    }
+    this.#syncCards(ctx);
+    this.#planEstimateAgain(s, m);
+    this.store.saveSessionNow(s);
+    this.emitMission(s);
+    return { ok: true, card: c, outsideAuto: m.outsideAuto === true };
+  }
+
+  // 바깥 보고가 오면 자동으로 이어가기(결정 0038): 사용자가 계획 카드의 스위치로 켜고 끈다(기본 꺼짐. 바깥 글·진행자 답으로는 바뀌지 않는다)
+  outsideAuto(sessionId, body = {}) {
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const m = s.mission;
+    if (!m || m.id !== String(body.missionId || '') || m.work !== 'cards' || !['active', 'waiting', 'cut'].includes(m.status)) throw fail(409, tr('일 카드로 도는 목표가 아니라서 바꿀 수 없어.'));
+    if (typeof body.on !== 'boolean') throw fail(400, tr('켤지 끌지(on)를 보내 줘.'));
+    if (body.on === (m.outsideAuto === true)) return { ok: true, outsideAuto: m.outsideAuto === true }; // 값이 같으면 바꾸지 않고 줄도 남기지 않는다
+    m.outsideAuto = body.on;
+    userLine(m, 'answer', body.on ? tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 켰어.') : tr('사용자가 "바깥 보고가 오면 자동으로 이어가기"를 껐어.'));
+    this.store.saveSessionNow(s);
+    this.emitMission(s);
+    return { ok: true, outsideAuto: m.outsideAuto };
+  }
+
+  // 담당을 바꾼 뒤 계획 카드의 남은 호출 어림을 다시 적는다: 아직 시작하지 않은 카드만 세고(바깥 카드는 세지 않는다), 지금까지 쓴 호출·상한은 지금 값으로(결정 0038)
+  #planEstimateAgain(s, m) {
+    const msg = m.planMsgId ? s.messages.find((x) => x.id === m.planMsgId) : null;
+    if (!msg?.estimate) return;
+    const est = planEstimate(m, (id) => !!this.store.get('agents', id), { left: true });
+    msg.estimate = { ...msg.estimate, min: est.min, max: est.max, returns: est.returns, sum: est.sum, cards: est.cards, outside: est.outside, left: true, used: m.calls?.used ?? msg.estimate.used, cap: m.calls?.cap ?? msg.estimate.cap };
+    this.bus.emit('message', { sessionId: s.id, message: msg });
   }
 
   // 끊긴 목표 이어서(결정 0016). 사용자가 누를 때만 돈다(앱이 켜질 때 저절로 다시 시작하지 않는다).
@@ -608,7 +695,7 @@ export class Orchestrator {
     if (m.work === 'cards') {
       if (cardsProblem(team, agents)) throw changed(tr('지금 팀으로는 일 카드로 나눠 할 수 없어'));
       const roster = new Set(cardRoster(team, agents, m.reviewerId).map((a) => a.id));
-      const gone = (m.cards || []).find((c) => !roster.has(String(c.ownerId)));
+      const gone = (m.cards || []).find((c) => !outsideCard(c) && !roster.has(String(c.ownerId))); // 방의 바깥 에이전트가 맡은 카드(결정 0038)는 팀원이 아니다(방·참가자는 그 카드 차례에 본다)
       if (gone) throw changed(tr('카드 {id}의 담당({name})이 팀에 없어', { id: gone.id, name: name(gone.ownerId) }));
     }
     let plan;
@@ -658,8 +745,10 @@ export class Orchestrator {
     }
     const meetingRedo = at.phase === 'work' && !at.back && !at.wait && !!st.meeting; // 회의는 1바퀴부터 다시(회의 차례는 늘 새 대화라 저장된 대화는 그대로 둔다)
     let stage = null;
+    // 실패한 사람: 팀원이 아니면 방의 바깥 카드 담당(결정 0038)일 수 있어서 그 카드에 적은 참가자 이름으로
+    const failedOf = (id) => this.store.get('agents', id) || { id, name: (m.cards || []).find((c) => c.ownerId === String(id) && outsideCard(c))?.outside?.name || id };
     if (at.wait?.reason === 'approve') stage = { wait: 'approve', keep: kept };
-    else if (at.wait?.reason === 'error') stage = { wait: 'error', keep: kept, failed: at.wait.failed.map((f) => ({ agent: this.store.get('agents', f.agentId) || { id: f.agentId, name: f.agentId }, error: f.error })), same: at.wait.same || [] };
+    else if (at.wait?.reason === 'error') stage = { wait: 'error', keep: kept, failed: at.wait.failed.map((f) => ({ agent: failedOf(f.agentId), error: f.error })), same: at.wait.same || [] };
     // 일 단계의 한도 대기(결정 0019): 그 단계에서 끝낸 답과 한도에 걸린 사람으로 같은 질문을 다시(호출 없음, 초기화 시각은 저장된 값). 기준 판정의 한도 대기는 #missionRun 이 묻는다
     else if (at.wait?.reason === 'quota' && at.phase === 'work') stage = { wait: 'quota', keep: kept, until: at.wait.until, failed: at.wait.failed.map((f) => ({ agent: this.store.get('agents', f.agentId) || { id: f.agentId, name: f.agentId }, error: f.error, ...(f.provider ? { provider: f.provider } : {}) })) };
     // 한도 대기 뒤 다시 하기 앞의 호출 상한 질문(cap, quota 표시. 결정 0019)에서 끊겼으면 끝낸 답이 없어도 끊긴 자리에 적은 한도에 걸린 사람(failed)만 다시 돈다
@@ -731,7 +820,9 @@ export class Orchestrator {
     if (aheadRedo.length) logLine(m, 'resume', tr('미리 시작했다가 끝나지 못한 카드 {ids}는 새 대화로 다시 해.', { ids: aheadRedo.map((c) => c.id).join(', ') }));
     // 정상으로 건너뛴 단계는 못 찾은 것으로 세지 않는다. 준비 대목은 모으는 단계가 아니다(조사 노트·회의 결론은 목표에 적어 둔 메시지에서 다시 만든다)
     const work = (k) => !isPrep(plan.stages[k]) && plan.stages[k].mission !== 'plan';
-    const missing = past.map((x, k) => (work(k) && !x.length && cutRun.stages[k]?.status !== 'skipped' ? plan.stages[k].label : null)).filter((x) => x !== null);
+    // 방의 바깥 카드만인 물결(결정 0038)은 답 메시지가 없다(보고는 카드의 c.outside.report 에 있고 그 카드 차례에 다시 쓴다): 못 찾은 것으로 세지 않는다
+    const outsideOnly = (k) => plan.stages[k].mission === 'cards' && (plan.stages[k].agentIds || []).length > 0 && plan.stages[k].agentIds.every((id) => String(id).startsWith('room:'));
+    const missing = past.map((x, k) => (work(k) && !x.length && !outsideOnly(k) && cutRun.stages[k]?.status !== 'skipped' ? plan.stages[k].label : null)).filter((x) => x !== null);
     const found = past.filter((x, k) => work(k) && x.length).length;
     if (past.some((x, k) => work(k))) logLine(m, 'resume', missing.length ? tr('앞 단계 {n}개의 결과를 다시 모았어. 못 찾은 단계: {labels}.', { n: found, labels: missing.join(', ') }) : tr('앞 단계 {n}개의 결과를 다시 모았어.', { n: found }));
     // 단계 띠의 "조사 ×n"(조사 질문 수)은 실행 중에 붙는 값이라, 질문이 정해진 뒤에 끊겼으면 새 실행에도 붙여 둔다
@@ -800,6 +891,7 @@ export class Orchestrator {
       const left = (m.notes || []).filter((n) => !n.used).length;
       if (left) logLine(m, 'note', tr('반영하지 못한 추가 지시가 {n}개 있어.', { n: left }));
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
+      this.#outsideCancel(m); // 방에 낸 열린 바깥 과제는 취소한다(결정 0038. 앱을 끄는 중이면 위에서 돌아가서 취소하지 않는다)
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
       // 완주 보고(결정 0025): 끝 상태가 정해진 뒤에 코드만으로. 실행의 끝 처리 안이라 던져도 세션 저장·대기열의 다음 말이 건너뛰어지지 않게 감싸고 대화에 한 줄
       try { this.#report(ctx); } catch { this.#systemNote(s, tr('완주 보고를 만들지 못했어. 목표는 끝난 그대로야.')); }
@@ -1136,6 +1228,7 @@ export class Orchestrator {
       // 준비된 카드 미리 시작(결정 0037): 카드마다 가장 최근 실행의 결과(끝 세 칸 다시 쓰기는 빼고. 판정 전에 뒤 카드 프롬프트와 미리 시작 판단이 읽는다),
       // 미리 시작한 카드(카드 id → { cardId, agentId, snap: 시작 전 git 상태, running, result, done: 결과 약속, taken: 그 물결이 가져감, resumed: 끊기기 전에 돈 답 })
       cardDone: new Map(), ahead: new Map(),
+      outside: new Map(), // 방의 바깥 카드(결정 0038): 카드 id → 기다림을 깨우는 함수(onRoomTask·그만이 부른다)
     };
     this.ctx.set(s.id, ctx);
     this.store.pin(s.id); // 실행 중엔 메모리에서 내리지 않는다
@@ -1263,6 +1356,8 @@ export class Orchestrator {
         if (!fromCut && !retried && !pre.some((a) => a.resumed) && this.#canRetry(ctx, st) && failed.every((f) => !f.halted && isTransientError(f.error))) {
           retried = true;
           if (await this.#transientRetry(ctx, i, failed, pre.reduce((b, a) => this.#earlierSnap(b, a.snap), snap))) {
+            await this.#outsideAsk(ctx, i); // 바깥 보고를 기다려 받은 물결이면 자동 다시(앱 호출) 앞에서 이어가기를 기다린다(결정 0038)
+            if (ctx.stopped) break;
             const again = failed.map((f) => String(f.agent?.id || ''));
             first = { ids: again, keep: results.filter((r) => !failed.includes(r)) };
             ctx.transientAgain = new Set(again); // 다시 도는 사람의 프롬프트 맨 앞에 "[다시] … 이미 밖으로 보낸 것은 되풀이하지 마" 한 줄(#prompt)
@@ -1378,6 +1473,7 @@ export class Orchestrator {
     for (let i = first; i < end && !ctx.stopped; i++) {
       await this.#missionWork(ctx, i, false, from && !prepFrom && !planFrom && i === first ? from.stage : null);
       [rv, end] = ends();
+      await this.#outsideGo(ctx, i + 1 < end ? i + 1 : rv); // 바깥 보고 뒤 앱 호출 앞에서 이어가기를 기다린다(결정 0038)
     }
     // done 은 기준이 전부 통과이고 열린 질문이 없고 바뀌면 안 되는 것을 어긴 게 없을 때만
     const close = () => { ctx.missionEnd = allPass(m) && !ctx.asks.size && !m.keepBroken?.length ? 'done' : 'accepted'; };
@@ -1430,7 +1526,15 @@ export class Orchestrator {
         if (ctx.stopped) break;
         const at = rv >= 0 ? rv : end - 1;
         const notes = (m.notes || []).filter((n) => !n.used).length;
+        // 되돌릴 물결(과 뒤에 미룬 카드 단계)이 방의 바깥 카드만이면(결정 0038) 저절로 되돌리지 않는다: 되돌려도 바깥 카드는 같은 보고를 다시 써서 같은 판정을 되풀이한다.
+        // 대신 "판정 피드백을 붙여 새 시도로 다시 맡기기"·"그대로 끝내기"를 묻는다
+        const outsideOnly = (() => {
+          const ids = [];
+          for (let j = i; j < end && (j === i || run.stages[j]?.raised); j++) ids.push(...(run.stages[j]?.agentIds || []));
+          return run.stages[i]?.mission === 'cards' && ids.length > 0 && ids.every((id) => String(id).startsWith('room:'));
+        })();
         let back = false;
+        let renew = false;
         if (notes) {
           const d = await this.#missionAsk(ctx, 'notes', at, true, rv >= 0);
           if (d === 'stop') break;
@@ -1440,17 +1544,20 @@ export class Orchestrator {
         } else if (allPass(m) && !ctx.asks.size && !m.keepBroken?.length) {
           ctx.missionEnd = 'done';
           break;
-        } else if (tally(m).fail && m.returns < m.returnCap && !m.keepBroken?.length && !m.noProgress) back = true; // 바뀌면 안 되는 것을 어겼거나 진전이 없으면(결정 0028) 저절로 되돌리지 않고 묻는다
+        } else if (tally(m).fail && m.returns < m.returnCap && !m.keepBroken?.length && !m.noProgress && !outsideOnly) back = true; // 바뀌면 안 되는 것을 어겼거나 진전이 없으면(결정 0028) 저절로 되돌리지 않고 묻는다
         else {
           // 교차 검수를 켠 목표(결정 0032): 되돌릴 기준이 없으면(남은 기준을 판정 카드에서 보류했다) "한 번 더"를 내지 않는다(고칠 것 없이 일 단계만 다시 돈다). 끈 목표는 지금 그대로
           const noReturn = !!m.cross && !returnItems(m).length;
-          const d = await this.#missionAsk(ctx, 'verdict', at, rv >= 0 && !noReturn, rv >= 0, noReturn);
+          const d = await this.#missionAsk(ctx, 'verdict', at, rv >= 0 && !noReturn, rv >= 0, noReturn, outsideOnly);
           if (d === 'stop') break;
           if (d === 'accept') { close(); break; }
           m.returnCap = m.returns + 1; // 한 번 더 = 되돌림 한 번(그 뒤에 또 불합격이면 자동으로 돌지 않고 묻는다)
           back = true;
+          renew = outsideOnly;
         }
         if (!back) break;
+        // 바깥 카드만인 물결로 "새 시도로 다시 맡기기": 그 카드들은 같은 보고를 다시 쓰지 않고 판정 피드백을 붙여 새 시도로 맡긴다(#outsideCard 가 보고 지운다)
+        if (renew) for (let j = i; j < end && (j === i || run.stages[j]?.raised); j++) for (const c of (m.cards || []).filter((x) => (run.stages[j].cardIds || []).includes(x.id) && outsideCard(x) && x.outside)) c.outside.renew = true;
         m.returns++;
         const k = returnItems(m).length;
         logLine(m, 'return', k ? tr('되돌림 {n}번째: "{label}" 단계가 걸린 기준 {k}개를 고쳐.', { n: m.returns, label: run.stages[i].label, k }) : tr('되돌림 {n}번째: "{label}" 단계를 추가 지시와 함께 다시 해.', { n: m.returns, label: run.stages[i].label }));
@@ -1472,11 +1579,15 @@ export class Orchestrator {
         await this.#missionWork(ctx, i, true, stage);
         // 미룬 카드 단계(결정 0027)도 같은 되돌림으로(걸린 기준과 그 단계의 직전 결과와 함께). 다음 검수는 그 단계까지 새 답으로 본다
         for (let j = i + 1; !ctx.stopped && run.stages[j]?.raised; j++) {
+          await this.#outsideGo(ctx, j); // 되돌림에서 바깥 보고를 받았으면 미룬 카드 단계(앱 호출) 앞에서도(결정 0038)
+          if (ctx.stopped) break;
           ctx.returnedAt = j;
           ctx.missionPrev = this.#stagePrev(ctx, j);
           await this.#missionWork(ctx, j, true);
         }
       } finally { ctx.missionReturn = null; ctx.missionPrev = null; ctx.missionAssume = false; }
+      [rv, end] = ends();
+      await this.#outsideGo(ctx, rv); // 되돌림에서 바깥 보고를 받았으면 다음 기준 판정 앞에서도(결정 0038)
     }
     // 진행자 정리(결정 0025 개정): 통과·받아들임으로 끝났으면 진행자가 읽기 전용으로 한 번(답은 기준 판정 단계 자리, 검수자가 없으면 마지막 일 단계 자리).
     // 끝 상태는 정리 앞에 정해졌다(ctx.sumEnd): 정리 도중 중지해도 목표는 그 끝 상태로 끝나고 보고에 정리 대신 까닭 한 줄이 붙는다.
@@ -1908,7 +2019,7 @@ export class Orchestrator {
     const card = {
       id: newId('m'), role: 'proposal', kind: 'plan', status: 'done', text: '', missionId: m.id, leadId: lead, draftMsgId: lastMsg?.id || null, createdAt: Date.now(),
       cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
-      waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, sum: est.sum, used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
+      waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, sum: est.sum, cards: est.cards, outside: est.outside, used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
       ...(got ? {} : { fallback: true }), ...(reassigned.length ? { reassigned } : {}),
     };
     s.messages.push(card);
@@ -2045,6 +2156,29 @@ export class Orchestrator {
     const held = run.filter((c) => c.limited);
     for (const c of held) keep.push(prevOf(c));
     run = run.filter((c) => !c.limited);
+    // 방의 바깥 에이전트가 맡은 카드(결정 0038): 앱 호출이 아니라 시작 상한·시간당 시작 수를 보지 않는다. 대신 같은 과제의 실패 보고가 FAIL_ASK 번 이상이면
+    // 다시 맡기기 전에 묻는다(방의 다시 맡기기와 같은 기준). 받아들이면 다시 맡기지 않고(되풀이 상한을 받아들인 카드와 같다), 한 번 더면 다시 맡긴다
+    let outs = run.filter((c) => outsideCard(c));
+    run = run.filter((c) => !outsideCard(c));
+    const again = outs.filter((c) => (this.#outsideRetry(ctx, c)?.fails || 0) >= FAIL_ASK);
+    if (again.length) {
+      const ids = again.map((c) => c.id).join(', ');
+      m.status = 'waiting';
+      logLine(m, 'ask', tr('바깥 카드 {ids}에 실패 보고가 {n}번 이상 왔어. 다시 맡기기 전에 물어봤어.', { ids, n: FAIL_ASK })).fail = 'blocked';
+      this.emitMission(ctx.s);
+      this.#missionAt(ctx, { ...m.at, stageIndex: i, phase: 'work', back, working: [], wait: { reason: 'mission', kind: 'limit' } });
+      const d = await this.#hold(ctx, 'waiting', { reason: 'mission', kind: 'limit', outside: true, stageIndex: i, cards: again.map((c) => ({ id: c.id, title: c.title, starts: this.#outsideRetry(ctx, c)?.fails || 0, cap: FAIL_ASK })), left: this.#leftCriteria(m), ...(ran ? { ran: true } : {}) });
+      if (ctx.stopped || d.action === 'stop') { ctx.stopped = true; return null; }
+      m.status = 'active';
+      if (d.action === 'more') userLine(m, 'answer', tr('바깥 카드 {ids}를 한 번 더 맡겨.', { ids }));
+      else {
+        outs = outs.filter((c) => !again.includes(c));
+        // 받아들인 실패(앱 카드의 되풀이 상한 받아들이기와 같은 상태·표시: 막힘 + limited). 마지막 실패 보고는 c.outside.report 에 남아 검수 자료로 간다
+        for (const c of again) { c.limited = true; c.status = 'blocked'; delete c.tail; delete c.left; keep.push(prevOf(c)); }
+        userLine(m, 'answer', tr('받아들이기를 골랐어. 바깥 카드 {ids}는 다시 맡기지 않아.', { ids }));
+      }
+      this.emitMission(ctx.s);
+    }
     const over = run.filter((c) => c.starts >= c.cap);
     if (over.length) {
       for (const c of over) c.status = 'blocked';
@@ -2096,9 +2230,10 @@ export class Orchestrator {
     const commit = () => {
       const now = Date.now();
       for (const c of run) { c.starts++; c.status = 'running'; if (c.by === 'quota') delete c.by; m.rate.starts.push(now); } // 한도로 건너뛰었던 카드가 다시 돌면 그 표시는 지운다
+      for (const c of outs) c.status = 'running'; // 바깥 카드는 시작 수·시간당 시작 수에 세지 않는다(과제를 보낸 수는 #outsideCard 가 센다)
       this.emitMission(ctx.s);
     };
-    return { ids: run.map((c) => c.ownerId), keep, commit };
+    return { ids: [...run, ...outs].map((c) => c.ownerId), keep, commit };
   }
 
   // ── 막힌 일 카드를 윗등급에게 넘길지 묻기(결정 0027) ──
@@ -2114,7 +2249,8 @@ export class Orchestrator {
     const team = this.store.get('teams', ctx.s.teamId);
     if (!ladderOf(team)) return cards.map((card) => ({ card, to: [] }));
     const agents = this.store.all('agents');
-    return cards.map((card) => ({ card, to: ok(card) ? raiseTargets(team, agents, card.ownerId, ctx.mission.reviewerId, (a) => this.#usable(a)) : [] }));
+    // 방의 바깥 에이전트가 맡은 카드(결정 0038)는 윗등급 사다리에 없어서 넘길 후보가 없다
+    return cards.map((card) => ({ card, to: ok(card) && !outsideCard(card) ? raiseTargets(team, agents, card.ownerId, ctx.mission.reviewerId, (a) => this.#usable(a)) : [] }));
   }
 
   // 질문 창에 싣는 넘기기 보기(최대 둘): 보기 1 은 카드마다 첫 후보(같은 프로바이더 먼저), 보기 2 는 둘째 후보가 있는 카드가 있을 때만(그 카드는 둘째, 없는 카드는 첫 후보).
@@ -2250,6 +2386,8 @@ export class Orchestrator {
     const m = ctx.mission;
     const c = (m.cards || []).find((x) => x.id === id);
     if (!c) return { id, status: 'skipped' };
+    // 방의 바깥 에이전트가 끝남을 보고한 카드(결정 0038): 답 대신 그 보고(뒤 카드 프롬프트에는 표식 안 JSON 한 줄, 확인 안 됨)
+    if (outsideCard(c) && c.status === 'done' && c.outside?.report?.ok) return { id, status: 'done', title: c.title, outside: { name: c.outside.name || '', ok: true, text: c.outside.report.text || '' } };
     // 아직 판정하지 않았지만 깨끗하게 끝난 카드(결정 0037: 같은 물결의 다른 카드가 도는 동안 뒤 카드를 미리 시작할 때): 그 결과를 끝난 카드처럼 넘긴다.
     // 카드 상태는 그 물결 차례의 판정(#cardsAfter)이 정한다(여기서 바꾸지 않는다)
     const early = ['running', 'waiting'].includes(c.status) ? ctx.cardDone?.get(id) : null;
@@ -2261,6 +2399,240 @@ export class Orchestrator {
     const text = out?.text || [msg?.text, tailMsg?.text].filter(Boolean).join('\n\n');
     // 막혀서 뺀 카드(구멍, 사유 막힘)와 한도 대기에서 건너뛴 카드(결정 0019)는 뒤 카드에 결과가 없다고만 알린다
     return { id, status: c.by === 'blocked' ? 'blocked' : c.by === 'quota' ? 'skipped' : c.status, title: c.title, text, tail: c.tail || '' };
+  }
+
+  // 바깥 보고 뒤 이어가기(결정 0038): 이번 물결에서 바깥 보고를 기다려 받았고(ctx.outsideWaited) 자동 이어가기(m.outsideAuto, 사용자가 켬)가 꺼져 있으면,
+  // 다음 차례(next: 다음에 돌 단계 번호, 없으면 -1)가 앱 호출(팀원 카드가 있는 물결·기준 판정)일 때 "이어가기"를 누를 때까지 기다린다.
+  // 바깥 보고가 오는 때가 앱 AI 를 부르는 때를 정하지 않게 하려는 것이다. 다음이 바깥 카드만이면 표시를 남겨 두고 그 뒤 앱 호출 앞에서 묻는다.
+  // 이 대기는 끊긴 자리에 적지 않는다(꺼졌다 이어서 하면 사용자가 누른 이어서가 곧 이어가기다).
+  // 같은 물결 안에서 보고 뒤에 저절로 앱을 부르는 자리(끝 세 칸 다시 요청·일시 장애 자동 다시)도 그 앞에서 #outsideAsk 로 같은 대기를 건다.
+  // 한 물결에서 묻는 건 한 번: 이어가기 창과, 아직 안 본 보고 글을 같이 실은 질문 창(오류·막힘·한도 등, #hold 의 outsideCards)에 사용자가 답하면 그 보고를 본 것으로 센다.
+  // 대기를 걸기 전에 먼저 와 있던 이번 실행 중의 새 시도 보고도 같다(#outsideCard)
+  async #outsideGo(ctx, next) {
+    if (!ctx.outsideWaited || ctx.stopped || !ctx.mission) return;
+    const st = next >= 0 ? ctx.run.stages[next] : null;
+    const app = !!st && (st.mission === 'review' || (st.agentIds || []).some((id) => !String(id).startsWith('room:')));
+    if (!app) return;
+    await this.#outsideAsk(ctx, Math.max(0, next - 1));
+  }
+
+  // 바깥 보고 뒤 이어가기 대기(결정 0038): 보고를 기다려 받았고(ctx.outsideWaited) 자동 이어가기가 꺼져 있으면 "이어가기"를 기다린다.
+  // 창에는 이번에 받은(사용자가 아직 보지 않은) 보고만 보낸다(ctx.outsideSeen: 카드 id). 보고 글 전문도 같이(화면이 글로 펼쳐 보인다)
+  async #outsideAsk(ctx, i) {
+    const m = ctx.mission;
+    if (!ctx.outsideWaited || ctx.stopped || !m) return;
+    ctx.outsideWaited = false;
+    const seen = new Set(ctx.outsideSeen || []);
+    ctx.outsideSeen?.clear();
+    if (m.outsideAuto === true) return;
+    const cards = this.#outsideReports(m, seen);
+    m.status = 'waiting';
+    logLine(m, 'ask', tr('바깥 보고가 왔어. 앱 에이전트를 다시 부르기 전에 이어가기를 기다려.'));
+    this.emitMission(ctx.s);
+    const d = await this.#hold(ctx, 'waiting', { reason: 'mission', kind: 'outside', stageIndex: i, cards });
+    if (ctx.stopped || d.action !== 'more') { ctx.stopped = true; return; }
+    m.status = 'active';
+    userLine(m, 'answer', tr('바깥 보고 뒤 이어가기를 눌렀어.'));
+    this.emitMission(ctx.s);
+  }
+
+  // 창에 싣는 바깥 보고(결정 0038): seen(카드 id) 가운데 보고가 있는 카드마다 보고 글 전문(화면이 글로 펼쳐 보이고 보이지 않는 글자를 드러낸다)
+  #outsideReports(m, seen) {
+    return (m.cards || []).filter((c) => seen.has(c.id) && c.outside?.report)
+      .map((c) => ({ id: c.id, title: c.title, name: c.outside.name || '', ok: !!c.outside.report.ok, text: String(c.outside.report.text || '') }));
+  }
+
+  // 이어가기를 묻기 전에 뜬 다른 질문 창에 같이 실을 아직 안 본 바깥 보고(결정 0038): 보고를 기다려 받았고(ctx.outsideWaited) 자동 이어가기가 꺼져 있을 때,
+  // 오류·막힘·되풀이 상한(바깥 카드의 실패 보고 3번 포함)·호출 상한·사용량 한도·구독 한도 상한 질문에만. 일시정지·판정 뒤 묻기 등에는 싣지 않는다
+  #outsideShown(ctx, info) {
+    const m = ctx.mission;
+    if (!ctx.outsideWaited || !m || m.outsideAuto === true || !ctx.outsideSeen?.size) return [];
+    const fits = info.reason === 'mission' ? ['blocked', 'limit'].includes(info.kind) : ['error', 'cap', 'quota', 'limitcap'].includes(info.reason);
+    return fits ? this.#outsideReports(m, ctx.outsideSeen) : [];
+  }
+
+  // ── 방의 바깥 에이전트에게 맡긴 카드(결정 0038) ──
+  // 카드 담당이 room:<참가자 id> 이고 c.outside 에 과제 표시가 있다. 앱 CLI 를 띄우지 않고 방 과제(origin: 이 목표의 카드)로 맡겨 보고를 기다린다.
+  // 보고는 자료다: 카드의 답(outputs 의 text)으로 넣지 않고 c.outside.report 에만 두며, 뒤 카드·기준 판정에는 표식 안 JSON 한 줄(확인 안 됨)로만 간다
+
+  // 그 카드의 방·과제·참가자(방이 없으면 room null. 참가자는 과제를 맡은 사람, 과제가 없으면 카드에 적은 사람)
+  #outsideOf(m, c) {
+    const room = m?.room?.id ? this.rooms?.rooms.get(m.room.id) || null : null;
+    const task = room && c?.outside?.taskId ? room.tasks.find((t) => t.id === c.outside.taskId) || null : null;
+    const member = room ? room.members.find((x) => x.id === (task?.memberId || c?.outside?.memberId)) || null : null;
+    return { room, task, member };
+  }
+
+  // 다시 맡겨야 하는 과제: 지금 시도의 실패 보고를 이미 썼다(같은 시도에 다시 붙으면 같은 실패를 또 쓴다). → 그 과제 또는 null
+  #outsideRetry(ctx, c) {
+    const { task: t } = this.#outsideOf(ctx.mission, c);
+    return t && t.status !== 'cancelled' && t.report?.attempt === t.attempt && !t.report.ok && c.outside?.used === t.attempt ? t : null;
+  }
+
+  // 카드의 바깥 표시를 과제에 맞춘다(과제 번호·시도·상태·질문 중인가·마지막 소식·맡은 참가자). 질문 글은 방에만 둔다(목표에는 묻는 중이라는 표시만)
+  #outsideSync(c, t, member) {
+    Object.assign(c.outside, {
+      taskId: t.id, no: t.no, attempt: t.attempt, state: member?.cutAt ? 'cut' : t.status, quietFrom: t.quietFrom || t.updatedAt || null, ask: !!t.ask,
+      ...(member ? { memberId: member.id, name: member.name } : {}),
+    });
+  }
+
+  // 방에 올릴 과제(요약만, mission.js 의 outsideTask): 목표·기준·카드 조건과 필요한 앞 카드의 끝 요약. 내 PC 모델이 쓴 앞 카드는 요약도 싣지 않는다
+  // (답 메시지가 내 PC 모델이었거나, 답을 못 찾았는데 담당이 내 PC 모델·자동 라우팅이면 그렇게 본다). 가리기는 실행 기록 내보내기와 같은 함수(비밀값·작업 폴더·데이터 폴더·홈 경로)
+  #outsideJob(ctx, c) {
+    const { s } = ctx;
+    const m = ctx.mission;
+    const clean = exportCleaner({ secrets: this.secretValues?.() || [], roots: [m.cwd], dataDir: this.dirs?.home || '', home: os.homedir() });
+    const needs = (c.needs || []).map((id) => {
+      const n = (m.cards || []).find((x) => x.id === id);
+      if (!n) return { id, title: '', status: 'skipped' };
+      if (outsideCard(n)) return { id, title: n.title, status: n.status, outside: n.status === 'done' && n.outside?.report?.ok ? { name: n.outside.name || '', ok: true, text: n.outside.report.text || '' } : null };
+      const msgs = [n.msgId, n.tailMsgId].map((x) => (x ? s.messages.find((y) => y.id === x) : null)).filter(Boolean);
+      const a = this.store.get('agents', n.ownerId);
+      const local = msgs.length ? msgs.some(isLocalAnswer) : a?.provider === 'local' || a?.routing === 'auto';
+      return { id, title: n.title, status: n.by === 'blocked' ? 'blocked' : n.by === 'quota' ? 'skipped' : n.status, tail: n.tail || '', local };
+    });
+    // 바깥 카드만인 물결로 되돌려 "판정 피드백을 붙여 새 시도로"를 골랐으면(c.outside.renew) 통과하지 못한 기준과 검수자의 근거를 붙인다.
+    // 그 근거를 쓴 검수자(교차 검수면 둘 가운데 그 근거를 낸 쪽)가 내 PC 모델이면 근거는 빼고 기준 글만(localEvidence: 이 목표의 이번 회차 판정 답으로 본다)
+    let feedback = [];
+    if (c.outside?.renew) {
+      const from = s.messages.findIndex((x) => x.id === m.cardMsgId);
+      const localEv = localEvidence(m.criteria || [], s.messages.slice(from + 1).filter((x) => x.review), m.round || 0);
+      feedback = (m.criteria || []).filter((x) => x.status !== 'pass').map((x) => ({ id: x.id, text: x.text, ...(localEv.has(x.id) ? { evidence: '', local: true } : { evidence: x.evidence || '' }) }));
+    }
+    return outsideTask({ goal: m.goal, criteria: (m.criteria || []).map((x) => ({ id: x.id, text: x.text })), card: c, needs, feedback, clean });
+  }
+
+  // 바깥 카드 한 장(#together 가 부른다): 새 과제를 만들거나(없거나 취소됨), 앞 시도의 실패 보고를 이미 썼으면 다시 맡기고(새 시도), 열린 과제면 다시 붙는다.
+  // 이미 쓴 끝남 보고(되돌림·이어서 다시 도는 물결)와 꺼진 동안 온 지금 시도의 보고는 기다리지 않고 바로 쓴다.
+  // 기다리는 동안은 방 훅(onRoomTask)이 깨울 때마다 다시 본다: 보고가 오면 끝(끝남) 또는 오류(실패, 기존 오류 대기로), 방·과제·참가자가 없어지면 막힘(기존 막힘 질문으로).
+  // 소식이 없어도 저절로 실패로 보지 않는다(화면이 "소식 없음 N분"만 보인다). 그만이면 멈춘 결과
+  async #outsideCard(ctx, i, c) {
+    const { s } = ctx;
+    const m = ctx.mission;
+    const o = c.outside;
+    const agent = { id: c.ownerId, name: o.name || '' };
+    const save = () => { this.store.saveSessionNow(s); this.emitMission(s); };
+    const blocked = (reason) => { save(); return { agent, text: '', outside: { blocked: true, reason } }; };
+    const cutReason = () => tr('바깥 참가자 {name}이(가) 방에서 끊겨서 이 카드를 맡길 수 없어. 방 화면에서 다른 참가자에게 다시 맡긴 뒤 한 번 더를 누르거나, 받아들여 줘.', { name: o.name || '' });
+    const use = (t, fresh) => {
+      const rep = t.report;
+      o.report = { attempt: rep.attempt, ok: !!rep.ok, text: String(rep.text || ''), at: rep.at, n: rep.n };
+      o.used = rep.attempt;
+      if (fresh) logLine(m, 'card', rep.ok ? tr('{id}: 바깥 에이전트 {name}이(가) 끝남을 보고했어(확인 안 됨).', { id: c.id, name: o.name || '' }) : tr('{id}: 바깥 에이전트 {name}이(가) 실패를 보고했어.', { id: c.id, name: o.name || '' }));
+      save();
+      return rep.ok ? { agent, text: '', outside: { ok: true, name: o.name || '', text: o.report.text } }
+        : { agent, text: '', error: tr('바깥 에이전트가 과제 #{no}(시도 {attempt})를 못 했다고 보고했어. 보고 글은 방 화면에 있어.', { no: t.no, attempt: rep.attempt }), outside: { ok: false, name: o.name || '', text: o.report.text } };
+    };
+    let { room, task: t, member } = this.#outsideOf(m, c);
+    if (!room) return blocked(tr('방 "{name}"이(가) 없어서 이 카드를 맡길 수 없어.', { name: m.room?.name || '' }));
+    const live = t && t.status !== 'cancelled' && t.report?.attempt === t.attempt;
+    // 이미 쓴 끝남 보고는 다시 쓴다. 단 "판정 피드백을 붙여 새 시도로"를 골랐으면(o.renew) 새 시도로 다시 맡긴다
+    if (live && t.report.ok && o.used === t.attempt && !o.renew) return use(t, false);
+    // 아직 안 쓴 새 보고가 기다림을 걸기 전에 먼저 왔다(실행 중 방 화면에서 다시 맡긴 시도 등). 이번 실행 중에 온 보고면 기다려 받은 보고처럼 이어가기를 묻는다.
+    // 이 실행이 시작되기 전에 온 보고(앱이 꺼진 동안·끊긴 동안)는 묻지 않는다: 사용자가 누른 "이어서"가 곧 이어가기다(결정 0038)
+    if (live && o.used !== t.attempt) {
+      delete o.renew;
+      if ((Number(t.report.at) || 0) > (Number(ctx.run.startedAt) || 0)) { ctx.outsideWaited = true; (ctx.outsideSeen ||= new Set()).add(c.id); }
+      return use(t, true);
+    }
+    // 방에서 취소된 과제(앱이 꺼져 있었거나 이 카드 차례 전에): 저절로 새 과제를 만들지 않고 막힘으로 묻는다. "한 번 더"(o.again)를 골랐을 때만 새 과제로
+    if (o.taskId && (!t || t.status === 'cancelled') && !o.again) return blocked(tr('방에서 과제 #{no}이(가) 취소됐어. 새 과제로 다시 맡기려면 한 번 더를, 이 카드를 빼려면 받아들이기를 골라 줘.', { no: o.no || '' }));
+    if (!member || member.cutAt) return blocked(cutReason());
+    // 보낼 과제 글. 방 유출 검사(앱 토큰·지금 쓰는 참가 코드, 방의 "답하게 하기"와 같은 검사)는 자르기 전의 글과 자른 글 둘 다에: 걸리면 보내지 않고 막힘으로 묻는다
+    const leakWhy = tr('보낼 과제 글에 앱 토큰·설정의 비밀값이나 지금 쓰는 참가 코드가 보여서 방에 올리지 않았어.');
+    const jobOf = () => { const j = this.#outsideJob(ctx, c); return this.rooms.leaks(j.title, j.body, `${j.title}${j.body}`, j.full, ...j.checks) ? null : j; };
+    // 과제를 새로 냈거나 다시 맡겼다(새 시도): 카드 시작으로 세고, 앞 시도의 보고는 지운다(새 시도를 건너뛰거나 취소하면 완주 보고가 "보고 없이 끝남"이라고 하게)
+    const sent = () => { c.starts = (c.starts || 0) + 1; delete o.report; delete o.used; };
+    // 과제 만들기·다시 맡기기를 방이 거절하면(과제·참가자가 없어짐, 글이 너무 김 등) 던지지 않고 막힘으로 묻는다
+    try {
+      if (o.renew && t && t.status !== 'cancelled') {
+        const job = jobOf();
+        if (!job) return blocked(leakWhy);
+        t = this.rooms.reassign(room.id, t.id, { memberId: member.id, confirm: true, body: job.body }).task;
+        sent();
+        logLine(m, 'card', tr('{id}: 기준 판정 피드백을 붙여 과제 #{no}을(를) {name}에게 새 시도로 다시 맡겼어(시도 {attempt}).', { id: c.id, no: t.no, name: member.name, attempt: t.attempt }));
+      } else if (this.#outsideRetry(ctx, c)) {
+        t = this.rooms.reassign(room.id, t.id, { memberId: member.id, confirm: true }).task;
+        sent();
+        logLine(m, 'card', tr('{id}: 과제 #{no}을(를) {name}에게 다시 맡겼어(시도 {attempt}).', { id: c.id, no: t.no, name: member.name, attempt: t.attempt }));
+      } else if (!t || t.status === 'cancelled') {
+        const job = jobOf();
+        if (!job) return blocked(leakWhy);
+        t = this.rooms.createTask(room.id, { title: job.title, body: job.body, memberId: member.id, origin: { kind: 'goal', sessionId: s.id, missionId: m.id, cardId: c.id } });
+        sent();
+        logLine(m, 'card', tr('{id}: 방 "{room}"의 {name}에게 과제 #{no}로 맡겼어. 목표·기준·카드 조건과 앞 카드 요약만 보냈어.', { id: c.id, room: room.name, name: member.name, no: t.no }));
+      }
+    } catch (e) {
+      return blocked(tr('방이 과제를 받지 않았어: {error}', { error: String(e?.message || e) }));
+    }
+    delete o.renew;
+    delete o.again;
+    this.#outsideSync(c, t, member);
+    save();
+    for (;;) {
+      if (ctx.stopped) return { agent, text: '', stopped: true };
+      // 보고를 기다리는 카드를 건너뛰었다(건너뛰기, 결정 0038): 기다림을 끝내고 열린 과제는 방에서 취소한다. 카드는 건너뜀(#cardsAfter)
+      if (ctx.skipped.has(c.ownerId)) {
+        ctx.skipped.delete(c.ownerId);
+        ({ room, task: t } = this.#outsideOf(m, c));
+        if (room && t && ['waiting', 'accepted', 'blocked'].includes(t.status)) { try { this.rooms.cancelTask(room.id, t.id); } catch { /* 이미 닫힌 과제 */ } }
+        logLine(m, 'card', tr('{id}: 보고를 기다리던 바깥 카드를 건너뛰었어. 방의 과제 #{no}은(는) 취소했어.', { id: c.id, no: o.no || '' }));
+        save();
+        return { agent, text: '', stopped: true, skipped: true };
+      }
+      ({ room, task: t, member } = this.#outsideOf(m, c));
+      if (!room) return blocked(tr('방 "{name}"이(가) 없어서 이 카드를 맡길 수 없어.', { name: m.room?.name || '' }));
+      if (!t || t.status === 'cancelled') return blocked(tr('방에서 과제 #{no}이(가) 취소됐어. 새 과제로 다시 맡기려면 한 번 더를, 이 카드를 빼려면 받아들이기를 골라 줘.', { no: o.no || '' }));
+      this.#outsideSync(c, t, member);
+      if (t.report?.attempt === t.attempt && o.used !== t.attempt) { ctx.outsideWaited = true; (ctx.outsideSeen ||= new Set()).add(c.id); return use(t, true); }
+      if (!member || member.cutAt) return blocked(cutReason());
+      await new Promise((res) => ctx.outside.set(c.id, res));
+      ctx.outside.delete(c.id);
+    }
+  }
+
+  // 방 과제가 바뀌었다(Rooms 의 onTask 훅): 그 과제를 낸 목표 카드의 바깥 표시를 맞추고, 기다리는 카드를 깨운다.
+  // 살아 있는 실행이 없으면 저장된 세션의 표시만 맞춘다(이어서 할 때 #outsideCard 가 과제를 다시 본다)
+  onRoomTask(r, t) {
+    const o = t?.origin;
+    if (o?.kind !== 'goal') return;
+    const ctx = this.ctx.get(o.sessionId);
+    const s = ctx?.s || this.store.getSession(o.sessionId);
+    const m = s?.mission;
+    if (!m || m.id !== o.missionId || m.room?.id !== r.id) return;
+    // 끝난 목표(통과·받아들임·중지 등)의 카드 표시는 방 소식으로 바꾸지 않는다(살아 있거나 끊긴 목표만)
+    if (!['active', 'waiting', 'cut'].includes(m.status)) return;
+    const c = (m.cards || []).find((x) => x.id === o.cardId);
+    if (!c?.outside) return;
+    // 이 카드가 보낸 과제만(카드를 새로 맡겨 과제가 바뀌었으면 옛 과제의 소식은 받지 않는다). 과제를 막 만든 차례에는 카드에 아직 과제 id 가 없다
+    if (c.outside.taskId && c.outside.taskId !== t.id) return;
+    this.#outsideSync(c, t, r.members.find((x) => x.id === t.memberId) || null);
+    this.store.saveSessionNow(s);
+    this.emitMission(s);
+    ctx?.outside?.get(c.id)?.();
+  }
+
+  // 세션을 지울 때(결정 0038): 그 세션 목표의 카드가 방에 낸 열린 과제를 취소한다(끊긴 목표는 도는 실행이 없어서 목표 끝의 취소가 없다)
+  outsideDrop(sessionId) {
+    const s = this.ctx.get(sessionId)?.s || this.store.getSession(sessionId);
+    if (s?.mission) this.#outsideCancel(s.mission);
+  }
+
+  // 기다리는 바깥 카드를 모두 깨운다(그만·앱 끄기: 깨어나면 ctx.stopped 를 보고 끝난다)
+  #outsideWake(ctx) {
+    for (const wake of [...(ctx?.outside?.values() || [])]) wake();
+  }
+
+  // 열린 바깥 과제 취소(그만·끊긴 목표 버리기·목표 끝): 이 목표의 카드가 보낸 과제 가운데 아직 열린 것. 앱 끄기는 취소하지 않는다(이어서 할 때 다시 붙는다)
+  #outsideCancel(m) {
+    const room = m?.room?.id ? this.rooms?.rooms.get(m.room.id) : null;
+    if (!room) return;
+    for (const c of m.cards || []) {
+      const t = c.outside?.taskId ? room.tasks.find((x) => x.id === c.outside.taskId) : null;
+      if (!t || !['waiting', 'accepted', 'blocked'].includes(t.status)) continue;
+      try { this.rooms.cancelTask(room.id, t.id); c.outside.state = 'cancelled'; } catch { /* 이미 닫힌 과제 */ } // 끝난 목표는 방 소식으로 표시를 바꾸지 않아서 여기서 적는다
+    }
   }
 
   // 카드가 기다린 앞 카드 가운데 결과 없이 끝난 것(구멍·막힘·건너뜀. 한도로 건너뛴 카드·받아들인 막힘 포함, #cardResult 의 상태로). 실패를 "넘겨받음"으로 적을 때 본다(결정 0022)
@@ -2391,6 +2763,12 @@ export class Orchestrator {
       if (msg) c.msgId = msg.id;
       if (r.tailMsgId) c.tailMsgId = r.tailMsgId;
       if (r.error && c.by === 'quota' && c.status === 'hole') { count.hole++; continue; } // 한도 대기에서 건너뛴 카드(결정 0019): 구멍 그대로
+      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 끝남 보고면 끝(꼬리 없음. 보고는 c.outside.report 에만 있고 답으로 세지 않는다), 막혔으면(방·참가자·과제가 없어짐) 막힘
+      if (outsideCard(c) && !r.error && !r.stopped) {
+        delete c.tail; delete c.left;
+        if (r.outside?.ok) { c.status = 'done'; delete c.reason; count.done++; continue; }
+        if (r.outside?.blocked) { c.status = 'blocked'; c.reason = r.outside.reason || ''; count.blocked++; continue; }
+      }
       if (r.error || r.stopped || r.skipped || !String(r.text || '').trim()) { c.status = 'skipped'; dropTail(c); count.skipped++; continue; }
       // 막힘을 받아들인 답(끊겼다 이어서 다시 모은 결과): 구멍(사유 막힘) 그대로
       if (msg?.blockedBlock?.accepted || findMsg(r.tailMsgId)?.blockedBlock?.accepted) { c.status = 'hole'; c.by = 'blocked'; dropTail(c); count.hole++; continue; }
@@ -2399,6 +2777,8 @@ export class Orchestrator {
       delete c.reason;
       if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; } else need.push({ c, r });
     }
+    // 바깥 보고를 기다려 받은 물결이면 끝 세 칸 다시 요청(앱 호출) 앞에서 이어가기를 기다린다(결정 0038)
+    if (need.length && !ctx.stopped) await this.#outsideAsk(ctx, i);
     if (need.length && !ctx.stopped) {
       const owners = need.map((x) => x.c.ownerId);
       logLine(m, 'card', tr('{ids}: 끝의 세 칸(바꾼 파일·다음 카드가 알아야 할 것·남은 것)이 다 있지 않아서 한 번 다시 요청했어.', { ids: need.map((x) => x.c.id).join(', ') }));
@@ -2456,7 +2836,12 @@ export class Orchestrator {
     if (!BLOCK_ACCEPTS[st.meeting ? 'meeting' : st.mission === 'cards' ? 'cards' : 'work'].includes('oc-blocked')) return [];
     const m = ctx.mission;
     const find = (id) => (id ? ctx.s.messages.find((x) => x.id === id) : null);
-    return (ctx.outputs[i] || []).filter((r) => !r.error && !r.stopped && !r.limited && !r.carried && r.text).map((r) => {
+    // 방의 바깥 카드가 막힘(방·참가자·과제가 없어졌거나 보낼 과제에 비밀값이 보임, 결정 0038): 코드가 쓴 이유로 묻는다(받아들이기·한 번 더·그만). 이유는 코드 글이라 막힘 블록이 아니다
+    const outside = st.mission === 'cards' ? (ctx.outputs[i] || []).filter((r) => r.outside?.blocked && !r.carried && !r.limited).map((r) => {
+      const card = (m.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(r.agent?.id));
+      return card ? { agentId: card.ownerId, name: card.outside?.name || r.agent?.name || '', reason: r.outside.reason || '', kind: '', msgId: null, card: card.id, title: card.title, outside: true } : null;
+    }).filter(Boolean) : [];
+    return [...outside, ...(ctx.outputs[i] || []).filter((r) => !r.error && !r.stopped && !r.limited && !r.carried && r.text).map((r) => {
       const b = parseBlocked(r.text);
       if (!b) return null;
       // 화면이 그 자리를 감추고 "막힘: 이유"로 보여 준다(꼬리 다시 쓰기 답에서 막혔으면 그 답에)
@@ -2467,7 +2852,7 @@ export class Orchestrator {
       const card = st.mission === 'cards' ? (m.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(r.agent?.id)) : null;
       // kind: 에이전트가 블록에 적은 막힘의 종류(모르거나 없으면 unknown, 결정 0022)
       return { agentId: String(r.agent?.id || ''), name: r.agent?.name || '', reason: b.reason, kind: b.kind, msgId: msg?.id || null, ...(card ? { card: card.id, title: card.title } : {}) };
-    }).filter(Boolean);
+    }).filter(Boolean)];
   }
 
   // 막혔다(oc-blocked): 기준 판정으로 넘기지 않고 묻는다(판정 질문 틀, 이유를 같이 보여 준다). 받아들이기 = 막힌 담당·카드만 빼고(카드는 구멍, 사유 막힘) 나머지 결과로 검수까지 /
@@ -2509,7 +2894,11 @@ export class Orchestrator {
         if (c) { c.status = 'hole'; c.by = 'blocked'; c.reason = b.reason; delete c.tail; delete c.left; }
       }
       userLine(m, 'answer', tr('받아들이기를 골랐어. 막힌 일은 빼고({names}) 나머지 결과로 기준 판정까지 가.', { names: items.map((b) => b.card || b.name).join(', ') })).fail = 'hole';
-    } else userLine(m, 'answer', tr('막힌 일을 한 번 더 하기를 골랐어.'));
+    } else {
+      // 방에서 취소된 바깥 카드(결정 0038): "한 번 더"를 골랐을 때만 새 과제로 맡긴다(#outsideCard 가 o.again 을 보고 지운다)
+      for (const c of cards) if (c?.outside && outsideCard(c)) { const { task } = this.#outsideOf(m, c); if (!task || task.status === 'cancelled') c.outside.again = true; }
+      userLine(m, 'answer', tr('막힌 일을 한 번 더 하기를 골랐어.'));
+    }
     this.emitMission(ctx.s);
     return d.action;
   }
@@ -2553,7 +2942,9 @@ export class Orchestrator {
       // 호출 상한은 그 단계가 쓸 호출 수로 본다: 보통 단계는 인원, 회의를 여는 단계는 회의 호출 수 식(결정 0017. 준비 회의와 같다). 이어서 하는 첫 바퀴는 다시 돌릴 사람 수
       // 두 갈래 카드에서 끊긴 회의 단계(결정 0031)는 회의를 다시 돌지 않는다(요약을 쓸 때 그 수로 따로 본다)
       const forkWait = !first && !ids && st.meeting && this.#forkPend(ctx, i);
-      const need = forkWait ? 0 : first?.ids ? first.ids.length : st.meeting && !ids ? meetingCalls(st.agentIds.length, st.meeting.rounds) : (ids || st.agentIds).length;
+      // 방의 바깥 에이전트가 맡은 카드(담당 id 가 room: 으로 시작, 결정 0038)는 앱 호출이 아니라 세지 않는다
+      const appIds = (list) => list.filter((id) => !String(id).startsWith('room:'));
+      const need = forkWait ? 0 : first?.ids ? appIds(first.ids).length : st.meeting && !ids ? meetingCalls(st.agentIds.length, st.meeting.rounds) : appIds(ids || st.agentIds).length;
       // 이 단계에서 이미 끝내 그대로 쓰는 답(이어서 한 첫 바퀴·막힘 "한 번 더"의 다음 바퀴): 상한 질문에서 끊겨도 끊긴 자리에 남겨 그 사람은 다시 돌지 않는다(결정 0019 와 같다)
       const kept = [...(first?.keep || []).flatMap((o) => [o.msgId, o.tailMsgId]).filter(Boolean), ...(pass === 0 ? preDone() : [])];
       if (!first?.wait && !(await this.#capCheck(ctx, i, need, 'work', back, first?.quota ? first.ids : null, pass > 0, kept))) return;
@@ -2945,7 +3336,7 @@ export class Orchestrator {
   // 판정 뒤에 사용자에게 묻는다(kind: 'verdict' 남은 기준 / 'notes' 안 쓴 추가 지시). 답: 'accept' | 'more' | 'stop'.
   // more 는 되돌릴 수 있을 때만 받는다(검수자가 없으면 판정 대기에서는 못 고른다). reviewer: 검수자가 있는지(없으면 다시 해도 판정 없이 다시 묻는다).
   // noReturn: 되돌릴 기준이 없어서 "한 번 더"를 내지 않음(교차 검수에서 남은 기준을 보류함, 결정 0032. 질문 창이 그 까닭을 말한다)
-  async #missionAsk(ctx, kind, i, more, reviewer, noReturn = false) {
+  async #missionAsk(ctx, kind, i, more, reviewer, noReturn = false, outsideOnly = false) {
     const m = ctx.mission;
     // 남은 기준: 교차 검수의 한 명만 봄(one)·판정 카드에서 사용자가 정한 것(user)도 같이(질문 창의 기준 줄에 표시)
     const left = (m.criteria || []).filter((c) => c.status !== 'pass').map((c) => ({ id: c.id, text: c.text, status: c.status, evidence: c.evidence || '', ...(c.one ? { one: c.one } : {}), ...(c.user ? { user: { ...c.user } } : {}) }));
@@ -2956,14 +3347,16 @@ export class Orchestrator {
     this.emitMission(ctx.s);
     this.#missionAt(ctx, { stageIndex: i, phase: 'review', wait: { reason: 'mission', kind } });
     // 남은 일(기준 밖)과 바뀌면 안 되는 것을 어긴 것(결정 0015 개정)도 같은 질문 창에 보인다(남은 일은 막지 않는다)
-    const d = await this.#hold(ctx, 'waiting', { reason: 'mission', kind, stageIndex: i, round: m.round || 0, left, notes, ...(more ? {} : { more: false }), ...(reviewer ? {} : { reviewer: false }), ...(noReturn ? { noReturn: true } : {}),
+    // outsideOnly: 되돌릴 물결이 방의 바깥 카드만(결정 0038). 화면이 "판정 피드백을 붙여 새 시도로 다시 맡기기"·"그대로 끝내기"로 보인다
+    const d = await this.#hold(ctx, 'waiting', { reason: 'mission', kind, stageIndex: i, round: m.round || 0, left, notes, ...(more ? {} : { more: false }), ...(reviewer ? {} : { reviewer: false }), ...(noReturn ? { noReturn: true } : {}), ...(outsideOnly ? { outsideOnly: true } : {}),
       ...(m.extras?.length ? { extras: [...m.extras] } : {}), ...(m.keepBroken?.length ? { keepBroken: [...m.keepBroken] } : {}),
       ...(kind === 'verdict' && m.noProgress ? { noProgress: true } : {}), // 진전 없음(결정 0028): 질문 창에 코드의 한 줄
       // 일 카드(결정 0018): 되돌릴 마지막 카드 단계에 조사·확인 카드만 있으면 "한 번 더"를 골라도 고치는(만들기·글) 카드가 돌지 않는다고 알린다
       ...(this.#noFixer(ctx) ? { noFixer: true } : {}) });
     if (ctx.stopped || d.action === 'stop') { ctx.stopped = true; return 'stop'; }
     m.status = 'active';
-    userLine(m, 'answer', d.action === 'accept' ? tr('받아들이기를 골랐어.') : kind === 'notes' ? tr('추가 지시를 반영해서 한 번 더 하기를 골랐어.') : tr('한 번 더 고치기를 골랐어.'));
+    userLine(m, 'answer', d.action === 'accept' ? (outsideOnly ? tr('그대로 끝내기를 골랐어.') : tr('받아들이기를 골랐어.')) : kind === 'notes' ? tr('추가 지시를 반영해서 한 번 더 하기를 골랐어.')
+      : outsideOnly ? tr('판정 피드백을 붙여 바깥 카드를 새 시도로 다시 맡기기를 골랐어.') : tr('한 번 더 고치기를 골랐어.'));
     this.emitMission(ctx.s);
     return d.action;
   }
@@ -3020,7 +3413,12 @@ export class Orchestrator {
       const accepted = (o) => [o.msgId, o.tailMsgId].map((id) => (id ? s.messages.find((y) => y.id === id) : null)).find((y) => y?.blockedBlock?.accepted);
       // 바꿨다고 적은 파일이 실제로는 안 바뀐 카드(결정 0025): 그 결과 위에 코드가 확인한 한 줄
       const proof = (o) => { const id = cardIdOf(x, o); return !!id && !!(m.cards || []).find((c) => c.id === id)?.proof; };
-      return [...outs.map((o) => { const a = accepted(o); return a ? { label: labelOf(x, o), name: o.agent?.name || '', blocked: a.blockedBlock.reason || '' } : { label: labelOf(x, o), name: o.agent?.name || '', text: o.text, ...(proof(o) ? { proof: true } : {}) }; }), ...skippedCards];
+      // 방의 바깥 에이전트가 맡아 끝남을 보고한 카드(결정 0038): 그 보고를 표식 안 JSON 한 줄로(확인 안 됨. 판정 규칙에 "바깥 보고만으로 pass 를 주지 말 것"이 붙는다)
+      // 실패 보고를 받아들인 카드(막힘 + limited)도 그 마지막 실패 보고를 같은 줄로(success false. 검수자가 그 일을 하지 않은 것으로 보게)
+      const outside = x.mission === 'cards' ? (m.cards || []).filter((c) => (x.cardIds || []).includes(c.id) && outsideCard(c) && c.outside?.report
+        && ((c.status === 'done' && c.outside.report.ok) || (c.status === 'blocked' && c.limited && !c.outside.report.ok)))
+        .map((c) => ({ label: `${x.label} · ${c.id}`, name: c.outside.name || '', outside: { name: c.outside.name || '', ok: !!c.outside.report.ok, text: c.outside.report.text || '' } })) : [];
+      return [...outs.map((o) => { const a = accepted(o); return a ? { label: labelOf(x, o), name: o.agent?.name || '', blocked: a.blockedBlock.reason || '' } : { label: labelOf(x, o), name: o.agent?.name || '', text: o.text, ...(proof(o) ? { proof: true } : {}) }; }), ...outside, ...skippedCards];
     });
     const ids = m.criteria.map((c) => c.id);
     const textOf = new Map(m.criteria.map((c) => [c.id, c.text]));
@@ -3273,6 +3671,9 @@ export class Orchestrator {
     const cards = ctx.missionTurn === 'work' && st?.mission === 'cards' && ctx.mission === ctx.s.mission;
     const one = async (aid) => {
       if (!cards) return this.#runAgent(ctx, stageIdx, aid, feedback);
+      // 방의 바깥 에이전트가 맡은 카드(결정 0038): 앱 CLI 를 띄우지 않고 방 과제로 맡겨 보고를 기다린다(미리 시작 대상도 아니다)
+      const oc = String(aid).startsWith('room:') ? (ctx.mission.cards || []).find((x) => (st.cardIds || []).includes(x.id) && x.ownerId === String(aid) && outsideCard(x)) : null;
+      if (oc) return this.#outsideCard(ctx, stageIdx, oc);
       if (this.#aheadBusy(ctx, aid)) await this.#claim(ctx, aid);
       const c = ctx.tailAsk ? null : (ctx.mission.cards || []).find((x) => (st.cardIds || []).includes(x.id) && x.ownerId === String(aid));
       if (c) ctx.cardDone.delete(c.id);
@@ -3338,10 +3739,12 @@ export class Orchestrator {
 
   // 지금 미리 시작을 볼 때인가(묻지 않고 바로 아는 것만): 목표 일 실행의 카드 물결이 앞으로 가며 도는 중(되돌림 아님)이고, 그만·일시정지 요청·열린 질문(hold)·
   // 에이전트가 사용자에게 묻는 질문 창(ctx.asks: 카드 답의 질문 블록·진행자가 사용자에게 묻는 것·작은 회의 허락)·끝 세 칸 다시 요청이 없고,
+  // 바깥 보고를 받고 아직 이어가기를 기다리는 중(결정 0038: 자동 이어가기가 꺼져 있으면 그 보고 뒤의 새 앱 호출은 이어가기 뒤에)이 아니고,
   // 지금 물결에 아직 도는 카드가 있다(물결이 다 끝나면 다음 물결이 지금처럼 시작한다)
   #aheadOpen(ctx) {
     const m = ctx.mission;
     if (this.closing || ctx.stopped || ctx.pauseRequested || ctx.run.hold || ctx.asks?.size || ctx.tailAsk || ctx.missionTurn !== 'work' || !m || m !== ctx.s.mission || m.work !== 'cards') return false;
+    if (ctx.outsideWaited && m.outsideAuto !== true) return false;
     if (!Number.isInteger(ctx.aheadWave) || ctx.run.stageIndex !== ctx.aheadWave) return false;
     return this.#aheadWaveRunning(ctx).length > 0;
   }
@@ -4322,6 +4725,10 @@ export class Orchestrator {
   }
 
   #hold(ctx, status, info) {
+    // 아직 보지 않은 바깥 보고(결정 0038): 이어가기를 묻기 전에 다른 질문 창(오류·막힘·되풀이 상한·호출 상한·한도)이 먼저 뜨면 그 창에 보고 글을 같이 싣는다(outsideCards).
+    // 실은 창에 사용자가 답하면 그 보고를 본 것으로 센다. 싣지 않은 창(일시정지 등)의 답은 세지 않아서 뒤에 이어가기를 묻는다
+    const shown = this.#outsideShown(ctx, info);
+    if (shown.length) info = { ...info, outsideCards: shown };
     ctx.run.status = status;
     ctx.run.hold = { ...info, at: info.at ?? Date.now() }; // at 을 주면 같은 대기로 본다(한도 대기에서 자동 이어서를 고른 뒤 다시 띄울 때. 결정 0019)
     if (info.reason === 'approve' || info.reason === 'error') {
@@ -4335,6 +4742,8 @@ export class Orchestrator {
         ctx.gate = null;
         ctx.run.status = 'running';
         ctx.run.hold = null;
+        // 바깥 보고 글을 같이 보여 준 질문에 사용자가 답했으면(그만·타이머의 자동 이어서는 빼고) 그 보고를 본 뒤의 이어가기로 센다(결정 0038: 한 물결에서 두 번 묻지 않는다)
+        if (shown.length && d && !d.auto && d.action !== 'stop') { ctx.outsideWaited = false; ctx.outsideSeen?.clear(); }
         // 승인·오류 대기 중에 중지하면 사무실 표시(손들기·결정 필요)도 풀어 준다
         if (d?.action === 'stop' && (info.reason === 'approve' || info.reason === 'error' || info.reason === 'quota')) { // 한도 대기(결정 0019)도 오류 대기처럼
           for (const id of ctx.run.stages[info.stageIndex].agentIds) this.#state(ctx.s.id, id, 'idle', tr('중지됨'));
@@ -6143,6 +6552,7 @@ ${lead.reply}`;
       const reason = ctx.run.hold?.reason;
       if (reason && !ALLOWED[reason]?.includes(d.action)) return false;
       if (reason === 'mission' && d.action !== 'stop' && (d.action === 'judge') !== (ctx.run.hold?.kind === 'split')) return false;
+      if (reason === 'mission' && ctx.run.hold?.kind === 'outside' && d.action !== 'more' && d.action !== 'stop') return false; // 바깥 보고 뒤 이어가기(결정 0038): 이어가기·그만만
       if (d.action === 'raise' && !this.#raiseOffered(ctx.run.hold, d.to)) return false; // 고른 후보가 지금 질문 창의 보기에 있어야 한다(지금도 후보인지는 #raiseAsk 가 다시 본다)
       if (d.action === 'more' && ctx.run.hold?.more === false) return false; // 되돌릴 수 없는 대기(검수자가 없는 팀의 판정 대기)
       if (d.action === 'later' && (!ctx.run.hold?.canAuto || ctx.run.hold?.autoAt)) return false; // 시각을 모르거나, 자동 횟수를 다 썼거나, 이미 골랐다
@@ -6244,6 +6654,7 @@ ${lead.reply}`;
         for (const w of [...ctx.asks.values()]) w.done({ stop: true });
         for (const { handle } of ctx.handles.values()) handle.stop();
         this.#wake(ctx); // 같은 사람이 비기를 기다리던 진행자 답·작은 회의도 멈춘다(#claim)
+        this.#outsideWake(ctx); // 방의 바깥 카드를 기다리던 것도(결정 0038. 열린 과제 취소는 목표가 끝날 때 #missionEnd 가)
         gate({ action: 'stop' });
         return { ok: true };
       case 'skip': {
@@ -6253,6 +6664,15 @@ ${lead.reply}`;
         const asking = [...ctx.asks.values()].filter((w) => (agentId ? w.agentId === agentId : !early(w.agentId)));
         for (const w of asking) { ctx.skipped.add(w.agentId); w.done({ stop: true }); }
         if (asking.length && agentId) return { ok: true };
+        // 방의 바깥 카드(담당 room:…, 결정 0038): 보고를 기다리는 중일 때만 건너뛴다(기다림을 깨우면 #outsideCard 가 열린 과제를 취소하고 건너뜀으로 끝낸다)
+        const outWait = (id) => (ctx.mission?.cards || []).find((c) => c.ownerId === String(id) && ctx.outside?.has(c.id));
+        if (agentId && String(agentId).startsWith('room:')) {
+          const c = outWait(agentId);
+          if (!c) return { ok: false, reason: tr('그 바깥 카드는 지금 보고를 기다리는 중이 아니야.') };
+          ctx.skipped.add(c.ownerId);
+          ctx.outside.get(c.id)?.();
+          return { ok: true };
+        }
         // 특정 에이전트 건너뛰기: 실행 중이거나 한도가 풀리길 기다리는 중일 때만. 이미 끝났으면 아무것도 안 함(단계 게이트를 건드리지 않음)
         if (agentId) {
           const h = ctx.handles.get(agentId);
@@ -6263,8 +6683,10 @@ ${lead.reply}`;
           return { ok: true };
         }
         const ids = [...ctx.handles.keys()].filter((id) => !early(id));
-        if (ids.length) {
+        const outs = [...(ctx.outside?.keys() || [])].map((id) => (ctx.mission?.cards || []).find((c) => c.id === id)).filter(Boolean); // 보고를 기다리는 바깥 카드도
+        if (ids.length || outs.length) {
           for (const id of ids) { ctx.skipped.add(id); ctx.handles.get(id).handle.stop(); }
+          for (const c of outs) { ctx.skipped.add(c.ownerId); ctx.outside.get(c.id)?.(); }
           return { ok: true };
         }
         return { ok: gate({ action: 'skip' }) };
@@ -6331,6 +6753,7 @@ ${lead.reply}`;
       for (const { handle } of ctx.handles.values()) { try { handle.stop(); } catch { /* 무시 */ } }
       for (const w of [...ctx.asks.values()]) w.done({ stop: true });
       this.#wake(ctx);
+      this.#outsideWake(ctx); // 방의 바깥 과제는 취소하지 않는다(이어서 할 때 같은 과제에 다시 붙는다, 결정 0038)
       if (ctx.gate) ctx.gate({ action: 'stop' });
       // 앱을 끄는 중이면 실행이 정리되기 전에 저장소가 닫힌다. 사용자 말은 지금 기억에 넣고, 넣었다는 표시도 같이 저장되게 한다
       this.#remember(ctx.s, ctx.userMsg);

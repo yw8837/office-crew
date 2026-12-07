@@ -719,7 +719,7 @@ test('답·초안에 지금 쓰는 참가 코드나 앱 토큰이 들었으면 �
   for (const text of [`설정은 ${c2} 이야`, '토큰 APP-TOKEN-123 확인']) {
     const lr = await run('reply', text);
     assert.equal(lr.ok, false, text);
-    assert.match(lr.error, /참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어/);
+    assert.match(lr.error, /참가 코드나 앱 토큰·설정의 비밀값이 들어 있어서 방에 올리지 않았어/);
     assert.ok(!lr.error.includes(c2) && !lr.error.includes('APP-TOKEN-123'), '오류 글에 그 값을 싣지 않는다');
   }
   assert.equal(rooms.posts(r.id).filter((p) => p.from === 'agent').length, 0);
@@ -761,7 +761,7 @@ test('유출 검사는 모양을 바꾼 값도 잡는다: 토큰을 띄우기·�
   for (const [name, v] of Object.entries(variants)) {
     const lr = await run('reply', `설정 값은 ${v} 이야`);
     assert.equal(lr.ok, false, `답: ${name}`);
-    assert.match(lr.error, /참가 코드나 앱 토큰이 들어 있어서 방에 올리지 않았어/);
+    assert.match(lr.error, /참가 코드나 앱 토큰·설정의 비밀값이 들어 있어서 방에 올리지 않았어/);
     assert.ok(!lr.error.includes(v) && !lr.error.includes(TOKEN) && !lr.error.includes(hex), '오류 글에 그 값을 싣지 않는다');
   }
   assert.equal(rooms.posts(r.id).filter((p) => p.from === 'agent').length, 0);

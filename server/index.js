@@ -251,8 +251,28 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const phone = new PhoneNotify({ store, bus, onError: () => bus.emit('settings', publicSettings()) });
   const token = loadToken(home);
   // 방(결정 0035): 바깥 에이전트가 참가 코드로 들어오는 곳. 앱 토큰과 다른 길(아래 /api/room-bridge/)로만 닿는다
-  // secrets: 방에 올리기 전에 "답하게 하기"의 답에서 찾는 값(앱 토큰. 참가 코드는 방이 해시로 찾는다)
-  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: () => [token] });
+  // secrets: 방에 올리기 전에 "답하게 하기"의 답·초안과 바깥 카드의 과제 글에서 찾는 값(참가 코드는 방이 해시로 찾는다): 앱 토큰과 설정의 비밀값
+  // (API 키·API 프로필 키·알림 주소, ACP 에이전트·커넥터의 비밀값 이름인 환경 변수·헤더 값). 흔한 글과 우연히 맞아 올리기를 막지 않게 앱 토큰 말고는 LEAK_MIN 자 이상만
+  const LEAK_MIN = 16;
+  const leakSecrets = () => {
+    const st = store.settings;
+    const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
+    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+      ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
+      .map((x) => String(x ?? '')).filter((x) => x.length >= LEAK_MIN)])];
+  };
+  const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: leakSecrets });
+  // 목표의 바깥 카드(결정 0038): 오케스트레이터가 방에 과제를 내고, 방 과제가 바뀌면 그 카드를 깨운다
+  orch.rooms = rooms;
+  rooms.onTask = (r, t) => orch.onRoomTask(r, t);
+  // 설정의 비밀 값(API 키·API 프로필 키·알림 주소·ACP 에이전트와 커넥터의 환경 변수·헤더 값 8자 이상)과 앱 토큰. 실행 기록 내보내기와 바깥 카드 과제의 가리기가 같이 쓴다
+  const secretValues = () => {
+    const st = store.settings;
+    const long = (o) => Object.values(o || {}).map(String).filter((v) => v.length >= 8);
+    return [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+      ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
+  };
+  orch.secretValues = secretValues;
   let actualPort = port;
 
   const publicSettings = () => {
@@ -595,6 +615,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       orch.ctx.get(id).queue.length = 0; // 대기열 메시지가 삭제 뒤에 다시 실행되지 않게
       orch.control(id, { action: 'stop' });
     }
+    orch.outsideDrop(id); // 그 세션 목표가 방에 낸 열린 과제를 취소한다(끊긴 목표도, 결정 0038)
     store.deleteSession(id);
     bus.emit('sessionDeleted', { id });
     return { ok: true };
@@ -670,6 +691,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/sessions/([\\w-]+)/mission/cancel', async (req, url, [id]) => { const b = await readJson(req); return orch.cancelMission(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/discard', async (req, url, [id]) => { const b = await readJson(req); return orch.discardMission(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/resume', async (req, url, [id]) => { const b = await readJson(req); return orch.resumeMission(id, b); });
+  // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기, 바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). 화면의 사용자 요청으로만
+  route('POST', '/api/sessions/([\\w-]+)/mission/card-owner', async (req, url, [id]) => { const b = await readJson(req); return orch.cardOwner(id, b); });
+  route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });
   // 완주 보고를 프로젝트 기억에 넣기({ on: true })·빼기({ on: false }). 결정 0025
   route('POST', '/api/sessions/([\\w-]+)/report/([\\w-]+)/memory', async (req, url, [id, mid]) => { const b = await readJson(req); return orch.reportMemory(id, mid, b.on !== false); });
   // 실행 기록 내보내기(결정 0030): 이 세션의 지금 목표 하나(새 목표가 끝난 목표를 덮어써서 지난 목표는 없다). body=1 이면 답·요청 글도.
@@ -679,9 +703,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (!s) throw new HttpError(404, tr('세션 없음'));
     if (!s.mission || s.mission.id !== mid) throw new HttpError(404, tr('그 목표의 기록이 없어. 내보내기는 이 세션의 지금 목표만 돼.'));
     const st = store.settings;
-    const long = (o) => Object.values(o || {}).map(String).filter((v) => v.length >= 8);
-    const secrets = [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
-      ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
+    const secrets = secretValues();
     return exportRun({ s, m: s.mission, nameOf: (aid) => store.get('agents', aid)?.name || aid, body: url.searchParams.get('body') === '1', secrets,
       roots: [s.mission.cwd, s.cwd || st.defaultCwd || path.join(dirs.workspaces, s.id)], dataDir: dirs.home, home: os.homedir(), appVersion: VERSION }); // 작업 폴더는 cwdOf 처럼 고르되 만들지 않는다
   });
@@ -1054,7 +1076,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/storage/cleanup', async (req) => {
     const b = await readJson(req);
     let r;
-    try { r = await cleanup(dirs, store, b); } catch (e) { throw new HttpError(400, e.message); }
+    try { r = await cleanup(dirs, store, { ...b, drop: (sid) => orch.outsideDrop(sid) }); } catch (e) { throw new HttpError(400, e.message); }
     if (b.target === 'sessions-older') bus.emit('sessionsReset', {});
     return r;
   });

@@ -147,6 +147,7 @@ export function raiseChoices(hold) {
 }
 // 막힘·카드 되풀이 상한 질문 창의 번호 키(보기 순서 그대로): 1 받아들이기 · 2 한 번 더 · 3·4 윗등급에게 넘기기 보기. → [[동작, 덧붙일 값]] 또는 null(그 질문이 아님)
 export function gateKeys(hold) {
+  if (hold?.reason === 'mission' && hold.kind === 'outside') return [['more', {}]]; // 바깥 보고 뒤 이어가기(결정 0038): 1 이어가기
   if (hold?.reason !== 'mission' || (hold.kind !== 'blocked' && hold.kind !== 'limit')) return null;
   return [['accept', {}], ['more', {}], ...raiseChoices(hold).map((o) => ['raise', { to: o.to }])];
 }
@@ -162,7 +163,9 @@ export function stageModel(input = {}) {
   const { run = null, live = {}, mission = null, questions = [], agents = [], team = null, solo = null, conn = 'ok', now = Date.now(), prev = null, request = '', subs = {} } = input;
   const names = new Map((agents || []).map((a) => [String(a.id), a.name || String(a.id)]));
   const known = (id) => names.has(String(id));
-  const nameOf = (id) => names.get(String(id)) || t('삭제된 에이전트');
+  // 방의 바깥 참가자가 맡은 카드의 담당(room:<참가자 id>, 결정 0038)은 지워진 에이전트가 아니라 바깥 참가자 이름으로
+  const outsideName = (id) => (String(id).startsWith('room:') ? (mission?.cards || []).find((c) => c.ownerId === String(id) && c.outside)?.outside.name : null);
+  const nameOf = (id) => names.get(String(id)) || (outsideName(id) ? t('바깥: {name}', { name: outsideName(id) }) : t('삭제된 에이전트'));
   const liveOf = (id) => (live && live[id]) || null;
   const active = !!run && !run.endedAt && ACTIVE.has(run.status);
   const hold = active && run.status === 'waiting' ? run.hold || null : null;
@@ -292,11 +295,12 @@ export function stageModel(input = {}) {
     else if (hold.reason === 'mission') {
       const k = hold.kind;
       // split: 교차 검수의 판정 카드(결정 0032). 문 자리는 판정과 같이 검수 역 뒤
-      const title = k === 'notes' ? t('추가 지시 반영') : k === 'blocked' ? t('막힘') : k === 'limit' ? t('카드 되풀이 상한') : k === 'split' ? t('판정 카드') : t('목표 판정');
+      // outside: 바깥 보고 뒤 이어가기, limit+outside: 바깥 카드 실패 보고 3번(결정 0038)
+      const title = k === 'notes' ? t('추가 지시 반영') : k === 'blocked' ? t('막힘') : k === 'limit' ? (hold.outside ? t('바깥 카드 실패 보고') : t('카드 되풀이 상한')) : k === 'split' ? t('판정 카드') : k === 'outside' ? t('바깥 보고가 왔어') : t('목표 판정');
       const base = k === 'notes' ? t('반영 안 한 추가 지시 {n}개', { n: Number(hold.notes) || 0 })
         : k === 'split' ? t('엇갈린 기준 {n}개', { n: (hold.items || []).filter((x) => x.split).length })
         : k === 'blocked' ? (hold.blocked || []).map((b) => b.name).filter(Boolean).join(', ')
-          : k === 'limit' ? (hold.cards || []).map((c) => c.id).join(', ')
+          : k === 'limit' || k === 'outside' ? (hold.cards || []).map((c) => c.id).join(', ')
             : t('남은 기준 {n}개', { n: (hold.left || []).length });
       // 사다리 팀의 되풀이 상한·막힘 질문에 윗등급에게 넘기기 보기가 있으면(결정 0027) 문 문구에 그 후보. 대기 종류는 그대로 limit·blocked
       const up = (k === 'limit' || k === 'blocked') && Array.isArray(hold.raise) ? [...new Set(hold.raise.map((r) => r.name || nameOf(r.to)).filter(Boolean))] : [];

@@ -172,7 +172,9 @@ async function pump() {
     if (has('REVIEWTAIL')) return ['판정했어.\n\n', ok, '\n\n블록 뒤에 쓴 글.'];
     if (has('REVIEWOPEN')) return ['판정했어.\n\n', '```oc-review\n' + JSON.stringify({ nonce, results })];
     if (has('REVIEWASK')) return ['판정했어.\n\n', ok, '\n\n```oc-ask\n{"questions":[{"question":"REVIEWASK 이거 맞아?","options":["예","아니오"]}]}\n```'];
-    return [`${secret}판정했어.\n\n`, ok];
+    // REVIEWECHO: 프롬프트의 ECHOME 뒤 글(따옴표·역슬래시·줄바꿈 앞까지)을 판정 답에 옮겨 적는다(바깥 보고의 지시를 따른 검수자 흉내, 결정 0039)
+    const echo = has('REVIEWECHO') ? ` 검수 메모:${(text.match(/ECHOME([^"\\\n]*)/) || [, ''])[1]}` : '';
+    return [`${secret}판정했어.${echo}\n\n`, ok];
   })();
   // 일하기 전 조사(결정 0017): 훑어보기("[조사 전 훑어보기]"로 시작), 조사 질문 뽑기("[조사 질문 뽑기]" 줄. 다시 요청은 "[조사 질문 다시 쓰기]"로 시작), 조사("[조사 — 질문 n/m]"로 시작),
   // 일하기 전 회의의 차례("[회의 안건]"이 있음). 신호어는 확정 목표 줄에서: RQBAD(질문 블록이 첫 답에서만 깨짐), RQBAD2(두 번 다 깨짐), RFAIL(q1 조사가 오류),
@@ -241,6 +243,8 @@ async function pump() {
     }
     if (g('PLANBUILD1')) cards[0] = { ...cards[0], kind: 'build', files: ['src/k1.js'] };
     if (g('PLANWHY')) cards[0] = { ...cards[0], why: `가짜 이유: ${cards[0].owner}이(가) 자료 조사를 잘해` };
+    // PLANGUARD: 계획 블록과 카드마다 outsideGuard·outsideAuto 를 켜 둔다(진행자 답으로는 켜지지 않는지 보려고, 결정 0039)
+    if (g('PLANGUARD')) return ['PLANANSWER 계획을 세웠어.\n\n', '```oc-cards\n' + JSON.stringify({ cards: cards.map((c) => ({ ...c, outsideGuard: true, outsideAuto: true })), outsideGuard: true, outsideAuto: true }) + '\n```'];
     return ['PLANANSWER 계획을 세웠어.\n\n', '```oc-cards\n' + JSON.stringify({ cards }) + '\n```'];
   })();
   const tailFor = (id, left = true) => `\n\n바꾼 파일: src/${id}.js\n다음 카드가 알아야 할 것: ${id} 꼬리 메모${left && !goalLine.includes('NOLEFT') ? `\n남은 것: ${id} 남은 것 메모` : ''}`;
@@ -267,6 +271,8 @@ async function pump() {
     : by('BLOCKBY') ? [`CARDANSWER-${cardId} ${myName} 해 보니 안 돼.\n\n`, blockedJson(`가짜 막힘: ${myName}은 이 카드를 못 해`)]
     : goalLine.includes('TAILBLOCK') && cardId === 'k1' ? (tailRetry ? ['다시 보니 안 돼.\n\n', '```oc-blocked\n{"reason":"가짜 막힘: 꼬리 쓰다 막힘"}\n```'] : [`CARDANSWER-${cardId} 카드 일 했어.`])
     : goalLine.includes('K2NOTAIL') && cardId === 'k2' ? (tailRetry ? ['여전히 안 적어.'] : [`CARDANSWER-${cardId} p${process.pid} 카드 일 했어.`])
+    // K3NOTAIL1: k3 가 첫 답에서만 끝의 칸을 빠뜨린다("[끝의 세 칸 다시 쓰기]"엔 씀)
+    : goalLine.includes('K3NOTAIL1') && cardId === 'k3' && !tailRetry ? [`CARDANSWER-${cardId} 카드 일 했어.`]
     : goalLine.includes('K2BLOCK') && cardId === 'k2' ? [`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: k2 도 막힘')]
     : goalLine.includes('CARDBLOCK') && cardId === 'k1' ?[`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: 기준 1을 지킬 수 없어')]
       : tailRetry ? [goalLine.includes('CARDNOTAIL1') || goalLine.includes('LEFTMISS') || cardId !== 'k1' ? tailFor(cardId, !leftMiss).trim() : '여전히 안 적어.']
@@ -424,6 +430,11 @@ async function pump() {
   // 시험이 원하는 때에 그 파일을 만들어 풀어 준다(고정 시간에 기대지 않고 순서를 정하려고). 이름표는 목표마다 달리 쓴다
   for (const [, gid, tag] of goalLine.matchAll(/(?:^|\s)GATE:(k\d+):([\w-]+)/g)) {
     if (gid !== cardId || tailRetry || !process.env.FAKE_LOG) continue;
+    for (let k = 0; k < 2400 && !fs.existsSync(`${process.env.FAKE_LOG}.gate-${tag}`); k++) await sleep(25);
+  }
+  // GATEPLAN:<이름표>: 계획 대목이 같은 방식의 파일이 생길 때까지 끝나지 않는다(계획 중에 일시정지를 거는 시험이 고정 시간에 기대지 않게)
+  for (const [, tag] of goalLine.matchAll(/(?:^|\s)GATEPLAN:([\w-]+)/g)) {
+    if (!planTurn || !process.env.FAKE_LOG) continue;
     for (let k = 0; k < 2400 && !fs.existsSync(`${process.env.FAKE_LOG}.gate-${tag}`); k++) await sleep(25);
   }
   if ((scanTurn && goalLine.includes('SLOWSCAN')) || (qTurn && goalLine.includes('SLOWQ')) || (rn === 2 && goalLine.includes('SLOWR2')) || (prepMeet && goalLine.includes('SLOWMEET'))) await sleep(3000);

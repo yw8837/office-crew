@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { startTestApp } from './helpers.js';
-import { allowedPath, writesOutside } from '../server/providers/acp.js';
+import acpProvider, { allowedPath, writesOutside } from '../server/providers/acp.js';
 
 let t, work;
 before(async () => {
@@ -389,4 +389,18 @@ test('멈춘 뒤 온 요청: 권한 요청은 cancelled 로 답하고 파일은 
     assert.ok(!fs.existsSync(path.join(work, 'late-stop.txt')), '멈춘 뒤의 파일 쓰기는 하지 않는다');
     assert.ok(!m.blocks.some((b) => b.kind === 'notice' && /늦은/.test(b.text)), '멈춘 뒤의 알림이 붙지 않는다');
   });
+});
+
+test('바깥 보고를 읽는 기준 판정(opts.noWeb, 결정 0039): 읽기 전용에서 fetch 를 거부하고, 읽기 모드를 몰라도 실행은 거절하지 않는다(그건 방 실행만). 없으면 지금처럼 허락', async () => {
+  await useFake();
+  // 앱이 그 실행에 넘기는 옵션으로 제공자를 바로 부른다(모드를 알려 주지 않는 가짜 ACP)
+  const call = (extra) => withEnv({ FAKE_ACP_KINDS: 'fetch,read' }, () => acpProvider.run({ agent: { permission: 'plan', model: 'fake' }, prompt: '판정', cwd: work, settings: t.app.store.settings, ...extra }, () => {}).done);
+  const on = await call({ noWeb: true });
+  assert.ok(!on.error, on.error);
+  assert.deepEqual(answersOf(on), { fetch: 'r1', read: 'a1' }, '웹 가져오기만 거부');
+  const off = await call({});
+  assert.ok(!off.error, off.error);
+  assert.deepEqual(answersOf(off), { fetch: 'a1', read: 'a1' }, '보통 읽기 전용 실행은 지금처럼');
+  const room = await call({ strictRead: true });
+  assert.match(room.error || '', /읽기 전용 모드\(plan·read-only\)로 맞추지 못해서 실행하지 않았어/, '방 실행(strictRead)만 모드를 못 맞추면 거절');
 });

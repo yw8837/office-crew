@@ -76,7 +76,8 @@ const noteLine = (s) => wide(String(s ?? '').replace(/\s+/g, ' ').trim());
 // 목표가 끝난 뒤에는 보통 답처럼 대화에 남는다. 긴 세션의 보통 회의 차례(freshMeet, 결정 0023)는 한 번 실행이어도 보통 답처럼 싣는다
 // 문서로 팀 짜기(결정 0024)의 사용자 말(teamDoc)도 싣지 않는다(영입 말과 같다. 초안 답은 prep 표시로 빠진다)
 // 방(결정 0035)의 "답하게 하기"·"과제 초안" 요청 줄(roomRun)도 싣지 않는다(답은 prep 표시로 빠진다)
-const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
+// 바깥 보고를 읽은 기준 판정 답(결정 0039, outsideRead)도 목표가 끝난 뒤까지 싣지 않는다(검수자가 보고 글을 옮겨 적었을 수 있다. 화면·검색·내보내기에는 그대로 보인다)
+const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
 // 그 에이전트의 세션 CLI 대화에 없는 답: 한 번 실행(once)과 넘겨받은 카드를 카드 전용 대화로 한 답(cardConv, 결정 0027).
 // 놓친 대화·인수인계 메모 자격·기억에서 뺄 것을 셀 때 "그 대화가 모르는 답"으로 본다(목표가 끝난 뒤 다음 말이 놓친 대화로 받는다)
 const offConv = (m) => !!m.once || !!m.cardConv;
@@ -3451,8 +3452,9 @@ export class Orchestrator {
     // 검수자 한 명의 판정(형식이 깨지면 새 일회용 값으로 한 번 다시). role: ''(한 명 검수: 지금 그대로) | 'check'(교차 검수의 검증) | 'red'(레드팀).
     // 교차 검수의 두 검수자는 그 실행만 읽기 전용으로 돈다(저장된 권한은 그대로). 두 사람의 프롬프트는 같은 자료로 따로 만들어서 서로의 답이 들어갈 길이 없다.
     // ro0: 그 실행만 읽기 전용(교차 검수를 켠 목표에서 둘째를 못 써 한 명이 검수하는 회차도 카드·기록이 말한 대로 읽기 전용)
-    // 바깥 보고는 읽기 전용 검수자만 읽기(m.outsideGuard, 결정 0039)가 켜져 있고 자료에 바깥 보고가 있으면 그 실행도 읽기 전용이고 사용자 커넥터도 붙이지 않는다
-    // (실행을 띄우는 때의 값으로 본다. ro0 만으로 읽기 전용인 실행은 커넥터가 그대로 붙는다)
+    // 바깥 보고는 읽기 전용 검수자만 읽기(m.outsideGuard, 결정 0039)가 켜져 있고 자료에 바깥 보고가 있으면 그 실행도 읽기 전용이고, 사용자 커넥터를 붙이지 않고,
+    // 웹 가져오기를 막고(Claude·ACP), 그 답은 목표가 끝난 뒤에도 에이전트에게 넘기는 대화에 싣지 않는다(once.outsideRead). ro0 만으로 읽기 전용인 실행은 커넥터가 그대로 붙는다.
+    // 값은 프롬프트를 만드는 때에 보고, 한도가 풀리길 기다린 사이에 켜졌으면 띄우기 전에 새 값으로 다시 만든다(guardNow → rebuild. 꺼진 쪽은 읽기 전용 그대로 돈다)
     // → { agentId, p(받은 판정: parseReview 결과) | null, last(마지막 판정 답), why(마지막 실패 까닭. 판정을 받았으면 ''), quotaHit, r }
     const outsideIn = works.some((x) => x.outside);
     const side = async (agentId, role, ro0 = !!role) => {
@@ -3463,6 +3465,7 @@ export class Orchestrator {
       let why = '';
       let quotaHit = null; // 검수자가 사용량 한도에 걸렸고 이어받을 AI 도 없었다(결정 0019)
       let r = null;
+      let routed = null; // 다시 만드는 실행에 넘기는 앞 실행의 라우팅 결과(한도를 다시 기다리지 않고 배정 기록·알림을 그대로)
       for (let n = 0; n < 2 && !ctx.stopped; n++) {
         const guard = outsideIn && m.outsideGuard === true;
         const ro = ro0 || guard;
@@ -3470,9 +3473,12 @@ export class Orchestrator {
         const prompt = reviewPrompt({ goal: m.goal, criteria: m.criteria.map((c) => ({ id: c.id, text: c.text, ...(c.check ? { check: c.check } : {}) })), outOfScope: m.outOfScope || [], keep: m.mustKeep || [], cwd: this.cwdOf(s), round, works, readOnly: ro || base?.permission === 'plan', nonce, retry: n > 0, changed, decided: m.decided || [], role: role === 'red' ? 'red' : '' });
         const mark = s.messages.length;
         ctx.onceAgents.add(agentId); // 그사이 이 에이전트를 골라 보낸 지시는 검수에 넣지 않고 목표의 추가 지시로 받는다(control steer)
-        r = await this.#runAgent(ctx, i, agentId, null, { once: { prompt, phase: 'review', round, retried: n > 0, ...(role ? { role } : {}), ...(ro ? { readOnly: true } : {}), ...(guard ? { noConnectors: true } : {}) } })
+        const watch = guard ? { outsideRead: true } : outsideIn ? { guardNow: () => m.outsideGuard === true } : {};
+        r = await this.#runAgent(ctx, i, agentId, null, { once: { prompt, phase: 'review', round, retried: n > 0, ...(role ? { role } : {}), ...(ro ? { readOnly: true } : {}), ...watch, ...(routed ? { routed } : {}) } })
           .catch((e) => ({ agent: base, error: tr('내부 오류: {msg}', { msg: e.message }) }))
           .finally(() => ctx.onceAgents.delete(agentId));
+        routed = r?.rebuild || null;
+        if (routed) { n--; continue; } // 띄우기 전에 스위치가 켜졌다: 같은 차례를 새 값으로 다시 만든다(답 메시지는 아직 없다)
         const msg = s.messages.slice(mark).find((x) => x.role === 'agent' && x.runId === run.id && x.stageIndex === i && x.agentId === agentId);
         if (msg) last = msg;
         const mark2 = (fields) => { if (!msg) return; msg.review = { round, ...(role ? { role } : {}), ...fields, ...(n ? { retried: true } : {}) }; this.bus.emit('message', { sessionId: s.id, message: msg }); this.store.saveSession(s, 100); };
@@ -5026,16 +5032,18 @@ export class Orchestrator {
     // 두 갈래의 한 장 요약(결정 0031)도 그 실행만 읽기 전용(파일을 고치지 않는다). 교차 검수의 두 검수자(결정 0032, given.readOnly)도 그 실행만 읽기 전용(한 명 검수는 지금처럼 자기 권한)
     // 방의 한 번 실행(결정 0035, kind 'room')도 원래 권한과 상관없이 읽기 전용이고, 팀 초안처럼 역할 노트·스킬·커넥터 없이 돈다(브라우저는 readOnlyRun 이라 안 붙는다)
     // 진행자 정리(결정 0025 개정, prep 'sum')도 그 실행만 읽기 전용이고 커넥터 없이 돈다(브라우저는 읽기 전용 차례라 붙지 않는다)
-    // 바깥 보고를 읽는 기준 판정(결정 0039, given.noConnectors)도 정리처럼 커넥터만 뺀다(작업 폴더·역할 노트·스킬은 그대로. 읽기 전용은 given.readOnly 로)
+    // 바깥 보고를 읽는 기준 판정(결정 0039, given.outsideRead)도 정리처럼 커넥터만 뺀다(작업 폴더·역할 노트·스킬은 그대로. 읽기 전용은 given.readOnly 로, 웹 가져오기 막기는 아래 noWeb)
     if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet', 'sum', 'room'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
     if (base && ['team', 'room'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
-    if (base && (given?.prep?.kind === 'sum' || given?.noConnectors === true)) base = { ...base, connectors: [] };
+    if (base && (given?.prep?.kind === 'sum' || given?.outsideRead === true)) base = { ...base, connectors: [] };
     // 배정 기록의 "요청한 AI"(결정 0022)는 아래에서 바꾸기 전의 설정으로 적는다
     const asked = base;
     // 뺀 Codex 계정을 가리키는 에이전트는 기본 Codex 로 실행한다(배정 기록의 이유: 지운 계정 account-gone)
     const gone = !!base && /^codex-[a-z0-9]+$/.test(base.provider || '') && !PROVIDERS[base.provider];
     if (gone) base = { ...base, provider: 'codex' };
-    const routed = await this.#route(ctx, stageIdx, base, once?.phase || null);
+    // 다시 만드는 기준 판정(결정 0039, given.routed)은 앞 실행의 라우팅 결과를 그대로 쓴다(한도를 다시 기다리지 않고 배정 기록·기다린 알림도 그대로). 에이전트 설정은 새로 고친 base 에 고른 AI 만 얹는다
+    const routed = given?.routed ? { ...given.routed, agent: base && given.routed.agent ? { ...base, provider: given.routed.agent.provider, model: given.routed.agent.model, effort: given.routed.agent.effort } : base }
+      : await this.#route(ctx, stageIdx, base, once?.phase || null);
     // 라우팅(모델 목록 읽기·한도가 풀리길 기다리기)을 기다리는 사이에 중지됐으면 시작하지 않는다. 회의 끝내기·건너뛰기로 기다림이 끝났으면 이 차례를 건너뛴다
     if (ctx.stopped || routed.cut) {
       ctx.skipped.delete(agentId);
@@ -5043,6 +5051,8 @@ export class Orchestrator {
       this.#state(ctx.s.id, agentId, 'idle', routed.cut && !ctx.stopped ? tr('건너뜀') : tr('중지됨')); // 사무실에 '자동 라우팅 중…'이 남지 않게
       return { agent: routed.agent, text: '', stopped: true, ...(routed.skip && !ctx.stopped ? { skipped: true } : {}) };
     }
+    // 바깥 보고를 읽는 기준 판정(결정 0039): 기다리는 사이에 사용자가 "읽기 전용 검수자만 읽기"를 켰으면 띄우지 않고 돌려보낸다(부른 쪽이 새 값으로 다시 만든다)
+    if (given?.guardNow?.()) return { agent: routed.agent, text: '', rebuild: routed };
     const { agent, note: budgetNote } = routed.error ? { agent: routed.agent, note: null } : this.#pace(routed.agent, once?.phase || ctx.meet?.get(agentId)?.phase);
     const prov = agent && !routed.error && PROVIDERS[agent.provider];
     // 넘겨받은 카드(결정 0027)를 새 담당이 처음 맡는 차례: 배정 이유 raised, 저장된 대화를 버리고 새 대화로(아래 resumeId 앞에서)
@@ -5081,6 +5091,7 @@ export class Orchestrator {
     if (ctx.missionTurn && ctx.mission?.id) msg.missionId = ctx.mission.id;
     // 기준 판정 답(기억에 넣지 않는다. 끝나면 판정으로 채운다). role: 교차 검수의 검증('check')·레드팀('red', 사용량 종류 cross, 결정 0032)
     if (once?.phase === 'review') msg.review = { round: once.round, ...(once.role ? { role: once.role } : {}), ...(once.retried ? { retried: true } : {}) };
+    if (once?.outsideRead) msg.outsideRead = true; // 바깥 보고를 읽은 기준 판정 답(결정 0039): 에이전트에게 넘기는 대화에 싣지 않는다(notTalk)
     if (once) msg.once = true; // 한 번 실행의 답: 이 에이전트의 CLI 대화에 없다(놓친 대화·인수인계 메모 자격을 셀 때 뺀다)
     if (once?.fresh) msg.freshMeet = true; // 긴 세션의 보통 회의 차례(결정 0023): 목표의 회의와 달리 넘기는 대화에서 빼지 않는다(notTalk)
     if (once?.prep) msg.prep = { ...once.prep }; // 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의, 결정 0017. 기억에 넣지 않는다)
@@ -5196,6 +5207,8 @@ export class Orchestrator {
           // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로).
           // Claude 는 이 실행에서 WebFetch·WebSearch 를 뺀다
           ...(roomRun ? { strictRead: true } : {}),
+          // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다
+          ...(once?.outsideRead ? { noWeb: true } : {}),
           // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 사용자 범위에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게(Claude 만 막는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
         };

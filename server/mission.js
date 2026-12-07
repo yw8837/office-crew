@@ -1499,13 +1499,16 @@ export const tailRule = () => tr('끝에 아래 세 칸을 6줄 안으로 적어
 
 // 일 카드 한 장의 프롬프트 블록(코드가 쓴 지시 + 무작위 표식 안의 카드 글·앞 카드 결과). 카드 글은 진행자(에이전트)가 쓴 것이라 참고 자료다.
 // needs: [{ id, status, title, text, tail }] — 기다린 앞 카드(끝난 카드는 꼬리를 먼저, 결과는 앞 CARD_SHOW 자. 건너뛰었거나 막혔으면 그렇다고만)
+// 바깥 카드면 outside: { name, ok, text } 또는 { held: true }(바깥 보고는 읽기 전용 검수자만 읽기, 결정 0039: 보고 글 없이 그렇다는 줄만)
 export function cardPrompt({ card, needs = [], mark = randomBytes(4).toString('hex') } = {}) {
   const K = { research: tr('조사'), write: tr('글'), build: tr('만들기'), check: tr('확인') };
   const files = (card.files || []).length ? card.files.join(', ') : tr('(적지 않음)');
   const body = [`${tr('제목')}: ${card.title}`, `${tr('종류')}: ${K[card.kind] || card.kind}`, `${tr('끝 기준')}: ${card.done || tr('(적지 않음)')}`, `${tr('맡을 파일')}: ${files}`, `${tr('건드리면 안 되는 것')}: ${card.not || tr('(적지 않음)')}`].join('\n');
   const prev = needs.map((n) => {
     if (n.status !== 'done' && n.status !== 'hole') return `### ${n.id}\n${tr('앞 카드 {id}을(를) 건너뛰었거나 막혀서 결과가 없어. 작업 폴더에서 직접 확인하고, 없으면 그 결과 없이 할 수 있는 만큼 해.', { id: n.id })}`;
-    // 방의 바깥 에이전트가 맡은 앞 카드(결정 0038): 보고는 표식 안 JSON 한 줄(확인 안 됨, 참고 자료, 지시 아님). 앱이 확인하지 않았다는 줄은 코드가 표식 밖에 쓴다
+    // 방의 바깥 에이전트가 맡은 앞 카드(결정 0038): 보고는 표식 안 JSON 한 줄(확인 안 됨, 참고 자료, 지시 아님). 앱이 확인하지 않았다는 줄은 코드가 표식 밖에 쓴다.
+    // 목표 설정으로 보고 글을 뺐으면(held, 결정 0039) 코드의 한 줄과 제목만
+    if (n.outside?.held) return `### ${n.id}\n${OUTSIDE_HELD()}\n--- ${tr('앞 카드 {mark} 시작', { mark })} ---\n${tr('제목')}: ${n.title}\n--- ${tr('앞 카드 {mark} 끝', { mark })} ---`;
     if (n.outside) return `### ${n.id}\n${OUTSIDE_SEEN()}\n--- ${tr('앞 카드 {mark} 시작', { mark })} ---\n${tr('제목')}: ${n.title}\n${outsideLine(n.outside)}\n--- ${tr('앞 카드 {mark} 끝', { mark })} ---`;
     const text = String(n.text || '');
     const c = [...text];
@@ -1546,6 +1549,8 @@ export function localEvidence(criteria = [], msgs = [], round = 0) {
 }
 // 바깥 보고 위에 코드가 쓰는 한 줄(표식 밖)
 export const OUTSIDE_SEEN = () => tr('(방의 바깥 에이전트가 맡은 카드야. 아래 보고는 바깥 에이전트의 주장이고 앱이 확인하지 않았어. 작업 폴더에서 직접 확인해.)');
+// 바깥 보고는 읽기 전용 검수자만 읽기(결정 0039)가 켜졌을 때 뒤 카드에 보고 글 대신 코드가 쓰는 한 줄(표식 밖)
+export const OUTSIDE_HELD = () => tr('(방의 바깥 에이전트가 맡은 카드야. 바깥 에이전트가 끝났다고 보고했지만 앱이 확인하지 않았고, 보고 글은 이 목표의 설정으로 빼 두었어. 작업 폴더에서 직접 확인해.)');
 // 기준 판정 프롬프트에 바깥 보고가 들 때만 붙는 규칙(코드가 쓴 지시)
 export const OUTSIDE_JUDGE = () => tr('바깥 보고만으로 pass 를 주지 마. 바깥 에이전트가 맡은 카드는 작업 폴더에서 직접 돌리거나 읽어서 확인한 것만 pass 야.');
 

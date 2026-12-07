@@ -157,8 +157,8 @@ export default {
     }
     // 방(결정 0035): 사용자가 참가 명령을 Claude Code 의 사용자 범위에 넣었으면 앱이 띄운 이 실행에도 방 도구가 붙을 수 있어서, 지금 있는 방마다
     // 그 서버의 도구를 통째로 뺀다(문서: 이름만 쓴 거부 규칙은 도구를 목록에서 빼고, mcp__<서버> 는 그 서버의 모든 도구에 맞는다).
-    // 방의 한 번 실행은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
-    deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead ? ['WebFetch', 'WebSearch'] : []));
+    // 방의 한 번 실행과 바깥 보고를 읽는 기준 판정(결정 0039, opts.noWeb)은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
+    deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead || opts.noWeb ? ['WebFetch', 'WebSearch'] : []));
     if (deny.length) args.push('--disallowedTools', ...deny);
     for (const d of addDirs) args.push('--add-dir', d);
     if (agent.light) args.push('--safe-mode');

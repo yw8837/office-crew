@@ -694,6 +694,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기, 바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). 화면의 사용자 요청으로만
   route('POST', '/api/sessions/([\\w-]+)/mission/card-owner', async (req, url, [id]) => { const b = await readJson(req); return orch.cardOwner(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });
+  // 바깥 보고는 읽기 전용 검수자만 읽기 켜고 끄기(결정 0039). 같은 규칙(화면의 사용자 요청으로만)
+  route('POST', '/api/sessions/([\\w-]+)/mission/outside-guard', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideGuard(id, b); });
   // 완주 보고를 프로젝트 기억에 넣기({ on: true })·빼기({ on: false }). 결정 0025
   route('POST', '/api/sessions/([\\w-]+)/report/([\\w-]+)/memory', async (req, url, [id, mid]) => { const b = await readJson(req); return orch.reportMemory(id, mid, b.on !== false); });
   // 실행 기록 내보내기(결정 0030): 이 세션의 지금 목표 하나(새 목표가 끝난 목표를 덮어써서 지난 목표는 없다). body=1 이면 답·요청 글도.

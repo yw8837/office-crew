@@ -41,7 +41,7 @@ export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.ex
 const looksAntigravity = (init) => !!(init?.agentCapabilities?._meta?.antigravity || /antigravity/i.test(String(init?.agentInfo?.name || '')));
 
 // 권한 단계 → 이 도구 요청을 허락할지
-// strict: 방의 한 번 실행(결정 0035, opts.strictRead). 바깥 에이전트가 쓴 글을 읽는 실행이라 읽기 전용에서도 fetch(웹 가져오기)는 허락하지 않는다
+// strict: 방의 한 번 실행(결정 0035, opts.strictRead)과 바깥 보고를 읽는 기준 판정(결정 0039, opts.noWeb). 바깥 에이전트가 쓴 글을 읽는 실행이라 읽기 전용에서도 fetch(웹 가져오기)는 허락하지 않는다
 function allowed(permission, kind, strict = false) {
   if (permission === 'full' || permission === 'auto') return true;
   if (permission === 'edit') return EDIT_KINDS.has(kind || 'other');
@@ -168,6 +168,8 @@ export default {
     const unattended = agent.permission === 'full' || agent.permission === 'auto';
     // 방의 한 번 실행(결정 0035): 읽기 전용 모드(plan·read-only)를 맞추지 못하면 실행하지 않는다(다른 실행은 알림만 남기고 계속하는 그대로)
     const strict = readOnly && opts.strictRead === true;
+    // 웹 가져오기 막기는 방 실행과 바깥 보고를 읽는 기준 판정(결정 0039) 둘 다. 읽기 전용 모드를 못 맞추면 실행하지 않는 것(strict)은 방 실행만
+    const noFetch = strict || (readOnly && opts.noWeb === true);
     const strictRefused = () => tr('방 실행은 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.');
     let agy = writesOutside(entry);
     let modeNow = null, prompting = false, readMode = null, settled = null;
@@ -242,7 +244,7 @@ export default {
       switch (msg.method) {
         case 'session/request_permission': {
           const kind = p.toolCall?.kind;
-          let ok = allowed(agent.permission, kind, strict), outside = false;
+          let ok = allowed(agent.permission, kind, noFetch), outside = false;
           // 파일을 바꾸는 요청에 경로가 있으면 전부 작업 폴더 안이어야 허락한다(auto·full 은 그대로 허락).
           // 경로를 알려 주지 않는 요청은 kind 로만 판단한다(CLI 가 실제로 어디에 쓰는지는 앱이 볼 수 없다)
           if (ok && !unattended && PATH_KINDS.has(kind)) {

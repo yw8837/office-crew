@@ -344,8 +344,26 @@ function OutsideAuto({ s }) {
     <div id=${did} class="muted">${t('끄면 바깥 보고가 와도 "이어가기"를 누를 때까지 앱 에이전트를 부르지 않아. 켜도 보고는 확인 안 된 자료이고 호출 상한·한도는 그대로야.')}</div>
   </div>`;
 }
+// 바깥 보고는 읽기 전용 검수자만 읽기(기본 꺼짐, 결정 0039): OutsideAuto 와 같은 모양·규칙(지금 상태가 늘 보이고, 사용자가 누른 것만 바꾼다)
+function OutsideGuard({ s }) {
+  const m = s.mission;
+  const [busy, setBusy] = useState(false);
+  const on = m.outsideGuard === true;
+  const can = m.work === 'cards' && ['active', 'waiting', 'cut'].includes(m.status);
+  const set = async (v) => {
+    setBusy(true);
+    try { await post(`/api/sessions/${s.id}/mission/outside-guard`, { missionId: m.id, on: v }); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const did = `oguard-${m.id}`;
+  return html`<div class="small outside-auto">
+    <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${on} disabled=${busy || !can} title=${t('바깥 보고는 읽기 전용 검수자만 읽기')} describedBy=${did} onChange=${set} />
+      <span>${t('바깥 보고는 읽기 전용 검수자만 읽기')}: <b>${on ? t('켜짐') : t('꺼짐')}</b></span></div>
+    <div id=${did} class="muted">${t('켜면 뒤 카드는 보고 글 없이 원래 권한으로 돌고, 검수자는 보고 글을 읽되 그 실행만 읽기 전용이라 명령·테스트를 못 돌리고, 앱에서 붙인 커넥터도 안 붙고(CLI 에 직접 등록한 것은 그대로), 웹 가져오기도 막아(Claude·ACP). 그 검수 답은 다른 에이전트에게 넘기는 대화에 싣지 않아. 앱이 읽기 전용을 걸지 못하는 AI(Hermes·API·내 PC 모델, 읽기 전용 모드가 없는 ACP)는 글 지시로만 묶여. 이 설정은 이 목표 안에서만 적용되고, 바꾸면 다음에 시작하는 실행부터 적용돼.')}</div>
+  </div>`;
+}
 // 담당 바꾸기(계획 카드, 결정 0038): 방과 그 방의 참가자를 고른다. 바깥 카드는 "원래 담당"으로 되돌릴 수 있다(과제를 아직 안 보냈을 때). 되는 때는 서버가 다시 본다
-// localLead: 계획을 쓴 진행자 답이 내 PC 모델이었다(그 카드 글이 방으로 나간다고 경고한다). 자동 이어가기는 사용자가 스위치를 만졌을 때만 보낸다(touched)
+// localLead: 계획을 쓴 진행자 답이 내 PC 모델이었다(그 카드 글이 방으로 나간다고 경고한다). 자동 이어가기와 읽기 전용 검수자만 읽기(결정 0039)는 사용자가 그 스위치를 만졌을 때만 보낸다(touched·guardTouched)
 function OwnerPicker({ s, c, from, localLead = false }) {
   const m = s.mission;
   const [open, setOpen] = useState(false);
@@ -355,11 +373,16 @@ function OwnerPicker({ s, c, from, localLead = false }) {
   const [pick, setPick] = useState('');
   const [auto, setAuto] = useState(m.outsideAuto === true);
   const [touched, setTouched] = useState(false);
+  const [guard, setGuard] = useState(m.outsideGuard === true);
+  const [guardTouched, setGuardTouched] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 사용자가 양식에서 만지지 않은 스위치는 목표의 지금 값을 따라간다(열어 둔 사이에 계획 카드의 스위치로 바뀌어도)
+  const autoNow = touched ? auto : m.outsideAuto === true;
+  const guardNow = guardTouched ? guard : m.outsideGuard === true;
   useEffect(() => {
     if (!open) return;
-    setAuto(m.outsideAuto === true);
     setTouched(false);
+    setGuardTouched(false);
     get('/api/rooms').then((list) => { setRooms(list); setRoomId((r) => (list.some((x) => x.id === r) ? r : m.room?.id && list.some((x) => x.id === m.room.id) ? m.room.id : list[0]?.id || '')); })
       .catch((e) => { toast(e.message, 'error'); setRooms([]); });
   }, [open]);
@@ -376,7 +399,7 @@ function OwnerPicker({ s, c, from, localLead = false }) {
     if (busy || !pick) return;
     setBusy(true);
     try {
-      await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: pick === 'back' ? null : { roomId, memberId: pick }, ...(touched ? { auto } : {}) });
+      await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: pick === 'back' ? null : { roomId, memberId: pick }, ...(touched ? { auto } : {}), ...(guardTouched ? { guard } : {}) });
       toast(t('담당을 바꿨어.'));
       setOpen(false);
     } catch (err) { toast(err.message, 'error'); }
@@ -396,7 +419,9 @@ function OwnerPicker({ s, c, from, localLead = false }) {
           <div class="muted">${t('목표·기준·카드 조건과 앞 카드 요약이 방으로 나가. 방의 바깥 에이전트가 읽어.')}</div>
           ${localLead && html`<div class="warnbox" role="note">${t('진행자가 내 PC 모델이라 진행자가 쓴 카드 글(제목·조건)이 방으로 나가. 내 PC 모델이 맡은 앞 카드의 끝 요약은 싣지 않아.')}</div>`}
           <div class="muted">${t('1단계 카드는 계획 뒤 바로 시작해. 1단계 카드를 바꾸려면 시작 전에 일시정지로 잡아 줘.')}</div>
-          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${auto} disabled=${busy} title=${t('바깥 보고가 오면 자동으로 이어가기')} onChange=${(v) => { setAuto(v); setTouched(true); }} /><span>${t('바깥 보고가 오면 자동으로 이어가기')}: <b>${auto ? t('켜짐') : t('꺼짐')}</b></span></div>`}
+          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${autoNow} disabled=${busy} title=${t('바깥 보고가 오면 자동으로 이어가기')} onChange=${(v) => { setAuto(v); setTouched(true); }} /><span>${t('바깥 보고가 오면 자동으로 이어가기')}: <b>${autoNow ? t('켜짐') : t('꺼짐')}</b></span></div>
+          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${guardNow} disabled=${busy} title=${t('바깥 보고는 읽기 전용 검수자만 읽기')} describedBy=${`${fid}-guard`} onChange=${(v) => { setGuard(v); setGuardTouched(true); }} /><span>${t('바깥 보고는 읽기 전용 검수자만 읽기')}: <b>${guardNow ? t('켜짐') : t('꺼짐')}</b></span></div>
+          <div id=${`${fid}-guard`} class="muted">${t('켜면 보고 글은 읽기 전용 검수자만 읽고 뒤 카드에는 한 줄만 가. 이 목표 안에서만 적용돼.')}</div>`}
     <div class="row" style="gap:6px;flex-wrap:wrap">
       <button type="submit" class="btn sm" disabled=${busy || !pick || !rooms?.length}>${t('바꾸기')}</button>
       <button type="button" class="btn ghost sm" disabled=${busy} onClick=${() => setOpen(false)}>${t('취소')}</button>
@@ -417,6 +442,7 @@ export function PlanCard({ m }) {
     <div class="hire-head"><b>📋 ${t('일 계획')}</b><span class="chip">${t('카드 {n}장', { n: m.cards.length })}</span>
       <span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>
     ${live.some((c) => c.outside) && html`<${OutsideAuto} s=${s} />`}
+    ${(live.some((c) => c.outside) || (s?.mission?.id === m.missionId && s.mission.outsideGuard === true)) && html`<${OutsideGuard} s=${s} />`}
     ${m.fallback && html`<div class="warnbox" role="note">${t('진행자 답에서 계획 블록을 읽지 못해서 카드 하나로 일해.')}</div>`}
     ${(m.reassigned || []).map((x) => html`<div class="notice" role="note">${t('{id}의 담당 "{from}"이(가) 팀 명단에 없어서 {to}에게 맡겼어.', { id: x.id, from: x.from || '?', to: x.to })}</div>`)}
     <div class="small">${m.wavesText}</div>

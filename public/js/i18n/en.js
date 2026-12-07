@@ -3318,4 +3318,10 @@ export default {
   "보이지 않는 글자 {n}개": "{n} invisible characters",
   "이번 바깥 보고": "Outside reports in this wave",
   "확인 안 된 참고 자료야. 이 창에서 답하면 이 보고를 본 걸로 쳐서 \"바깥 보고가 왔어\"를 다시 묻지 않아.": "Unchecked reference material. If you answer in this panel, these reports count as seen and \"An outside report arrived\" isn't asked again.",
+  "(방의 바깥 에이전트가 맡은 카드야. 바깥 에이전트가 끝났다고 보고했지만 앱이 확인하지 않았고, 보고 글은 이 목표의 설정으로 빼 두었어. 작업 폴더에서 직접 확인해.)": "(This card was handled by an outside agent in a room. The outside agent reported it finished, but the app hasn't verified that, and this goal's setting holds the report text back. Check the work folder yourself.)",
+  "사용자가 \"바깥 보고는 읽기 전용 검수자만 읽기\"를 켰어.": "The user turned on \"Only a read-only reviewer reads outside reports\".",
+  "사용자가 \"바깥 보고는 읽기 전용 검수자만 읽기\"를 껐어.": "The user turned off \"Only a read-only reviewer reads outside reports\".",
+  "바깥 보고는 읽기 전용 검수자만 읽기": "Only a read-only reviewer reads outside reports",
+  "켜면 뒤 카드는 보고 글 없이 원래 권한으로 돌고, 검수자는 보고 글을 읽되 그 실행만 읽기 전용이라 명령·테스트를 못 돌리고, 앱에서 붙인 커넥터도 안 붙고(CLI 에 직접 등록한 것은 그대로), 웹 가져오기도 막아(Claude·ACP). 그 검수 답은 다른 에이전트에게 넘기는 대화에 싣지 않아. 앱이 읽기 전용을 걸지 못하는 AI(Hermes·API·내 PC 모델, 읽기 전용 모드가 없는 ACP)는 글 지시로만 묶여. 이 설정은 이 목표 안에서만 적용되고, 바꾸면 다음에 시작하는 실행부터 적용돼.": "When on, later cards run with their own permissions but without the report text, and the reviewer reads the report text in a run that is read-only, so it can't run commands or tests; that run gets no connectors attached in the app (ones registered directly in the CLI stay), and web fetching is blocked too (Claude, ACP). That review answer isn't passed on in the conversation other agents get. AIs the app can't make read-only (Hermes, API, models on this PC, ACP agents without a read-only mode) are held only by a written instruction. This setting applies only within this goal, and a change applies from the next run that starts.",
+  "켜면 보고 글은 읽기 전용 검수자만 읽고 뒤 카드에는 한 줄만 가. 이 목표 안에서만 적용돼.": "When on, only a read-only reviewer reads the report text, and later cards get a single line instead. Applies only within this goal.",
 };

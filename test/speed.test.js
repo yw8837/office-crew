@@ -44,6 +44,10 @@ test('태그 붙은 주소: 같은 파일을 오래 캐시하라고 주고, 지�
   const tag = tagOf(await (await fetch(`${t.base}/`)).text());
   const plain = await fetch(`${t.base}/js/main.js`);
   const body = await plain.text();
+  // 토큰이 든 앱 셸은 태그 주소로 불러도 오래 캐시하지 않는다
+  const shell = await fetch(`${t.base}/v/${tag}/index.html`);
+  assert.equal(shell.headers.get('cache-control'), 'no-cache');
+  await shell.arrayBuffer();
   const v = await fetch(`${t.base}/v/${tag}/js/main.js`);
   assert.equal(v.status, 200);
   assert.equal(v.headers.get('cache-control'), 'public, max-age=31536000, immutable');
@@ -55,9 +59,9 @@ test('태그 붙은 주소: 같은 파일을 오래 캐시하라고 주고, 지�
   assert.equal(old.headers.get('cache-control'), 'no-cache');
   assert.equal(await old.text(), body);
   // public 밖으로는 못 나간다
-  for (const p of [`/v/${tag}/..%2f..%2fpackage.json`, `/v/${tag}/../../package.json`, '/v/..%2fpackage.json']) {
+  for (const p of [`/v/${tag}/..%2f..%2fpackage.json`, `/v/${tag}/..%5c..%5cpackage.json`, `/v/${tag}/js/..%2f..%2f..%2fpackage.json`]) {
     const r = await fetch(`${t.base}${p}`);
-    assert.notEqual(r.status, 200, p);
+    assert.equal(r.status, 403, p);
     await r.arrayBuffer();
   }
 });
@@ -77,7 +81,7 @@ test('태그 없는 주소: ETag 로 다시 확인하고, 바뀌지 않았으면
   assert.ok((await other.arrayBuffer()).byteLength > 0);
 });
 
-test('태그: 파일 내용·크기·시각이 바뀌거나 파일이 늘면 바뀐다', () => {
+test('태그: 파일 크기·수정 시각이 바뀌거나 파일이 늘면 바뀐다(내용은 보지 않는다)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-tag-'));
   try {
     fs.mkdirSync(path.join(dir, 'js'));

@@ -209,14 +209,19 @@ function openTerminal(command, env = null) {
 }
 
 // 화면 파일 버전 태그(결정 0041): 폴더 안 모든 파일의 경로·크기·수정 시각을 해시한 12자. 파일이 하나라도 바뀌거나 늘면 바뀐다
-// (앱 셸을 줄 때마다 다시 센다. 켜 둔 채 화면 파일을 고쳐도 새로고침하면 새 태그라 새 파일을 받는다)
+// (앱 셸을 줄 때마다 다시 센다. 켜 둔 채 화면 파일을 고쳐도 새로고침하면 새 태그라 새 파일을 받는다.
+// 내용이 아니라 크기·시각만 보므로, 같은 크기로 고치고 시각을 보존한 복사는 못 알아챈다. 셸을 받은 뒤 파일이 바뀌면 그 탭의 늦은 요청은 옛 태그 주소로 새 파일을 받을 수 있다)
 export function assetTag(dir) {
   const h = crypto.createHash('sha1');
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const f = path.join(d, e.name);
       if (e.isDirectory()) walk(f);
-      else if (e.isFile()) { const st = fs.statSync(f); h.update(`${path.relative(dir, f)}\0${st.size}\0${st.mtimeMs}\n`); }
+      else if (e.isFile() && !/^\.|~$|\.(tmp|swp)$/i.test(e.name)) {
+        // 편집기 임시 파일은 세지 않고, 세는 사이 사라진 파일은 건너뛴다(셸 응답이 500 이 되지 않게)
+        let st; try { st = fs.statSync(f); } catch { continue; }
+        h.update(`${path.relative(dir, f)}\0${st.size}\0${st.mtimeMs}\n`);
+      }
     }
   };
   walk(dir);
@@ -236,6 +241,7 @@ export async function moduleGraph(dir, shell) {
     let src;
     try { src = await fs.promises.readFile(path.join(dir, rel), 'utf8'); } catch { return; }
     out.push(rel);
+    // 공백으로 나뉜 import·export 만 따라간다(압축해서 공백이 없는 줄은 놓치고, 그러면 미리 받기만 빠진다)
     for (const m of src.matchAll(/^[ \t]*(?:import|export)\s[^'"`;]*?\sfrom\s*['"]([^'"]+)['"]|^[ \t]*import\s*['"]([^'"]+)['"]/gm)) {
       const spec = m[1] || m[2];
       if (map[spec]) await visit(String(map[spec]).replace(/^\//, ''));

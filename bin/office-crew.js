@@ -94,3 +94,6 @@ const shutdown = async () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// 윈도우는 콘솔 창을 닫으면 SIGHUP 을 보내고 약 10초 뒤 강제로 끝낸다(Node 공식 문서 process 의 신호 이벤트). 그 안에 남은 저장을 쓴다. SIGBREAK 는 Ctrl+Break
+process.on('SIGHUP', shutdown);
+process.on('SIGBREAK', shutdown);

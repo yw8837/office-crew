@@ -292,8 +292,8 @@ export class Store {
     this.timers.set(s.id, { due, t: setTimeout(() => this.saveSessionNow(s), delay) });
   }
 
-  // CLI 출력이 들어오는 동안의 저장 간격(결정 0041): 저장할 때마다 세션 전체를 JSON 으로 만들어 다시 쓰므로, 큰 세션은 지난번에 쓴 크기 4KB 당 1ms 로 늘린다
-  // (약 3MB 까지는 base 그대로, 15MB 면 약 3.7초, 최대 4초). 끝·멈춤·승인 같은 다른 저장은 그대로 빠르고, 끌 때는 flush 가 바로 쓴다
+  // CLI 출력이 들어오는 동안의 저장 간격(결정 0041): 저장할 때마다 세션 전체를 JSON 으로 만들어 다시 쓰므로, 큰 세션은 지난번에 쓴 JSON 글자 수 4,096자 당 1ms 로 늘린다
+  // (글자 수 기준: 약 330만 자까지는 base 그대로, 1,500만 자면 약 3.7초, 최대 4초. 한글이 많으면 파일 바이트는 글자 수보다 크다). 끝·멈춤·승인 같은 다른 저장은 그대로 빠르고, 끌 때는 flush 가 바로 쓴다
   streamDelay(id, base = 800) { return Math.max(base, Math.min(4000, Math.round((this.sizes.get(id) || 0) / 4096))); }
 
   saveSessionNow(s) {

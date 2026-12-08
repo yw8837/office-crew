@@ -428,6 +428,7 @@ async function main() {
   }
   const sizes = String(opt('sizes', '10,100,500')).split(',').map(Number).filter((x) => x > 0);
   const runs = Math.max(1, Number(opt('runs', 3)));
+  // 500 세션이면 측정 폴더에 약 0.5GB 를 쓴다. 시스템 드라이브가 좁으면 --dir 로 다른 드라이브를 준다
   const dir = path.resolve(opt('dir', os.tmpdir()));
   fs.mkdirSync(dir, { recursive: true });
   const root = fs.mkdtempSync(path.join(dir, 'office-crew-speed-'));

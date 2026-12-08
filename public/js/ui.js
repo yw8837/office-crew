@@ -208,6 +208,7 @@ export function fmtDur(ms = 0) {
 }
 const dayFmt = new Map(); // 언어별 "월 일" 형식기: toLocaleDateString 은 부를 때마다 형식기를 새로 만들어, 세션 목록이 길면 그리기마다 느렸다
 export function ago(ts) {
+  if (!Number.isFinite(ts)) return ''; // Intl 형식기는 잘못된 날짜에 예외를 던진다
   const d = (Date.now() - ts) / 1000;
   if (d < 60) return t('방금');
   if (d < 3600) return t('{n}분 전', { n: Math.floor(d / 60) });

@@ -259,6 +259,7 @@ emit(ev):
 - `session/update`: agent_message_chunk→text, agent_thought_chunk→thinking, tool_call/tool_call_update→tool, plan→조용한 알림.
 - 에이전트의 요청: `session/request_permission`은 권한 단계(plan·default=읽기류만, edit=읽기+편집, auto·full=전부)로 즉시 응답, `fs/read_text_file`은 작업 폴더·첨부 폴더 안만, `fs/write_text_file`은 편집 권한 + 작업 폴더 안만, 나머지는 -32601.
 - 중지: `session/cancel` 알림 후 2.5초 안에 안 끝나면 프로세스 종료. 에이전트 목록은 `settings.acpAgents`, 에이전트의 `model` = ACP 에이전트 id.
+- 읽기 전용 안티그래비티 실행의 파일 목록(결정 0033 개정 2026-12-08, `workList`·`listBlock`): plan 모드의 agy 는 파일 하나 읽기 도구뿐이라, 읽기 전용(plan·default)으로 안티그래비티로 판별된 실행은 프롬프트 앞(역할 지침 뒤)에 작업 폴더의 이름 목록을 무작위 표식 안 참고 자료로 붙인다. 이름만(상대 경로 `/`, 폴더는 끝에 `/`), 너비 우선 깊이 3·200개·6000자, 읽기 예산 5000개·2초. 점 이름·`node_modules`·`__pycache__`·키·인증서·CLI 로그인 파일 이름·`secrets.*`·`*.env` 는 빼고, 링크·정션은 넣지도 따라가지도 않는다. 방의 한 번 실행(`strictRead`)에는 붙이지 않는다(답이 방 밖으로 나간다). 이 실행에서 `execute` 가 거부되면 "자동 판단" 안내 알림을 실행당 한 번(앱이 그 차례만 읽기 전용으로 돌린 `readOnlyRun` 은 빼고).
 
 ## SSE 이벤트(`/api/events?token=`)
 ```

@@ -1,9 +1,9 @@
 // 웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정의 전역 켜기·허용 도메인, 세션 오른쪽 패널의 "브라우저" 탭, 도구 블록의 작은 그림.
-// 실시간 영상이 아니라 에이전트가 찍은 화면(스크린샷)을 보여 준다
+// 탭은 에이전트가 찍은 화면(스크린샷)을 보여 주고, 진짜 브라우저 방식으로 브라우저를 쓰는 동안에는 그 브라우저의 실시간 화면도 보여 준다(결정 0040)
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Modal, Toggle, PERM_LABEL } from '../ui.js';
-import { state, toast, agentById, providerById } from '../state.js';
-import { browserUrl, get, post } from '../api.js';
+import { state, toast, agentById, providerById, changed } from '../state.js';
+import { browserUrl, liveUrl, get, post } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 
 const RECENT = 20; // 넘겨 볼 수 있는 최근 화면 수
@@ -72,7 +72,45 @@ export function BrowserTabButton({ s, on, onClick }) {
   return html`<button class=${on ? 'on' : ''} onClick=${onClick}>${t('브라우저')}${dot ? html`<span class="bshot-dot" role="img" aria-label=${t('새 화면')}></span>` : ''}</button>`;
 }
 
-// 오른쪽 패널의 "브라우저" 탭: 가장 새 화면, 주소·제목·시각·에이전트, 이전 화면 넘겨 보기(최근 20장), 누르면 크게
+// 실시간 화면(결정 0040): 서버의 스트림(multipart JPEG)을 그림 하나로 받는다. 이 탭이 열려 있고 창이 보일 때만 연결하고,
+// 탭을 닫거나 창이 가려지면 주소를 비워 연결을 끊는다(서버는 보는 쪽이 없으면 브라우저에서 떨어진다)
+function LiveFrame({ sid, agentId }) {
+  const ref = useRef(null);
+  const [hidden, setHidden] = useState(typeof document !== 'undefined' && document.hidden);
+  const [n, setN] = useState(0); // 끊겼다 다시 열 때 새 요청이 되게
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const on = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  const first = useRef(true);
+  useEffect(() => { // 처음 그릴 때는 그대로(요청이 두 번 나가지 않게), 그 뒤 에이전트나 가려짐이 바뀌면 새 요청
+    if (first.current) { first.current = false; return; }
+    setFailed(false); setN((x) => x + 1);
+  }, [agentId, hidden]);
+  useEffect(() => () => { ref.current?.removeAttribute('src'); }, []); // 사라질 때 주소를 지워 스트림을 끊는다
+  const who = agentById(agentId)?.name || t('지운 에이전트');
+  const on = !hidden && !failed; // 아닐 때는 주소를 지운다(그림 요청이 끊긴다)
+  return html`<div class="blive">
+    <div class="blive-head"><span class="blive-dot" aria-hidden="true"></span><b>${t('실시간')}</b> · ${who}</div>
+    <div class="bshot-frame blive-frame" hidden=${!on}><img ref=${ref} src=${on ? liveUrl(sid, n) : undefined} alt=${t('에이전트 브라우저의 실시간 화면')} onError=${() => { if (ref.current?.getAttribute('src')) setFailed(true); }} /></div>
+    ${hidden && html`<div class="muted small">${t('창이 가려져 있어서 실시간 화면을 잠시 멈췄어.')}</div>`}
+    ${!hidden && failed && html`<div class="muted small">${t('실시간 화면을 받지 못했어. 브라우저가 아직 안 떴거나 호출이 끝났을 수 있어.')} <button type="button" class="btn sm ghost" onClick=${() => { setFailed(false); setN((x) => x + 1); }}>${t('다시 보기')}</button></div>`}
+  </div>`;
+}
+
+// 탭 위의 안내 한 줄: 지금 실시간 화면이 있으면 그것, 아니면 마지막 방식에 맞는 까닭(결정 0040)
+function shotNote(s, live) {
+  if (live) return t('위는 지금 브라우저의 실시간 화면이야(이 탭을 보는 동안만 받아 오고 1초에 몇 번 바뀌어). 에이전트가 찍은 화면은 아래에 남아.');
+  const mode = (s.messages || []).filter((m) => m.browserMode).at(-1)?.browserMode;
+  if (mode === 'aside') return t('Aside 브라우저는 실시간 화면도 안 돼: 앱이 붙지 않는 Aside 의 브라우저야.');
+  if (mode === 'isolated') return t('에이전트가 찍은 화면이야(실시간 아님). 빈 브라우저 방식은 실시간 화면이 안 돼: Playwright MCP 가 창 없는 브라우저를 임시 폴더에 띄워서 앱이 붙을 포트를 안전하게 알 수 없어.');
+  if (state.settings.browserLive === false) return t('에이전트가 찍은 화면이야(실시간 아님). 실시간 보기는 설정 → 기본값에서 꺼져 있어.');
+  return t('에이전트가 찍은 화면이야. 진짜 브라우저 방식으로 브라우저를 쓰는 동안에는 여기에 실시간 화면도 보여.');
+}
+
+// 오른쪽 패널의 "브라우저" 탭: 실시간 화면(있을 때), 가장 새 화면, 주소·제목·시각·에이전트, 이전 화면 넘겨 보기(최근 20장), 누르면 크게
 export function BrowserTab({ s }) {
   const shots = browserShots(s).slice(-RECENT);
   const [pick, setPick] = useState(null); // 고른 화면(null 이면 늘 가장 새 것)
@@ -80,15 +118,20 @@ export function BrowserTab({ s }) {
   const latest = shots.at(-1);
   useEffect(() => { markSeen(s.id, latest?.at || 0); }, [s.id, latest?.at]);
   useEffect(() => { setPick(null); setBig(false); }, [s.id]);
-  const note = html`<div class="small muted bshot-note">${t('에이전트가 찍은 화면이야(실시간 영상 아님). 새로 찍을 때마다 바뀌어.')}</div>`;
+  // 탭을 열 때 지금 상태를 한 번 읽는다(그 뒤로는 browserLive 이벤트로 바뀐다)
+  useEffect(() => { get(`/api/browser-live/${encodeURIComponent(s.id)}`).then((d) => { state.browserLive = { ...state.browserLive, [s.id]: { on: !!d.on, agentId: d.agentId || null } }; changed(); }, () => {}); }, [s.id]);
+  const lv = state.settings.browserLive !== false && state.browserLive[s.id]?.on ? state.browserLive[s.id] : null;
+  const note = html`<div class="small muted bshot-note">${shotNote(s, !!lv)}</div>`;
+  const liveBox = lv && html`<${LiveFrame} sid=${s.id} agentId=${lv.agentId} />`;
   // Aside 방식(결정 0034)은 출력 폴더가 없어서 화면을 기록하지 않는다
   const asideNote = (s.messages || []).some((m) => m.browserMode === 'aside') && html`<div class="muted small">${t('Aside 브라우저로 붙인 실행은 화면을 기록하지 않아(출력 폴더가 없어).')}</div>`;
-  if (!shots.length) return html`<div class="bshot">${note}<div class="muted small">${t('아직 찍은 화면이 없어. 브라우저를 쓰는 에이전트가 화면을 찍으면 여기에 보여.')}</div>${asideNote}</div>`;
+  if (!shots.length) return html`<div class="bshot">${liveBox}${note}<div class="muted small">${t('아직 찍은 화면이 없어. 브라우저를 쓰는 에이전트가 화면을 찍으면 여기에 보여.')}</div>${asideNote}</div>`;
   let i = pick ? shots.findIndex((x) => keyOf(x) === pick) : -1;
   if (i < 0) i = shots.length - 1;
   const cur = shots[i];
   const go = (j) => setPick(j >= shots.length - 1 ? null : keyOf(shots[j]));
   return html`<div class="bshot">
+    ${liveBox}
     ${note}
     <button type="button" class="bshot-frame" title=${t('크게 보기')} onClick=${() => setBig(true)}><${ShotImg} sid=${s.id} shot=${cur} /></button>
     <div class="bshot-meta">
@@ -225,6 +268,10 @@ export function BrowserSettings({ save }) {
     <div class="field"><label id="bch-label">${t('진짜 브라우저로 쓸 브라우저')}</label>
       <div class="seg" role="group" aria-labelledby="bch-label" style="align-self:flex-start;flex-wrap:wrap">${CHANNELS().map(([k, l]) => html`<button type="button" class=${(s.browserChannel || 'auto') === k ? 'on' : ''} aria-pressed=${(s.browserChannel || 'auto') === k} onClick=${() => save({ browserChannel: k })}>${l}</button>`)}</div>
       <${ProfileBox} st=${st} load=${load} picked=${picked} />
+    </div>
+    <div class="field"><div class="row"><${Toggle} checked=${s.browserLive !== false} onChange=${(v) => save({ browserLive: v })} title=${t('진짜 브라우저 실시간 보기')} /><b>${t('진짜 브라우저 실시간 보기')}</b></div>
+      <div class="hint">${t('진짜 브라우저 방식으로 에이전트가 브라우저를 쓰는 동안, 세션 오른쪽 패널의 "브라우저" 탭을 보고 있으면 그 화면을 1초에 몇 번씩 보여 줘. 빈 브라우저·Aside 방식에는 안 돼. 화면을 눌러 직접 조작하는 기능은 없어.')}</div>
+      <div class="hint bswitch-perm">${t('보안: 켜 두면 그 브라우저가 이 PC 안에서만(127.0.0.1) 받는 원격 디버깅 포트를 호출이 끝날 때까지 열어 둬(탭을 안 봐도). 그동안 이 PC 의 다른 프로그램(이 PC 의 다른 사용자 계정에서 도는 것 포함)이 그 포트로 브라우저에 붙어 로그인된 사이트를 다룰 수 있어. 이 PC 를 다른 사람과 같이 쓰면 꺼 둬.')}</div>
     </div>
     ${picked === 'aside' && html`<div class="field"><div class="row"><${Toggle} checked=${s.asideSignedIn === true} onChange=${(v) => save({ asideSignedIn: v })} title=${t('Aside 에 로그인된 내 계정 쓰기')} /><b>${t('Aside 에 로그인된 내 계정 쓰기')}</b></div>
       <div class="hint bswitch-perm">${t('켜면 시크릿 창(--incognito) 없이 열려서, Aside 에 로그인된 내 계정들로 에이전트가 행동할 수 있어. 꺼 두면 로그인 없는 시크릿 창이야.')}</div></div>`}

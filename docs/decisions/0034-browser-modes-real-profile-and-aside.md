@@ -3,7 +3,11 @@
 - Status: Accepted
 - Date: 2026-12-05
 - Changes: [0029](0029-browser-tool-as-a-built-in-connector.md) point 6 ("`--isolated` keeps the profile in memory, so sign-ins are never used")
-- Related: [0001](0001-no-runtime-dependencies.md), [0023](0023-prompt-assembly-for-cache-and-fresh-meeting-turns.md), `server/browser.js` (`findBrowser`, `pickBrowserMode`, `claimBrowser`, `browserConnector`, `asideConnector`, `ProfileLock`, `profileLocked`, `browserProfileRoute`), `server/orchestrator.js` (`#runAgentBody`, `#system`), `server/providers/claude.js` (`crewSettings`), `server/providers/util.js` (`browserEnvUnset`), `public/js/views/browser.js`, `test/browser-modes.test.js`
+- Related: [0040](0040-live-view-of-the-real-browser.md), [0001](0001-no-runtime-dependencies.md), [0023](0023-prompt-assembly-for-cache-and-fresh-meeting-turns.md), `server/browser.js` (`findBrowser`, `pickBrowserMode`, `claimBrowser`, `browserConnector`, `asideConnector`, `ProfileLock`, `profileLocked`, `browserProfileRoute`), `server/orchestrator.js` (`#runAgentBody`, `#system`), `server/providers/claude.js` (`crewSettings`), `server/providers/util.js` (`browserEnvUnset`), `public/js/views/browser.js`, `test/browser-modes.test.js`
+
+## Revision (2026-12-08, with [0040](0040-live-view-of-the-real-browser.md))
+
+In the `profile` mode, while the "Live view of the real browser" setting is on, the arguments also carry `--config <app temp folder>/browser-live-<time>-<random>.json` after `--user-data-dir`; the file holds only `browser.launchOptions.args: ["--remote-debugging-port=0"]`. Point 3's argument list and its test include `--config`. The `isolated` and Aside arguments are unchanged.
 
 ## Context
 

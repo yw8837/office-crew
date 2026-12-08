@@ -1,6 +1,8 @@
 name: test
 on:
+  # A branch push runs the tests only on main; a pull request runs them once for its branch
   push:
+    branches: [main]
   pull_request:
 jobs:
   test:

@@ -934,7 +934,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (koJobs.size) throw new HttpError(409, tr('스킬 설명 번역이 이미 진행 중이야. 끝난 뒤 다시 눌러줘.'));
     const s = store.createSession({ title: tr('🌐 스킬 설명 한글화 ({n}개)', { n: items.length }), teamId: null, agentId: agent.id, cwd: '' });
     // 남의 스킬 설명(외부 글)을 다루므로 읽기 전용·커넥터·스킬 없이 실행(설명 속 지시문이 명령을 실행하지 못하게)
-    s.agentOverride = { permission: 'plan', connectors: [], skills: [], light: true };
+    // noFileList: 작업 폴더와 상관없는 일이라 안티그래비티 CLI 에도 작업 폴더 파일 목록·권한 안내를 붙이지 않는다(결정 0033 개정)
+    s.agentOverride = { permission: 'plan', connectors: [], skills: [], light: true, noFileList: true };
     store.saveSessionNow(s);
     bus.emit('session', store.sessionMeta(s));
     koJobs.set(s.id, items.map((x) => x.key));

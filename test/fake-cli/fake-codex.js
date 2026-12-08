@@ -8,6 +8,15 @@ process.stdin.on('data', (d) => { input += d; });
 process.stdin.on('end', async () => {
   // pw: 받은 환경의 PLAYWRIGHT_MCP_* 이름(결정 0034, 값은 적지 않는다)
   if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)) })}\n`);
+  // codex doctor --json: Codex 0.172.0 소스의 보고서 모양(checks 가 확인 id 로 묶이고, config.load 의 details 에 "model provider").
+  // 제공자 id 는 진짜처럼 이 계정 폴더(CODEX_HOME)의 config.toml 의 model_provider 줄에서, 없으면 내장 openai
+  if (args[0] === 'doctor') {
+    let provider = 'openai';
+    try { provider = fs.readFileSync(`${process.env.CODEX_HOME}/config.toml`, 'utf8').match(/^model_provider\s*=\s*"([^"]*)"/m)?.[1] ?? provider; } catch { /* 설정 없음 */ }
+    const check = (id, details) => ({ id, category: id.split('.')[0], status: 'ok', summary: '', details, remediation: null, durationMs: 1 });
+    process.stdout.write(`${JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), overallStatus: 'ok', codexVersion: '0.0.0-fake', checks: { 'config.load': check('config.load', { model: '<default>', 'model provider': provider }), 'network.env': check('network.env', {}) } }, null, 2)}\n`);
+    process.exit(0);
+  }
   const resume = args[0] === 'exec' && args[1] === 'resume' ? args[2] : null;
   out({ type: 'thread.started', thread_id: resume || `codex-thread-${process.pid}` });
   out({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'skipping MCP tool hook in plugin.json: MCP invocation is not available yet' } });
@@ -55,6 +64,14 @@ process.stdin.on('end', async () => {
     out({ type: 'item.completed', item: { id: 'item_r', type: 'agent_message', text: `판정했어.\n\n\`\`\`oc-review\n${JSON.stringify({ nonce, results })}\n\`\`\`` } });
     out({ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 7, reasoning_output_tokens: 0 } });
     process.exit(0);
+  }
+  // CODEXWEB: 웹 검색을 한 번 쓴다(exec --json 의 web_search 항목 흉내. 받은 인자와 상관없이 신호어로만. 결정 0017 개정의 "웹을 읽지 못한 답" 표시를 보려고).
+  // 확장 검색 도구(Lite 모델)처럼 시작 항목은 빈 질의·other, 성공한 완료 항목엔 결과 목록이 있다(목록 항목의 모양은 짐작. 앱은 목록인지만 본다).
+  // CODEXWEBFAIL 은 검색 주소 호출이 실패한 모양(결과 없이 완료, 실행은 계속)
+  if (input.includes('CODEXWEB')) {
+    const fail = input.includes('CODEXWEBFAIL');
+    out({ type: 'item.started', item: { id: 'ws_1', type: 'web_search', query: '', action: { type: 'other' } } });
+    out({ type: 'item.completed', item: { id: 'ws_1', type: 'web_search', query: '가짜 검색어', action: { type: 'search', query: '가짜 검색어' }, ...(fail ? {} : { results: [{ url: 'https://example.com/', title: 'Example Domain' }] }) } });
   }
   out({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: 'ls', aggregated_output: '', status: 'in_progress' } });
   if (input.includes('HANGNOW')) await new Promise((r) => setTimeout(r, 120000)); // 출력 없이 멈춘 CLI 흉내

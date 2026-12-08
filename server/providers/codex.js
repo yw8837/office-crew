@@ -75,6 +75,29 @@ export function readCodexLimits(threadId, home = defaultCodexHome(), provider = 
 
 function tomlStr(s) { return JSON.stringify(String(s)); }
 
+// 조사 차례의 웹 검색(결정 0017 개정)에 쓰는 기본 제공자 확인. Codex 0.172.0 소스 기준: 요즘 모델(Responses Lite)에는 서버 쪽 검색 도구가 안 실리고 확장 검색 도구(web.run)가 실리는데,
+// 그 도구는 내장 openai 가 아닌 제공자(config.toml 에 사용자가 직접 정의한 것)에선 supports_standalone_web_search 가 켜져 있어야 붙는다(기본 꺼짐).
+// 설정 파일은 읽지 않고 `codex doctor --json` 의 config.load 칸 "model provider" 값으로 안다. 내장·예약 id 는 덮어쓰면 Codex 가 설정 읽기를 거부하고(예약 id 검사),
+// 설정에 없는 id 를 덮어쓰면 이름 없는 제공자가 생겨 역시 거부한다. 그래서 TOML 키로 안전한 글자만 받고 내장 id 는 뺀다(모르면 null = 덮어쓰기를 안 붙인다)
+const BUILTIN_PROVIDERS = new Set(['openai', 'amazon-bedrock', 'amazon-bedrock-runtime', 'gcp', 'ollama', 'lmstudio', 'ollama-chat']);
+export function customProviderId(doctorOut) {
+  const s = String(doctorOut || '');
+  let rep = null;
+  try { rep = JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); } catch { return null; }
+  const v = rep?.checks?.['config.load']?.details?.['model provider'];
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) && !BUILTIN_PROVIDERS.has(v) ? v : null;
+}
+
+// models_cache.json(models() 가 읽는 Codex 의 모델 목록 캐시)이 그 모델을 Responses Lite 라고 했는지. 모델을 안 정했거나 목록에 없으면 false(모름)
+export function liteModel(model, home = defaultCodexHome()) {
+  if (!model) return false;
+  try {
+    const own = path.join(home, 'models_cache.json');
+    const cache = JSON.parse(fs.readFileSync(fs.existsSync(own) ? own : path.join(defaultCodexHome(), 'models_cache.json'), 'utf8'));
+    return (cache.models || []).some((m) => (m.slug || m.id) === model && m.use_responses_lite === true);
+  } catch { return false; }
+}
+
 // GPT-6.1-Sol → GPT-6.1 Sol (Codex 앱의 모델 고르기와 같은 표기)
 export function codexName(name = '') { return String(name).replace(/^(GPT-[\d.]+)-(?=[A-Za-z])/, '$1 '); }
 
@@ -82,6 +105,9 @@ export function codexName(name = '') { return String(name).replace(/^(GPT-[\d.]+
 export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
   const codexHome = () => home || defaultCodexHome();
   const homeEnv = home ? { CODEX_HOME: home } : {};
+  // 이 계정의 기본 제공자 id(customProviderId 를 통과한 것만, 모르면 null)와 그걸 읽는 배경 작업(탐지 때 한 번)
+  let customProvider = null;
+  let providerRead = null;
   return {
   id, base: 'codex', account: name, home, label: name ? `ChatGPT · Codex (${name})` : 'ChatGPT · Codex',
   get sub() { return name ? tr('Codex CLI · 추가 ChatGPT 계정') : tr('Codex CLI · ChatGPT 구독 로그인'); }, kind: 'cli', color: '#10a37f',
@@ -96,12 +122,20 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     const v = await runQuick('codex', ['--version']);
     if (v.code === -1) return { installed: false, note: tr('Codex CLI 미설치') };
     if (auth.mode === 'apikey' && name) return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: false, authMode: 'apikey', account: '', note: tr('추가 계정은 구독 로그인에서만 써. API 키 모드는 기본 Codex 에서 써줘.') };
+    // 기본 제공자 id 읽기(결정 0017 개정): 계정마다 한 번, 배경에서(탐지는 안 기다린다), 45초 상한, 실패하면 모르는 채로 둔다.
+    // --network-only 는 설정 읽기·네트워크 환경·제공자 HTTP·웹소켓 핸드셰이크만 본다(모델 요청 없음). 보고서는 Codex 가 가린 JSON 이고 그중 제공자 id 하나만 메모리에 둔다
+    if (!providerRead) {
+      providerRead = runQuick('codex', ['doctor', '--json', '--network-only'], 45000, { env: { ...auth.env, ...homeEnv }, unset: auth.unset })
+        .then((r) => { customProvider = customProviderId(r.out); }, () => {});
+    }
     if (auth.mode === 'apikey') return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: auth.hasKey, authMode: 'apikey', account: tr('API 키 · 사용한 만큼 과금'), note: auth.hasKey ? '' : tr('API 키를 입력해줘 (설정 → API 키)') };
     const s = await runQuick('codex', ['login', 'status'], 15000, { env: homeEnv, unset: auth.unset });
     const txt = `${s.out}\n${s.err}`;
     const loggedIn = /logged in/i.test(txt) && !/not logged in/i.test(txt);
     return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn, authMode: 'login', account: loggedIn ? txt.trim().split('\n').pop() : '', note: loggedIn ? '' : tr('로그인 필요') };
   },
+  // 탐지가 띄운 기본 제공자 읽기(끝나면 풀리는 약속, 아직 안 띄웠으면 null). 시험이 기다릴 때 쓴다
+  get providerRead() { return providerRead; },
 
   // Codex 가 스스로 갱신하는 models_cache.json 을 매번 읽어서, 새 모델·지원 노력 단계가 바로 반영된다
   async models() {
@@ -152,6 +186,14 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     // 읽기 전용 에이전트는 훅을 돌리지 않는다(읽기만 시켰는데 그 저장소의 명령이 도는 걸 막는다. 사용자 훅도 함께 꺼진다).
     // --disable 은 이름을 모르는 옛 Codex 에서 실패할 수 있어 설정 값으로 넘긴다
     if (sb === 'read-only') args.push('-c', 'features.hooks=false');
+    // 조사 차례(결정 0017 개정, opts.webSearch): 웹 검색을 실시간으로 켠다. 문서(설정 참조·CLI 참조·웹 검색, 2026-12-08 확인): 최상위 web_search 의 기본은 "cached"(OpenAI 가 둔 색인),
+    // "live" 는 실시간 검색이다(최상위 --search 는 exec 로 넘어가지 않아 설정 값으로 넘긴다). Codex 0.172.0 소스: Lite 모델은 서버 쪽 검색 도구 대신 확장 검색 도구(web.run)를 쓰고,
+    // 그 도구는 Codex 프로세스가 제공자의 검색 주소를 부른다. 어느 쪽이든 샌드박스(명령 실행)의 네트워크와 따로다: 읽기 전용 샌드박스는 그대로, 명령의 네트워크는 열지 않는다.
+    // 기본 제공자가 사용자가 직접 정의한 것이면(탐지 때 읽은 id) 그 제공자의 검색 주소 지원도 켠다. 바깥 글을 읽는 실행(noWeb·strictRead)에는 둘 다 붙이지 않는다
+    if (opts.webSearch && !opts.noWeb && !opts.strictRead) {
+      args.push('-c', `web_search=${tomlStr('live')}`);
+      if (customProvider) args.push('-c', `model_providers.${customProvider}.supports_standalone_web_search=true`);
+    }
     // 가벼운 모드: 설정(로그인·모델 경로)은 유지하고, 매 실행마다 큰 설명을 붙이는 무거운 기능만 끈다
     // (--ignore-user-config 는 사용자 전용 model_provider 까지 빠져 모델 오류가 나는 것을 실측으로 확인)
     // 내장 브라우저 커넥터(builtin 'browser': Playwright 두 방식·Aside, 결정 0034)가 붙으면 겹치는 자체 브라우저·컴퓨터 사용 기능도 끈다. 사용자 커넥터만이면 안 끈다. 가벼운 모드와 겹치면 한 번씩만
@@ -192,7 +234,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     const fullPrompt = system && !resumeId ? `<${tr('역할 지침')}>\n${system}\n</${tr('역할 지침')}>\n\n${prompt}` : prompt;
     child.stdin.end(fullPrompt);
 
-    let text = '', threadId = resumeId || null, errorMsg = null, stderr = '', stopped = false;
+    let text = '', threadId = resumeId || null, errorMsg = null, stderr = '', stopped = false, lite;
     const emitted = new Map();
 
     const item = (it, phase) => {
@@ -220,9 +262,13 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
         case 'mcp_tool_call':
           emit({ type: 'tool', id, name: `mcp:${it.server}.${it.tool}`, input: it.arguments, status: it.status === 'failed' ? 'error' : phase === 'item.completed' ? 'done' : 'running', output: it.result ? JSON.stringify(it.result).slice(0, 4000) : (it.error?.message || '') });
           break;
-        case 'web_search':
-          emit({ type: 'tool', id, name: tr('웹 검색'), input: { query: it.query }, status: phase === 'item.completed' ? 'done' : 'running' });
+        case 'web_search': {
+          // 확장 검색 도구(Lite 모델)는 성공하면 결과 목록(results)을 싣고, 검색 주소 호출이 실패하면 결과 없이 끝난다(실행은 계속되고 모델은 오류 글을 받는다).
+          // 서버 쪽 검색 도구는 성공해도 results 가 없어서, 모델 목록 캐시가 Lite 라고 한 모델에서만 결과 없는 완료를 오류로 본다(결정 0017 개정의 "웹 못 읽음" 판단)
+          const failed = phase === 'item.completed' && !Array.isArray(it.results) && (lite ??= liteModel(agent.model, codexHome()));
+          emit({ type: 'tool', id, name: tr('웹 검색'), input: { query: it.query }, status: failed ? 'error' : phase === 'item.completed' ? 'done' : 'running' });
           break;
+        }
         case 'todo_list':
           emit({ type: 'tool', id, name: tr('계획(todo)'), input: { items: (it.items || []).map((x) => `${x.completed ? '✓' : '·'} ${x.text}`) }, status: phase === 'item.completed' ? 'done' : 'running' });
           break;

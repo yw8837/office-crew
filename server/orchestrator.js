@@ -22,7 +22,7 @@ import { defaultSettings } from './seed.js';
 import { parseGoal, goalBlock, goalWarn, newMission, toCriteria, cardOf, sameCard, cleanGoal, pickLead, mixedLocal, logLine, alive, NOTE_COUNT,
   reviewPlan, reviewCard, parseReview, reviewPrompt, applyReview, tally, allPass, returnItems, returnPrompt, prevPrompt, sameDroppable, MISSION_CALL_CAP, CAP_STEP, RETURN_CAP,
   stageDiff, teamRoles, resumePoint, pastOutputs,
-  PREP_KINDS, isPrep, prepPlan, prepCard, prepFits, meetingCalls, firstJudge, answerFlags, guardOf, researchGuards, parseResearch, scanPrompt, questionsPrompt, researchPrompt, researchNote, conclusionPrompt, Q_FINAL, NOTE_SHOW, PREP_ROUNDS,
+  PREP_KINDS, isPrep, prepPlan, prepCard, prepFits, meetingCalls, firstJudge, answerFlags, guardOf, researchGuards, WEB_SEEN, webCalls, parseResearch, scanPrompt, questionsPrompt, researchPrompt, researchNote, conclusionPrompt, Q_FINAL, NOTE_SHOW, PREP_ROUNDS,
   workCard, cardsProblem, cardRoster, matchOwners, fallbackOwner, parsePlan, planPrompt, planWaves, waveStages, wavesLine, soloCard, cardPrompt, cardTail, hasTail, tailLeft, parseBlocked, blockedRule, tailRule,
   CARD_TRIES, CARD_RATE, HOUR, porcelainPaths, testLike, estimateParts, estimateCalls, QUOTA_AUTO, quotaDelay,
   BLOCK_ACCEPTS, foreignBlocks, blockPart, partName, outsideRule, resumeSent, recordMeeting, planEstimate, tailClaims, userLine, decidedPrompt, sameFails } from './mission.js';
@@ -1873,13 +1873,22 @@ export class Orchestrator {
     const qs = m.research.questions;
     const miss = qs.filter((q) => q.status !== 'done').length;
     const find = (id) => (id ? s.messages.find((x) => x.id === id && x.role === 'agent') : null);
+    // 웹을 읽지 못한 답(결정 0017 개정): 거친 AI(이어받기 포함)가 모두 웹 도구 기록을 보내는 CLI 인데 오류 없이 끝난 웹 검색·가져오기 호출이 0번. 답의 낱말로 짐작하지 않는다
+    const webless = (msg) => !!msg?.text.trim() && (msg.aiChain || [msg.provider]).every((pv) => WEB_SEEN.includes(baseProvider(pv))) && webCalls(msg.blocks) === 0;
     const questions = qs.map((q) => {
       const msg = find(q.msgId);
       const chars = msg ? [...msg.text] : [];
       // 코드가 센 지시처럼 보이는 줄·출처 없는 줄(답이 있을 때만)
       const f = q.status === 'done' && msg ? answerFlags(msg.text) : { suspect: 0, unsourced: 0 };
-      return { id: q.id, text: q.text, agentId: q.agentId, status: q.status, msgId: q.msgId || null, excerpt: q.status === 'done' ? chars.slice(0, NOTE_SHOW).join('') : '', more: q.status === 'done' && chars.length > NOTE_SHOW, suspect: f.suspect, unsourced: f.unsourced };
+      return { id: q.id, text: q.text, agentId: q.agentId, status: q.status, msgId: q.msgId || null, excerpt: q.status === 'done' ? chars.slice(0, NOTE_SHOW).join('') : '', more: q.status === 'done' && chars.length > NOTE_SHOW, suspect: f.suspect, unsourced: f.unsourced,
+        ...(q.status === 'done' && webless(msg) ? { noWebRead: true } : {}) };
     });
+    // 훑어보기와 질문마다 웹을 읽지 못한 답: 어느 차례·사람·AI(카드와 진행 기록의 한 줄)
+    const scanMsg = find(m.research.scanMsgId);
+    const aiOfMsg = (x) => (x.aiChain || [x.provider]).map((pv) => PROVIDERS[pv]?.label || pv).join(' → ');
+    const nameOf = (id) => this.store.get('agents', id)?.name || id;
+    const noWebRead = [...(webless(scanMsg) ? [{ id: 'scan', name: nameOf(scanMsg.agentId), ai: aiOfMsg(scanMsg) }] : []),
+      ...questions.filter((q) => q.noWebRead).map((q) => { const x = find(q.msgId); return { id: q.id, name: nameOf(x.agentId), ai: aiOfMsg(x) }; })];
     // 훑어보기·조사를 맡은 AI(이어받기로 거친 AI 포함) 가운데 읽기 전용을 막을 수 없어 글 지시로만 묶인 AI와, 도구가 아예 없는 AI. 이름과 AI 이름
     const turns = [find(m.research.scanMsgId), ...qs.map((q) => find(q.msgId))].filter((x) => x?.provider).map((x) => ({ agentId: x.agentId, providers: x.aiChain || [x.provider] }));
     const { textOnly, noTools } = researchGuards(turns, (pv) => PROVIDERS[pv]?.caps, (id) => this.store.get('agents', id)?.name || id, (pv) => PROVIDERS[pv]?.label || pv);
@@ -1887,7 +1896,7 @@ export class Orchestrator {
       id: newId('m'), role: 'proposal', kind: 'research', status: 'done', text: '', missionId: m.id, total: qs.length, missing: miss, createdAt: Date.now(),
       ...(m.research.fallback ? { fallback: true } : {}),
       suspect: questions.reduce((n, q) => n + q.suspect, 0), unsourced: questions.reduce((n, q) => n + q.unsourced, 0),
-      ...(textOnly.length ? { textOnly } : {}), ...(noTools.length ? { noTools } : {}),
+      ...(textOnly.length ? { textOnly } : {}), ...(noTools.length ? { noTools } : {}), ...(noWebRead.length ? { noWebRead } : {}),
       questions,
     };
     s.messages.push(card);
@@ -1897,6 +1906,8 @@ export class Orchestrator {
     // 실패의 종류(결정 0022): 한 줄에 하나라서 한도로 못 한 질문이 있으면 바깥 장애, 그 밖 오류로 못 한 질문만 있으면 원인 모름
     if (qs.some((q) => q.outside)) line.fail = 'outside';
     else if (qs.some((q) => q.status === 'failed')) line.fail = 'unknown';
+    // 웹을 읽지 못한 답이 있으면 진행 기록에 한 줄 더(결정 0017 개정. "확인 못 함" 수에는 넣지 않는다: 답은 왔고, 웹 없이 찾은 것일 수 있다)
+    if (noWebRead.length) logLine(m, 'prep', tr('이 AI는 이 실행에서 웹을 읽지 못했어(웹 검색·가져오기 0번): {list}', { list: noWebRead.map((x) => `${x.id === 'scan' ? tr('훑어보기') : x.id} ${x.name}(${x.ai})`).join(', ') }), card.id);
     this.store.saveSession(s, 50);
     this.emitMission(s);
   }
@@ -5126,6 +5137,10 @@ export class Orchestrator {
     // 방의 한 번 실행(결정 0035)도 바깥 에이전트가 쓴 글을 읽으니 같은 기준이다
     const roomRun = given?.prep?.kind === 'room';
     const teamRun = given?.prep?.kind === 'team' || roomRun;
+    // 웹 검색을 켜는 실행(결정 0017 개정): 목표의 훑어보기·조사 차례, 회의 중 조사(목표 밖 회의도), 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행
+    // (한 번 실행·회의 차례·목표 실행(목표 잡기·일 단계·일 카드)·세션이 정한 덮어쓰기는 빼고). 방 실행과 바깥 보고를 읽는 실행(noWeb)에는 켜지 않는다(제공자에서도 막기가 이긴다)
+    const webRun = !roomRun && !once?.outsideRead && (researchTurn || meet?.phase === 'research'
+      || (!once && !meet && !ctx.missionTurn && !s.agentOverride && roleKind(asked.role) === 'research' && !['edit', 'auto', 'full'].includes(asked.permission)));
     if (teamRun && !safeWriter(prov.caps)) {
       finish('error', roomRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 방 글을 주지 않았어(바깥 에이전트가 쓴 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
         : tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 팀 초안을 쓰지 않았어(남이 쓴 문서를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider }));
@@ -5210,6 +5225,8 @@ export class Orchestrator {
           // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
           // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
           ...(once?.outsideRead || (once?.prep?.kind === 'sum' && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
+          // 조사 차례의 웹 검색(결정 0017 개정, 위 webRun): Codex 는 web_search="live", Claude 는 WebSearch·WebFetch 허용. 다른 AI 는 지금 그대로
+          ...(webRun ? { webSearch: true } : {}),
           // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 사용자 범위에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게(Claude 만 막는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
         };

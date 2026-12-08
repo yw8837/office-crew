@@ -159,6 +159,10 @@ export default {
     // 그 서버의 도구를 통째로 뺀다(문서: 이름만 쓴 거부 규칙은 도구를 목록에서 빼고, mcp__<서버> 는 그 서버의 모든 도구에 맞는다).
     // 방의 한 번 실행과 바깥 보고를 읽는 기준 판정(결정 0039, opts.noWeb)은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
     deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead || opts.noWeb ? ['WebFetch', 'WebSearch'] : []));
+    // 조사 차례(결정 0017 개정, opts.webSearch): 웹 검색·웹 가져오기를 묻지 않고 쓰게 허용 규칙으로 준다. 문서(권한·권한 모드·CLI 참조, 2026-12-08 확인): 둘 다 승인이 필요한 도구이고,
+    // plan 모드에서는 허용 규칙이 없으면 auto 모드 분류기로 가거나(쓸 수 있을 때) 승인 질문으로 가는데 --permission-prompts none 은 그 질문을 거부한다. 이름만 쓴 허용 규칙은 그 도구의 모든 호출을 허락한다.
+    // 위 noWeb·strictRead(거부)와는 같이 붙지 않는다
+    if (opts.webSearch && !opts.noWeb && !opts.strictRead) args.push('--allowedTools', 'WebSearch', 'WebFetch');
     if (deny.length) args.push('--disallowedTools', ...deny);
     for (const d of addDirs) args.push('--add-dir', d);
     if (agent.light) args.push('--safe-mode');

@@ -1714,6 +1714,23 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'WebSe
   'read_file', 'read_many_files', 'list_directory', 'glob', 'search_file_content', 'google_web_search']);
 const BROWSER_READ = ['browser_snapshot', 'browser_take_screenshot', 'browser_console_messages', 'browser_network_requests'];
 const BROWSER_NAME = new RegExp(`^(?:mcp__${BROWSER_KEY}__|mcp:${BROWSER_KEY}\\.)(browser_[a-z_]+)$`);
+// ── 조사 답이 웹을 읽었는가(결정 0017 개정) ──
+// 웹 검색·가져오기 도구의 이름: Claude Code(WebSearch·WebFetch, 하위 에이전트는 "↳ "), Gemini CLI(google_web_search·web_fetch), Codex 는 codex.js 가 번역해 붙이는 이름(웹 검색).
+// 이 이름을 보내는 CLI(WEB_SEEN, 기본 프로바이더 이름)만 셀 수 있다. ACP 에이전트(도구 이름이 제목)·Hermes(도구 기록 없음)·데모·도구 없는 AI 는 모른다
+export const WEB_SEEN = ['claude', 'codex', 'gemini'];
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch', 'google_web_search', 'web_fetch', '웹 검색']);
+// → 오류로 끝나지 않은 웹 도구 호출 수(거부된 호출은 오류로 끝나니 세지 않는다)
+export function webCalls(blocks = []) {
+  const codex = tr('웹 검색');
+  let n = 0;
+  for (const b of blocks || []) {
+    if (b?.kind !== 'tool' || b.status === 'error') continue;
+    const name = String(b.name || '').replace(/^↳\s*/, '').trim();
+    if (WEB_TOOLS.has(name) || name === codex) n++;
+  }
+  return n;
+}
+
 // → 읽기만 하는 도구로 모르는 도구 이름 목록(겹치지 않게). 빈 목록이면 도구를 안 썼거나 다 읽기만 하는 도구
 export function unsafeTools(blocks = []) {
   const codexRead = new Set([tr('웹 검색'), '웹 검색', tr('계획(todo)'), '계획(todo)']);

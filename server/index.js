@@ -25,7 +25,7 @@ import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/pro
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
 import { PhoneNotify, checkPhoneUrl, buildRequest } from './notify.js';
-import { MemoryStore, projectKey } from './memory.js';
+import { MemoryStore, projectKey, TOPIC_TITLE_MAX, TOPIC_BODY_MAX } from './memory.js';
 import { NoteStore, strip, suspicious } from './notes.js';
 import { tr, bindLang, serverLang } from './i18n.js';
 import { Scheduler, cleanSchedule } from './scheduler.js';
@@ -273,6 +273,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
   };
   orch.secretValues = secretValues;
+  // 프로젝트 기억에 넣는 글도 내보내기 수준으로 가린다(결정 0004 개정): 설정의 비밀 값, 토큰 모양, 메일 주소, "Bearer 글자", 이름_KEY=값 꼴.
+  // 경로는 바꾸지 않는다(기억의 글은 작업 폴더 안 파일 이름을 그대로 담아야 쓸모가 있다)
+  memory.clean = (s) => exportCleaner({ secrets: secretValues() })(s);
   let actualPort = port;
 
   const publicSettings = () => {
@@ -808,14 +811,15 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const sess = store.getSession(h.sessionId);
     return { ...h, sessionExists: !!sess, sessionTitle: sess?.title || h.title, who: h.role === 'user' ? '' : (store.get('agents', h.agentId)?.name || '') };
   }
-  // 키로 기억 열기. 아직 기억이 없는 폴더면 세션 목록에서 그 키의 작업 폴더를 찾아 연다(만든다). 경로를 받지 않는다. 없으면 404
-  async function memoryOf(key) {
+  // 키로 기억 열기. 아직 기억이 없는 폴더면 세션 목록에서 그 키의 작업 폴더를 찾아 연다(만든다. 쓰는 요청만: create). 경로를 받지 않는다. 없으면 404.
+  // 보기만 하는 요청(create 없음)은 아직 기억이 없는 폴더에 기억 폴더를 만들지 않고 null 을 준다
+  async function memoryOf(key, create = true) {
     const k = String(key || '');
     const m = await memory.byKey(k);
     if (m) return m;
     const f = /^(?:[0-9a-f]{16}|none)$/.test(k) ? orch.memoryFolders().get(k) : null;
     if (!f?.ids.length) throw new HttpError(404, tr('그 기억이 없어.'));
-    return memory.of(f.cwd);
+    return create ? memory.of(f.cwd) : null;
   }
   // 지난 대화 넣기(결정 0004 개정): 시작({ key }) → 진행 상태. 기억이 꺼졌거나 다른 폴더를 넣는 중이면 409. 진행 상태 보기
   route('POST', '/api/memory/backfill', async (req) => {
@@ -837,41 +841,47 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     return { ...r, hits: r.hits.map(hitView) };
   });
   // 주제 메모(결정 0004 개정): 목록·새로 쓰기·고치기·지우기, 기억 조각 붙이기. 글은 보이지 않는 글자·제어 문자를 빼고 저장한다(역할 노트와 같은 strip).
-  // 대화에서 온 글(붙이는 조각, 조각을 붙인 메모를 고친 글)은 역할 노트처럼 흔한 주입 무늬를 검사해 걸리면 저장하지 않는다
+  // 대화에서 온 글(붙인 뒤의 본문, 조각을 붙인 메모를 고친 글)은 역할 노트처럼 흔한 주입 무늬를 검사해 걸리면 저장하지 않는다.
+  // 검사는 memory.js 가 저장하는 한 줄 서기 안에서 guard 로 부른다(검사한 뒤 저장 전에 다른 요청이 메모를 바꾸지 못하게).
+  // 요청 본문은 작게(TOPIC_REQ), 글자 수는 다듬기 전에 먼저 본다(상한의 두 배를 넘으면 다듬지 않고 거절. 정확한 상한은 다듬은 뒤 memory.js 가 본다)
   const TOPIC_ID = /^tp-[0-9a-f]{12}$/;
-  const topicText = (v) => strip(typeof v === 'string' ? v : '').replace(/\r\n?/g, '\n');
-  route('GET', '/api/memory/topics', async (req, url) => (await memoryOf(url.searchParams.get('key'))).topicList());
+  const TOPIC_REQ = 64 * 1024;
+  const topicText = (v, max, msg) => {
+    const s = typeof v === 'string' ? v : '';
+    if (s.length > max * 2) throw new HttpError(400, msg());
+    return strip(s).replace(/\r\n?/g, '\n');
+  };
+  const titleOf = (v) => topicText(v, TOPIC_TITLE_MAX, () => tr('주제 메모 제목은 1~{max}자야.', { max: TOPIC_TITLE_MAX }));
+  const bodyOf = (v) => topicText(v, TOPIC_BODY_MAX, () => tr('주제 메모 본문은 1~{max}자야.', { max: TOPIC_BODY_MAX }));
+  const guardWith = (hint) => (title, body) => { const why = suspicious(title) || suspicious(body); return why ? `${why} ${hint}` : ''; };
+  // 보기만 하는 요청은 아직 기억이 없는 폴더에 기억 폴더를 만들지 않는다(빈 목록)
+  route('GET', '/api/memory/topics', async (req, url) => (await memoryOf(url.searchParams.get('key'), false))?.topicList() || { items: [] });
   route('POST', '/api/memory/topics', async (req) => {
-    const b = await readJson(req);
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title), body = bodyOf(b.body);
     const m = await memoryOf(b.key);
-    return m.saveTopic({ title: topicText(b.title), body: topicText(b.body), localOnly: b.localOnly === true });
+    return m.saveTopic({ title, body, localOnly: b.localOnly === true });
   });
   route('PUT', '/api/memory/topics/(tp-[0-9a-f]{12})', async (req, url, [id]) => {
-    const b = await readJson(req);
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title), body = bodyOf(b.body);
     const m = await memoryOf(b.key);
-    const cur = (await m.topicList()).items.find((x) => x.id === id);
-    if (!cur) throw new HttpError(404, tr('그 주제 메모가 없어.'));
-    const title = topicText(b.title), body = topicText(b.body);
-    if (cur.attached > 0) {
-      const why = suspicious(title) || suspicious(body);
-      if (why) throw new HttpError(400, `${why} ${tr('대화 조각을 붙인 주제 메모라 검사했어. 네가 맞다고 보면 새 주제 메모에 직접 써 넣어.')}`);
-    }
-    return m.saveTopic({ id, title, body, ...(typeof b.localOnly === 'boolean' ? { localOnly: b.localOnly } : {}) });
+    return m.saveTopic({ id, title, body, ...(typeof b.localOnly === 'boolean' ? { localOnly: b.localOnly } : {}),
+      guard: guardWith(tr('대화 조각을 붙인 주제 메모라 검사했어. 네가 맞다고 보면 새 주제 메모에 직접 써 넣어.')) });
   });
   route('DELETE', '/api/memory/topics/(tp-[0-9a-f]{12})', async (req, url, [id]) => {
-    const b = await readJson(req);
+    const b = await readJson(req, TOPIC_REQ);
     return (await memoryOf(b.key)).dropTopic(id);
   });
   route('POST', '/api/memory/topics/attach', async (req) => {
-    const b = await readJson(req);
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title);
     const m = await memory.byKey(String(b.key || ''));
     if (!m) throw new HttpError(404, tr('그 기억이 없어.'));
     const c = Number.isInteger(b.g) ? await m.chunk(b.g) : null;
     if (!c) throw new HttpError(404, tr('그 조각이 없어.'));
-    const why = suspicious(c.text);
-    if (why) throw new HttpError(400, `${why} ${tr('네가 맞다고 보면 주제 메모에 직접 써 넣어.')}`);
     const id = typeof b.topicId === 'string' && TOPIC_ID.test(b.topicId) ? b.topicId : null;
-    return m.appendTopic({ id, title: topicText(b.title), text: strip(c.text), local: c.provider === 'local' });
+    return m.appendTopic({ id, title, text: strip(c.text), local: c.provider === 'local', guard: guardWith(tr('네가 맞다고 보면 주제 메모에 직접 써 넣어.')) });
   });
   // 세션 본문 검색(server/search.js): 모든 세션의 사용자 말·에이전트 답에서 글자 그대로(대소문자 무시) 찾아 세션별로 묶는다. 읽기만 하고 색인을 만들지 않는다.
   // 발췌는 기억·내보내기와 같은 가리기(redact·메일·Bearer·이름_KEY=값)를 거치고, 설정의 비밀 값(API 키·API 프로필 키·알림 주소, ACP 에이전트와 커넥터의

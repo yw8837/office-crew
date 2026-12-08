@@ -3,12 +3,12 @@
 // 실행이 넣을 기억을 고를 때와 같은 방식(주제 메모 먼저, 남은 양으로 search)으로 찾는다. 사용자 데이터 폴더는 쓰지 않는다.
 //
 // 사용: node test/measure/memory-scale.js [--mb 2] [--dir <폴더>] [--facts 300] [--absent 100] [--seed 7] [--keep]
-//   --mb      넣을 대화 글의 양(UTF-8 바이트, 1MB = 1,048,576 바이트). 기본 2, 최대 40
+//   --mb      넣을 대화 글의 양(UTF-8 바이트를 MiB 로, 1 MiB = 1,048,576 바이트). 기본 2, 최대 40. 출력의 크기도 모두 MiB 이고, 배수는 모두 넣은 글(UTF-8 바이트)에 견준다
 //   --dir     이 폴더 안에 새 폴더를 만들어 기억을 쓴다(기본: 운영체제 임시 폴더). 끝나면 그 새 폴더만 지운다(--keep 이면 남긴다)
 //   --facts   심을 사실 수(이름이 겹치지 않는 사실 하나를 세 가지로 묻는다). 기본 300
 //   --absent  기억에 없는 것을 묻는 질문 수. 기본 100
 //   --seed    합성 대화의 씨앗(같은 씨앗이면 같은 글)
-// 재는 것: 넣기 시간, 검색 시간(p50·p95·최대, 10% 시점과 끝), 심은 사실을 첫째로 찾은 수, 없는 것을 물었을 때 비운 수, 실행에 넣는 글자 수,
+// 재는 것: 넣기 시간, 검색 시간(p50·p95·최대, 10% 시점과 끝)과 검색 한 번에 원문 조각을 읽은 횟수(search 가 돌려주는 read), 다시 연 직후(조각 글자 수를 아직 모를 때)의 흔한 낱말 질문, 심은 사실을 첫째로 찾은 수, 없는 것을 물었을 때 비운 수, 실행에 넣는 글자 수,
 // 지난 대화 넣기의 첫 훑기(knownKeys) 시간과 그동안 이벤트 루프가 막힌 가장 긴 시간, 다시 넣기를 건너뛴 수, 낡음 표시가 실행 검색에서 빠지는지,
 // 주제 메모 고르기 시간과 주제 메모 + 조각의 합이 상한을 지키는지, 디스크 크기, 프로세스 메모리
 import fs from 'node:fs';
@@ -27,7 +27,7 @@ const SEED = Math.floor(Number(opt('--seed', 7)) || 7);
 const KEEP = argv.includes('--keep');
 const BUDGET = 2000; // 설정의 기본 넣는 양(memoryBudget)
 const base = path.resolve(opt('--dir', os.tmpdir()));
-if (!fs.existsSync(base)) fs.mkdirSync(base, { recursive: true }); // 드라이브 맨 위(E:\ 등)는 mkdir 이 EPERM 을 내니 있으면 건너뛴다
+if (!fs.existsSync(base)) fs.mkdirSync(base, { recursive: true }); // 드라이브의 뿌리 폴더(--dir 로 드라이브 자체를 준 경우)는 mkdir 이 EPERM 을 내니 있으면 건너뛴다
 const work = fs.mkdtempSync(path.join(base, 'oc-memory-scale-'));
 
 // 씨앗을 정한 난수(mulberry32)
@@ -81,27 +81,29 @@ const absent = [...absentSame, ...absentOther];
 const common = Array.from({ length: 100 }, () => `${ko()} ${ko()} ${en()} 어떻게 했었지?`);
 
 const ms = (x) => `${x.toFixed(1)}ms`;
-const mib = (b) => `${(b / 1048576).toFixed(1)}MB`;
+const mib = (b) => `${(b / 1048576).toFixed(1)}MiB`;
 const rss = () => process.memoryUsage().rss;
 const pct = (arr, p) => { const a = [...arr].sort((x, y) => x - y); return a.length ? a[Math.max(0, Math.ceil(p * a.length) - 1)] : 0; };
 const stat = (arr) => `p50 ${ms(pct(arr, 0.5))} · p95 ${ms(pct(arr, 0.95))} · 최대 ${ms(Math.max(0, ...arr))}`;
+const reads = (arr) => `조각 읽기 p50 ${pct(arr, 0.5)} · p95 ${pct(arr, 0.95)} · 최대 ${Math.max(0, ...arr)}번`;
 const out = (s) => console.log(s);
 const took = (t) => `${((performance.now() - t) / 1000).toFixed(1)}초`;
 
 const mem = new ProjectMemory(work);
-async function searches(list) {
-  const times = [], chars = [];
+async function searches(list, m = mem) {
+  const times = [], chars = [], read = [];
   let first = 0, within = 0, empty = 0;
   for (const it of list) {
     const t0 = performance.now();
-    const r = await mem.search(it.q, { budget: BUDGET });
+    const r = await m.search(it.q, { budget: BUDGET });
     times.push(performance.now() - t0);
     chars.push(r.chars);
+    read.push(r.read);
     if (!r.hits.length) empty++;
     if (it.want && r.hits[0]?.messageId === it.want) first++;
     if (it.want && r.hits.some((h) => h.messageId === it.want)) within++;
   }
-  return { times, chars, first, within, empty };
+  return { times, chars, read, first, within, empty };
 }
 const factQs = (fs_, kinds = [0, 1, 2]) => fs_.flatMap((f) => kinds.map((i) => ({ q: f.qs[i], want: f.id, kind: i })));
 
@@ -137,7 +139,7 @@ try {
       await mem.flush();
       const r = await searches([...factQs(facts.filter((f) => f.planted)), ...absent.map((q) => ({ q })), ...common.map((q) => ({ q }))]);
       rss10 = rss();
-      cp = { chunks: mem.stats().chunks, n: r.times.length, times: r.times, spent: performance.now() - tc };
+      cp = { chunks: mem.stats().chunks, n: r.times.length, times: r.times, read: r.read, spent: performance.now() - tc };
     }
   }
   await mem.flush();
@@ -145,14 +147,15 @@ try {
   const st = mem.stats();
   out(`넣은 대화: 메시지 ${msgs.toLocaleString('en-US')}개(사용자 ${users.toLocaleString('en-US')} · 답 ${(msgs - users).toLocaleString('en-US')}) · 세션 ${sessions.toLocaleString('en-US')}개 · 글 ${chars.toLocaleString('en-US')}자 · ${mib(bytes)}(UTF-8) · 조각 ${st.chunks.toLocaleString('en-US')}개`);
   out(`넣기: ${(insertMs / 1000).toFixed(1)}초(메시지당 평균 ${ms(insertMs / msgs)} · 초당 ${mib(bytes / (insertMs / 1000))})`);
+  const x = (b) => `넣은 글의 ${(b / bytes).toFixed(2)}배`;
 
   // 디스크 크기
   const size = (p) => { try { return fs.statSync(p).size; } catch { return 0; } };
   const segs = fs.readdirSync(work).filter((n) => /^chunks-\d+\.jsonl$/.test(n)).reduce((s, n) => s + size(path.join(work, n)), 0);
   const idx = fs.readdirSync(path.join(work, 'idx')).reduce((s, n) => s + size(path.join(work, 'idx', n)), 0);
   const loc = size(path.join(work, 'loc.bin'));
-  out(`디스크: 원문 ${mib(segs)} · 색인 ${mib(idx)}(원문의 ${(idx / segs).toFixed(2)}배) · 위치표 ${mib(loc)} · 합계 ${mib(segs + idx + loc)}(넣은 글의 ${((segs + idx + loc) / bytes).toFixed(2)}배)`);
-  if (cp) out(`검색(10% 시점, 조각 ${cp.chunks.toLocaleString('en-US')}개, ${cp.n}번): ${stat(cp.times)} · 메모리 ${mib(rss10)}`);
+  out(`디스크: 원문 ${mib(segs)}(${x(segs)}) · 색인 ${mib(idx)}(${x(idx)}) · 위치표 ${mib(loc)}(${x(loc)}) · 합계 ${mib(segs + idx + loc)}(${x(segs + idx + loc)})`);
+  if (cp) out(`검색(10% 시점, 조각 ${cp.chunks.toLocaleString('en-US')}개, ${cp.n}번): ${stat(cp.times)} · ${reads(cp.read)} · 메모리 ${mib(rss10)}`);
 
   // 끝: 심은 사실 세 가지 질문, 없는 것, 흔한 낱말 질문
   const planted = facts.filter((f) => f.planted);
@@ -165,6 +168,14 @@ try {
   const rssEnd = rss();
   out(`검색(끝, ${all.length}번, ${took(tEnd)}): ${stat(all)} · 메모리 ${mib(rssEnd)}`);
   out(`  심은 사실 질문 ${stat(kinds.flatMap((r) => r.times))} · 없는 것 ${stat(ra.times)} · 흔한 낱말 질문 ${stat(rc.times)}`);
+  out(`  ${reads([...kinds.flatMap((r) => r.read), ...ra.read, ...rc.read])}(심은 사실 질문 ${reads(kinds.flatMap((r) => r.read))} · 없는 것 ${reads(ra.read)} · 흔한 낱말 질문 ${reads(rc.read)})`);
+  // 다시 연 직후(앱을 다시 켠 것처럼): 조각 글자 수 사본이 비어 있어 처음에는 읽어 봐야 길이를 안다. 같은 흔한 낱말 질문을 두 번 돌려 처음과 다시를 견준다
+  const cold = new ProjectMemory(work);
+  await cold.open();
+  const c1 = await searches(common.map((q) => ({ q })), cold);
+  const c2 = await searches(common.map((q) => ({ q })), cold);
+  await cold.close().catch(() => {});
+  out(`다시 연 직후 흔한 낱말 질문 ${common.length}번: 처음 ${stat(c1.times)} · ${reads(c1.read)} / 같은 질문 다시 ${stat(c2.times)} · ${reads(c2.read)}`);
   out(`심은 사실 ${planted.length}개를 첫째로 찾음: 이름+포트 ${kinds[0].first}/${planted.length} · 식별자 ${kinds[1].first}/${planted.length} · 이름+요일 ${kinds[2].first}/${planted.length} (돌려준 조각 안에는 ${kinds.reduce((s, r) => s + r.within, 0)}/${planted.length * 3})`);
   const emptySame = (await searches(absentSame.map((q) => ({ q })))).empty;
   out(`없는 것 ${absent.length}개 중 비움: ${ra.empty}/${absent.length} (심은 사실과 같은 틀 ${emptySame}/${absentSame.length} · 다른 틀 ${ra.empty - emptySame}/${absentOther.length})`);

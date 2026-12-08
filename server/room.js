@@ -24,6 +24,25 @@ export const MEMBERS_MAX = 20; // 한 방의 끊기지 않은 참가자
 // 참가 명령의 MCP 서버 이름. 사용자가 이 항목을 앱도 쓰는 CLI 의 사용자 범위 설정에 넣으면 앱이 띄운 실행에도 붙을 수 있어서,
 // 앱이 띄우는 Claude 는 지금 있는 방마다 이 이름의 도구를 막는다(결정 0035, claude.js)
 export const roomServerKey = (id) => `office-crew-${id}`;
+
+// 참가 설정 글(결정 0035 개정 2026-12-08). claude·codex 형식은 각 CLI 의 공식 문서로 확인한 형식만 쓴다:
+// - claude: `claude mcp add [options] <name> -- <command> [args...]`, --scope local(그 폴더에서만·나만, 커밋되는 .mcp.json 이 아닌 ~/.claude.json).
+//   문서대로 --env 바로 뒤에 서버 이름을 두지 않는다(--transport stdio 를 사이에). Windows 는 큰따옴표, 그 밖은 작은따옴표로 감싼다
+// - codex: config.toml 의 [mcp_servers.<이름>] command·args 와 [mcp_servers.<이름>.env] 표. 문자열은 JSON 꼴(TOML 기본 문자열과 같은 이스케이프)
+// 참가 코드는 어느 형식이든 환경 변수 칸으로만 들어간다
+export const CONNECT_FORMATS = ['json', 'claude', 'codex'];
+export function connectText(format, key, server, platform = process.platform) {
+  const code = server.env[CODE_ENV];
+  if (format === 'claude') {
+    const q = platform === 'win32' ? (a) => (/^[\w.\-/\\:=]+$/.test(a) ? a : `"${a}"`) : (a) => (/^[\w.\-/:=]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+    return ['claude', 'mcp', 'add', '--scope', 'local', '--env', `${CODE_ENV}=${code}`, '--transport', 'stdio', key, '--', server.command, ...server.args].map(q).join(' ');
+  }
+  if (format === 'codex') {
+    const s = (v) => JSON.stringify(String(v));
+    return [`[mcp_servers.${key}]`, `command = ${s(server.command)}`, `args = [${server.args.map(s).join(', ')}]`, '', `[mcp_servers.${key}.env]`, `${CODE_ENV} = ${s(code)}`, ''].join('\n');
+  }
+  return JSON.stringify({ mcpServers: { [key]: server } }, null, 2);
+}
 // 데이터 폴더의 rooms 에 지금 있는 방(room.json 이 있는 폴더)의 서버 이름. 방 폴더가 없으면 빈 목록
 export function roomServerKeys(dir) {
   try {
@@ -247,7 +266,9 @@ export class Rooms {
   }
   // 참가 설정(복사용): 바깥 에이전트의 MCP 설정에 넣을 서버 항목. 누를 때마다 새 코드를 만들고(옛 코드는 이때 막힌다) 해시만 저장한다.
   // 참가 코드는 명령줄 인자가 아니라 환경 변수로 넘긴다(프로세스 목록에 안 보이게). port: 지금 앱 서버가 듣는 포트, node: 이 앱을 돌리는 node 실행 파일, script: bin/office-crew.js
-  connect(id, memberId, { port, node, script }) {
+  // format: json(MCP 서버 설정, 기본) · claude(Claude Code 의 claude mcp add 명령) · codex(Codex config.toml 의 서버 항목). 형식이 틀리면 코드를 바꾸기 전에 거절한다
+  connect(id, memberId, { port, node, script, format = 'json', platform = process.platform }) {
+    if (!CONNECT_FORMATS.includes(format)) fail(400, tr('참가 설정 형식이 이상해.'));
     const r = this.#room(id);
     const m = r.members.find((x) => x.id === memberId);
     if (!m) fail(404, tr('참가자가 없어.'));
@@ -261,7 +282,7 @@ export class Rooms {
     this.#emit(r);
     const key = roomServerKey(r.id);
     const server = { command: node, args: [script, 'room', '--port', String(port)], env: { [CODE_ENV]: code } };
-    return { key, server, text: JSON.stringify({ mcpServers: { [key]: server } }, null, 2), replaced };
+    return { key, server, format, text: connectText(format, key, server, platform), replaced };
   }
   userPost(id, text) {
     const r = this.#room(id);

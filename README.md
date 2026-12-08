@@ -28,7 +28,7 @@ Office Crew is a local workspace for running several AI agents together. It runs
 - **Use the subscriptions you already have.** Office Crew launches the official CLIs on your machine with their existing sign-in. It never asks for or stores your passwords.
 - **A team instead of a single chat box.** Each agent has its own model, effort level, permissions, skills and MCP connectors. Stages run in order, agents inside a stage run in parallel, and with auto-routing, reviews are cross-checked by a different AI than the one that did the build whenever possible.
 - **See and steer every step.** The agents live in Crew Village: they stay home while idle, commute to the office when work starts, and walk to the library, the lookout tower, the workshop or the plaza depending on the tool they're using. They raise a hand when they need approval and sweat when something fails. You can redirect or skip any agent mid-run, pause the run before its next stage, or stop it. In the default view a flow stage above the chat shows where the work is and where it waits for you; the village is in the Large office view.
-- **Light on resources.** Zero runtime dependencies, no build step, about 65 MB of RAM when idle. The server listens on `127.0.0.1` only.
+- **Light on resources.** Zero runtime dependencies, no build step, about 80 to 90 MB of RAM when idle (server only, empty data folder). The server listens on `127.0.0.1` only.
 
 ## ✨ Features
 
@@ -157,6 +157,8 @@ npm start
 Pass options after `--`, for example `npm start -- --browser --port 5000`. The environment variables `OFFICE_CREW_PORT` (or `PORT`) and `OFFICE_CREW_HOME` change the defaults too.
 
 > `npx office-crew` is coming soon. The package isn't on npm yet.
+
+**User guide:** the [user guide](docs/guide/README.md) walks through every feature, including what doesn't work. A short version is in the app under **Help** at the bottom of the sidebar.
 
 ## 🤖 Supported AIs
 

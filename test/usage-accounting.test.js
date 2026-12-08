@@ -1,7 +1,7 @@
 // Claude 사용량 정산: 하위 에이전트 몫까지 세고(modelUsage), 이어 간 대화의 누적은 직전 누적을 빼서 겹쳐 세지 않는다(가짜 값·가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { treeTotals, settleClaude, versionAtLeast } from '../server/usage.js';
+import { treeTotals, settleClaude, settleCodex, versionAtLeast } from '../server/usage.js';
 import { meetingSpend } from '../server/orchestrator.js';
 import { startTestApp } from './helpers.js';
 
@@ -414,4 +414,114 @@ test('헛돌아서 끈 호출 뒤에는 직전 누적을 버린다', async () =>
   assert.equal(t.app.store.getSession(s.id).providerSessions[a.id], undefined, '헛돈 대화는 이어 가지 않는다');
   await ctl(s.id, { action: 'stop' });
   await t.waitFor(() => runs(s.id).at(-1).endedAt, 10000, '실행 끝');
+});
+
+// ── Codex: turn.completed 의 usage 는 그 대화 전체의 누적이다(Codex CLI 0.172.0 실측) ──
+const CX = (input, cacheRead, output, reasoning = 0, cacheWrite = 0) => ({ input, output, cacheRead, cacheWrite, reasoning });
+const cxTokens = (r) => ({ input: r.input, output: r.output, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, reasoning: r.reasoning });
+
+test('Codex 정산: 새 대화의 첫 결과는 그대로, 이어 간 결과는 직전 누적을 빼고(다섯 값 모두), 실측 세 번은 출력 6/5/6', () => {
+  const first = settleCodex({ usage: CX(1856, 18688, 6) });
+  assert.deepEqual(cxTokens(first), CX(1856, 18688, 6));
+  assert.equal(first.partial, false);
+  assert.deepEqual(first.cumulative, CX(1856, 18688, 6));
+  const second = settleCodex({ usage: CX(2081, 39040, 11), baseline: first.cumulative, resumed: true });
+  assert.deepEqual(cxTokens(second), CX(225, 20352, 5));
+  const third = settleCodex({ usage: CX(2339, 59392, 17), baseline: second.cumulative, resumed: true });
+  assert.deepEqual(cxTokens(third), CX(258, 20352, 6));
+  // 추론·캐시 쓰기도 뺀다
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(10, 20, 30, 12, 8), baseline: CX(4, 5, 6, 7, 3), resumed: true })), CX(6, 15, 24, 5, 5));
+});
+
+test('Codex 정산: 값이 직전 누적보다 작으면 빼지 않고 그 값을 이번 몫으로(누적은 남기지 않음), 직전 누적을 모르는 이어하기는 더하지 않고 partial', () => {
+  const shrink = settleCodex({ usage: CX(200, 100, 3), baseline: CX(600, 400, 7), resumed: true });
+  assert.deepEqual(cxTokens(shrink), CX(200, 100, 3));
+  assert.equal(shrink.partial, false);
+  assert.equal(shrink.cumulative, null, '믿을 수 없는 누적은 직전 누적으로 남기지 않는다');
+  // 하나만 줄어도 누적이 아니다
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(700, 300, 9), baseline: CX(600, 400, 7), resumed: true })), CX(700, 300, 9));
+  const unknown = settleCodex({ usage: CX(1200, 800, 14), resumed: true });
+  assert.deepEqual(cxTokens(unknown), CX(0, 0, 0));
+  assert.equal(unknown.partial, true);
+  assert.equal(unknown.resumeUnknown, true);
+  assert.deepEqual(unknown.cumulative, CX(1200, 800, 14), '다음 이어하기에 쓸 누적은 남긴다');
+  // 이상한 직전 누적(Claude 의 누적처럼 추론 칸이 없음)은 모르는 것으로 본다
+  assert.equal(settleCodex({ usage: CX(1, 1, 1), baseline: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, resumed: true }).resumeUnknown, true);
+});
+
+const codexAgent = async (name, provider = 'codex') => (await t.api('POST', '/api/agents', { name, role: '분석', provider, model: 'gpt-6.1-sol', permission: 'plan', routing: 'manual' })).json;
+const codexArgs = (from) => t.fakeLog().slice(from).filter((l) => l.cli === 'codex' && l.args?.[0] === 'exec').map((l) => l.args);
+
+test('Codex: 같은 대화를 세 번 이어 가면 메시지마다 이번 몫만 센다(실측 누적 → 출력 6/5/6), 합은 마지막 누적과 같고, 오늘·에이전트별 합계도 같은 값', async () => {
+  const a = await codexAgent('코덱스누적');
+  const s = await solo(a);
+  const from = t.fakeLog().length;
+  const today0 = (await snapshot()).today.codex || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const w of ['첫째', '둘째', '셋째']) await say(s.id, `CODEXMEASURED ${w}`);
+  const args = codexArgs(from);
+  assert.equal(args.length, 3);
+  assert.ok(!args[0].includes('resume') && args[1][1] === 'resume' && args[2][1] === 'resume', '두 번째부터 같은 대화를 이어 갔다');
+  const ms = replies(s.id);
+  assert.deepEqual(ms.map((m) => m.status), ['done', 'done', 'done']);
+  assert.deepEqual(ms.map((m) => m.usage.output), [6, 5, 6]);
+  assert.deepEqual(ms.map((m) => m.usage.cacheRead), [18688, 20352, 20352]);
+  assert.deepEqual(ms.map((m) => m.usage.input), [1856, 225, 258]);
+  assert.ok(ms.every((m) => !m.usage.partial && !m.usage.resumeUnknown));
+  assert.equal(ms.reduce((n, m) => n + m.usage.input + m.usage.cacheRead, 0), 61731, '합 = 마지막 input_tokens(캐시 포함)');
+  const sess = t.app.store.getSession(s.id);
+  assert.deepEqual(sess.usageBase[a.id], { id: sess.providerSessions[a.id], kind: 'codex', ...CX(2339, 59392, 17) }, '직전 누적은 이어 갈 대화 id 와 같이 둔다');
+  const u = await snapshot();
+  assert.deepEqual(tokens(u.byAgent[a.id]), { input: 2339, output: 17, cacheRead: 59392, cacheWrite: 0 }, '에이전트별 합계도 이번 몫의 합');
+  assert.equal(total(u.today.codex) - total(today0), 2339 + 17 + 59392);
+});
+
+test('Codex: 값이 줄면 그 값을 이번 몫으로 쓰고 직전 누적을 버린다 → 다음 이어하기는 더하지 않고 표시만(resumeUnknown) → 그다음부터 다시 이번 몫', async () => {
+  const a = await codexAgent('코덱스줄어듦');
+  const s = await solo(a);
+  await say(s.id, '첫째');
+  assert.deepEqual(tokens(replies(s.id)[0].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
+  await say(s.id, 'CODEXSHRINK 둘째');
+  assert.deepEqual(tokens(replies(s.id)[1].usage), { input: 200, output: 3, cacheRead: 100, cacheWrite: 0 }, '빼지 않고 받은 값');
+  assert.equal(baseOf(s.id, a.id), undefined, '줄어든 누적은 직전 누적으로 남기지 않는다');
+  await say(s.id, '셋째');
+  const m3 = replies(s.id)[2];
+  assert.deepEqual(tokens(m3.usage), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(m3.usage.resumeUnknown, true);
+  assert.equal(m3.usage.partial, undefined, 'Claude 의 "하위 에이전트" 표시와 가른다');
+  await say(s.id, '넷째');
+  assert.deepEqual(tokens(replies(s.id)[3].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
+});
+
+test('Codex: 직전 누적을 모르는 이어하기(고치기 전에 만든 세션)는 더하지 않고 표시만, 다음부터 이번 몫 / 한 프로세스에서 결과가 두 번 와도 두 번 세지 않는다', async () => {
+  const a = await codexAgent('코덱스옛세션');
+  const s = await solo(a);
+  await say(s.id, '첫째');
+  await say(s.id, '둘째');
+  delete t.app.store.getSession(s.id).usageBase; // 고치기 전에는 Codex 의 직전 누적을 남기지 않았다
+  await say(s.id, '셋째');
+  const [, m2, m3] = replies(s.id);
+  assert.deepEqual(tokens(m2.usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
+  assert.equal(m3.usage.output, 0);
+  assert.equal(m3.usage.resumeUnknown, true);
+  await say(s.id, 'CODEXTWICE 넷째');
+  const m4 = replies(s.id)[3];
+  assert.deepEqual(tokens(m4.usage), { input: 1200, output: 14, cacheRead: 800, cacheWrite: 0 }, '두 결과의 이번 몫 합(누적 두 번을 더하지 않음)');
+  assert.ok(!m4.usage.resumeUnknown);
+  // 새 대화에서 결과가 두 번 와도 둘째 결과는 첫 결과를 뺀다
+  const b = await codexAgent('코덱스두번');
+  const s2 = await solo(b);
+  await say(s2.id, 'CODEXTWICE 처음');
+  assert.deepEqual(tokens(replies(s2.id)[0].usage), { input: 1200, output: 14, cacheRead: 800, cacheWrite: 0 });
+});
+
+test('Codex 추가 계정(다른 CODEX_HOME)도 같은 대화의 직전 누적을 뺀다', async () => {
+  const acc = await t.api('POST', '/api/accounts/codex', { name: '정산', copyConfig: false });
+  assert.equal(acc.status, 200, JSON.stringify(acc.json));
+  const a = await codexAgent('코덱스추가', acc.json.providerId);
+  const s = await solo(a);
+  for (const w of ['첫째', '둘째']) await say(s.id, w);
+  const ms = replies(s.id);
+  assert.deepEqual(ms.map((m) => m.provider), [acc.json.providerId, acc.json.providerId]);
+  assert.deepEqual(ms.map((m) => m.usage.output), [7, 7]);
+  assert.equal(baseOf(s.id, a.id).kind, 'codex');
 });

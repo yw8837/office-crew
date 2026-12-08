@@ -1,20 +1,54 @@
 // 테스트용 가짜 codex: exec --json 이벤트 형식(실측) 흉내
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 
 const args = process.argv.slice(2);
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+// 로그인 상태 흉내(codex login status). CODEXLOGIN 을 받은 뒤에는 그 계정 폴더(CODEX_HOME, 없으면 기본)만 로그인 안 된 것으로 답한다
+const gone = () => (process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.codex-loggedout-${(process.env.CODEX_HOME || 'default').replace(/[^\w-]+/g, '_').slice(-60)}` : null);
+if (args[0] === 'login' && args[1] === 'status') {
+  const off = !!gone() && fs.existsSync(gone());
+  process.stdout.write(off ? 'Not logged in\n' : 'Logged in using ChatGPT\n');
+  process.exit(off ? 1 : 0);
+}
 let input = '';
 process.stdin.on('data', (d) => { input += d; });
 process.stdin.on('end', async () => {
   // pw: 받은 환경의 PLAYWRIGHT_MCP_* 이름(결정 0034, 값은 적지 않는다)
   if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)) })}\n`);
   const resume = args[0] === 'exec' && args[1] === 'resume' ? args[2] : null;
-  out({ type: 'thread.started', thread_id: resume || `codex-thread-${process.pid}` });
+  const thread = resume || `codex-thread-${process.pid}-${randomUUID().slice(0, 8)}`; // 프로세스 번호가 다시 쓰여도 대화 id 가 겹치지 않게
+  out({ type: 'thread.started', thread_id: thread });
+  // 사용량: 진짜 Codex 처럼 turn.completed 의 usage 는 그 대화 전체의 누적이다(Codex CLI 0.172.0 실측: 이어 간 실행은 앞 차례까지 든 값).
+  // 대화마다 FAKE_LOG 옆 파일에 누적을 적고, 이어 가면 거기에 이번 차례 몫(입력 1000·캐시 읽기 400·출력 7)을 더해 낸다.
+  // CODEXMEASURED: 그 대화의 1~3번째 차례에 실측 누적(입력·캐시 읽기·출력)을 그대로 낸다. CODEXSHRINK: 직전 누적보다 작은 값(압축됐거나 누적을 안 내는 판 흉내).
+  // CODEXTWICE: 한 프로세스에서 turn.completed 를 두 번 낸다(둘 다 누적, 실제로 이런 일이 있는지는 확인 못 함)
+  const cumulFile = process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.codex-cumul-${thread.replace(/[^\w-]+/g, '_').slice(-80)}.json` : null;
+  let prev = null;
+  try { prev = resume && cumulFile ? JSON.parse(fs.readFileSync(cumulFile, 'utf8')) : null; } catch { /* 처음 보는 대화(불러온 대화 등)는 앞 누적 없음 */ }
+  const turnDone = () => {
+    for (let k = input.includes('CODEXTWICE') ? 2 : 1; k > 0; k--) {
+      const n = (prev?.n || 0) + 1;
+      const measured = [[20544, 18688, 6], [41121, 39040, 11], [61731, 59392, 17]][n - 1];
+      const u = input.includes('CODEXSHRINK') ? { input_tokens: 300, cached_input_tokens: 100, output_tokens: 3, reasoning_output_tokens: 0 }
+        : input.includes('CODEXMEASURED') && measured ? { input_tokens: measured[0], cached_input_tokens: measured[1], output_tokens: measured[2], reasoning_output_tokens: 0 }
+          : { input_tokens: (prev?.input_tokens || 0) + 1000, cached_input_tokens: (prev?.cached_input_tokens || 0) + 400, output_tokens: (prev?.output_tokens || 0) + 7, reasoning_output_tokens: 0 };
+      prev = { n, ...u };
+      if (cumulFile) fs.writeFileSync(cumulFile, JSON.stringify(prev));
+      out({ type: 'turn.completed', usage: u });
+    }
+  };
   out({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'skipping MCP tool hook in plugin.json: MCP invocation is not available yet' } });
   out({ type: 'turn.started' });
   // 한도 초과 흉내(실측 문구 형식). 이어받은 요청([이어받기])에는 정상 응답
   if (input.includes('CODEXQUOTA') && !input.includes('[이어받기]')) {
     out({ type: 'turn.failed', error: { message: "You've hit your usage limit. Upgrade to Pro or try again later." } });
+    process.exit(1);
+  }
+  // 로그인 만료 흉내: 문구는 Codex 소스(codex-rs/login)의 것이고, 진짜 CLI 가 이 이벤트로 내는지는 확인 못 했다. 뒤로는 login status 가 로그아웃으로 답한다
+  if (input.includes('CODEXLOGIN')) {
+    if (gone()) fs.writeFileSync(gone(), '1');
+    out({ type: 'turn.failed', error: { message: 'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.' } });
     process.exit(1);
   }
   // 헛도는 CLI 흉내: 출력은 계속 나오는데 같은 경고(LOOPNOW)나 같은 계획(LOOPTOOL)만 되풀이한다. LOOPFEW 는 9번만 경고하고 정상으로 끝난다
@@ -53,7 +87,7 @@ process.stdin.on('end', async () => {
     const red = input.includes('레드팀 검수자') && (goalLine.includes('REDFAILEV1') ? round === 1 : goalLine.includes('REDFAILEV'));
     const results = ids.map((id) => (red && id === 'c1' ? { id, verdict: 'fail', evidence: '가짜 codex: src/app.js:3 에서 깨짐' } : { id, verdict: 'pass', evidence: `가짜 codex 확인: ${id}` }));
     out({ type: 'item.completed', item: { id: 'item_r', type: 'agent_message', text: `판정했어.\n\n\`\`\`oc-review\n${JSON.stringify({ nonce, results })}\n\`\`\`` } });
-    out({ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 7, reasoning_output_tokens: 0 } });
+    turnDone();
     process.exit(0);
   }
   out({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: 'ls', aggregated_output: '', status: 'in_progress' } });
@@ -61,6 +95,6 @@ process.stdin.on('end', async () => {
   await new Promise((r) => setTimeout(r, input.includes('SLOW') ? 1500 : 30));
   out({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command: 'ls', aggregated_output: 'a.txt\n', exit_code: 0, status: 'completed' } });
   out({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: '정리 결과: 파란색' } });
-  out({ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 7, reasoning_output_tokens: 0 } });
+  turnDone();
   process.exit(0);
 });

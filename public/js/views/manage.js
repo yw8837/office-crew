@@ -65,22 +65,31 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
   const setAv = (k, v) => setA((x) => ({ ...x, avatar: { ...x.avatar, [k]: v } }));
   const setMany = (patch) => setA((x) => ({ ...x, ...patch }));
 
-  // 새 에이전트: 역할이 조사면 조사 스킬을 기본으로 켠다. 사용자가 스킬을 직접 고른 뒤에는 건드리지 않는다
+  // 새 에이전트: 역할이 조사면 조사 스킬을 기본으로 켜고 권한을 "자동 판단"으로 둔다. 사용자가 스킬·권한을 직접 고른 뒤에는 그것은 건드리지 않는다
   const [auto, setAuto] = useState([]); // 기본으로 켜 준 스킬 id
   const [touched, setTouched] = useState(false);
+  const [permTouched, setPermTouched] = useState(false);
+  const [autoPerm, setAutoPerm] = useState(false); // 조사 역할이라 권한을 "자동 판단"으로 바꿔 줬는가(역할이 바뀌면 기본으로 되돌린다)
+  const setPerm = (v) => { setPermTouched(true); setAutoPerm(false); set('permission', v); };
   useEffect(() => {
-    if (!isNew || touched) return undefined;
+    if (!isNew || (touched && permTouched)) return undefined;
     let live = true;
     const timer = setTimeout(() => {
       get(`/api/skill-defaults?role=${encodeURIComponent(a.role || '')}&provider=${encodeURIComponent(a.provider || '')}`).then((d) => {
         if (!live) return;
-        const want = d.skills || [];
-        setA((x) => ({ ...x, skills: [...x.skills.filter((id) => !auto.includes(id)), ...want.filter((id) => !x.skills.includes(id) || auto.includes(id))] }));
-        setAuto(want);
+        if (!touched) {
+          const want = d.skills || [];
+          setA((x) => ({ ...x, skills: [...x.skills.filter((id) => !auto.includes(id)), ...want.filter((id) => !x.skills.includes(id) || auto.includes(id))] }));
+          setAuto(want);
+        }
+        if (!permTouched) {
+          const research = d.kind === 'research';
+          if (research && !autoPerm) { set('permission', 'auto'); setAutoPerm(true); } else if (!research && autoPerm) { set('permission', 'default'); setAutoPerm(false); }
+        }
       }).catch(() => {});
     }, 350); // 역할을 치는 동안 매 글자마다 묻지 않게
     return () => { live = false; clearTimeout(timer); };
-  }, [a.role, a.provider, touched]);
+  }, [a.role, a.provider, touched, permTouched]);
 
   // 새 대화마다 보내는 고정 글(결정 0026): 서버가 지금 고친 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(화면은 스킬 본문을 받지 않는다)
   const [fixed, setFixed] = useState(null);
@@ -183,8 +192,9 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
             ${profiles.map((p) => html`<option value=${p.id}>${p.name}${p.apiKey ? ' ✓' : ''}</option>`)}
           </select><div class="hint">${t('키는 설정 → API 키에서 넣어. OpenRouter로 Hermes·Grok 등 수백 개 모델을 쓸 수 있어.')}</div></div>`}
         ${prov?.caps?.permissions !== false && html`<div class="field"><label>${t('권한')}</label>
-          <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => set('permission', k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, (v) => set('permission', v))}>${l}</button>`)}</div>
+          <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => setPerm(k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, setPerm)}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
+          ${isNew && autoPerm && a.permission === 'auto' && html`<div class="hint">${t('조사 역할이라 권한을 "자동 판단"으로 바꿨어(조사 스킬은 명령을 돌려야 동작해). 저장 전에 바꿀 수 있어. 목표 모드의 조사 차례는 이 권한과 상관없이 그 실행만 읽기 전용으로 돌아.')}</div>`}
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}
@@ -192,7 +202,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           <textarea class="textarea" style="min-height:110px" value=${a.systemPrompt} onInput=${(e) => set('systemPrompt', e.target.value)} placeholder=${t('이 에이전트가 늘 지킬 규칙·말투·산출물 형식')}></textarea></div>
         <div class="field"><label>${t('스킬 (항상 적용)')} ${a.skills.length > 0 && html`<span class="chip accent">${t('{n}개 선택', { n: a.skills.length })}</span>`}</label>
           <${SkillPicker} agent=${a} onChange=${(ids) => { setTouched(true); set('skills', ids); }} />
-          ${isNew && !touched && auto.length > 0 && html`<div class="hint">${t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해서, 권한이 "읽기 전용"이나 "기본"이면 쓰지 못해.', { n: auto.length })}</div>`}
+          ${isNew && !touched && auto.length > 0 && html`<div class="hint">${['plan', 'default'].includes(a.permission) ? t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해서, 권한이 "읽기 전용"이나 "기본"이면 쓰지 못해.', { n: auto.length }) : t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해.', { n: auto.length })}</div>`}
           ${fixed && html`<div class="hint fixed-text" title=${(fixed.skillList || []).map((x) => `${x.name}: ${num(x.chars)}`).join(' · ')}>${t('새 대화마다 보내는 고정 글: {n}자(그중 스킬 본문 {s}자). 이름·역할·지시·역할 노트·스킬을 센 글자 수이지 토큰이 아니야.', { n: num(fixed.chars), s: num(fixed.skills) })}</div>`}
           ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 본문 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
         </div>

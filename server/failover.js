@@ -36,6 +36,22 @@ export function isTransientError(text = '') {
   return !!s.trim() && !isQuotaError(s) && TRANSIENT_RE.test(s);
 }
 
+// 로그인 만료·미로그인(구독 로그인이 풀린 CLI): 다른 AI 로 넘길 일도, 이어하기 실패도 아니다. 문구는 Claude Code 오류 문서(code.claude.com/docs/en/errors,
+// 2026-12-08 읽음)의 로그인·인증 줄("Login expired · Please run /login", "Not logged in · Please run /login", "Failed to authenticate: …",
+// "Authentication required · Sign in again to continue", "API Error: 401 …", "OAuth token revoked" 등)과 Codex 소스의 토큰 갱신 실패 문구
+// ("Your access token could not be refreshed … Please log out and sign in again.")에서 골랐다. 진짜 CLI 로 본 문구는 아니다. 사용량 한도 문구면 한도로 본다
+const LOGIN_RE = new RegExp([
+  '\\bnot logged in\\b', '\\blog ?in (?:has )?(?:expired|reached its time limit|required|not accepted)\\b', 'run /login\\b', '\\bfailed to authenticate\\b',
+  '\\bauthentication required\\b', '\\b(?:sign|log) ?in again\\b', '\\boauth (?:token|session) (?:has )?(?:expired|revoked)\\b', '\\btoken has expired\\b',
+  'access token could not be refreshed', '\\binvalid (?:api key|auth token|authentication credentials)\\b', 'could not resolve authentication method',
+  '\\b401\\b[^\\n]{0,80}(?:unauthori[sz]ed|authentication|oauth|credential|log ?in)',
+  '로그인(?:이|을)? ?(?:만료|필요|다시)', '登录已过期', '请重新登录', '未登录', 'ログインの(?:有効期限|期限)', '再ログイン', 'ログインしていません',
+].join('|'), 'i');
+export function isLoginError(text = '') {
+  const s = String(text);
+  return !!s.trim() && !isQuotaError(s) && LOGIN_RE.test(s);
+}
+
 const HALF_HOUR = 30 * 60 * 1000;
 
 /**

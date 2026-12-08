@@ -4,6 +4,17 @@
 - Date: 2026-11-18
 - Related: `server/usage.js` (`treeTotals`, `versionAtLeast`, `settleClaude`, `Usage.record`), `server/providers/claude.js` (the `result` event, `detect()` reads the version), `server/orchestrator.js` (`#onEvent`, `#settle`, `#runAgent`), `server/index.js` (clearing a session), `test/fake-cli/fake-claude.js` (`SUBUSE`, `CUMUL`, `ZEROCRASH`), `public/js/views/session.js`, `test/usage-accounting.test.js`
 
+## Revision (2026-12-08): Codex results are running totals of the conversation too
+
+Codex CLI 0.172.0, checked on 2026-12-08 by sending three short messages to one conversation (a new one, then `codex exec resume` twice): `turn.completed` reported `input_tokens` 20544, 41121 and 61731, `cached_input_tokens` 18688, 39040 and 59392, and `output_tokens` 6, 11 and 17 for one-word answers. So a continued run's usage is the total of the whole conversation, and the app was adding that total to each message. Now `codex.js` marks its usage event (`thread: true`) and `settleCodex` (a pure function in `server/usage.js`) settles it with the same baseline slots as Claude (`usageBase` next to `providerSessions`, a card's own conversation, a one-off turn's slot, and within one process the previous result), tagged `kind: 'codex'` so Claude and Codex totals never mix:
+
+- Input, cached input, cache write, output and reasoning are each the total minus the baseline.
+- If any of them is smaller than the baseline (a CLI version that doesn't report totals, or a compacted conversation), the values are counted as they are and are not kept as a baseline.
+- A continued run without a baseline (a session from before this change, an imported conversation, or after the baseline was dropped) adds nothing, keeps its totals as the next baseline, and is marked `resumeUnknown: true`. The `*` under the message then says the earlier usage of the continued conversation wasn't known, instead of the sub-agent sentence.
+- Several `turn.completed` events in one process are settled against the previous one; this wasn't seen with the real CLI. Added Codex accounts (their own `CODEX_HOME`) are settled the same way, and reading the Codex limits is unchanged.
+
+Not covered: messages and records saved before this change keep their larger numbers; only version 0.172.0 was checked; `test/fake-cli/fake-codex.js` (running totals by default, `CODEXMEASURED`, `CODEXSHRINK`, `CODEXTWICE`) checks the app's arithmetic, not the real CLI.
+
 ## Context
 
 Claude Code's result message has three usage fields that count different things (Agent SDK cost tracking documentation, read on 2026-11-18):

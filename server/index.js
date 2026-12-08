@@ -244,7 +244,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const providers = new ProviderRegistry(store);
   const memory = new MemoryStore(path.join(dirs.home, 'memory'));
   const notes = new NoteStore(path.join(dirs.home, 'notes')); // 역할 노트(에이전트마다 파일 하나, 결정 0013)
-  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv });
+  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv, detect });
   const scheduler = new Scheduler({ store, orch, bus });
   const watch = new SessionWatch(bus);
   const board = new Board({ store, orch, bus, appHome: dirs.home });
@@ -390,6 +390,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const b = await readJson(req);
     // 스킬을 아예 안 보냈으면(화면 밖에서 만들 때) 조사 역할에는 조사 스킬을 기본으로 켠다. 빈 목록을 보냈으면 그대로 둔다
     if (b.skills === undefined && roleKind(b.role) === 'research') b.skills = catalog.researchSkills(b.provider);
+    // 권한도 안 보냈으면 조사 역할은 "자동 판단"(조사 스킬은 명령을 돌려야 동작한다). 보낸 값은 그대로 둔다
+    if (b.permission === undefined && roleKind(b.role) === 'research') b.permission = 'auto';
     const a = store.upsert('agents', cleanAgent(b), 'agent');
     bus.emit('agents', store.all('agents'));
     return a;
@@ -1052,7 +1054,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('GET', `/api/rooms/(${ROOM})`, (req, url, [id]) => rooms.view(id));
   route('POST', `/api/rooms/(${ROOM})/members`, async (req, url, [id]) => rooms.addMember(id, (await readJson(req, ROOM_BODY)).name));
   // 참가 설정 복사(참가 코드가 든 유일한 응답): 누를 때마다 새 코드(옛 코드는 막힌다). 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
-  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js') }));
+  // format(본문, 없으면 json): json · claude(Claude Code 명령) · codex(Codex config.toml 항목)
+  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, async (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js'), format: (await readJson(req, ROOM_BODY)).format ?? 'json' }));
   route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/cut`, (req, url, [id, mid]) => rooms.cutMember(id, mid));
   route('POST', `/api/rooms/(${ROOM})/posts`, async (req, url, [id]) => rooms.userPost(id, (await readJson(req, ROOM_BODY)).text));
   route('POST', `/api/rooms/(${ROOM})/tasks`, async (req, url, [id]) => {

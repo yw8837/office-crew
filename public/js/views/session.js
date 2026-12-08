@@ -9,7 +9,7 @@ import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
 import { DraftChip } from './rolenotes.js';
-import { continueList, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
+import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
 import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard } from './teamdoc.js';
@@ -39,25 +39,28 @@ function addUsage(u, m) {
 }
 function agentUsage(s, agentId) {
   const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  let partial = false, subOld = 0, subW = 0;
+  let partial = false, resumeUnknown = false, subOld = 0, subW = 0;
   for (const m of s?.messages || []) {
     if (m.agentId !== agentId || !m.usage) continue;
     addUsage(u, m);
     partial ||= m.usage.partial === true;
+    resumeUnknown ||= m.usage.resumeUnknown === true;
     if (m.usage.subW !== undefined) subW += m.usage.subW || 0; else subOld += m.usage.sub || 0; // 환산 몫을 적지 않던 옛 답은 1:1 합으로 따로
   }
-  return Object.assign(u, partial ? { partial } : {}, subOld ? { subOld } : {}, subW ? { subW } : {});
+  return Object.assign(u, partial ? { partial } : {}, resumeUnknown ? { resumeUnknown } : {}, subOld ? { subOld } : {}, subW ? { subW } : {});
 }
-// Claude 사용량 도움말 줄: 하위 에이전트 몫이 빠졌을 수 있는지(partial), 주 에이전트 밖에서 쓴 양(하위 에이전트 등)을 얼마나 셌는지.
+// 사용량 도움말 줄: 하위 에이전트 몫이 빠졌을 수 있는지(partial, Claude), 이어 간 대화의 직전 누적을 몰라 그 답의 몫을 세지 않았는지(resumeUnknown, Codex),
+// 주 에이전트 밖에서 쓴 양(하위 에이전트 등)을 얼마나 셌는지.
 // 옆 숫자와 같은 환산(subW, 결정 0026). 환산 몫을 적지 않던 옛 답(sub 만 있음, 여럿을 더한 값은 subOld)은 1:1 합이라고 밝혀 따로
 const treeTip = (u) => {
   const old = u.subOld ?? (u.subW === undefined ? u.sub : 0);
   return [u.partial && t('하위 에이전트가 쓴 양이 빠졌을 수 있어.'),
+    u.resumeUnknown && t('이어 간 대화의 앞 사용량을 몰라서 그 답의 몫은 세지 않았어.'),
     u.subW > 0 && t('주 에이전트 밖에서 쓴 환산 {n} 토큰 포함(하위 에이전트 등)', { n: fmtTok(u.subW) }),
     old > 0 && t('주 에이전트 밖에서 쓴 {n} 토큰 포함(하위 에이전트 등, 네 값 1:1 합)', { n: fmtTok(old) })].filter(Boolean);
 };
 // 부분 집계 표시(*). 마우스 없이도 알 수 있게 도움말과 같은 글을 화면 낭독기 이름으로 단다
-const partialMark = (u) => (u.partial ? html` <span role="img" aria-label=${treeTip(u).join(' ')}>*</span>` : '');
+const partialMark = (u) => (u.partial || u.resumeUnknown ? html` <span role="img" aria-label=${treeTip(u).join(' ')}>*</span>` : '');
 // 사용량 한 숫자는 환산(결정 0026: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 회의 사용량 상한과 같은 함수). 나눈 값과 1:1 합은 도움말에
 export const usageTip = (u = {}) => [t('새 입력 {i} · 캐시 쓰기 {cw} · 캐시 읽기 {cr} · 출력 {o}', { i: fmtTok(u.input || 0), cw: fmtTok(u.cacheWrite || 0), cr: fmtTok(u.cacheRead || 0), o: fmtTok(u.output || 0) }),
   t('환산 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})', { raw: fmtTok(rawSum(u)) })].join('\n');
@@ -492,7 +495,7 @@ class Message extends Component {
         ${m.error && html`<div class="msg-err">⚠ ${m.error}</div>`}
         <div class="msg-foot">
           ${m.status === 'stopped' && html`<span class="chip warn">${t('중지됨')}</span>`}
-          ${usageTotal(u) > 0 && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
+          ${(usageTotal(u) > 0 || u.resumeUnknown) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
           ${!usageTotal(u) && u.estOutput > 0 && html`<span title=${t('CLI가 턴을 끝내면 실제 값으로 바뀌어')}>~${t('{n} 토큰 (작성 중 추정)', { n: fmtTok(u.estOutput) })}</span>`}
           ${u.cost > 0 && html`<span>${fmtCost(u.cost)}</span>`}
           ${u.durationMs > 0 && !streaming && html`<span>${fmtDur(u.durationMs)}</span>`}
@@ -759,6 +762,7 @@ function Composer({ s, run }) {
   const [mention, setMention] = useState(null);
   const [mode, setMode] = useState('steer');
   const [pop, setPop] = useState(null); // {kind:'@'|'/', q, idx}
+  const [nav, setNav] = useState(null); // 입력 기록(↑/↓) 위치 { idx, draft }. 글을 고치거나 보내면 기록 밖으로
   const [drag, setDrag] = useState(false);
   const ta = useRef(null);
   const fileIn = useRef(null);
@@ -788,7 +792,7 @@ function Composer({ s, run }) {
   useEffect(() => { if (state.ui.draft) { setText(state.ui.draft); state.ui.draft = null; setTimeout(() => ta.current?.focus(), 0); } });
   // 우클릭 메뉴의 '지시하기': 받는 에이전트를 정하고 입력칸으로 간다
   useEffect(() => { if (state.ui.mentionTo) { setMention(state.ui.mentionTo); state.ui.mentionTo = null; setTimeout(() => ta.current?.focus(), 0); } });
-  useEffect(() => { setAtts([]); setMention(null); setGoalWhy(''); }, [s.id]);
+  useEffect(() => { setAtts([]); setMention(null); setGoalWhy(''); setNav(null); }, [s.id]);
   useEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -821,6 +825,7 @@ function Composer({ s, run }) {
   const onInput = (e) => {
     const v = e.target.value;
     setText(v);
+    setNav(null); // 고친 글은 기록 밖의 새 글(다시 ↑ 를 누르면 이 글을 쓰던 글로 두고 기록을 연다)
     const pos = e.target.selectionStart;
     const before = v.slice(0, pos);
     const m = before.match(/(^|\s)([@/])([^\s@/]*)$/);
@@ -843,7 +848,7 @@ function Composer({ s, run }) {
     if (!v && !atts.length) return;
     if (atts.some((a) => a.tmp)) { toast(t('파일 올리는 중이야. 잠깐만'), 'warn'); return; }
     const body = { text: v, attachments: atts.map((a) => a.id), mention, mode: active ? mode : 'queue' };
-    setText(''); setAtts([]); setMention(null); setPop(null);
+    setText(''); setAtts([]); setMention(null); setPop(null); setNav(null);
     try {
       const r = await post(`/api/sessions/${s.id}/messages`, body);
       if (r.steered) toast(t('작업 중인 에이전트에게 지시를 전달했어'), 'ok', 1800);
@@ -861,6 +866,20 @@ function Composer({ s, run }) {
       if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
       if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(패널·사이드바의 Esc 로 가지 않게)
+    }
+    // 입력 기록: 칸이 비었거나 커서가 첫 줄 맨 앞(↑)·마지막 줄 맨 끝(↓)이면 이 세션에서 보낸 말을 최근 것부터 불러온다(@·/ 목록이 열려 있으면 위에서 그 목록이 먼저)
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const el = e.target;
+      const sent = sentTexts(s.messages);
+      const at = nav && el.value === sent[nav.idx] ? nav : null; // 불러온 글이 다른 길(목록 고르기·초안 넣기 등)로 바뀌었으면 기록 밖으로 본다
+      const step = historyStep(e.key, { text: el.value, start: el.selectionStart, end: el.selectionEnd, sent, nav: at });
+      if (step) {
+        e.preventDefault();
+        setText(step.text);
+        setNav(step.nav);
+        requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = step.caret; });
+        return;
+      }
     }
     const sendKey = state.settings.sendOnEnter !== false ? (e.key === 'Enter' && !e.shiftKey && !e.isComposing) : (e.key === 'Enter' && (e.ctrlKey || e.metaKey));
     if (sendKey) { e.preventDefault(); submit(); return; }

@@ -87,6 +87,27 @@ export function settleClaude({ usage = {}, modelUsage = null, totalCost = null, 
   return done(ownOrMain(), [costNow ?? 0, false], false);
 }
 
+// ── Codex 사용량 정산 ──
+// codex exec 의 turn.completed usage 는 그 대화(thread) 전체의 누적이다(Codex CLI 0.172.0 에서 같은 대화를 두 번 이어 가 보고 확인, 2026-12-08).
+// 같은 대화의 직전 누적(baseline)을 빼서 이번 몫을 구한다. 값은 { input(캐시 안 된 입력), output, cacheRead, cacheWrite, reasoning }.
+// baseline: 직전 누적(없으면 null), resumed: 앞 대화를 이어 간 결과인지(같은 프로세스의 다음 결과 포함).
+// → { input, output, cacheRead, cacheWrite, reasoning, cost: 0, cumulative(이 결과의 누적, 믿을 수 없으면 null), partial, resumeUnknown }
+const CODEX_TOKENS = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning'];
+export function settleCodex({ usage = {}, baseline = null, resumed = false } = {}) {
+  const now = Object.fromEntries(CODEX_TOKENS.map((k) => [k, amount(usage?.[k]) ?? 0]));
+  const base = baseline && CODEX_TOKENS.every((k) => amount(baseline[k]) !== null) ? baseline : null;
+  if (base) {
+    // 누적은 어느 값도 줄지 않는다. 하나라도 직전 누적보다 작으면 누적이 아니다(누적을 내지 않는 판의 CLI, 압축된 대화 등):
+    // 빼지 않고 받은 값을 이번 몫으로 쓰고, 이 값은 직전 누적으로 남기지 않는다(Claude 와 같이 믿을 수 없는 누적은 버린다)
+    if (CODEX_TOKENS.some((k) => now[k] < base[k])) return { ...now, cost: 0, cumulative: null, partial: false };
+    return { ...Object.fromEntries(CODEX_TOKENS.map((k) => [k, now[k] - base[k]])), cost: 0, cumulative: now, partial: false };
+  }
+  // 이어 간 대화인데 직전 누적을 모르면(고치기 전에 만든 세션의 첫 이어하기 등) 앞 사용량이 섞여 이번 몫을 알 수 없다:
+  // Claude 와 같이 실제보다 많이 세지 않게 더하지 않고 partial 로 표시한다(resumeUnknown: 화면이 Claude 의 "하위 에이전트" 설명과 가른다). 누적은 다음 이어하기에 쓴다
+  if (resumed) return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0, cumulative: now, partial: true, resumeUnknown: true };
+  return { ...now, cost: 0, cumulative: now, partial: false }; // 새 대화의 첫 결과는 받은 값이 이번 몫
+}
+
 export class Usage {
   constructor(store, bus) {
     this.store = store;

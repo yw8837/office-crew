@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startTestApp, freePort } from './helpers.js';
-import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys } from '../server/room.js';
+import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys, connectText } from '../server/room.js';
 import { CODE_ENV, TOOL_NAMES, MODERN } from '../server/room-mcp.js';
 import { LIGHT_OFF } from '../server/providers/codex.js';
 
@@ -159,6 +159,51 @@ test('방 만들기·참가자 추가·참가 명령: 화면 응답에는 코드
   assert.equal((await t.api('POST', `/api/rooms/${r.id}/members`, { name: '터미널 코덱스' })).status, 400);
   assert.equal((await t.api('POST', `/api/rooms/${r.id}/members`, { name: '  ' })).status, 400);
   assert.equal((await t.api('POST', '/api/rooms', { name: '' })).status, 400);
+});
+
+test('CLI 별 참가 설정: claude(로컬 범위 claude mcp add 명령)·codex(config.toml 항목)도 코드는 환경 변수 칸에만, 누를 때마다 새 코드, 형식이 이상하면 코드를 바꾸지 않고 거절', async () => {
+  const r = await mkRoom('형식 방');
+  const a = await join(r.id, '형식봇');
+  const key = `office-crew-${r.id}`;
+  const cl = await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/connect`, { format: 'claude' });
+  assert.equal(cl.status, 200, cl.text);
+  const c1 = cl.json.server.env[CODE_ENV];
+  assert.deepEqual([cl.json.format, cl.json.replaced, c1 === a.code], ['claude', true, false]);
+  assert.ok(cl.json.text.startsWith(`claude mcp add --scope local --env ${CODE_ENV}=${c1} --transport stdio ${key} -- `), cl.json.text);
+  assert.ok(cl.json.text.endsWith(` room --port ${t.port}`), cl.json.text);
+  assert.equal(cl.json.text.split(c1).length, 2, '코드는 --env 값에 한 번만');
+  assert.ok(!cl.json.text.split(' -- ')[1].includes(c1), '서버 명령 쪽(-- 뒤)에는 코드가 없다');
+  const cx = await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/connect`, { format: 'codex' });
+  assert.equal(cx.status, 200, cx.text);
+  const c2 = cx.json.server.env[CODE_ENV];
+  const q = (v) => JSON.stringify(v);
+  assert.equal(cx.json.text, [`[mcp_servers.${key}]`, `command = ${q(process.execPath)}`, `args = [${cx.json.server.args.map(q).join(', ')}]`, '',
+    `[mcp_servers.${key}.env]`, `${CODE_ENV} = "${c2}"`, ''].join('\n'));
+  assert.equal((await bridge(c1, 'room_who')).status, 401, 'claude 형식으로 받은 코드도 다시 복사하면 막힌다');
+  assert.equal((await bridge(c2, 'room_who')).status, 200);
+  // 형식이 이상하면 400 이고 코드는 바뀌지 않는다
+  const bad = await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/connect`, { format: 'yaml' });
+  assert.equal(bad.status, 400);
+  assert.ok(!bad.text.includes(c2));
+  assert.equal((await bridge(c2, 'room_who')).status, 200, '거절된 요청은 코드를 바꾸지 않는다');
+  // 본문 없이 부르면 예전처럼 JSON
+  const js = await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/connect`);
+  assert.deepEqual(JSON.parse(js.json.text), { mcpServers: { [key]: js.json.server } });
+  // 화면 응답·서버 이벤트에는 어느 형식의 코드도 없다
+  const seen = JSON.stringify(await view(r.id)) + JSON.stringify(t.events);
+  for (const c of [c1, c2, js.json.server.env[CODE_ENV]]) assert.ok(!seen.includes(c));
+});
+
+test('참가 설정 글(순수 함수): Windows 는 공백·한글 든 경로를 큰따옴표로, 그 밖은 작은따옴표로(안의 작은따옴표는 끊어 잇기), TOML 은 역슬래시·따옴표를 이스케이프', () => {
+  const win = { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\앱\\bin\\office-crew.js', 'room', '--port', '4317'], env: { [CODE_ENV]: 'ocr_x' } };
+  assert.equal(connectText('claude', 'office-crew-room-a', win, 'win32'),
+    'claude mcp add --scope local --env OFFICE_CREW_ROOM_CODE=ocr_x --transport stdio office-crew-room-a -- "C:\\Program Files\\nodejs\\node.exe" "C:\\앱\\bin\\office-crew.js" room --port 4317');
+  const nix = { command: '/usr/bin/node', args: ["/home/a b/it's/office-crew.js", 'room', '--port', '4317'], env: { [CODE_ENV]: 'ocr_x' } };
+  assert.equal(connectText('claude', 'office-crew-room-a', nix, 'linux'),
+    "claude mcp add --scope local --env OFFICE_CREW_ROOM_CODE=ocr_x --transport stdio office-crew-room-a -- /usr/bin/node '/home/a b/it'\\''s/office-crew.js' room --port 4317");
+  assert.equal(connectText('codex', 'office-crew-room-a', { ...win, args: ['C:\\"x"\\o.js'] }, 'win32'),
+    '[mcp_servers.office-crew-room-a]\ncommand = "C:\\\\Program Files\\\\nodejs\\\\node.exe"\nargs = ["C:\\\\\\"x\\"\\\\o.js"]\n\n[mcp_servers.office-crew-room-a.env]\nOFFICE_CREW_ROOM_CODE = "ocr_x"\n');
+  assert.deepEqual(JSON.parse(connectText('json', 'k', nix)), { mcpServers: { k: nix } });
 });
 
 test('연결 프로그램(자식 프로세스): 옛 판 initialize → tools/list 일곱 → 글 쓰기·읽기·참가자. 같은 프로세스가 지금 판(server/discover·_meta)도 받고, 표준 출력은 MCP 메시지뿐', async () => {

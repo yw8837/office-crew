@@ -240,8 +240,10 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
         case 'thread.started': threadId = ev.thread_id; emit({ type: 'session', id: ev.thread_id }); break;
         case 'item.started': case 'item.updated': case 'item.completed': item(ev.item, ev.type); break;
         case 'turn.completed': {
+          // usage 는 그 대화(thread) 전체의 누적이다: 이어 간 실행이면 앞 차례들까지 든 값(Codex CLI 0.172.0 실측, 2026-12-08).
+          // thread: true 로 알리면 앱이 같은 대화의 직전 누적을 빼서 이번 몫을 센다(server/usage.js 의 settleCodex)
           const u = ev.usage || {};
-          emit({ type: 'usage', input: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)), output: (u.output_tokens || 0), cacheRead: u.cached_input_tokens || 0, cacheWrite: u.cache_write_input_tokens || 0, cost: 0, reasoning: u.reasoning_output_tokens || 0 });
+          emit({ type: 'usage', input: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)), output: (u.output_tokens || 0), cacheRead: u.cached_input_tokens || 0, cacheWrite: u.cache_write_input_tokens || 0, cost: 0, reasoning: u.reasoning_output_tokens || 0, thread: true });
           break;
         }
         case 'turn.failed': errorMsg = ev.error?.message || tr('턴 실패'); break;

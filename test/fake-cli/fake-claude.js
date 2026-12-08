@@ -25,6 +25,12 @@ const mcpConf = mcpFile ? (() => { try { return JSON.parse(fs.readFileSync(mcpFi
 if (process.env.FAKE_LOG && mcpConf) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, mcp: mcpConf })}\n`);
 const browser = Object.entries(mcpConf?.mcpServers || {}).filter(([, v]) => (v.args || []).includes('--output-dir')).map(([key, v]) => ({ key, dir: v.args[v.args.indexOf('--output-dir') + 1] }))[0] || null;
 
+// 로그인 상태 흉내(claude auth status 의 JSON). LOGINEXPIRED 를 받은 뒤(FAKE_LOG 옆 .loggedout 파일)에는 로그인 안 된 것으로 답한다
+if (args[0] === 'auth' && args[1] === 'status') {
+  const gone = !!process.env.FAKE_LOG && fs.existsSync(`${process.env.FAKE_LOG}.loggedout`);
+  out(gone ? { loggedIn: false } : { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' });
+  process.exit(gone ? 1 : 0);
+}
 // stdin 을 읽기 전에 바로 죽는 CLI 흉내(서버가 EPIPE 로 죽지 않는지 확인용)
 if (process.env.FAKE_EXIT_NOW === '1') process.exit(3);
 const resume = val('--resume');
@@ -486,6 +492,11 @@ async function pump() {
   } else if (req.includes('SESSIONLIMIT') && !text.includes('[이어받기]')) {
     // "session" 이 들어간 한도 문구(이어하기 실패로 오판하면 안 됨)
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Session limit reached', session_id: sid, usage: {} });
+  } else if (text.includes('LOGINEXPIRED')) {
+    // 로그인 만료 흉내: 문구는 Claude Code 오류 문서(code.claude.com/docs/en/errors)의 것이고, 진짜 CLI 의 출력 형식으로 본 것은 아니다.
+    // LOGINSESSION 은 "session" 이 든 문구(이어하기 실패로 오판해 대화 id 를 버리지 않는지 보려고 만든 글, 문서 문구 아님). 뒤로는 auth status 가 로그아웃으로 답한다
+    if (process.env.FAKE_LOG) fs.writeFileSync(`${process.env.FAKE_LOG}.loggedout`, '1');
+    out({ type: 'result', subtype: 'success', is_error: true, result: text.includes('LOGINSESSION') ? 'Not logged in · Please run /login (session expired)' : 'Login expired · Please run /login', session_id: sid, usage: {} });
   } else if ((text.includes('QUOTAFAIL') || (reviewTurn && goalLine.includes('REVIEWQUOTA') && !lifted) || (redTurn && goalLine.includes('REDQUOTA') && !lifted)) && !text.includes('[이어받기]')) {
     // REVIEWQUOTA: 기준 판정 차례만 한도 오류(확정 목표 줄은 일 단계 프롬프트에도 들어가서 QUOTAFAIL 을 쓰면 일 단계까지 걸린다)
     // 실측 형식: 한도 초과 시 rate_limit_event(rejected) 뒤 오류 결과

@@ -1,13 +1,16 @@
-// 프로젝트 기억 보기: 작업 폴더별로 쌓인 대화 원문을 찾아본다(읽기만, AI 사용량 0)
+// 프로젝트 기억 보기: 작업 폴더별로 쌓인 대화 원문을 찾아본다(AI 사용량 0). 지난 대화 넣기·낡음 표시·주제 메모(결정 0004 개정)
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, fmtTok } from '../ui.js';
 import { state, go, toast } from '../state.js';
-import { api, get, put } from '../api.js';
+import { api, get, put, post } from '../api.js';
 import { PageHead } from './manage.js';
 import { t, locale } from '../i18n/index.js';
 
 // 글자 수 → 토큰 어림값. 모델·언어마다 달라서 정확하지 않다(한글·영문이 섞인 글에서 글자 둘에 토큰 하나쯤)
 export const roughTokens = (chars) => Math.round((chars || 0) / 2);
+// 주제 메모 제목·본문 글자 상한(server/memory.js 의 TOPIC_TITLE_MAX·TOPIC_BODY_MAX 와 같은 값)
+const TOPIC_TITLE_MAX = 80;
+const TOPIC_BODY_MAX = 2000;
 const folderName = (p) => (p.cwd ? p.cwd.split(/[\\/]/).filter(Boolean).pop() : t('작업 폴더를 안 정한 세션'));
 const when = (ms) => new Date(ms).toLocaleString(locale(), { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -26,7 +29,7 @@ export function MemoryBadge({ s }) {
   }, [s.id, on, runs, ended]);
   if (!on || !m) return null;
   return html`<button class="mem-badge" title=${t('이 세션의 작업 폴더에 쌓인 대화. 전부 원문 그대로 보관돼 있고, 실행마다 관련된 조각만 꺼내 넣어. 눌러서 찾아봐.')} onClick=${() => { state.ui.memoryKey = m.key; go('memory'); }}>
-    🧠 ${t('쌓인 맥락 약 {n} 토큰', { n: fmtTok(roughTokens(m.chars)) })}${m.hidden > 0 ? ` · ${t('검색에서 뺀 보고 {n}개 포함', { n: m.hidden })}` : ''}
+    🧠 ${t('쌓인 맥락 약 {n} 토큰(글자 수로 어림)', { n: fmtTok(roughTokens(m.chars)) })}${m.hidden > 0 ? ` · ${t('검색에서 뺀 보고 {n}개 포함', { n: m.hidden })}` : ''}
   </button>`;
 }
 
@@ -67,14 +70,168 @@ function FailList({ k }) {
   </div>`;
 }
 
+// 지난 대화 넣기(결정 0004 개정): 이 폴더에서 한 지난 세션들의 말과 답 중 아직 기억에 없는 것을 넣는다(AI 호출 없음, 서버가 세션을 하나씩 나눠 넣는다).
+// 한 번에 한 폴더만 돈다. 도는 동안 진행 상태를 물어 와 보인다
+function Backfill({ k, sessions, on, job, setJob, reload }) {
+  const mine = job && job.key === k ? job : null;
+  const other = !!job?.running && job.key !== k;
+  useEffect(() => {
+    if (!job?.running) return undefined;
+    const id = setInterval(() => {
+      get('/api/memory/backfill').then((d) => { setJob(d.backfill); if (!d.backfill?.running) reload(); }).catch(() => {});
+    }, 700);
+    return () => clearInterval(id);
+  }, [job?.running]);
+  const start = async () => {
+    try { setJob(await post('/api/memory/backfill', { key: k })); } catch (e) { toast(e.message, 'error'); }
+  };
+  const pct = mine?.total ? Math.round((mine.done / mine.total) * 100) : 0;
+  return html`<div class="card" style="margin-top:12px" role="region" aria-label=${t('지난 대화 넣기')}>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><b>📥 ${t('지난 대화 넣기')}</b><span class="small muted">${t('이 폴더의 세션 {n}개', { n: sessions })}</span><span class="grow"></span>
+      <button type="button" class="btn sm" disabled=${!on || !!mine?.running || other} onClick=${start}>${mine?.running ? t('넣는 중…') : t('지금까지의 대화도 넣기')}</button></div>
+    <div class="hint">${t('기억을 켜기 전에 이 폴더에서 한 대화 중 아직 기억에 없는 사용자 말과 답을 넣어. AI를 쓰지 않고, 이미 들어간 건 다시 넣지 않아(다시 눌러도 두 번 안 들어가). 내 PC 모델과 나눈 말은 지금처럼 클라우드 AI에게 안 가게 표시해서 넣고, 평소에도 안 넣는 것(목표의 기준 판정·일하기 전 조사·회의의 답 등)은 빼.')}</div>
+    ${!on && html`<div class="small muted">${t('프로젝트 기억을 켜야 넣을 수 있어.')}</div>`}
+    ${other && html`<div class="small muted">${t('다른 폴더의 지난 대화를 넣는 중이야. 끝나면 누를 수 있어.')}</div>`}
+    ${mine && html`<div style="margin-top:6px" aria-live="polite">
+      ${mine.running && html`<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${pct} aria-label=${t('지난 대화 넣기 진행')}><i style=${`width:${pct}%`}></i></div>`}
+      <div class="small" style="margin-top:4px">${t('세션 {done}/{total} 확인 · 새로 넣은 메시지 {added}개 · 이미 들어 있던 메시지 {had}개', mine)}</div>
+      ${!mine.running && !mine.stopped && !mine.error && html`<div class="small">✅ ${t('다 넣었어. 다시 눌러도 이미 들어간 건 또 넣지 않아.')}</div>`}
+      ${mine.busy > 0 && html`<div class="small muted">${t('도는 중이라 건너뛴 세션 {n}개: 실행이 끝날 때 원래대로 들어가.', { n: mine.busy })}</div>`}
+      ${mine.stopped && html`<div class="warnbox" role="alert">${t('기억이나 앱이 꺼져서 멈췄어. 다시 누르면 이어서 넣어.')}</div>`}
+      ${mine.error && html`<div class="warnbox" role="alert">${mine.error}</div>`}
+    </div>`}
+  </div>`;
+}
+
+// 검색 결과·낡음 목록의 조각 하나: 출처, 원문, 낡음 표시·해제, 주제 메모에 붙이기(고르는 칸을 열고 닫는다)
+function Hit({ h, n, k, topics, onStale, onTopics }) {
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState('');
+  const [title, setTitle] = useState('');
+  const [busy, setBusy] = useState(false);
+  const mark = async () => {
+    setBusy(true);
+    try { await post('/api/memory/stale', { key: k, g: h.g, on: !h.stale }); onStale(h.g, !h.stale); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const attach = async () => {
+    setBusy(true);
+    try {
+      const r = await post('/api/memory/topics/attach', { key: k, g: h.g, ...(to ? { topicId: to } : { title: title.trim() }) });
+      onTopics(r);
+      toast(t('주제 메모 "{title}"에 붙였어.', { title: r.item.title }));
+      setOpen(false);
+      setTitle('');
+    } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  return html`<div class=${`mem-hit${h.stale ? ' stale' : ''}`}>
+    <div class="mem-src">
+      <span class="chip">${t('기억 {n}', { n })}</span>
+      ${h.stale && html`<span class="chip warn" title=${t('낡음으로 표시한 조각이야. 실행에 넣을 때는 빼.')}>${t('낡음')}</span>`}
+      <span>${when(h.at)}</span>
+      <span>·</span>
+      <span>${h.role === 'user' ? t('사용자') : h.role === 'report' ? t('완주 보고') : (h.who || 'AI')}</span>
+      <span>·</span>
+      ${h.sessionExists
+        ? html`<a href="#" onClick=${(e) => { e.preventDefault(); go('session', h.sessionId); }}>${h.sessionTitle || t('세션')}</a>`
+        : html`<span class="muted" title=${t('세션은 지워졌지만 기억에는 남아 있어.')}>${h.sessionTitle || t('지워진 세션')}</span>`}
+      ${h.parts > 1 && html`<span class="muted">(${h.part + 1}/${h.parts})</span>`}
+    </div>
+    <div class="mem-text">${h.text}</div>
+    <div class="row mem-acts">
+      <button type="button" class="btn ghost sm" disabled=${busy} aria-pressed=${!!h.stale} onClick=${mark}>${h.stale ? t('낡음 해제') : t('낡음으로 표시')}</button>
+      <button type="button" class="btn ghost sm" disabled=${busy} aria-expanded=${open} onClick=${() => setOpen(!open)}>📝 ${t('주제 메모에 붙이기')}</button>
+    </div>
+    ${open && html`<div class="row mem-attach">
+      <select class="input" value=${to} onChange=${(e) => setTo(e.target.value)} aria-label=${t('붙일 주제 메모')}>
+        <option value="">${t('새 주제 메모')}</option>
+        ${(topics?.items || []).map((x) => html`<option value=${x.id}>${x.title}</option>`)}
+      </select>
+      ${!to && html`<input class="input" maxlength=${TOPIC_TITLE_MAX} placeholder=${t('새 주제 메모 제목(비우면 조각 첫 줄)')} value=${title} onInput=${(e) => setTitle(e.target.value)} aria-label=${t('새 주제 메모 제목')} />`}
+      <button type="button" class="btn primary sm" disabled=${busy} onClick=${attach}>${t('붙이기')}</button>
+    </div>`}
+  </div>`;
+}
+
+// 주제 메모(결정 0004 개정): 이 폴더에 대해 사용자가 직접 쓰고 고치는 글. 실행에 넣을 때는 요청과 낱말이 겹치는 메모가 대화 조각보다 먼저 들어간다
+function Topics({ k, topics, setTopics }) {
+  const [edit, setEdit] = useState(null); // { id?, title, body, localOnly }
+  const [busy, setBusy] = useState(false);
+  const items = [...(topics?.items || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const b = { key: k, title: edit.title, body: edit.body, localOnly: !!edit.localOnly };
+      setTopics(edit.id ? await put(`/api/memory/topics/${edit.id}`, b) : await post('/api/memory/topics', b));
+      setEdit(null);
+    } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const drop = async (x) => {
+    if (!confirm(t('주제 메모 "{title}"을(를) 지울까? 지운 메모는 되돌릴 수 없어.', { title: x.title }))) return;
+    setBusy(true);
+    try { setTopics(await api('DELETE', `/api/memory/topics/${x.id}`, { key: k })); if (edit?.id === x.id) setEdit(null); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const ok = edit && edit.title.trim() && edit.body.trim() && edit.body.length <= TOPIC_BODY_MAX;
+  return html`<div role="region" aria-label=${t('주제 메모')}>
+    <div class="row" style="gap:8px;margin:12px 0 6px"><b>📝 ${t('주제 메모')}</b><span class="small muted">${t('{n}개', { n: items.length })}</span><span class="grow"></span>
+      <button type="button" class="btn primary sm" disabled=${busy || !!edit || !topics || topics.unread} onClick=${() => setEdit({ title: '', body: '', localOnly: false })}>${t('새 주제 메모')}</button></div>
+    <div class="hint">${t('이 폴더에 대해 직접 정리해 두는 메모야(본문 {max}자까지). 실행을 시작할 때 요청과 낱말이 겹치는 메모가 대화 조각보다 먼저 "주제 메모: 제목"으로 들어가고, 둘을 합쳐 설정의 "실행마다 넣는 기억의 최대 글자 수"를 넘지 않아. 요청에 제목의 낱말이 다 들어 있지 않으면 메모는 그 양의 절반까지만 써서 대화 조각 자리를 남겨. 검색 결과의 조각을 붙여 만들 수도 있어(지시처럼 보이는 문장이 든 조각은 붙이지 않아).', { max: TOPIC_BODY_MAX.toLocaleString(locale()) })}</div>
+    ${topics?.bad && html`<div class="warnbox" role="alert">${t('주제 메모 파일이 깨져서 topics.json.bad 로 옮기고 새로 시작했어.')}</div>`}
+    ${topics?.unread && html`<div class="warnbox" role="alert">${t('주제 메모 파일을 지금 읽지 못했어(다른 프로그램이 쥐고 있을 수 있어). 파일은 그대로 두었고, 이 화면을 다시 열면 다시 읽어.')}</div>`}
+    ${edit && html`<div class="card mem-topic-edit">
+      <div class="field"><label for="tp-title">${t('제목')}</label><input id="tp-title" class="input" maxlength=${TOPIC_TITLE_MAX} value=${edit.title} onInput=${(e) => setEdit({ ...edit, title: e.target.value })} /></div>
+      <div class="field"><label for="tp-body">${t('본문')}</label><textarea id="tp-body" class="textarea" style="min-height:140px" maxlength=${TOPIC_BODY_MAX} aria-describedby="tp-count" value=${edit.body} onInput=${(e) => setEdit({ ...edit, body: e.target.value })}></textarea>
+        <div class="small muted" id="tp-count">${t('{n}/{max}자', { n: edit.body.length.toLocaleString(locale()), max: TOPIC_BODY_MAX.toLocaleString(locale()) })}</div></div>
+      <label class="row" style="gap:6px"><input type="checkbox" checked=${!!edit.localOnly} onChange=${(e) => setEdit({ ...edit, localOnly: e.target.checked })} />${t('내 PC 모델에게만 주기')}</label>
+      <div class="hint">${t('켜면 클라우드 AI에게는 이 메모를 넣지 않아. 내 PC 모델과 나눈 조각을 붙이면 저절로 켜져.')}</div>
+      <div class="row" style="gap:8px;margin-top:8px"><button type="button" class="btn primary sm" disabled=${busy || !ok} onClick=${save}>${t('저장')}</button><button type="button" class="btn ghost sm" disabled=${busy} onClick=${() => setEdit(null)}>${t('취소')}</button></div>
+    </div>`}
+    ${topics && !items.length && !edit && !topics.unread && html`<div class="muted small" style="padding:6px 2px">${t('아직 주제 메모가 없어.')}</div>`}
+    ${items.length > 0 && html`<div class="mem-results">${items.map((x) => html`<div class="mem-hit">
+      <div class="row" style="gap:8px;flex-wrap:wrap"><b style="overflow-wrap:anywhere">${x.title}</b>${x.localOnly && html`<span class="chip">${t('내 PC 모델에게만')}</span>`}<span class="grow"></span><span class="small muted">${t('{date} 고침', { date: when(x.updatedAt) })}</span></div>
+      <div class="mem-text mem-topic-body">${x.body}</div>
+      <div class="row mem-acts">
+        <button type="button" class="btn ghost sm" disabled=${busy || !!edit} aria-label=${t('고치기: {title}', { title: x.title })} onClick=${() => setEdit({ id: x.id, title: x.title, body: x.body, localOnly: x.localOnly })}>${t('고치기')}</button>
+        <button type="button" class="btn ghost sm" disabled=${busy} aria-label=${t('지우기: {title}', { title: x.title })} onClick=${() => drop(x)}>${t('지우기')}</button>
+      </div>
+    </div>`)}</div>`}
+  </div>`;
+}
+
 export function MemoryPage() {
   const [data, setData] = useState(null);
   const [key, setKey] = useState(state.ui.memoryKey || '');
+  const [tab, setTab] = useState('chunks');
   const [q, setQ] = useState('');
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
-  const load = () => get('/api/memory').then((d) => { setData(d); if (!key && d.projects[0]) setKey(d.projects[0].key); }).catch((e) => toast(e.message, 'error'));
+  const [job, setJob] = useState(null);
+  const [topics, setTopics] = useState(null);
+  const [staleOpen, setStaleOpen] = useState(false);
+  const [staleRes, setStaleRes] = useState(null);
+  const load = () => get('/api/memory').then((d) => {
+    setData(d);
+    setJob(d.backfill || null);
+    setKey((k) => k || d.projects[0]?.key || d.folders?.[0]?.key || '');
+  }).catch((e) => toast(e.message, 'error'));
   useEffect(() => { load(); }, []);
+  const projects = data?.projects || [];
+  const folders = data?.folders || [];
+  const extra = folders.filter((f) => !projects.some((p) => p.key === f.key)); // 세션은 있는데 아직 기억이 없는 폴더
+  const cur = projects.find((p) => p.key === key);
+  const folder = folders.find((f) => f.key === key);
+  const known = !!(cur || folder);
+  // 고른 폴더가 바뀌면 검색 결과·낡음 목록을 비우고 주제 메모를 다시 읽는다
+  useEffect(() => {
+    setRes(null); setStaleOpen(false); setStaleRes(null); setTopics(null);
+    if (!key || !known) return undefined;
+    let alive = true;
+    get(`/api/memory/topics?key=${encodeURIComponent(key)}`).then((r) => { if (alive) setTopics(r); }).catch(() => { if (alive) setTopics(null); });
+    return () => { alive = false; };
+  }, [key, known]);
   const search = async (e) => {
     e?.preventDefault();
     if (!key || !q.trim()) return;
@@ -83,45 +240,62 @@ export function MemoryPage() {
     setBusy(false);
   };
   const turnOn = () => put('/api/settings', { memory: true }).then(load).catch((e) => toast(e.message, 'error'));
-  const projects = data?.projects || [];
-  const cur = projects.find((p) => p.key === key);
+  const toggleStale = async () => {
+    if (staleOpen) { setStaleOpen(false); return; }
+    setStaleOpen(true);
+    try { setStaleRes(await get(`/api/memory/stale?key=${encodeURIComponent(key)}`)); } catch (e) { toast(e.message, 'error'); }
+  };
+  // 낡음 표시가 바뀐 조각을 검색 결과와 낡음 목록에 바로 반영하고, 폴더의 수를 다시 읽는다
+  const onStale = (g, on) => {
+    const flip = (r) => (r ? { ...r, hits: r.hits.map((h) => (h.g === g ? { ...h, stale: on } : h)) } : r);
+    setRes(flip);
+    setStaleRes(flip);
+    load();
+  };
+  const onTopics = (r) => { setTopics(r); load(); };
   const total = projects.reduce((n, p) => n + p.chars, 0);
+  const hitProps = { k: key, topics, onStale, onTopics };
 
   return html`<div class="page"><div class="page-inner">
     <${PageHead} title=${t('기억')} desc=${t('끝난 대화를 작업 폴더별로 원문 그대로 쌓아 둔 곳이야. 실행을 시작할 때 요청과 관련된 조각만 여기서 꺼내 에이전트에게 줘. 찾는 데 AI를 쓰지 않아.')} />
-    ${data && !data.on && html`<div class="card"><div class="row"><span>${t('프로젝트 기억이 꺼져 있어. 켜면 그 뒤의 대화부터 쌓여.')}</span><span class="grow"></span><button class="btn primary sm" onClick=${turnOn}>${t('켜기')}</button></div></div>`}
-    ${data && !projects.length && html`<div class="muted" style="padding:20px 4px">${t('아직 쌓인 기억이 없어.')}</div>`}
-    ${projects.length > 0 && html`
-      <div class="small muted" style="margin:4px 2px 10px">${t('전체 약 {n} 토큰 · {c}자 · 폴더 {k}개', { n: fmtTok(roughTokens(total)), c: total.toLocaleString(locale()), k: projects.length })} <span title=${t('토큰 수는 글자 수로 어림한 값이야(글자 둘에 토큰 하나쯤). 모델과 언어에 따라 달라.')}>ⓘ</span></div>
+    ${data && !data.on && html`<div class="card"><div class="row"><span>${t('프로젝트 기억이 꺼져 있어. 켜면 그 뒤의 대화가 쌓이고, 그 전 대화는 이 화면의 "지금까지의 대화도 넣기"로 넣을 수 있어.')}</span><span class="grow"></span><button class="btn primary sm" onClick=${turnOn}>${t('켜기')}</button></div></div>`}
+    ${data && !projects.length && !extra.length && html`<div class="muted" style="padding:20px 4px">${t('아직 쌓인 기억이 없어.')}</div>`}
+    ${(projects.length > 0 || extra.length > 0) && html`
+      ${projects.length > 0 && html`<div class="small muted" style="margin:4px 2px 10px">${t('전체 {c}자(토큰으로 어림하면 약 {n}) · 폴더 {k}개', { n: fmtTok(roughTokens(total)), c: total.toLocaleString(locale()), k: projects.length })} <span title=${t('토큰 수는 글자 수로 어림한 값이야(글자 둘에 토큰 하나쯤). 모델과 언어에 따라 달라.')}>ⓘ</span></div>`}
       <div class="mem-projects">
-        ${projects.map((p) => html`<button class=${`mem-proj${p.key === key ? ' on' : ''}`} onClick=${() => { setKey(p.key); setRes(null); }} title=${p.cwd || ''}>
+        ${projects.map((p) => html`<button class=${`mem-proj${p.key === key ? ' on' : ''}`} aria-pressed=${p.key === key} onClick=${() => setKey(p.key)} title=${p.cwd || ''}>
           <b>${folderName(p)}</b>
-          <span class="small muted">${t('약 {n} 토큰 · 조각 {k}개', { n: fmtTok(roughTokens(p.chars)), k: p.chunks.toLocaleString(locale()) })}${p.hidden > 0 ? ` · ${t('검색에서 뺀 보고 {n}개 포함', { n: p.hidden })}` : ''}</span>
+          <span class="small muted">${t('어림 약 {n} 토큰 · 조각 {k}개', { n: fmtTok(roughTokens(p.chars)), k: p.chunks.toLocaleString(locale()) })}${p.hidden > 0 ? ` · ${t('검색에서 뺀 보고 {n}개 포함', { n: p.hidden })}` : ''}${p.stale > 0 ? ` · ${t('낡음 {n}개', { n: p.stale })}` : ''}${p.topics > 0 ? ` · ${t('주제 메모 {n}개', { n: p.topics })}` : ''}</span>
+        </button>`)}
+        ${extra.map((f) => html`<button class=${`mem-proj${f.key === key ? ' on' : ''}`} aria-pressed=${f.key === key} onClick=${() => setKey(f.key)} title=${f.cwd || ''}>
+          <b>${folderName(f)}</b>
+          <span class="small muted">${t('아직 기억 없음 · 세션 {n}개', { n: f.sessions })}</span>
         </button>`)}
       </div>
       ${cur?.hiddenBad && html`<div class="warnbox" style="margin-top:10px" role="alert">${t('검색에서 뺀 보고 목록 파일이 깨져서 hidden.json.bad 로 옮기고 새로 시작했어. 전에 뺀 보고가 검색에 다시 나올 수 있어.')}</div>`}
+      ${cur?.staleBad && html`<div class="warnbox" style="margin-top:10px" role="alert">${t('낡음 표시 파일이 깨져서 stale.json.bad 로 옮기고 새로 시작했어. 낡음으로 표시했던 조각이 실행에 다시 들어갈 수 있어.')}</div>`}
       <${FailList} k=${cur ? key : ''} />
-      <form class="row" style="margin:14px 0 8px" onSubmit=${search}>
-        <input class="input" style="flex:1" placeholder=${t('이 기억에서 찾을 말 (예: 결제 서버 포트)')} value=${q} onInput=${(e) => setQ(e.target.value)} aria-label=${t('기억 검색')} />
-        <button class="btn primary" disabled=${busy || !q.trim() || !cur}><${Icon} name="search" /> ${t('찾기')}</button>
-      </form>
-      <div class="hint">${t('낱말이 겹치는 내용만 찾을 수 있어. 다른 말로 물으면 못 찾을 수 있으니 핵심 낱말로 찾아봐.')}</div>
-      ${res && html`<div class="mem-results">
-        ${!res.hits.length && html`<div class="muted" style="padding:14px 2px">${t('관련된 조각을 찾지 못했어.')}</div>`}
-        ${res.hits.map((h, i) => html`<div class="mem-hit">
-          <div class="mem-src">
-            <span class="chip">${t('기억 {n}', { n: i + 1 })}</span>
-            <span>${when(h.at)}</span>
-            <span>·</span>
-            <span>${h.role === 'user' ? t('사용자') : h.role === 'report' ? t('완주 보고') : (h.who || 'AI')}</span>
-            <span>·</span>
-            ${h.sessionExists
-              ? html`<a href="#" onClick=${(e) => { e.preventDefault(); go('session', h.sessionId); }}>${h.sessionTitle || t('세션')}</a>`
-              : html`<span class="muted" title=${t('세션은 지워졌지만 기억에는 남아 있어.')}>${h.sessionTitle || t('지워진 세션')}</span>`}
-            ${h.parts > 1 && html`<span class="muted">(${h.part + 1}/${h.parts})</span>`}
-          </div>
-          <div class="mem-text">${h.text}</div>
-        </div>`)}
-      </div>`}`}
+      ${folder && html`<${Backfill} k=${key} sessions=${folder.sessions} on=${!!data?.on} job=${job} setJob=${setJob} reload=${load} />`}
+      ${known && html`<div class="seg" role="tablist" aria-label=${t('기억 보기')} style="margin-top:14px">
+        <button role="tab" aria-selected=${tab === 'chunks'} class=${tab === 'chunks' ? 'on' : ''} onClick=${() => setTab('chunks')}>${t('대화 조각')}</button>
+        <button role="tab" aria-selected=${tab === 'topics'} class=${tab === 'topics' ? 'on' : ''} onClick=${() => setTab('topics')}>${t('주제 메모')}${topics?.items?.length ? html` <span class="muted">${topics.items.length}</span>` : ''}</button>
+      </div>`}
+      ${known && tab === 'topics' && html`<${Topics} k=${key} topics=${topics} setTopics=${onTopics} />`}
+      ${known && tab === 'chunks' && html`
+        <form class="row" style="margin:14px 0 8px" onSubmit=${search}>
+          <input class="input" style="flex:1" placeholder=${t('이 기억에서 찾을 말 (예: 결제 서버 포트)')} value=${q} onInput=${(e) => setQ(e.target.value)} aria-label=${t('기억 검색')} />
+          <button class="btn primary" disabled=${busy || !q.trim() || !cur?.chunks}><${Icon} name="search" /> ${t('찾기')}</button>
+        </form>
+        <div class="hint">${t('낱말이 겹치는 내용만 찾을 수 있어. 다른 말로 물으면 못 찾을 수 있으니 핵심 낱말로 찾아봐. 바뀐 사실의 옛 조각은 "낡음으로 표시"하면 실행에 넣을 때 빠지고, 원문은 그대로 남아.')}</div>
+        ${!cur?.chunks && html`<div class="muted small" style="padding:6px 2px">${t('이 폴더에는 아직 대화 조각이 없어.')}</div>`}
+        ${cur?.stale > 0 && html`<button type="button" class="btn ghost sm" style="margin-top:6px" aria-expanded=${staleOpen} onClick=${toggleStale}>${t('낡음으로 표시한 조각 {n}개', { n: cur.stale })}</button>`}
+        ${staleOpen && staleRes && html`<div class="mem-results" role="region" aria-label=${t('낡음으로 표시한 조각')}>
+          ${staleRes.hits.map((h, i) => html`<${Hit} key=${`s${h.g}`} h=${h} n=${i + 1} ...${hitProps} />`)}
+          ${staleRes.total > staleRes.hits.length && html`<div class="small muted">${t('최근 {n}개만 보여 줬어.', { n: staleRes.hits.length })}</div>`}
+        </div>`}
+        ${res && html`<div class="mem-results">
+          ${!res.hits.length && html`<div class="muted" style="padding:14px 2px">${t('관련된 조각을 찾지 못했어.')}</div>`}
+          ${res.hits.map((h, i) => html`<${Hit} key=${h.g} h=${h} n=${i + 1} ...${hitProps} />`)}
+        </div>`}`}`}
   </div></div>`;
 }

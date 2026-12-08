@@ -9,7 +9,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0001](0001-no-runtime-dependencies.md) | No runtime dependencies | Accepted |
 | [0002](0002-no-antigravity-cli.md) | Google Antigravity CLI isn't supported | Replaced by 0033 |
 | [0003](0003-dual-license.md) | AGPL-3.0 or a commercial license | Accepted |
-| [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030) |
+| [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030; revised 2026-12-08) |
 | [0005](0005-meeting-stage.md) | A team stage can be a meeting with fixed rounds and a chair | Accepted (its flow from round 2 is replaced by 0010; revised by 0023) |
 | [0006](0006-hire-proposal-in-chat.md) | A hire request in the chat becomes a proposal the user approves | Accepted |
 | [0007](0007-local-only-user-messages.md) | What you type to a local model stays away from cloud AIs | Accepted |

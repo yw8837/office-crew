@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { tr } from './i18n.js';
 
 const fsp = fs.promises;
 export const CHUNK_CHARS = 900; // 조각 하나의 최대 글자 수
@@ -20,6 +21,12 @@ const K1 = 1.2;
 export const FAIL_KEEP = 100;
 export const FAIL_LINE_MAX = 160;
 export const FAIL_GOALS = 10;
+// 주제 메모(topics.json): 기억 폴더 하나에 둘 수 있는 수, 제목·본문 글자 상한(본문 상한 = 설정 "실행마다 넣는 기억의 최대 글자 수" 기본값이라, 기본 설정에서 메모 하나가 통째로 들어간다)
+export const TOPIC_MAX = 200;
+export const TOPIC_TITLE_MAX = 80;
+export const TOPIC_BODY_MAX = 2000;
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
 
 // 글에 섞인 흔한 토큰 모양은 저장 전에 가린다(모든 비밀을 잡지는 못한다). 반복 실패 줄과 실행 기록 내보내기도 이 함수로 가린다(결정 0030).
 // JWT(eyJ…): 앞이 줄 처음·빈칸 같은 글자(붙임표 몇 개는 괜찮다)면 머리 길이에 제한이 없고, "글자-eyJ"처럼 [\w-] 줄 한가운데서 시작하면 머리를 1024자까지만 본다.
@@ -98,6 +105,12 @@ export class ProjectMemory {
     this.opened = false;
     // 검색에서 뺀 메시지 id(사용자가 완주 보고를 기억에서 뺐을 때, 결정 0025). 원문 조각은 지우지 않고 찾을 때만 건너뛴다(hidden.json)
     this.hidden = new Set();
+    // 사용자가 "낡음"으로 표시한 조각 번호(stale.json, 결정 0004 개정). 원문은 그대로 두고, 실행에 넣는 검색에서만 뺀다(화면 검색에는 표시와 함께 나온다)
+    this.stale = new Set();
+    // 주제 메모(topics.json): 사용자가 직접 쓰고 고치는 글. null 이면 파일을 읽지 못함(다음에 다시 읽고, 그동안 덮어쓰지 않는다)
+    this.topics = [];
+    // 넣어 둔 메시지의 열쇠(세션 id + 메시지 id). 지난 대화 넣기가 처음 부를 때 원문을 한 번 훑어 만들고(knownKeys), 그 뒤로는 add 가 더하고 같은 열쇠는 다시 넣지 않는다
+    this.keys = null;
   }
 
   // 여는 일은 한 번만 돈다: 여는 중에 또 부르면(처음 쓰는 기억에 요청 둘이 동시에 오면) 같은 열기를 기다린다.
@@ -118,6 +131,8 @@ export class ProjectMemory {
     } catch { this.meta.chunks = 0; }
     this.meta.indexed = Math.min(this.meta.indexed, this.meta.chunks);
     await this.#readHidden();
+    await this.#readStale();
+    await this.#readTopics();
     // 다음에 덧붙일 자리도 실제 파일에서 다시 읽는다(낡은 meta 로 계산하면 조각 위치가 어긋난다)
     this.meta.seg = this.meta.chunks ? (await this.#loc(this.meta.chunks - 1)).seg : 0;
     try { this.meta.segBytes = (await fsp.stat(path.join(this.dir, segName(this.meta.seg)))).size; } catch { this.meta.segBytes = 0; }
@@ -142,15 +157,65 @@ export class ProjectMemory {
     try { await fsp.rename(file, to); } catch { await fsp.copyFile(file, to).catch(() => {}); } // 옮기지 못하면 사본이라도 남긴다(다음 쓰기가 원래 파일을 덮어쓴다)
   }
 
+  // 깨진 파일(낡음 표시·주제 메모)을 덮어쓰지 않게 <이름>.bad 로 옮긴다(있으면 시각 붙은 이름). hidden.json 과 같은 방식
+  async #setAside(name) {
+    const file = path.join(this.dir, name);
+    let to = path.join(this.dir, `${name}.bad`);
+    try { await fsp.access(to); to = path.join(this.dir, `${name}.${Date.now()}.bad`); } catch { /* 처음 깨짐 */ }
+    try { await fsp.rename(file, to); } catch { await fsp.copyFile(file, to).catch(() => {}); }
+  }
+
+  // 임시 파일에 쓰고 이름을 바꾼다(쓰다가 꺼져도 앞 파일이 남게)
+  async #writeAtomic(name, text) {
+    await fsp.mkdir(this.dir, { recursive: true });
+    const tmp = path.join(this.dir, `${name}.${process.pid}.tmp`);
+    await fsp.writeFile(tmp, text);
+    await fsp.rename(tmp, path.join(this.dir, name));
+  }
+
+  // 낡음 표시 읽기(stale.json: 조각 번호 목록). 없으면 표시 없음. 깨졌으면 stale.json.bad 로 옮기고 빈 목록으로 새로 시작하며 staleBad 를 세운다
+  async #readStale() {
+    let raw;
+    try { raw = await fsp.readFile(path.join(this.dir, 'stale.json'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') this.staleBad = true; return; }
+    let list = null;
+    try { list = JSON.parse(raw); } catch { /* 깨짐 */ }
+    if (Array.isArray(list)) { this.stale = new Set(list.filter((g) => Number.isInteger(g) && g >= 0)); return; }
+    this.staleBad = true;
+    await this.#setAside('stale.json');
+  }
+
+  // 주제 메모 읽기(topics.json: { version: 1, items: [{ id, title, body, localOnly, attached, createdAt, updatedAt }] }).
+  // 없으면 빈 목록. 파일 없음이 아닌 읽기 오류면 null(붙잡지 않고 다음에 다시 읽는다. 그동안 쓰지 않는다). 깨졌으면 topics.json.bad 로 옮기고 빈 목록으로 새로 시작하며 topicsBad 를 세운다
+  async #readTopics() {
+    let raw;
+    try { raw = await fsp.readFile(path.join(this.dir, 'topics.json'), 'utf8'); } catch (e) { this.topics = e.code === 'ENOENT' ? [] : null; return; }
+    let data = null;
+    try { data = JSON.parse(raw); } catch { /* 깨짐 */ }
+    if (data && typeof data === 'object' && Array.isArray(data.items)) {
+      this.topics = data.items.filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string' && typeof x.body === 'string').map((x) => ({
+        id: x.id.slice(0, 40), title: x.title.slice(0, TOPIC_TITLE_MAX), body: x.body.slice(0, TOPIC_BODY_MAX), localOnly: x.localOnly === true,
+        attached: Math.max(0, Math.round(Number(x.attached)) || 0), createdAt: Number(x.createdAt) || 0, updatedAt: Number(x.updatedAt) || 0,
+      }));
+      return;
+    }
+    this.topicsBad = true;
+    this.topics = [];
+    await this.#setAside('topics.json');
+  }
+
   // 한 번에 하나씩(파일을 덧붙이는 순서가 섞이지 않게)
   #serial(fn) { const p = this.queue.then(fn, fn); this.queue = p.catch(() => {}); return p; }
 
   // 메시지 하나를 기억에 넣는다. src = { sessionId, messageId, agentId, role, provider, at, title }
+  // 넣어 둔 메시지 열쇠를 만든 뒤(knownKeys)에는 같은 세션·메시지를 두 번 넣지 않는다(0 을 돌려준다)
   add(text, src = {}) {
     return this.#serial(async () => {
       await this.open();
+      const key = src.messageId ? `${src.sessionId || ''}\n${src.messageId}` : '';
+      if (key && this.keys?.has(key)) return 0;
       const pieces = split(redact(text));
       for (let i = 0; i < pieces.length; i++) await this.#append(pieces[i], { ...src, part: i, parts: pieces.length });
+      if (key && pieces.length) this.keys?.add(key);
       if (this.pendingChunks >= FLUSH_CHUNKS) await this.#flush();
       return pieces.length;
     });
@@ -210,6 +275,178 @@ export class ProjectMemory {
       await fsp.writeFile(tmp, JSON.stringify([...this.hidden]));
       await fsp.rename(tmp, path.join(this.dir, 'hidden.json'));
     });
+  }
+
+  // ── 낡음 표시(결정 0004 개정): stale.json ──
+  // 조각 하나를 낡음으로 표시하거나(on) 푼다(off). 원문·색인은 그대로 두고 조각 번호만 적는다. 없는 조각 번호면 404 → { stale: 표시한 조각 수 }
+  markStale(g, on = true) {
+    return this.#serial(async () => {
+      await this.open();
+      if (!Number.isInteger(g) || g < 0 || g >= this.meta.chunks) throw fail(404, tr('그 조각이 없어.'));
+      if (on) this.stale.add(g); else this.stale.delete(g);
+      await this.#writeAtomic('stale.json', JSON.stringify([...this.stale].sort((a, b) => a - b)));
+      return { stale: this.stale.size };
+    });
+  }
+
+  // 낡음으로 표시한 조각들(최근 조각 먼저, limit 개까지) → { hits: [조각], total }
+  async staleList(limit = 200) {
+    await this.open();
+    await this.queue;
+    const ids = [...this.stale].filter((g) => g < this.meta.chunks).sort((a, b) => b - a);
+    const hits = [];
+    for (const g of ids.slice(0, limit)) { const c = await this.chunk(g); if (c) hits.push({ ...c, stale: true }); }
+    return { hits, total: ids.length };
+  }
+
+  // 넣어 둔 메시지 열쇠를 원문에서 한 번 훑어 만든다(지난 대화 넣기의 중복 막기). 위치표에 있는 조각만 센다(쓰다가 꺼져 위치표에 못 든 줄은 찾을 수 없으니 넣은 것으로 치지 않는다).
+  // 원문 파일 하나(4MB)씩 읽고 그때마다 쉬어서 서버를 붙잡지 않는다. 그동안 이 기억의 쓰기·검색은 기다린다(처음 한 번)
+  knownKeys() {
+    return this.#serial(async () => {
+      await this.open();
+      if (this.keys) return this.keys.size;
+      const keys = new Set();
+      let loc = Buffer.alloc(0);
+      try { loc = await fsp.readFile(path.join(this.dir, 'loc.bin')); } catch { /* 빈 기억 */ }
+      const n = Math.min(this.meta.chunks, Math.floor(loc.length / LOC_REC));
+      const bySeg = new Map();
+      for (let g = 0; g < n; g++) {
+        const seg = loc.readUInt32LE(g * LOC_REC);
+        let list = bySeg.get(seg);
+        if (!list) bySeg.set(seg, list = []);
+        list.push(g);
+      }
+      for (const [seg, list] of bySeg) {
+        let buf;
+        try { buf = await fsp.readFile(path.join(this.dir, segName(seg))); } catch { continue; }
+        for (const g of list) {
+          const off = loc.readUInt32LE(g * LOC_REC + 4), len = loc.readUInt32LE(g * LOC_REC + 8);
+          try { const o = JSON.parse(buf.toString('utf8', off, off + len)); if (o.m) keys.add(`${o.s || ''}\n${o.m}`); } catch { /* 깨진 줄은 건너뛴다 */ }
+        }
+        await new Promise((r) => setImmediate(r));
+      }
+      this.keys = keys;
+      return keys.size;
+    });
+  }
+
+  // ── 주제 메모(결정 0004 개정): topics.json ──
+  // 사용자가 직접 쓰고 고치는 글(제목 + 본문). 실행에 넣을 때는 요청과 낱말이 겹치는 메모가 대화 조각보다 먼저 들어간다(pickTopics).
+  // 글 다듬기(보이지 않는 글자 빼기)와 주입 무늬 검사는 부르는 쪽(server/index.js)이 한다. 여기서는 상한과 토큰 모양 가리기(redact)
+  async #topicsReady() {
+    if (!this.topics) await this.#readTopics();
+    if (!this.topics) throw fail(409, tr('주제 메모 파일을 지금 읽지 못했어(다른 프로그램이 쥐고 있을 수 있어). 파일은 그대로 두었어. 잠시 뒤 다시 해 줘.'));
+    return this.topics;
+  }
+
+  #topicsView() {
+    return { items: (this.topics || []).map((x) => ({ ...x })), ...(this.topicsBad ? { bad: true } : {}), ...(this.topics ? {} : { unread: true }) };
+  }
+
+  // 주제 메모 목록 → { items, bad?(깨져서 .bad 로 옮김), unread?(읽지 못함) }
+  topicList() { return this.#serial(async () => { await this.open(); if (!this.topics) await this.#readTopics(); return this.#topicsView(); }); }
+
+  // 새로 쓰기(id 없음)·고치기(id). 제목·본문은 다듬은 글. 상한을 넘거나 비었으면 400, 없는 id 면 404 → { item, ...목록 }
+  saveTopic({ id = null, title, body, localOnly } = {}) {
+    return this.#serial(async () => {
+      await this.open();
+      const items = await this.#topicsReady();
+      const tt = redact(String(title ?? '').replace(/\s+/g, ' ').trim());
+      const bd = redact(String(body ?? '').trim());
+      if (!tt || tt.length > TOPIC_TITLE_MAX) throw fail(400, tr('주제 메모 제목은 1~{max}자야.', { max: TOPIC_TITLE_MAX }));
+      if (!bd || bd.length > TOPIC_BODY_MAX) throw fail(400, tr('주제 메모 본문은 1~{max}자야.', { max: TOPIC_BODY_MAX }));
+      const now = Date.now();
+      let item;
+      if (id) {
+        item = items.find((x) => x.id === id);
+        if (!item) throw fail(404, tr('그 주제 메모가 없어.'));
+        Object.assign(item, { title: tt, body: bd, ...(localOnly !== undefined ? { localOnly: localOnly === true } : {}), updatedAt: now });
+      } else {
+        if (items.length >= TOPIC_MAX) throw fail(400, tr('주제 메모는 폴더마다 {max}개까지야.', { max: TOPIC_MAX }));
+        item = { id: `tp-${crypto.randomBytes(6).toString('hex')}`, title: tt, body: bd, localOnly: localOnly === true, attached: 0, createdAt: now, updatedAt: now };
+        items.push(item);
+      }
+      await this.#writeAtomic('topics.json', JSON.stringify({ version: 1, items }));
+      return { item: { ...item }, ...this.#topicsView() };
+    });
+  }
+
+  // 기억 조각의 글을 주제 메모 끝에 붙인다(id 가 없으면 title 로 새 메모). 내 PC 모델과 나눈 조각이면 그 메모를 "내 PC 모델에게만"으로(결정 0007).
+  // 붙인 횟수(attached)를 세어 둔다: 그런 메모는 고칠 때도 주입 무늬 검사를 거친다(server/index.js). 본문 상한을 넘으면 400
+  appendTopic({ id = null, title = '', text, local = false } = {}) {
+    return this.#serial(async () => {
+      await this.open();
+      const items = await this.#topicsReady();
+      const add = redact(String(text ?? '').trim());
+      if (!add) throw fail(400, tr('붙일 글이 비어 있어.'));
+      const now = Date.now();
+      let item;
+      if (id) {
+        item = items.find((x) => x.id === id);
+        if (!item) throw fail(404, tr('그 주제 메모가 없어.'));
+        const body = `${item.body}\n\n${add}`;
+        if (body.length > TOPIC_BODY_MAX) throw fail(400, tr('붙이면 본문이 {n}자가 돼. 주제 메모 본문은 {max}자까지야.', { n: body.length, max: TOPIC_BODY_MAX }));
+        Object.assign(item, { body, attached: item.attached + 1, updatedAt: now, ...(local ? { localOnly: true } : {}) });
+      } else {
+        if (items.length >= TOPIC_MAX) throw fail(400, tr('주제 메모는 폴더마다 {max}개까지야.', { max: TOPIC_MAX }));
+        const tt = redact(String(title || add.split('\n')[0]).replace(/\s+/g, ' ').trim()).slice(0, TOPIC_TITLE_MAX);
+        if (add.length > TOPIC_BODY_MAX) throw fail(400, tr('주제 메모 본문은 1~{max}자야.', { max: TOPIC_BODY_MAX }));
+        item = { id: `tp-${crypto.randomBytes(6).toString('hex')}`, title: tt, body: add, localOnly: !!local, attached: 1, createdAt: now, updatedAt: now };
+        items.push(item);
+      }
+      await this.#writeAtomic('topics.json', JSON.stringify({ version: 1, items }));
+      return { item: { ...item }, ...this.#topicsView() };
+    });
+  }
+
+  // 지우기(사용자가 화면에서 확인한 뒤). 없는 id 면 404 → 목록
+  dropTopic(id) {
+    return this.#serial(async () => {
+      await this.open();
+      const items = await this.#topicsReady();
+      const k = items.findIndex((x) => x.id === id);
+      if (k < 0) throw fail(404, tr('그 주제 메모가 없어.'));
+      items.splice(k, 1);
+      await this.#writeAtomic('topics.json', JSON.stringify({ version: 1, items }));
+      return this.#topicsView();
+    });
+  }
+
+  // 실행에 넣을 주제 메모 고르기(AI 호출 없음): 요청 낱말과 겹치는 메모만. 겹친 요청 낱말이 min(2, 요청 낱말 수)개와 요청 낱말의 30% 중 큰 쪽 이상이거나,
+  // 제목의 낱말이 모두 요청에 있으면(제목을 부름) 관련 있다고 본다. 제목을 부른 메모 → 제목에서 맞힌 수 → 전체에서 맞힌 수 → 최근 고친 순으로 budget 글자(제목 + 본문)까지.
+  // 낱말만 겹친 메모는 다 합쳐 budget 의 절반까지만 쓴다: "ㄱ 프로젝트 관리 포트"를 물었는데 "ㄴ 프로젝트 관리 포트"를 정리한 메모처럼 틀만 겹친 메모가
+  // 넣는 양을 다 차지해 정작 맞는 대화 조각이 밀려나지 않게(대화 조각 자리를 남긴다). 첫 메모가 쓸 수 있는 양보다 길면 그만큼 자른다(검색과 같다).
+  // local: 받는 쪽이 내 PC 모델이면 "내 PC 모델에게만" 메모도 → { items: [{ id, title, body, updatedAt }], chars }
+  pickTopics(query, { budget = 2000, local = false, limit = 8 } = {}) {
+    const terms = queryTerms(query).slice(0, QUERY_TERMS);
+    if (!terms.length || !this.topics?.length) return { items: [], chars: 0 };
+    const need = Math.max(Math.min(terms.length, 2), Math.ceil(terms.length * 0.3));
+    const ranked = [];
+    for (const x of this.topics) {
+      if (x.localOnly && !local) continue;
+      const head = new Set(queryTerms(x.title)); // 제목도 질문처럼 조사·꾸밈말을 뗀 낱말로 본다
+      const all = new Set([...head, ...tokenize(x.title), ...tokenize(x.body)]);
+      const hit = terms.filter((w) => all.has(w)).length;
+      const th = terms.filter((w) => head.has(w)).length;
+      const named = head.size > 0 && [...head].every((w) => terms.includes(w));
+      if (named || hit >= need) ranked.push({ x, hit, th, named });
+    }
+    ranked.sort((a, b) => b.named - a.named || b.th - a.th || b.hit - a.hit || b.x.updatedAt - a.x.updatedAt);
+    const half = Math.floor(budget / 2);
+    const items = [];
+    let chars = 0;
+    for (const { x, named } of ranked) {
+      if (items.length >= limit) break;
+      const cap = named ? budget : half;
+      if (chars >= cap) continue;
+      const n = x.title.length + x.body.length;
+      if (chars + n > cap && items.length) continue;
+      const body = chars + n > cap ? x.body.slice(0, Math.max(0, cap - chars - x.title.length)) : x.body;
+      items.push({ id: x.id, title: x.title, body, updatedAt: x.updatedAt });
+      chars += x.title.length + body.length;
+      if (chars >= budget) break;
+    }
+    return { items, chars };
   }
 
   // ── 반복 실패 줄(결정 0030): failures.json ──
@@ -360,10 +597,11 @@ export class ProjectMemory {
   /**
    * 관련 조각 찾기
    * @param query 요청 글
-   * @param opt { budget: 꺼낼 글자 상한, limit: 조각 수 상한, exclude: (조각 정보) => 뺄지, minCover: 요청 낱말 중 맞아야 하는 비중 }
-   * @returns { hits: [{ ...조각, score }], chars, terms, scanned }
+   * @param opt { budget: 꺼낼 글자 상한, limit: 조각 수 상한, exclude: (조각 정보) => 뺄지, minCover: 요청 낱말 중 맞아야 하는 비중,
+   *              withStale: 낡음으로 표시한 조각도 stale: true 를 붙여 돌려줄지(화면 검색. 기본은 뺀다 = 실행에 넣는 검색) }
+   * @returns { hits: [{ ...조각, score, stale? }], chars, terms, scanned }
    */
-  async search(query, { budget = 2000, limit = 8, exclude = null, minCover = 0.34 } = {}) {
+  async search(query, { budget = 2000, limit = 8, exclude = null, minCover = 0.34, withStale = false } = {}) {
     await this.open();
     await this.queue;
     const N = this.meta.chunks;
@@ -400,19 +638,27 @@ export class ProjectMemory {
     let chars = 0;
     for (const [g, sc] of ranked) {
       if (hits.length >= limit) break;
+      const old = this.stale.has(g);
+      if (old && !withStale) continue; // 낡음으로 표시한 조각은 읽지도 않고 건너뛴다(넣는 양을 차지하지 않게)
       const c = await this.chunk(g);
       if (!c || this.hidden.has(c.messageId) || (exclude && exclude(c))) continue;
       if (chars + c.text.length > budget && hits.length) continue;
       if (c.text.length > budget) c.text = c.text.slice(0, budget);
-      hits.push({ ...c, score: Math.round(sc * 1000) / 1000 });
+      hits.push({ ...c, score: Math.round(sc * 1000) / 1000, ...(old ? { stale: true } : {}) });
       chars += c.text.length;
       if (chars >= budget) break;
     }
     return { hits, chars, terms: terms.length, scanned: score.size };
   }
 
-  // 조각·글자 수는 디스크에 쌓인 전부(검색에서 뺀 보고의 조각도 들어 있다). hidden: 검색에서 뺀 메시지(보고) 수, hiddenBad: 뺀 목록 파일이 깨져서 새로 시작함
-  stats() { return { chunks: this.meta.chunks, chars: this.meta.chars, indexed: this.meta.indexed, files: this.meta.seg + (this.meta.chunks ? 1 : 0), hidden: this.hidden.size, ...(this.hiddenBad ? { hiddenBad: true } : {}) }; }
+  // 조각·글자 수는 디스크에 쌓인 전부(검색에서 뺀 보고의 조각, 낡음으로 표시한 조각도 들어 있다). hidden: 검색에서 뺀 메시지(보고) 수, hiddenBad: 뺀 목록 파일이 깨져서 새로 시작함.
+  // stale: 낡음으로 표시한 조각 수(staleBad: 그 파일이 깨져서 새로 시작함), topics: 주제 메모 수(topicsBad: 그 파일이 깨져서 새로 시작함)
+  stats() {
+    return {
+      chunks: this.meta.chunks, chars: this.meta.chars, indexed: this.meta.indexed, files: this.meta.seg + (this.meta.chunks ? 1 : 0), hidden: this.hidden.size, ...(this.hiddenBad ? { hiddenBad: true } : {}),
+      stale: this.stale.size, ...(this.staleBad ? { staleBad: true } : {}), topics: this.topics?.length || 0, ...(this.topicsBad ? { topicsBad: true } : {}),
+    };
+  }
 
   close() { return this.flush(); }
 }
@@ -439,12 +685,14 @@ export class MemoryStore {
     return m;
   }
 
-  // 폴더 이름(키)으로 열기. 화면에서 고른 기억을 볼 때 쓴다. 키 모양이 아니면 열지 않는다(경로를 넘겨받지 않는다)
+  // 폴더 이름(키)으로 열기. 화면에서 고른 기억을 볼 때 쓴다. 키 모양이 아니면 열지 않는다(경로를 넘겨받지 않는다).
+  // 조각(loc.bin)이나 주제 메모(topics.json)가 있는 기억만 연다
   async byKey(key) {
     if (!/^(?:[0-9a-f]{16}|none)$/.test(String(key))) return null;
     let m = this.open.get(key);
     if (!m) {
-      try { await fsp.access(path.join(this.root, key, 'loc.bin')); } catch { return null; }
+      const has = async (f) => { try { await fsp.access(path.join(this.root, key, f)); return true; } catch { return false; } };
+      if (!(await has('loc.bin')) && !(await has('topics.json'))) return null;
       m = new ProjectMemory(path.join(this.root, key));
       this.open.set(key, m);
       await m.open();
@@ -452,14 +700,14 @@ export class MemoryStore {
     return m;
   }
 
-  // 쌓인 기억 목록: [{ key, cwd, chunks, chars }] (cwd 가 빈 것은 작업 폴더를 안 정한 세션들의 기억)
+  // 쌓인 기억 목록: [{ key, cwd, chunks, chars, … }] (cwd 가 빈 것은 작업 폴더를 안 정한 세션들의 기억). 조각이나 주제 메모가 있는 것만
   async list() {
     let names;
     try { names = await fsp.readdir(this.root); } catch { return []; }
     const out = [];
     for (const key of names) {
       const m = await this.byKey(key);
-      if (!m || !m.stats().chunks) continue;
+      if (!m || (!m.stats().chunks && !m.stats().topics)) continue;
       let cwd = '';
       try { cwd = JSON.parse(await fsp.readFile(path.join(this.root, key, 'project.json'), 'utf8')).cwd || ''; } catch { /* 폴더 없는 기억 */ }
       out.push({ key, cwd, ...m.stats() });

@@ -25,6 +25,15 @@ async function referencedUploads(dirs) {
       for (const m of text.matchAll(/"id":"(up-[a-z0-9]+)"/g)) ids.add(m[1]);
     } catch { /* 깨진 파일 무시 */ }
   }
+  // 불러온 대화 원문(handoff/<세션>/import.jsonl)이 쓰는 이미지: 화면에 안 실린 앞 대화의 이미지도 지우지 않게
+  let names = [];
+  try { names = dirs.handoff ? await fs.promises.readdir(dirs.handoff) : []; } catch { /* 없음 */ }
+  for (const n of names) {
+    try {
+      const text = await fs.promises.readFile(path.join(dirs.handoff, n, 'import.jsonl'), 'utf8');
+      for (const m of text.matchAll(/"id":"(up-[a-z0-9]+)"/g)) ids.add(m[1]);
+    } catch { /* 원문 파일 없음 */ }
+  }
   return ids;
 }
 

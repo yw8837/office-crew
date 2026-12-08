@@ -1,6 +1,6 @@
 // 세션 불러오기 창: Claude Code·Codex CLI에서 하던 대화를 골라 앱 세션으로 가져온다(원래 기록은 읽기만)
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { html, Modal, Icon, ProviderChip, ago } from '../ui.js';
+import { html, Modal, Icon, ProviderChip, Toggle, ago } from '../ui.js';
 import { get, post } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 
@@ -33,6 +33,12 @@ const L = () => ({
   noPreview: t('(미리보기 없음)'),
   close: t('닫기'),
   updated: (d) => t('마지막 활동 {d}', { d }),
+  pick: (title) => t('{title} 고르기', { title }),
+  pickAll: t('이 폴더 모두 고르기'),
+  importPicked: (n) => t('고른 {n}개 불러오기', { n }),
+  thinking: t('생각 글도 불러오기'),
+  thinkingTip: t('원본 기록에 평문으로 남은 생각 글만 접어서 보여 주고, 다른 AI에게 넘기는 파일에도 참고로 실어. 서명·암호화된 생각 데이터는 싣지 않아.'),
+  batchFail: (ok, n, list) => t('{ok}개는 불러왔고 {n}개는 못 불러왔어: {list}', { ok, n, list }),
 });
 
 const keyOf = (it) => `${it.source}:${it.id}`;
@@ -47,6 +53,8 @@ export function ImportModal({ onClose, onImported }) {
   const [busy, setBusy] = useState(''); // 불러오는 중인 항목
   const [importErr, setImportErr] = useState('');
   const [reload, setReload] = useState(0);
+  const [picked, setPicked] = useState(() => new Set()); // 고른 기록(source:id)
+  const [think, setThink] = useState(false); // 생각 글도 불러오기(기본 꺼짐)
   const seq = useRef(0);
 
   // 검색어가 바뀌면 잠깐 기다렸다가 서버에 다시 묻는다(늦게 온 옛 응답은 버림)
@@ -92,9 +100,32 @@ export function ImportModal({ onClose, onImported }) {
     setBusy(keyOf(it));
     setImportErr('');
     try {
-      const r = await post('/api/import', { source: it.source, id: it.id });
+      const r = await post('/api/import', { source: it.source, id: it.id, thinking: think });
       if (!r?.sessionId) throw new Error(T.noSessionId);
-      onImported?.(r.sessionId);
+      onImported?.(r.sessionId, 1);
+    } catch (e) {
+      setImportErr(T.importFail(e.message));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // 여러 개 고르기(같은 프로젝트의 세션들을 한 번에): 고른 것마다 세션 하나씩 만든다
+  const byKey = useMemo(() => new Map(list.map((it) => [keyOf(it), it])), [items]);
+  const pickedItems = [...picked].map((k) => byKey.get(k)).filter(Boolean);
+  const flip = (keys, on) => setPicked((cur) => { const n = new Set(cur); for (const k of keys) { if (on) n.add(k); else n.delete(k); } return n; });
+  const doBatch = async () => {
+    if (!pickedItems.length) return;
+    setBusy('batch');
+    setImportErr('');
+    try {
+      const r = await post('/api/import/batch', { items: pickedItems.map((it) => ({ source: it.source, id: it.id })), thinking: think });
+      const res = r?.results || [];
+      const ok = res.filter((x) => x.ok && x.sessionId);
+      const bad = res.filter((x) => !x.ok);
+      if (!bad.length && ok.length) { onImported?.(ok[0].sessionId, ok.length); return; }
+      flip(ok.map((x) => `${x.source}:${x.id}`), false);
+      setImportErr(T.batchFail(ok.length, bad.length, bad.map((x) => `${byKey.get(`${x.source}:${x.id}`)?.title || x.id} (${x.error})`).join(', ')));
     } catch (e) {
       setImportErr(T.importFail(e.message));
     } finally {
@@ -103,6 +134,7 @@ export function ImportModal({ onClose, onImported }) {
   };
 
   const Row = (it) => html`<div class="li-row" key=${keyOf(it)}>
+    <input type="checkbox" aria-label=${T.pick(it.title)} checked=${picked.has(keyOf(it))} disabled=${!!busy} onChange=${(e) => flip([keyOf(it)], e.target.checked)} />
     <div class="grow">
       <div class="t ellipsis" title=${it.title}>${it.title}</div>
       <div class="d ellipsis" title=${it.preview || ''}>${it.preview || T.noPreview}</div>
@@ -120,6 +152,8 @@ export function ImportModal({ onClose, onImported }) {
 
   const Group = (g) => html`<div key=${g.cwd || '-'} style="margin-bottom:14px">
     <div class="row small" style="gap:6px;margin:0 2px 6px">
+      <input type="checkbox" aria-label=${T.pickAll} title=${T.pickAll} disabled=${!!busy} checked=${g.items.every((it) => picked.has(keyOf(it)))}
+        onChange=${(e) => flip(g.items.map(keyOf), e.target.checked)} />
       <${Icon} name="folder" size=${14} />
       <span class="mono ellipsis" style="flex:1;min-width:0" title=${g.cwd}>${g.cwd || T.noFolder}</span>
       ${g.cwd && !g.exists && html`<span class="chip warn" title=${T.folderMissingTip}><${Icon} name="alert" size=${12} /> ${T.folderMissing}</span>`}
@@ -141,7 +175,10 @@ export function ImportModal({ onClose, onImported }) {
   else body = groups.map(Group);
 
   // width:0 + min-width:100%: 긴 경로·미리보기(줄바꿈 없음)가 모달 폭을 화면 밖으로 밀지 않게(배경이 grid라 내용 폭을 따라감)
-  return html`<${Modal} title=${T.title} onClose=${onClose} size="wide" foot=${html`<button class="btn" onClick=${onClose}>${T.close}</button>`}>
+  const foot = html`<label class="row small" style="gap:8px;margin-right:auto" title=${T.thinkingTip}><${Toggle} checked=${think} onChange=${setThink} title=${T.thinking} disabled=${!!busy} /> ${T.thinking}</label>
+    <button class="btn primary" disabled=${!!busy || !pickedItems.length} onClick=${doBatch}>${busy === 'batch' ? html`<span class="spin"></span> ${T.importing}` : html`<${Icon} name="download" /> ${T.importPicked(pickedItems.length)}`}</button>
+    <button class="btn" onClick=${onClose}>${T.close}</button>`;
+  return html`<${Modal} title=${T.title} onClose=${onClose} size="wide" foot=${foot}>
     <div style="width:0;min-width:100%">
     <div class="infobox" style="margin-bottom:12px">${T.intro}</div>
     <div class="row" style="margin-bottom:10px">

@@ -17,8 +17,8 @@ import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accou
 import { defaultCodexHome } from './providers/codex.js';
 import { resolveRoute, roleKind } from './routing.js';
 import { storageReport, cleanup } from './storage.js';
-import { listImportable, readTranscript } from './importer.js';
-import { saveImported, handoffRequest, removeHandoff } from './handoff.js';
+import { listImportable, readTranscript, forScreen } from './importer.js';
+import { saveImported, saveSource, readImported, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS } from './providers/acp.js';
 import { resolveCommand, fakeOnlyError } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
@@ -539,28 +539,90 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     return a;
   };
   route('GET', '/api/import/list', async (req, url) => listImportable({ query: url.searchParams.get('q') || '' }));
-  route('POST', '/api/import', async (req) => {
-    const b = await readJson(req);
+  // 불러온 기록 안의 이미지 데이터: 올린 파일처럼 업로드 폴더에 저장한다(파일 앞부분이 그 그림 형식인 png·jpeg·gif·webp 만)
+  const IMAGE_KINDS = [['image/png', '.png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
+    ['image/jpeg', '.jpg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff], ['image/gif', '.gif', (b) => b.subarray(0, 4).toString('latin1') === 'GIF8'],
+    ['image/webp', '.webp', (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP']];
+  const keepImage = (buf, mime) => {
+    const kind = IMAGE_KINDS.find(([m]) => m === (mime === 'image/jpg' ? 'image/jpeg' : mime));
+    if (!kind || !kind[2](buf)) return null;
+    const id = newId('up');
+    const file = path.join(dirs.uploads, id + kind[1]);
+    fs.writeFileSync(file, buf);
+    const meta = { id, name: id + kind[1], mime: kind[0], size: buf.length, path: file, createdAt: Date.now(), imported: true };
+    fs.writeFileSync(path.join(dirs.uploads, `${id}.json`), JSON.stringify(meta));
+    return meta;
+  };
+  // 기록 하나를 세션 하나로 불러온다. thinking: 원본에 평문으로 있는 생각 글도 싣는다(불러오기 창의 스위치, 기본 꺼짐)
+  const importOne = async (source, id, { thinking = false } = {}) => {
     let tx;
-    try { tx = await readTranscript(b.source, b.id, { keepOlder: true }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
+    try { tx = await readTranscript(source, id, { keepOlder: true, thinking: !!thinking, subagents: true, saveImage: keepImage }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
     const agent = importAgent(tx.source);
     const s = store.createSession({ title: tx.title, teamId: null, agentId: agent.id, cwd: tx.cwdExists ? tx.cwd : '' });
-    s.messages = tx.messages.map((m) => ({ ...m, id: newId('m'), imported: true, ...(m.role === 'agent' ? { agentId: agent.id, provider: tx.source, model: m.model || tx.model || '' } : {}) }));
+    const at = Date.now();
+    // 대화 전체(화면에 안 싣는 앞부분 포함)를 원문 파일에 적어 둔다: 다른 AI에게 건넬 파일·프로젝트 기억·화면의 앞 대화 더 보기와 전체 보기에 쓴다.
+    // 화면 메시지에는 그 행 번호(imp)를 붙인다
+    let rows = [];
+    try { rows = saveImported(dirs.handoff, s.id, [...tx.older.map((m) => ({ ...m, older: true })), ...tx.messages]); } catch { /* 못 적어도 불러오기는 된다(화면에 보이는 만큼만 건넨다) */ }
+    try { saveSource(dirs.handoff, s.id, { source: tx.source, id: tx.id, cwd: tx.cwd, title: tx.title, firstAsk: tx.firstAsk, lastAt: tx.lastAt, total: tx.total, at }); } catch { /* 같은 프로젝트 목록에서만 빠진다 */ }
+    const base = tx.older.length;
+    const olderRows = rows.slice(0, base).filter((r) => r >= 0).length;
+    s.messages = tx.messages.map((m, i) => ({
+      ...forScreen(m), id: newId('m'), imported: true, ...(rows[base + i] >= 0 ? { imp: rows[base + i] } : {}),
+      ...(m.role === 'agent' ? { agentId: agent.id, provider: tx.source, model: m.model || tx.model || '' } : {}),
+    }));
     const from = tx.source === 'claude' ? 'Claude Code' : 'Codex CLI';
     const notes = [tr('{from}에서 하던 대화를 불러왔어 (메시지 {n}개).', { from, n: tx.total })];
     if (tx.truncated) notes.push(tr('화면에는 최근 {n}개만 보여.', { n: tx.messages.length }));
+    if (tx.truncated && olderRows) notes.push(tr('앞 대화는 맨 위의 "앞 대화 더 보기"로 불러와.'));
+    if (tx.images?.saved) notes.push(tr('기록 안의 이미지 {n}개를 저장했어.', { n: tx.images.saved }));
+    if (tx.images?.over) notes.push(tr('이미지 {n}개는 크기 상한을 넘어 저장하지 않았어.', { n: tx.images.over }));
     notes.push(tr('{from} 에이전트로 이어 가면 앞부분 맥락까지 그대로야. 다른 AI에게 맡기면 최근 대화와 대화 전체 파일을 건네.', { from }));
     if (!tx.cwdExists) notes.push(tr('원래 프로젝트 폴더가 없어서 새 작업 폴더에서 이어가. 이어하기가 안 되면 최근 대화를 넣어서 맥락을 잇게 해.'));
     s.messages.push({ id: newId('m'), role: 'system', text: notes.join(' '), createdAt: Date.now(), status: 'done' });
     s.providerSessions[agent.id] = tx.id;
     s.sessionProvider = { [agent.id]: tx.source };
-    s.importedFrom = { source: tx.source, id: tx.id, cwd: tx.cwd, total: tx.total, at: Date.now(), agentId: agent.id };
-    // 대화 전체(화면에 안 싣는 앞부분 포함)의 글을 따로 적어 둔다: 다른 AI에게 건넬 파일과 프로젝트 기억에 쓴다
-    try { saveImported(dirs.handoff, s.id, [...tx.older, ...tx.messages]); } catch { /* 못 적어도 불러오기는 된다(화면에 보이는 만큼만 건넨다) */ }
+    s.importedFrom = { source: tx.source, id: tx.id, cwd: tx.cwd, total: tx.total, at, agentId: agent.id, olderRows, ...(thinking ? { thinking: true } : {}) };
     store.saveSessionNow(s);
     orch.rememberImported(s);
     bus.emit('session', store.sessionMeta(s));
-    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists };
+    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists, images: tx.images };
+  };
+  route('POST', '/api/import', async (req) => {
+    const b = await readJson(req);
+    return importOne(b.source, b.id, { thinking: b.thinking === true });
+  });
+  // 여러 기록을 한 번에(같은 프로젝트의 세션들): 하나씩 차례로 불러 각각 세션으로 만든다. 하나가 실패해도 나머지는 계속한다
+  route('POST', '/api/import/batch', async (req) => {
+    const b = await readJson(req);
+    const items = Array.isArray(b.items) ? b.items.slice(0, 100) : [];
+    if (!items.length) throw new HttpError(400, tr('불러올 기록을 골라 줘.'));
+    const results = [];
+    for (const it of items) {
+      try { results.push({ source: it?.source, id: it?.id, ok: true, ...(await importOne(it?.source, it?.id, { thinking: b.thinking === true })) }); } catch (e) { results.push({ source: it?.source, id: it?.id, ok: false, error: e.message }); }
+    }
+    return { results };
+  });
+  // 불러온 세션에서 화면에 안 실린 앞 대화(원문 파일의 앞부분): before 행보다 앞의 마지막 limit 개
+  route('GET', '/api/sessions/([\\w-]+)/imported', async (req, url, [id]) => {
+    const s = store.getSession(id);
+    if (!s) throw new HttpError(404, tr('세션 없음'));
+    const f = s.importedFrom;
+    if (!f || f.cleared) return { messages: [], left: 0 };
+    const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : Infinity;
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 40));
+    const pool = (readImported(dirs.handoff, id) || []).filter((m) => m.older && m.row < before);
+    const page = pool.slice(-limit);
+    const agentId = f.agentId || Object.keys(s.sessionProvider || {})[0] || '';
+    return { messages: page.map((m) => ({ ...rowToScreen(m), ...(m.role === 'agent' ? { agentId, provider: f.source } : {}) })), left: pool.length - page.length };
+  });
+  // 불러온 행 하나 전체(도구 입력·출력의 넘기는 파일용 길이, 하위 에이전트 기록)
+  route('GET', '/api/sessions/([\\w-]+)/imported/(\\d+)', async (req, url, [id, row]) => {
+    const s = store.getSession(id);
+    if (!s) throw new HttpError(404, tr('세션 없음'));
+    const m = s.importedFrom && !s.importedFrom.cleared ? importedRow(dirs.handoff, id, row) : null;
+    if (!m) throw new HttpError(404, tr('불러온 대화 원문에 그 메시지가 없어.'));
+    return m;
   });
   // 인수인계 메모: 이 세션을 맡던 AI에게 지금까지 한 일을 정리하게 한다(AI 호출 1번). 다른 AI가 이어받을 때 그 메모를 먼저 받는다
   route('POST', '/api/sessions/([\\w-]+)/handoff', async (req, url, [id]) => {

@@ -92,7 +92,7 @@ Session  { id, title, titleFrom?(제목을 만든 사용자 말 id), titleLocal?
            usageBase?:{ [agentId]: { id, input, output, cacheRead, cacheWrite, cost } }(Claude 사용량의 직전 누적. id 는 다음 호출이 이어 갈 CLI 대화 id 이고, 그 대화를 그대로 이어 갈 때만 뺀다. 믿을 수 없게 되면 지운다. 결정 0012),
            noteHashes?:{ [agentId]: string }(이어 갈 수 있는 AI 의 대화가 마지막으로 끝까지 받은 역할 노트 전체의 해시: 하는 일과 받을 수 있는 확정 항목(`notesKey`, 요청마다 달라지는 고른 묶음이 아니다). 없으면 노트를 받은 적 없는 걸로 본다. 이어 가는 실행에서 다르면 바뀐 노트 블록만 다시 붙인다(Codex·Claude 모두). 결정 0013·0023),
            convSent?:{ [agentId]: { id, head:['rules'|'ask'|'browser'|'browserProfile'|'browserAside'], calls, items:[itemId] } }(그 에이전트의 이어 갈 대화(id)가 받은 앞머리 구성(규칙 파일 줄·묻기 안내), 그 줄을 붙인 뒤 이어 간 호출 수, 받은 역할 노트 항목 id. id 가 지금 이어 갈 대화와 다르면 모른다고 본다. 결정 0023),
-           importedFrom?:{ source:'claude'|'codex', id, cwd, total, at, agentId?(불러올 때 만든 에이전트), remembered?(불러온 대화를 프로젝트 기억에 다 넣었음), cleared?(대화를 비웠음: 불러온 대화를 더는 건네지 않는다), checked?(원문이 없어 원래 기록을 다시 읽어 봤음) }, messages:[Message], runs:[Run],
+           importedFrom?:{ source:'claude'|'codex', id, cwd, total, at, agentId?(불러올 때 만든 에이전트), remembered?(불러온 대화를 프로젝트 기억에 다 넣었음), cleared?(대화를 비웠음: 불러온 대화를 더는 건네지 않는다), checked?(원문이 없어 원래 기록을 다시 읽어 봤음), olderRows?(화면에 안 실린 앞 대화 행 수), thinking?(생각 글도 불러왔음) }, messages:[Message], runs:[Run],
            goalMode?:boolean(목표 모드, 결정 0014), mission?:Mission }
 Mission  (세션에 하나. 새 목표가 끝난 목표를 덮어쓴다. 결정 0014·0015·0016·0017·0018·0019)
          { version:1, id, status:'drafting'|'draft'|'active'|'waiting'(판정 뒤 묻기·호출 상한·한도 대기)|'done'(기준 전부 통과)|'accepted'(사용자가 받아들임)|'stopped'|'cancelled'|'cut'|'unreviewed'(2a-1 의 옛 끝 상태),
@@ -236,7 +236,9 @@ emit(ev):
 
 ### 세션 불러오기(`server/importer.js`)
 - `GET /api/import/list?q=` → Claude Code(`~/.claude/projects/*/<id>.jsonl`)·Codex(`~/.codex/sessions/**/rollout-*.jsonl`) 기록 목록(앞·뒤 64KB만 읽어 제목·미리보기, 못 찾으면 512KB까지 더 읽음, mtime 캐시).
-- `POST /api/import {source, id}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id.
+- `POST /api/import {source, id, thinking?}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id. `POST /api/import/batch {items:[{source,id}], thinking?}`(100개까지) → 고른 기록마다 세션 하나씩, 차례로(`results`에 하나씩 성공·실패).
+- 기록에서 옮기는 것(결정 0008 2026-12-08 개정): 글, 도구 입력·출력(건별 입력 4,000자·출력 8,000자, 한 기록의 도구·생각·하위 에이전트 글 합계 4,000,000자, 최근 것부터), 생각 글(스위치를 켰을 때 평문만. 서명·`redacted_thinking`·`encrypted_content`는 버림), 이미지(첫 바이트로 PNG·JPEG·GIF·WebP 확인 뒤 올린 파일처럼 `uploads/`에 저장, 건당 5MB·한 번에 50MB·300개), 하위 에이전트 기록(Claude `<세션>/subagents/agent-*.jsonl`·옛 `agent-*.jsonl`·사이드체인 줄, Codex 부모 스레드가 이 세션인 스레드. 시작할 때 돌던 AI 메시지의 `subs`에, 그 전 마지막 도구 뒤 위치로). 블록마다 앞에 쓴 글 길이(`pos`)를 둬서 시간 순서를 지킨다.
+- 화면 메시지는 최근 400개, 도구 입력·출력은 2,000자까지. 전부는 `handoff/<세션>/import.jsonl` 행에 있다(메시지의 `imp`가 행 번호). `GET /api/sessions/:id/imported?before=&limit=`(앞 대화 40개씩, 최대 200) → `{messages, left}`, `GET /api/sessions/:id/imported/:row` → 그 행 전체(전체 보기·하위 에이전트 묶음 펼치기). 불러올 때 `handoff/<세션>/source.json`(종류·id·폴더·제목·첫 요청·마지막 활동·메시지 수)도 적어, 넘기는 파일 앞에 같은 작업 폴더의 다른 불러온 세션 목록(50개까지)을 붙인다.
 - Claude는 첫 이어하기 때 `--resume <id> --fork-session`으로 갈래를 만들어 원래 기록 파일을 그대로 둔다. Codex `exec resume`엔 갈래 옵션이 없어 같은 스레드에 이어 붙는다.
 
 ### 자동 이어받기(`server/failover.js`)
@@ -317,7 +319,7 @@ POST /api/sessions/:id/mission/resume {missionId}   끊긴 목표를 끊긴 자�
 POST /api/sessions/:id/proposals/:mid  영입 제안 카드와 팀 제안 카드만(그 밖의 kind 는 409). 팀 제안의 accept 는 {rev, permission?, permissions?:{[번호]: 권한}, switchTeam?}만 받는다:
                                      판이 다르거나 저장된 초안을 지금 AI 목록으로 다시 정리해 달라지면 409 + {draft}(카드도 새 초안·판 +1), 목표가 살아 있는데 팀을 바꾸면 409(결정 0024)
 POST /api/sessions/:id/handoff      {agentId?} 인수인계 메모 쓰게 하기(AI 호출 1번, 결정 0008). 쓰는 중이면 409
-                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js)
+                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl)·불러온 기록 요약(source.json)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js)
 POST /api/uploads                    (바이너리 본문, X-File-Name) → {id,name,mime,size}
 GET  /api/browser/:sessionId/:agentId/:file   에이전트 브라우저가 찍은 화면 그림(있는 세션의 메시지에 기록된 파일, 그 폴더 안의 PNG·JPEG·WebP 내용만, nosniff. 결정 0029)
 GET  /api/browser/profile            앱 전용 프로필 상태(결정 0034): 찾은 브라우저 채널 이름만(경로 없음, 고른 채널이 없으면 있는 다른 채널), 설정 값(setting)과 정해진 방식(mode), 프로필 유무·대략 크기(10초 기억), 잡힘(agent·login·잠금 파일이면 browser), aside 명령 유무(Aside 를 골랐을 때만, 아니면 null)
@@ -327,7 +329,8 @@ POST /api/browser/profile/unlock     크롬 잠금 파일만 지우기(Singleton
 GET  /api/uploads/:id
 GET/PUT /api/settings               (apiKeys·authMode·failover·acpAgents 검증, 일부만 보내도 나머지 유지. limitCap 0~100 정수(숫자가 아니면 90)·savings normal|lean, 결정 0026. transientRetry 불리언(false 만 끔, 결정 0030))
 POST /api/agents/fixed-text          {id?, name, role, systemPrompt, skills, provider, permission} → {chars, skills, heavy, skillList}: 저장 전 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(10,000자 이상이면 heavy). 스킬 본문은 보내지 않는다(결정 0026)
-GET  /api/import/list?q=, POST /api/import {source, id}
+GET  /api/import/list?q=, POST /api/import {source, id, thinking?}, POST /api/import/batch {items, thinking?}
+GET  /api/sessions/:id/imported?before=&limit=, GET /api/sessions/:id/imported/:row   불러온 대화 원문 행(앞 대화 더 보기·전체 보기)
 GET  /api/cooldown, DELETE /api/cooldown/:provider
 GET  /api/acp/presets
 GET  /api/routing/catalog, POST /api/routing/preview, POST /api/routing/apply

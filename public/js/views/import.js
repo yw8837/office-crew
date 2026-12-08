@@ -2,7 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Modal, Icon, ProviderChip, Toggle, ago } from '../ui.js';
 import { get, post } from '../api.js';
+import { onServerEvent } from '../state.js';
 import { t, locale } from '../i18n/index.js';
+
+const BATCH_MAX = 100; // 한 번에 불러오는 기록 수(서버와 같다)
 
 // 화면 문구(현재 언어로 매번 만든다)
 const L = () => ({
@@ -34,11 +37,15 @@ const L = () => ({
   close: t('닫기'),
   updated: (d) => t('마지막 활동 {d}', { d }),
   pick: (title) => t('{title} 고르기', { title }),
-  pickAll: t('이 폴더 모두 고르기'),
+  pickAll: (folder) => t('{folder} 폴더 모두 고르기', { folder }),
   importPicked: (n) => t('고른 {n}개 불러오기', { n }),
   thinking: t('생각 글도 불러오기'),
   thinkingTip: t('원본 기록에 평문으로 남은 생각 글만 접어서 보여 주고, 다른 AI에게 넘기는 파일에도 참고로 실어. 서명·암호화된 생각 데이터는 싣지 않아.'),
   batchFail: (ok, n, list) => t('{ok}개는 불러왔고 {n}개는 못 불러왔어: {list}', { ok, n, list }),
+  batchProgress: (done, total) => t('불러오는 중… {done}/{total}', { done, total }),
+  tooMany: (n, max) => t('한 번에 {max}개까지 불러올 수 있어. 지금 {n}개를 골랐으니 {max}개 이하로 줄여 줘.', { n, max }),
+  skipped: (n) => t('{n}개는 한 번에 불러올 수 있는 수를 넘어 건너뛰었어.', { n }),
+  batchRunning: t('일괄 불러오기가 돌고 있어. 끝나면 다시 고를 수 있어.'),
 });
 
 const keyOf = (it) => `${it.source}:${it.id}`;
@@ -55,6 +62,8 @@ export function ImportModal({ onClose, onImported }) {
   const [reload, setReload] = useState(0);
   const [picked, setPicked] = useState(() => new Set()); // 고른 기록(source:id)
   const [think, setThink] = useState(false); // 생각 글도 불러오기(기본 꺼짐)
+  const [prog, setProg] = useState(null); // 일괄 불러오기 진행 { id, done, total }
+  const job = useRef(null); // 이 창이 기다리는 일괄 작업 id
   const seq = useRef(0);
 
   // 검색어가 바뀌면 잠깐 기다렸다가 서버에 다시 묻는다(늦게 온 옛 응답은 버림)
@@ -110,26 +119,55 @@ export function ImportModal({ onClose, onImported }) {
     }
   };
 
-  // 여러 개 고르기(같은 프로젝트의 세션들을 한 번에): 고른 것마다 세션 하나씩 만든다
+  // 여러 개 고르기(같은 프로젝트의 세션들을 한 번에): 고른 것마다 세션 하나씩 만든다. 지금 탭·검색에 보이는 것만 센다(안 보이는 것이 섞이지 않게)
   const byKey = useMemo(() => new Map(list.map((it) => [keyOf(it), it])), [items]);
-  const pickedItems = [...picked].map((k) => byKey.get(k)).filter(Boolean);
+  const pickedItems = [...picked].map((k) => byKey.get(k)).filter((it) => it && (tab === 'all' || it.source === tab));
+  const tooMany = pickedItems.length > BATCH_MAX;
   const flip = (keys, on) => setPicked((cur) => { const n = new Set(cur); for (const k of keys) { if (on) n.add(k); else n.delete(k); } return n; });
+  // 일괄 불러오기는 서버 뒤에서 돈다: 진행은 importBatch 이벤트로 받고, 끝나면 결과를 본다
+  const finish = (j) => {
+    job.current = null;
+    setProg(null);
+    setBusy('');
+    const res = j.results || [];
+    const ok = res.filter((x) => x.ok && x.sessionId);
+    const bad = res.filter((x) => !x.ok);
+    if (!bad.length && !j.skipped && ok.length) { onImported?.(ok[0].sessionId, ok.length); return; }
+    flip(ok.map((x) => `${x.source}:${x.id}`), false);
+    const msgs = [];
+    if (bad.length) msgs.push(T.batchFail(ok.length, bad.length, bad.map((x) => `${byKey.get(`${x.source}:${x.id}`)?.title || x.id} (${x.error})`).join(', ')));
+    if (j.skipped) msgs.push(T.skipped(j.skipped));
+    setImportErr(msgs.join(' '));
+  };
+  const follow = (j) => {
+    if (!j?.id) return;
+    if (j.running) { job.current = j.id; setBusy('batch'); setProg({ id: j.id, done: j.done || 0, total: j.total || 0 }); return; }
+    if (job.current === j.id) finish(j);
+  };
+  const latest = useRef(follow);
+  latest.current = follow; // 이벤트는 처음 한 번 구독하니, 받을 때는 지금 그림의 follow(지금 목록·문구)를 쓴다
+  useEffect(() => {
+    // 창을 열 때 이미 도는 일괄 작업이 있으면 그 진행을 보여 주고 단추를 막는다
+    get('/api/import/batch').then((j) => { if (j?.running) latest.current(j); }).catch(() => {});
+    return onServerEvent((type, d) => { if (type === 'importBatch' && d?.id && (job.current === d.id || d.running)) latest.current(d); });
+  }, []);
   const doBatch = async () => {
-    if (!pickedItems.length) return;
+    if (!pickedItems.length || tooMany || busy) return;
     setBusy('batch');
     setImportErr('');
     try {
       const r = await post('/api/import/batch', { items: pickedItems.map((it) => ({ source: it.source, id: it.id })), thinking: think });
-      const res = r?.results || [];
-      const ok = res.filter((x) => x.ok && x.sessionId);
-      const bad = res.filter((x) => !x.ok);
-      if (!bad.length && ok.length) { onImported?.(ok[0].sessionId, ok.length); return; }
-      flip(ok.map((x) => `${x.source}:${x.id}`), false);
-      setImportErr(T.batchFail(ok.length, bad.length, bad.map((x) => `${byKey.get(`${x.source}:${x.id}`)?.title || x.id} (${x.error})`).join(', ')));
+      job.current = r?.id || null;
+      if (!r?.running) { finish(r || {}); return; }
+      setProg({ id: r.id, done: r.done || 0, total: r.total || 0 });
+      // 응답이 오기 전에 끝났을 수도 있어서 한 번 더 본다(끝난 이벤트를 놓치지 않게)
+      const now = await get('/api/import/batch');
+      if (now?.id === r.id && !now.running && job.current === r.id) finish(now);
     } catch (e) {
-      setImportErr(T.importFail(e.message));
-    } finally {
+      job.current = null;
+      setProg(null);
       setBusy('');
+      setImportErr(T.importFail(e.message));
     }
   };
 
@@ -150,9 +188,14 @@ export function ImportModal({ onClose, onImported }) {
     </button>
   </div>`;
 
-  const Group = (g) => html`<div key=${g.cwd || '-'} style="margin-bottom:14px">
+  // 폴더 체크박스: 폴더마다 이름이 다르고, 일부만 골랐으면 중간 상태(indeterminate)로 보인다
+  const Group = (g) => {
+    const n = g.items.filter((it) => picked.has(keyOf(it))).length;
+    const all = n === g.items.length;
+    const label = T.pickAll(g.cwd || T.noFolder);
+    return html`<div key=${g.cwd || '-'} style="margin-bottom:14px">
     <div class="row small" style="gap:6px;margin:0 2px 6px">
-      <input type="checkbox" aria-label=${T.pickAll} title=${T.pickAll} disabled=${!!busy} checked=${g.items.every((it) => picked.has(keyOf(it)))}
+      <input type="checkbox" aria-label=${label} title=${label} disabled=${!!busy} checked=${all} ref=${(el) => { if (el) el.indeterminate = n > 0 && !all; }}
         onChange=${(e) => flip(g.items.map(keyOf), e.target.checked)} />
       <${Icon} name="folder" size=${14} />
       <span class="mono ellipsis" style="flex:1;min-width:0" title=${g.cwd}>${g.cwd || T.noFolder}</span>
@@ -162,6 +205,7 @@ export function ImportModal({ onClose, onImported }) {
     ${g.cwd && !g.exists && html`<div class="warnbox" style="margin-bottom:6px">${T.folderMissingTip}</div>`}
     <div class="list">${g.items.map(Row)}</div>
   </div>`;
+  };
 
   let body;
   if (items === null) body = html`<div class="empty"><span class="spin"></span> ${T.loading}</div>`;
@@ -175,8 +219,13 @@ export function ImportModal({ onClose, onImported }) {
   else body = groups.map(Group);
 
   // width:0 + min-width:100%: 긴 경로·미리보기(줄바꿈 없음)가 모달 폭을 화면 밖으로 밀지 않게(배경이 grid라 내용 폭을 따라감)
-  const foot = html`<label class="row small" style="gap:8px;margin-right:auto" title=${T.thinkingTip}><${Toggle} checked=${think} onChange=${setThink} title=${T.thinking} disabled=${!!busy} /> ${T.thinking}</label>
-    <button class="btn primary" disabled=${!!busy || !pickedItems.length} onClick=${doBatch}>${busy === 'batch' ? html`<span class="spin"></span> ${T.importing}` : html`<${Icon} name="download" /> ${T.importPicked(pickedItems.length)}`}</button>
+  // 생각 스위치: 스위치 자체가 이름표(label)라서 바깥을 label 로 감싸지 않는다. 설명은 글로 보이게 두고 스위치에 aria-describedby 로 잇는다
+  const foot = html`<div style="margin-right:auto;min-width:0;max-width:60%">
+      <div class="row small" style="gap:8px"><${Toggle} checked=${think} onChange=${setThink} title=${T.thinking} disabled=${!!busy} describedBy="import-think-tip" /><span aria-hidden="true">${T.thinking}</span></div>
+      <div id="import-think-tip" class="small muted" style="margin-top:2px">${T.thinkingTip}</div>
+      ${tooMany && html`<div class="warnbox" role="status" style="margin-top:6px;padding:6px 10px">${T.tooMany(pickedItems.length, BATCH_MAX)}</div>`}
+    </div>
+    <button class="btn primary" disabled=${!!busy || !pickedItems.length || tooMany} title=${tooMany ? T.tooMany(pickedItems.length, BATCH_MAX) : undefined} onClick=${doBatch}>${busy === 'batch' ? html`<span class="spin"></span> ${prog ? T.batchProgress(prog.done, prog.total) : T.importing}` : html`<${Icon} name="download" /> ${T.importPicked(pickedItems.length)}`}</button>
     <button class="btn" onClick=${onClose}>${T.close}</button>`;
   return html`<${Modal} title=${T.title} onClose=${onClose} size="wide" foot=${foot}>
     <div style="width:0;min-width:100%">
@@ -189,6 +238,7 @@ export function ImportModal({ onClose, onImported }) {
       ${[['all', T.tabAll], ['claude', T.tabClaude], ['codex', T.tabCodex]].map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} onClick=${() => setTab(k)}>${l} <span class="muted small">${counts[k]}</span></button>`)}
     </div>
     ${err && list.length > 0 && html`<div class="warnbox" style="margin-bottom:10px">${T.loadFail(err)}</div>`}
+    ${prog && html`<div class="infobox" role="status" style="margin-bottom:10px"><span class="spin"></span> ${T.batchProgress(prog.done, prog.total)} · ${T.batchRunning}</div>`}
     ${importErr && html`<div class="warnbox" style="margin-bottom:10px">${importErr}</div>`}
     ${body}
     </div>

@@ -49,6 +49,7 @@ server/catalog.js           스킬·커넥터·플러그인 목록
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/failover.js          자동 이어받기(한도 오류 판별, 쉬는 시간, 대체 AI 고르기, 이어받기 지시), 일시 장애 판별(isTransientError, 결정 0030)
 server/importer.js          Claude Code·Codex 기록(jsonl) 목록·읽기(원본은 읽기만)
+server/secret-name.js       비밀값 이름 판별(설정 화면의 가리기와 불러온 대화·넘기는 파일의 가리기가 같이 쓴다)
 server/storage.js           저장공간 보고·정리
 server/providers/index.js   프로바이더 레지스트리(각 어댑터의 detect: 설치·로그인 탐지, models: 모델 목록)
 server/providers/*.js       어댑터: claude, codex, gemini, hermes, openai(호환 API), local(내 PC 모델), acp(ACP 표준 에이전트), mock(가상 AI, 테스트용. 화면에 주는 프로바이더 목록에는 없다, 결정 0021)
@@ -236,9 +237,10 @@ emit(ev):
 
 ### 세션 불러오기(`server/importer.js`)
 - `GET /api/import/list?q=` → Claude Code(`~/.claude/projects/*/<id>.jsonl`)·Codex(`~/.codex/sessions/**/rollout-*.jsonl`) 기록 목록(앞·뒤 64KB만 읽어 제목·미리보기, 못 찾으면 512KB까지 더 읽음, mtime 캐시).
-- `POST /api/import {source, id, thinking?}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id. `POST /api/import/batch {items:[{source,id}], thinking?}`(100개까지) → 고른 기록마다 세션 하나씩, 차례로(`results`에 하나씩 성공·실패).
-- 기록에서 옮기는 것(결정 0008 2026-12-08 개정): 글, 도구 입력·출력(건별 입력 4,000자·출력 8,000자, 한 기록의 도구·생각·하위 에이전트 글 합계 4,000,000자, 최근 것부터), 생각 글(스위치를 켰을 때 평문만. 서명·`redacted_thinking`·`encrypted_content`는 버림), 이미지(첫 바이트로 PNG·JPEG·GIF·WebP 확인 뒤 올린 파일처럼 `uploads/`에 저장, 건당 5MB·한 번에 50MB·300개), 하위 에이전트 기록(Claude `<세션>/subagents/agent-*.jsonl`·옛 `agent-*.jsonl`·사이드체인 줄, Codex 부모 스레드가 이 세션인 스레드. 시작할 때 돌던 AI 메시지의 `subs`에, 그 전 마지막 도구 뒤 위치로). 블록마다 앞에 쓴 글 길이(`pos`)를 둬서 시간 순서를 지킨다.
-- 화면 메시지는 최근 400개, 도구 입력·출력은 2,000자까지. 전부는 `handoff/<세션>/import.jsonl` 행에 있다(메시지의 `imp`가 행 번호). `GET /api/sessions/:id/imported?before=&limit=`(앞 대화 40개씩, 최대 200) → `{messages, left}`, `GET /api/sessions/:id/imported/:row` → 그 행 전체(전체 보기·하위 에이전트 묶음 펼치기). 불러올 때 `handoff/<세션>/source.json`(종류·id·폴더·제목·첫 요청·마지막 활동·메시지 수)도 적어, 넘기는 파일 앞에 같은 작업 폴더의 다른 불러온 세션 목록(50개까지)을 붙인다.
+- `POST /api/import {source, id, thinking?}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id. `POST /api/import/batch {items:[{source,id}], thinking?}` → 바로 `{id, running, total, done, skipped}`를 돌려주고 뒤에서 고른 기록마다 세션 하나씩 차례로 만든다(한 번에 하나, 도는 중이면 409. 기록 목록은 시작할 때 한 번만 훑는다. 100개까지, 넘는 것은 `skipped`로 센다). 진행은 `importBatch` 이벤트(`done`·`total`·`skipped`, 끝나면 `results`), `GET /api/import/batch`로도 본다.
+- 기록에서 옮기는 것(결정 0008 2026-12-08 개정): 글, 도구 입력·출력(건별 입력 4,000자·출력 8,000자. 입력에서 이름이 비밀처럼 보이는 키의 값은 가린다), 생각 글(스위치를 켰을 때 평문만. 서명·`redacted_thinking`·`encrypted_content`는 버림), 이미지(첫 바이트로 PNG·JPEG·GIF·WebP 확인 뒤 올린 파일처럼 `uploads/`에 저장, 건당 5MB(딱 5MB 는 받음)·한 번에 50MB·300개. 다 읽은 뒤 남은 메시지·도구의 것만 저장하고, 같은 그림(SHA-256 `hash`)은 전에 저장한 파일을 다시 쓴다. 글에 박힌 data URL 은 `data:,` 로. 저장 안 한 수는 이유별 `skipped: {size, total, count, kind}`), 하위 에이전트 기록(Claude `<세션>/subagents/agent-*.jsonl`(실제 경로가 기록 폴더 안일 때만)·옛 `agent-*.jsonl`(앞 500개 파일까지 열어 봄)·사이드체인 줄, Codex 부모 스레드가 이 세션인 스레드. 시작할 때 돌던 AI 메시지의 `subs`에, 그 전 마지막 도구 뒤 위치로. 읽으면서 첫 메시지 + 마지막 199개로 줄인다). 블록마다 앞에 쓴 글 길이(`pos`)를 둬서 시간 순서를 지킨다.
+- 읽는 동안의 합계 장부(`Ledger`, 시각이 가장 오래된 것부터 뺌, 마지막 하나는 남김): 본 대화의 도구 입력·출력·생각 4,000,000자, 하위 에이전트 기록 전체(글·도구·생각) 1,000,000자를 따로 센다. 뺀 것은 `gone`(행에는 `g`), 화면에는 그 자리에 안내 한 줄.
+- 화면 메시지는 최근 400개, 도구 입력·출력은 2,000자까지(실제로 잘린 것만 `more`). 전부는 `handoff/<세션>/import.jsonl` 행에 있다(메시지의 `imp`가 행 번호). 곁에 `import.idx`(행 → 바이트 위치, 원문 크기와 같을 때만 씀)와 `images.json`(원문이 쓰는 그림 id, 저장 공간 정리가 이것만 읽는다. 없는 예전 폴더는 원문을 훑는다). `GET /api/sessions/:id/imported?before=&limit=`(앞 대화 40개씩, 최대 200. 정수가 아니거나 범위 밖이면 400) → `{messages, left}`, `GET /api/sessions/:id/imported/:row` → 그 행 전체(전체 보기·하위 에이전트 묶음 펼치기). 둘 다 색인으로 필요한 행만 읽는다. 불러올 때 `handoff/<세션>/source.json`(종류·id·폴더·제목·첫 요청·마지막 활동·메시지 수)도 적어, 넘기는 파일 앞에 같은 작업 폴더의 다른 불러온 세션 목록(50개까지)을 붙인다.
 - Claude는 첫 이어하기 때 `--resume <id> --fork-session`으로 갈래를 만들어 원래 기록 파일을 그대로 둔다. Codex `exec resume`엔 갈래 옵션이 없어 같은 스레드에 이어 붙는다.
 
 ### 자동 이어받기(`server/failover.js`)
@@ -319,7 +321,7 @@ POST /api/sessions/:id/mission/resume {missionId}   끊긴 목표를 끊긴 자�
 POST /api/sessions/:id/proposals/:mid  영입 제안 카드와 팀 제안 카드만(그 밖의 kind 는 409). 팀 제안의 accept 는 {rev, permission?, permissions?:{[번호]: 권한}, switchTeam?}만 받는다:
                                      판이 다르거나 저장된 초안을 지금 AI 목록으로 다시 정리해 달라지면 409 + {draft}(카드도 새 초안·판 +1), 목표가 살아 있는데 팀을 바꾸면 409(결정 0024)
 POST /api/sessions/:id/handoff      {agentId?} 인수인계 메모 쓰게 하기(AI 호출 1번, 결정 0008). 쓰는 중이면 409
-                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl)·불러온 기록 요약(source.json)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js)
+                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl, 곁에 행 색인 import.idx·그림 id 목록 images.json)·불러온 기록 요약(source.json)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js). 대화 전체 파일의 바깥 글은 쓸 때마다 새로 뽑는 표식이 붙은 ~ 울타리 안에, 숨은 글자는 ⟨U+XXXX⟩ 로, 비밀 꼴은 maskShapes 로 가린다(결정 0008 개정)
 POST /api/uploads                    (바이너리 본문, X-File-Name) → {id,name,mime,size}
 GET  /api/browser/:sessionId/:agentId/:file   에이전트 브라우저가 찍은 화면 그림(있는 세션의 메시지에 기록된 파일, 그 폴더 안의 PNG·JPEG·WebP 내용만, nosniff. 결정 0029)
 GET  /api/browser/profile            앱 전용 프로필 상태(결정 0034): 찾은 브라우저 채널 이름만(경로 없음, 고른 채널이 없으면 있는 다른 채널), 설정 값(setting)과 정해진 방식(mode), 프로필 유무·대략 크기(10초 기억), 잡힘(agent·login·잠금 파일이면 browser), aside 명령 유무(Aside 를 골랐을 때만, 아니면 null)
@@ -329,7 +331,7 @@ POST /api/browser/profile/unlock     크롬 잠금 파일만 지우기(Singleton
 GET  /api/uploads/:id
 GET/PUT /api/settings               (apiKeys·authMode·failover·acpAgents 검증, 일부만 보내도 나머지 유지. limitCap 0~100 정수(숫자가 아니면 90)·savings normal|lean, 결정 0026. transientRetry 불리언(false 만 끔, 결정 0030))
 POST /api/agents/fixed-text          {id?, name, role, systemPrompt, skills, provider, permission} → {chars, skills, heavy, skillList}: 저장 전 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(10,000자 이상이면 heavy). 스킬 본문은 보내지 않는다(결정 0026)
-GET  /api/import/list?q=, POST /api/import {source, id, thinking?}, POST /api/import/batch {items, thinking?}
+GET  /api/import/list?q=, POST /api/import {source, id, thinking?}, POST /api/import/batch {items, thinking?}(뒤에서 돌고 importBatch 이벤트로 진행, 도는 중이면 409), GET /api/import/batch
 GET  /api/sessions/:id/imported?before=&limit=, GET /api/sessions/:id/imported/:row   불러온 대화 원문 행(앞 대화 더 보기·전체 보기)
 GET  /api/cooldown, DELETE /api/cooldown/:provider
 GET  /api/acp/presets

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { tr } from './i18n.js';
+import { importedImageIds } from './handoff.js';
 
 async function dirSize(dir) {
   let bytes = 0, count = 0;
@@ -25,10 +26,13 @@ async function referencedUploads(dirs) {
       for (const m of text.matchAll(/"id":"(up-[a-z0-9]+)"/g)) ids.add(m[1]);
     } catch { /* 깨진 파일 무시 */ }
   }
-  // 불러온 대화 원문(handoff/<세션>/import.jsonl)이 쓰는 이미지: 화면에 안 실린 앞 대화의 이미지도 지우지 않게
+  // 불러온 대화 원문(handoff/<세션>/import.jsonl)이 쓰는 이미지: 화면에 안 실린 앞 대화의 이미지도 지우지 않게.
+  // 불러올 때 적어 둔 그림 id 목록(images.json)만 읽고, 목록이 없는 예전 폴더만 원문 파일을 훑는다
   let names = [];
   try { names = dirs.handoff ? await fs.promises.readdir(dirs.handoff) : []; } catch { /* 없음 */ }
   for (const n of names) {
+    const list = importedImageIds(path.join(dirs.handoff, n));
+    if (list) { for (const id of list) ids.add(id); continue; }
     try {
       const text = await fs.promises.readFile(path.join(dirs.handoff, n, 'import.jsonl'), 'utf8');
       for (const m of text.matchAll(/"id":"(up-[a-z0-9]+)"/g)) ids.add(m[1]);

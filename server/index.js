@@ -17,9 +17,10 @@ import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accou
 import { defaultCodexHome } from './providers/codex.js';
 import { resolveRoute, roleKind } from './routing.js';
 import { storageReport, cleanup } from './storage.js';
-import { listImportable, readTranscript, forScreen } from './importer.js';
-import { saveImported, saveSource, readImported, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
+import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, IMAGES_TOTAL } from './importer.js';
+import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS } from './providers/acp.js';
+import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
 import { resolveCommand, fakeOnlyError } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
@@ -48,62 +49,6 @@ const MIME = {
 const MASK = '••••••••';
 // 끝 4자리만 보여준다(9자 미만인 짧은 값은 끝자리도 숨긴다)
 const mask = (k) => (k ? MASK + (String(k).length > 8 ? String(k).slice(-4) : '') : '');
-// 비밀값 이름 판별: 이름을 단어로 나눠(GH_TOKEN·apiKey·X-Api-Key, 붙여 쓴 PGPASSWORD 는 한 단어) 단어마다 본다
-// - 긴 단어는 붙여 써도 잡는다(PGPASSWORD·ACCESSTOKEN·SECRETKEY·PASSPHRASE·CLIENT_SECRETS)
-// - 짧은 단어는 단어가 정확히 맞을 때만(API_KEY·GH_PAT·DB_PASS. AUTHOR·KEYBOARD_LAYOUT·SESSION_DIR 은 일반 값)
-// - 토큰 "개수" 설정(MAX_TOKENS·CLAUDE_CODE_MAX_OUTPUT_TOKENS·CONTEXT_TOKENS·X-Max-Tokens·TOKEN_LIMIT)과 TOKENIZER·SECRETARY 는
-//   그 단어만 일반 값으로 보고 나머지 단어로 계속 판별한다(TOKENIZER_API_KEY·MAX_TOKENS_SECRET 은 가림)
-//   · 복수 TOKENS: 앞 3단어 안에 MAX·MIN 이 있거나(AIDER_MAX_CHAT_HISTORY_TOKENS) 바로 앞에 개수 단어가 이어지면(CONTEXT_TOKENS) 개수 설정.
-//     단 앞 3단어에 BOT·API·ACCESS 같은 단어가 있으면 비밀값(MAX_BOT_TOKENS), SESSION·NEW·WINDOW 만으로는 개수로 안 봄(SESSION_TOKENS)
-//   · 단수 TOKEN: 이름 전체가 MAX·MIN 과 개수 단어뿐일 때만(MAX_TOKEN·MAX_OUTPUT_TOKEN. MAX_BOT_TOKEN·HBO_MAX_TOKEN 은 비밀값)
-// - 짧은 단어 끝의 숫자는 떼고 본다(API_KEY2·PASS1·BEARER2·MAX_TOKENS2). AUTH0 같은 이름은 그대로(AUTH0_DOMAIN 은 일반 값)
-// - PIN 은 마지막 단어이거나 PIN_CODE 일 때만(PIN_MEMORY 는 일반 값)
-// - AUTH·COOKIE 가 든 이름은 비밀값으로 보되, 이름 끝 단어가 설정을 뜻하면 일반 값
-//   (BASIC_AUTH·DOCKER_AUTH_CONFIG·Set-Cookie 는 비밀값, SSH_AUTH_SOCK·AUTH_GITHUB_ID·COOKIE_DOMAIN 은 일반 값)
-// - TIKTOKEN(토크나이저 라이브러리) 설정은 일반 값
-const SECRET_PARTS = ['password', 'passwd', 'passphrase', 'secret', 'token', 'credential', 'apikey', 'privatekey', 'accesskey', 'authkey'];
-const SECRET_WORDS = new Set(['key', 'keys', 'pat', 'pass', 'pwd', 'auth', 'authorization', 'bearer', 'cookie', 'cookies']);
-const NUMBERED = new Set(['key', 'keys', 'pat', 'pass', 'pwd', 'pin', 'bearer', 'cookie', 'cookies', 'authorization', 'token', 'tokens']);
-const PLAIN_TAIL = new Set(['trust', 'sock', 'socket', 'domain', 'domains', 'name', 'secure', 'samesite', 'httponly', 'path', 'url', 'urls', 'uri', 'host', 'hosts',
-  'enabled', 'enable', 'disabled', 'disable', 'active', 'required', 'type', 'method', 'methods', 'provider', 'version', 'mode', 'user', 'username', 'id', 'issuer',
-  'email', 'timeout', 'ttl', 'age', 'expiry', 'expires', 'expire', 'duration', 'scope', 'scopes', 'audience', 'realm', 'endpoint', 'callback', 'redirect', 'server',
-  'port', 'level', 'strategy', 'flow', 'dir', 'file', 'role', 'roles', 'group', 'groups', 'form', 'dn', 'providers', 'driver', 'default', 'attempts', 'creation',
-  'database', 'db', 'hook', 'once', 'logging', 'preflight', 'routes', 'route', 'protect', 'site',
-  // 설정을 뜻하는 끝 단어(비밀값일 수 있는 account·request·headers·session·config·ident·salt·hash·json 은 넣지 않는다)
-  'login', 'up', 'menu', 'icon', 'label', 'list', 'claim', 'ids', 'organizations', 'whitelist', 'allowlist', 'strict', 'insecure', 'sync', 'pkce',
-  'regex', 'format', 'guard', 'model', 'time', 'registration', 'metadata', 'endpoints', 'schedule', 'only', 'partitioned', 'masked', 'persistent',
-  'minimal', 'prefix', 'timestamp', 'limit']);
-const COUNT_WORDS = new Set(['max', 'min', 'n', 'num', 'new', 'context', 'window', 'session', 'thinking', 'reasoning', 'output', 'input', 'completion', 'prompt', 'response', 'budget', 'total', 'reserved', 'limit', 'map', 'chunk', 'size', 'overlap']);
-const WEAK_COUNT = new Set(['new', 'window', 'session']);
-const SECRETISH = new Set(['bot', 'api', 'access', 'auth', 'oauth', 'refresh', 'user', 'id', 'client', 'app', 'bearer', 'personal', 'service']);
-const COUNT_AFTER = new Set(['limit', 'limits', 'count', 'budget', 'per', 'length']);
-const isCountTokens = (ws, i) => {
-  const near = ws.slice(Math.max(0, i - 3), i);
-  if (near.some((x) => SECRETISH.has(x))) return false;
-  if (near.includes('max') || near.includes('min')) return true;
-  const run = [];
-  for (let j = i - 1; j >= 0 && COUNT_WORDS.has(ws[j]); j--) run.push(ws[j]);
-  return run.some((x) => !WEAK_COUNT.has(x));
-};
-const isSecretName = (name) => {
-  const ws = String(name).split(/[_\-.\s]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean).map((w) => {
-    const l = w.toLowerCase();
-    const bare = l.replace(/\d+$/, '');
-    return NUMBERED.has(bare) ? bare : l;
-  });
-  return ws.some((w, i) => {
-    if (/^(?:de)?tokeniz|^tiktoken|^secretar(?:y|ies|iat)$|^(?:max|min)(?:output|input|new|completion|context|thinking)?tokens?$/.test(w)) return false;
-    if (w === 'tokens' || w === 'token') {
-      const run = []; // 단수 TOKEN 바로 앞에 이어진 개수 단어(최대 3개)
-      for (let j = i - 1; j >= 0 && run.length < 3 && COUNT_WORDS.has(ws[j]); j--) run.push(ws[j]);
-      const count = w === 'tokens' ? isCountTokens(ws, i) : run.length === i && (run.includes('max') || run.includes('min'));
-      if (count || COUNT_AFTER.has(ws[i + 1])) return false;
-    }
-    if (w === 'pin') return i === ws.length - 1 || ['code', 'number'].includes(ws[i + 1]);
-    if (w === 'auth' || w === 'cookie' || w === 'cookies') return i === ws.length - 1 || !PLAIN_TAIL.has(ws.at(-1));
-    return SECRET_WORDS.has(w) || SECRET_PARTS.some((p) => w.includes(p));
-  });
-};
 const maskSecrets = (obj) => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [k, isSecretName(k) && v ? mask(v) : v]));
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -543,20 +488,38 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const IMAGE_KINDS = [['image/png', '.png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
     ['image/jpeg', '.jpg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff], ['image/gif', '.gif', (b) => b.subarray(0, 4).toString('latin1') === 'GIF8'],
     ['image/webp', '.webp', (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP']];
+  // 같은 그림(내용 해시가 같은 것)은 다시 저장하지 않고 전에 불러오며 저장한 파일을 다시 쓴다(같은 기록을 여러 번 불러와도 업로드 폴더가 불지 않게).
+  // 해시 목록은 처음 쓸 때 업로드 폴더의 불러온 그림 정보 파일을 한 번 읽어 만들고, 파일이 지워졌으면 새로 저장한다
+  let imageByHash = null;
+  const imageHashes = () => {
+    if (imageByHash) return imageByHash;
+    imageByHash = new Map();
+    let names = [];
+    try { names = fs.readdirSync(dirs.uploads).filter((f) => f.endsWith('.json')); } catch { /* 폴더가 아직 없다 */ }
+    for (const f of names) {
+      try { const m = JSON.parse(fs.readFileSync(path.join(dirs.uploads, f), 'utf8')); if (m?.imported && m.hash && m.id) imageByHash.set(m.hash, m); } catch { /* 깨진 정보 파일은 건너뛴다 */ }
+    }
+    return imageByHash;
+  };
   const keepImage = (buf, mime) => {
     const kind = IMAGE_KINDS.find(([m]) => m === (mime === 'image/jpg' ? 'image/jpeg' : mime));
     if (!kind || !kind[2](buf)) return null;
+    const hash = crypto.createHash('sha256').update(buf).digest('hex');
+    const have = imageHashes().get(hash);
+    if (have && fs.existsSync(have.path) && fs.existsSync(path.join(dirs.uploads, `${have.id}.json`))) return { ...have, reused: true };
     const id = newId('up');
     const file = path.join(dirs.uploads, id + kind[1]);
     fs.writeFileSync(file, buf);
-    const meta = { id, name: id + kind[1], mime: kind[0], size: buf.length, path: file, createdAt: Date.now(), imported: true };
+    const meta = { id, name: id + kind[1], mime: kind[0], size: buf.length, path: file, createdAt: Date.now(), imported: true, hash };
     fs.writeFileSync(path.join(dirs.uploads, `${id}.json`), JSON.stringify(meta));
+    imageHashes().set(hash, meta);
     return meta;
   };
   // 기록 하나를 세션 하나로 불러온다. thinking: 원본에 평문으로 있는 생각 글도 싣는다(불러오기 창의 스위치, 기본 꺼짐)
-  const importOne = async (source, id, { thinking = false } = {}) => {
+  // entries: 일괄 불러오기가 미리 한 번 훑은 기록 목록(기록마다 다시 훑지 않게)
+  const importOne = async (source, id, { thinking = false, entries = null } = {}) => {
     let tx;
-    try { tx = await readTranscript(source, id, { keepOlder: true, thinking: !!thinking, subagents: true, saveImage: keepImage }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
+    try { tx = await readTranscript(source, id, { keepOlder: true, thinking: !!thinking, subagents: true, saveImage: keepImage, entries }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
     const agent = importAgent(tx.source);
     const s = store.createSession({ title: tx.title, teamId: null, agentId: agent.id, cwd: tx.cwdExists ? tx.cwd : '' });
     const at = Date.now();
@@ -575,8 +538,13 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const notes = [tr('{from}에서 하던 대화를 불러왔어 (메시지 {n}개).', { from, n: tx.total })];
     if (tx.truncated) notes.push(tr('화면에는 최근 {n}개만 보여.', { n: tx.messages.length }));
     if (tx.truncated && olderRows) notes.push(tr('앞 대화는 맨 위의 "앞 대화 더 보기"로 불러와.'));
-    if (tx.images?.saved) notes.push(tr('기록 안의 이미지 {n}개를 저장했어.', { n: tx.images.saved }));
-    if (tx.images?.over) notes.push(tr('이미지 {n}개는 크기 상한을 넘어 저장하지 않았어.', { n: tx.images.over }));
+    const img = tx.images;
+    if (img?.saved) notes.push(tr('기록 안의 이미지 {n}개를 저장했어.', { n: img.saved }));
+    if (img?.reused) notes.push(tr('이미지 {n}개는 전에 저장한 같은 그림을 다시 썼어.', { n: img.reused }));
+    if (img?.skipped?.size) notes.push(tr('이미지 {n}개는 하나에 {mb}MB 상한을 넘어 저장하지 않았어.', { n: img.skipped.size, mb: IMAGE_MAX / 1024 / 1024 }));
+    if (img?.skipped?.total) notes.push(tr('이미지 {n}개는 기록 하나의 이미지 합계 상한({mb}MB)을 넘어 저장하지 않았어.', { n: img.skipped.total, mb: IMAGES_TOTAL / 1024 / 1024 }));
+    if (img?.skipped?.count) notes.push(tr('이미지 {n}개는 기록 하나에 저장하는 개수 상한을 넘어 저장하지 않았어.', { n: img.skipped.count }));
+    if (img?.skipped?.kind) notes.push(tr('이미지 {n}개는 형식이 맞지 않거나 저장하지 못해 건너뛰었어.', { n: img.skipped.kind }));
     notes.push(tr('{from} 에이전트로 이어 가면 앞부분 맥락까지 그대로야. 다른 AI에게 맡기면 최근 대화와 대화 전체 파일을 건네.', { from }));
     if (!tx.cwdExists) notes.push(tr('원래 프로젝트 폴더가 없어서 새 작업 폴더에서 이어가. 이어하기가 안 되면 최근 대화를 넣어서 맥락을 잇게 해.'));
     s.messages.push({ id: newId('m'), role: 'system', text: notes.join(' '), createdAt: Date.now(), status: 'done' });
@@ -592,29 +560,54 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const b = await readJson(req);
     return importOne(b.source, b.id, { thinking: b.thinking === true });
   });
-  // 여러 기록을 한 번에(같은 프로젝트의 세션들): 하나씩 차례로 불러 각각 세션으로 만든다. 하나가 실패해도 나머지는 계속한다
+  // 여러 기록을 한 번에(같은 프로젝트의 세션들): 요청은 바로 돌려주고 뒤에서 하나씩 차례로 불러 각각 세션으로 만든다.
+  // 한 번에 하나만 돈다(도는 중에 또 부르면 409). 기록 목록은 시작할 때 한 번만 훑는다. 진행은 importBatch 이벤트로 알리고
+  // (끝난 수·전체·건너뛴 수, 끝나면 결과), GET 으로도 볼 수 있다. 하나가 실패해도 나머지는 계속한다. 100개를 넘는 것은 건너뛰고 그 수를 돌려준다
+  const BATCH_MAX = 100;
+  let batch = null;
+  const batchView = (j, full = false) => ({ id: j.id, running: j.running, total: j.total, done: j.done, skipped: j.skipped, ...(full || !j.running ? { results: j.results } : {}) });
   route('POST', '/api/import/batch', async (req) => {
     const b = await readJson(req);
-    const items = Array.isArray(b.items) ? b.items.slice(0, 100) : [];
-    if (!items.length) throw new HttpError(400, tr('불러올 기록을 골라 줘.'));
-    const results = [];
-    for (const it of items) {
-      try { results.push({ source: it?.source, id: it?.id, ok: true, ...(await importOne(it?.source, it?.id, { thinking: b.thinking === true })) }); } catch (e) { results.push({ source: it?.source, id: it?.id, ok: false, error: e.message }); }
-    }
-    return { results };
+    const all = Array.isArray(b.items) ? b.items : [];
+    if (!all.length) throw new HttpError(400, tr('불러올 기록을 골라 줘.'));
+    if (batch?.running) throw new HttpError(409, tr('일괄 불러오기가 이미 돌고 있어. 끝난 뒤에 다시 해 줘.'));
+    const items = all.slice(0, BATCH_MAX);
+    const job = { id: newId('ib'), running: true, total: items.length, done: 0, skipped: all.length - items.length, results: [] };
+    batch = job;
+    bus.emit('importBatch', batchView(job));
+    (async () => {
+      try {
+        let entries = null;
+        try { entries = await scanImportable(); } catch { entries = null; /* 못 훑으면 기록마다 훑는다 */ }
+        for (const it of items) {
+          try { job.results.push({ source: it?.source, id: it?.id, ok: true, ...(await importOne(it?.source, it?.id, { thinking: b.thinking === true, entries })) }); } catch (e) { job.results.push({ source: it?.source, id: it?.id, ok: false, error: e.message }); }
+          job.done++;
+          if (job.done < job.total) bus.emit('importBatch', batchView(job));
+        }
+      } finally {
+        job.running = false;
+        bus.emit('importBatch', batchView(job));
+      }
+    })();
+    return batchView(job);
   });
-  // 불러온 세션에서 화면에 안 실린 앞 대화(원문 파일의 앞부분): before 행보다 앞의 마지막 limit 개
+  route('GET', '/api/import/batch', async () => (batch ? batchView(batch, true) : { running: false }));
+  // 불러온 세션에서 화면에 안 실린 앞 대화(원문 파일의 앞부분): before 행보다 앞의 마지막 limit 개(1~200, 기본 40).
+  // 원문 파일의 색인이 있으면 그 행들만 읽는다. before·limit 이 숫자가 아니면 400
   route('GET', '/api/sessions/([\\w-]+)/imported', async (req, url, [id]) => {
     const s = store.getSession(id);
     if (!s) throw new HttpError(404, tr('세션 없음'));
+    const q = url.searchParams;
+    const before = q.has('before') ? Number(q.get('before')) : Infinity;
+    const limit = q.has('limit') ? Number(q.get('limit')) : 40;
+    if ((q.has('before') && (q.get('before') === '' || !Number.isInteger(before) || before < 0)) || (q.has('limit') && (q.get('limit') === '' || !Number.isInteger(limit) || limit < 1))) {
+      throw new HttpError(400, tr('before 는 0 이상, limit 은 1 이상의 정수여야 해.'));
+    }
     const f = s.importedFrom;
     if (!f || f.cleared) return { messages: [], left: 0 };
-    const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : Infinity;
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 40));
-    const pool = (readImported(dirs.handoff, id) || []).filter((m) => m.older && m.row < before);
-    const page = pool.slice(-limit);
+    const page = importedOlder(dirs.handoff, id, before, Math.min(200, limit));
     const agentId = f.agentId || Object.keys(s.sessionProvider || {})[0] || '';
-    return { messages: page.map((m) => ({ ...rowToScreen(m), ...(m.role === 'agent' ? { agentId, provider: f.source } : {}) })), left: pool.length - page.length };
+    return { messages: page.list.map((m) => ({ ...rowToScreen(m), ...(m.role === 'agent' ? { agentId, provider: f.source } : {}) })), left: page.left };
   });
   // 불러온 행 하나 전체(도구 입력·출력의 넘기는 파일용 길이, 하위 에이전트 기록)
   route('GET', '/api/sessions/([\\w-]+)/imported/(\\d+)', async (req, url, [id, row]) => {

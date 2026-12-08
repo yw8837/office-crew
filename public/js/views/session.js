@@ -476,7 +476,7 @@ class Message extends Component {
           ${streaming && html`<span class="spin"></span>`}
         </div>
         ${(thinking || tools.length) ? html`<div class="blocks">
-          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120)}</span></summary><pre>${thinking.text}</pre></details>`}
+          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120) || (thinking.gone ? GONE_THINK() : '')}</span></summary>${thinking.text && html`<pre>${thinking.text}</pre>`}${thinking.gone && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
           ${tools.length > 6 ? html`<details class="tools-group"><summary>${t('도구 {n}개 사용 (펼치기)', { n: tools.length })}</summary><div class="blocks">${tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}</div></details>`
             : tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}
         </div>` : ''}
@@ -504,6 +504,11 @@ class Message extends Component {
     </div>`;
   }
 }
+
+// 불러올 때 합계 상한(결정 0008 개정)을 넘어 원문에서 뺀 것: 빈 칸처럼 보이지 않게 그 자리에 적는다
+const GONE_THINK = () => t('불러올 때 합계 상한을 넘어 이 생각 글의 일부는 빠졌어.');
+const GONE_TOOL = () => t('불러올 때 합계 상한을 넘어 이 도구의 입력·출력 원문 일부는 빠졌어.');
+const GONE_TEXT = () => t('불러올 때 합계 상한을 넘어 이 메시지의 글은 빠졌어.');
 
 // 불러온 대화 원문의 행 하나(도구 "전체 보기"·하위 에이전트 기록 펼치기). 세션·행마다 한 번만 가져온다
 const rowCache = new Map();
@@ -538,6 +543,7 @@ function ToolBlock({ b, m }) {
     ${input && html`<pre>${typeof input === 'string' ? input : JSON.stringify(input, null, 2)}</pre>`}
     ${output && html`<pre>${output}</pre>`}
     ${b.images?.length > 0 && html`<div class="blk-row">${b.images.map((a) => html`<${AttThumb} a=${a} />`)}</div>`}
+    ${b.gone && html`<div class="blk-row small muted">${GONE_TOOL()}</div>`}
     ${b.more && m?.imp != null && !full && html`<div class="blk-row"><button class="btn ghost sm" disabled=${busy} onClick=${showFull}>${busy ? html`<span class="spin"></span>` : ''} ${t('입력·출력 전체 보기')}</button></div>`}
     ${full && (full.ic > 0 || full.oc > 0) && html`<div class="blk-row small muted">${t('원문 파일에도 상한까지만 남아 있어: 입력 {i}자, 출력 {o}자 생략', { i: full.ic || 0, o: full.oc || 0 })}</div>`}
   </details>${b.shot && html`<${ShotThumb} b=${b} />`}`;
@@ -562,7 +568,8 @@ function SubGroup({ m }) {
         ${u.messages.map((x, i) => html`${i === 1 && u.skipped > 0 ? html`<div class="small muted">${t('…(가운데 메시지 {n}개 생략)', { n: u.skipped })}</div>` : ''}<div>
           <div class="small"><b>${who(x)}</b></div>
           ${x.text && html`<div class="sub-text">${x.text}</div>`}
-          ${x.think?.length > 0 && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span></summary><pre>${x.think.map((h) => h.x).join('\n\n')}</pre></details>`}
+          ${x.gone && html`<div class="small muted">${GONE_TEXT()}</div>`}
+          ${x.think?.length > 0 && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span></summary><pre>${x.think.map((h) => h.x).filter(Boolean).join('\n\n')}</pre>${x.think.some((h) => h.gone) && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
           ${x.blocks?.length > 0 && html`<div class="blocks">${x.blocks.map((bb) => html`<${ToolBlock} b=${bb} />`)}</div>`}
         </div>`)}
       </div>

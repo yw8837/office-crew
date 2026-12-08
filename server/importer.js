@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { isSecretName } from './secret-name.js';
 
 const HEAD = 64 * 1024; // 목록용: 파일 앞부분만 읽는다
 const TAIL = 64 * 1024; // 목록용: 파일 뒷부분만 읽는다
@@ -20,15 +21,18 @@ const IN_MAX = 2000; // 화면: 도구 입력 값 하나당 최대 글자
 const TEXT_MAX = 200_000; // 메시지 글 최대 글자(화면 표시용. 실제 맥락은 CLI 이어하기로 유지됨)
 const BLOCKS_MAX = 500; // 메시지 하나에 담는 도구 블록 최대 수(넘으면 오래된 것부터 뺌)
 // 다른 AI 에게 넘기는 대화 전체 파일과 화면의 '전체 보기'에 싣는 도구 입력·출력(결정 0008 개정 2026-12-08).
-// 한 건의 입력·출력은 각각 상한까지, 한 기록의 합계(도구 입력·출력·생각·하위 에이전트 글)가 IO_TOTAL 을 넘으면 오래된 것부터 뺀다
+// 한 건의 입력·출력은 각각 상한까지. 읽을 때의 합계는 본 대화(도구 입력·출력·생각)가 IO_TOTAL, 하위 에이전트 기록(글·도구·생각)이 따로 SUB_IO_TOTAL:
+// 넘으면 시각이 가장 오래된 것부터 뺀다(하위 에이전트 기록이 본 대화의 최근 도구 입력·출력을 밀어내지 않게 몫을 나눈다)
 export const TOOL_IN_FULL = 4000;
 export const TOOL_OUT_FULL = 8000;
 export const IO_TOTAL = 4_000_000;
+export const SUB_IO_TOTAL = 1_000_000;
 const THINK_MAX = 8000; // 생각 글 한 덩어리
-const SUB_MSGS = 200; // 하위 에이전트 기록 하나에 싣는 메시지 수(첫 메시지 + 마지막 것들)
+export const SUB_MSGS = 200; // 하위 에이전트 기록 하나에 싣는 메시지 수(첫 메시지 + 마지막 것들)
 const SUB_TEXT = 4000; // 하위 에이전트 메시지 글 최대
 const SUBS_MAX = 50; // 메시지 하나에 붙이는 하위 에이전트 기록 수
 const SUB_FILES = 200; // 한 세션에서 읽는 하위 에이전트 기록 파일 수
+const OLD_SUB_SCAN = 500; // 옛 형식(<프로젝트>/agent-*.jsonl) 하위 에이전트 기록을 찾을 때 앞부분을 열어 보는 파일 수
 // 기록 안의 이미지 데이터: 하나·합계·개수 상한(넘으면 자리표시 글만 남긴다)
 export const IMAGE_MAX = 5 * 1024 * 1024;
 export const IMAGES_TOTAL = 50 * 1024 * 1024;
@@ -60,16 +64,17 @@ function parseMaybe(v) {
   try { return JSON.parse(v); } catch { return v; }
 }
 
-// 도구 입력이 크면(파일 통째 쓰기 등) 값마다 잘라서 세션 파일이 부풀지 않게
-function clipInput(v) {
-  if (v == null || typeof v !== 'object') return typeof v === 'string' ? clip(v, IN_MAX) : v;
+// 도구 입력이 크면(파일 통째 쓰기 등) 값마다 잘라서 세션 파일이 부풀지 않게. st.cut: 실제로 자른 값이 있었는지(화면의 "전체 보기")
+function clipInput(v, st = {}) {
+  const c = (s) => { if (s.length > IN_MAX) st.cut = true; return clip(s, IN_MAX); };
+  if (v == null || typeof v !== 'object') return typeof v === 'string' ? c(v) : v;
   const s = JSON.stringify(v) ?? '';
   if (s.length <= IN_MAX) return v;
-  if (Array.isArray(v)) return clip(s, IN_MAX);
+  if (Array.isArray(v)) return c(s);
   const out = {};
   for (const [k, x] of Object.entries(v)) {
-    if (typeof x === 'string') out[k] = clip(x, IN_MAX);
-    else { const j = JSON.stringify(x) ?? ''; out[k] = j.length > IN_MAX ? clip(j, IN_MAX) : x; }
+    if (typeof x === 'string') out[k] = c(x);
+    else { const j = JSON.stringify(x) ?? ''; out[k] = j.length > IN_MAX ? c(j) : x; }
   }
   return out;
 }
@@ -77,17 +82,67 @@ function clipInput(v) {
 // 글을 n 자까지 자르고 잘린 글자 수를 같이 돌려준다
 const cutTo = (s, n) => (s.length > n ? { s: s.slice(0, n), omitted: s.length - n } : { s, omitted: 0 });
 
-// 넘기는 파일용 도구 입력: 객체는 "이름: 값" 한 줄씩(값이 길면 값마다 먼저 자른다), 전체도 max 까지
+// 글에 박힌 base64 data URL(그림 데이터)은 걷어낸다: 그림은 이미지 항목에서만 저장하고, 글(도구 출력 등)에는 수 MB 의 데이터가 들어가지 않게
+const DATA_URL = /data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]{16,}/g;
+const noData = (s) => (s.includes(';base64,') ? s.replace(DATA_URL, 'data:,') : s);
+
+// 넘기는 파일용 도구 입력: 객체는 "이름: 값" 한 줄씩(값이 길면 값마다 먼저 자른다), 전체도 max 까지.
+// 이름이 비밀값처럼 보이는 키(token·apiKey·password 등, 설정 화면과 같은 판별)의 값은 가린다
 export function fullInput(v, max) {
   let omitted = 0;
   const val = (x) => {
-    let s = typeof x === 'string' ? x : (JSON.stringify(x) ?? '');
+    let s = noData(typeof x === 'string' ? x : (JSON.stringify(x) ?? ''));
     if (s.length > max) { omitted += s.length - max; s = s.slice(0, max); }
     return s;
   };
-  let s = v == null ? '' : typeof v !== 'object' || Array.isArray(v) ? val(v) : Object.entries(v).map(([k, x]) => `${k}: ${val(x)}`).join('\n');
+  let s = v == null ? '' : typeof v !== 'object' || Array.isArray(v) ? val(v)
+    : Object.entries(v).map(([k, x]) => `${k}: ${isSecretName(k) && x !== '' && x != null ? '•••' : val(x)}`).join('\n');
   if (s.length > max) { omitted += s.length - max; s = s.slice(0, max); }
   return { s, omitted };
+}
+
+// 합계 상한 장부: 올린 것을 시각(at) 순서로 보고, 합계가 max 를 넘으면 시각이 가장 오래된 것부터 drop 으로 비운다(마지막 하나는 남긴다).
+// 하위 에이전트 기록처럼 시간 순서와 다르게 늦게 읽는 것도 시각으로 줄 세운다(힙). refund: 버린 메시지의 몫을 돌려받는다
+class Ledger {
+  constructor(max) { this.max = max; this.total = 0; this.live = 0; this.heap = []; this.seq = 0; }
+  #less(a, b) { return a.at < b.at || (a.at === b.at && a.seq < b.seq); }
+  #up(i) { const h = this.heap; while (i > 0) { const p = (i - 1) >> 1; if (!this.#less(h[i], h[p])) break; [h[i], h[p]] = [h[p], h[i]]; i = p; } }
+  #down(i) {
+    const h = this.heap;
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1;
+      let m = i;
+      if (l < h.length && this.#less(h[l], h[m])) m = l;
+      if (r < h.length && this.#less(h[r], h[m])) m = r;
+      if (m === i) return;
+      [h[i], h[m]] = [h[m], h[i]];
+      i = m;
+    }
+  }
+  #pop() { const h = this.heap; const top = h[0]; const last = h.pop(); if (h.length) { h[0] = last; this.#down(0); } return top; }
+  add(size, at, drop) {
+    if (!(size > 0)) return null;
+    const e = { size, at: Number(at) || 0, seq: ++this.seq, drop, dead: false };
+    this.heap.push(e);
+    this.#up(this.heap.length - 1);
+    this.total += size;
+    this.live++;
+    while (this.total > this.max && this.live > 1 && this.heap.length) {
+      const x = this.#pop();
+      if (x.dead) continue;
+      x.dead = true;
+      this.total -= x.size;
+      this.live--;
+      x.drop();
+    }
+    return e;
+  }
+  refund(e) {
+    if (!e || e.dead) return;
+    e.dead = true;
+    this.total -= e.size;
+    this.live--;
+  }
 }
 
 // 여러 형식의 내용 블록 → 글. 이미지 같은 바이너리는 표시만 남긴다
@@ -107,9 +162,10 @@ function blockText(c) {
 
 // ── 대화 조립기: 사용자 글 1개 = 메시지 1개, 다음 사용자 글 전까지의 AI 글·도구 = AI 메시지 1개 ──
 // 메시지마다 화면용 도구 입력·출력(input·output, 2000자)과 넘기는 파일용(fi·fo, 넉넉한 상한, ic·oc 는 잘린 글자 수)을 같이 든다.
+// 하위 에이전트 기록 조립기(sub)는 화면용 입력·출력을 만들지 않는다(화면은 펼칠 때 원문 파일의 행을 읽는다).
 // pos: 그 도구·생각·하위 에이전트 기록이 나온 때까지 쌓인 글 길이(파일에 글과 도구를 시간 순서로 섞어 적는다)
 class Builder {
-  // opt: think(생각 글을 싣는다), io(합계 상한 장부. 하위 에이전트 조립기와 같이 쓴다), img(이미지 저장), sub(하위 에이전트 기록 조립기)
+  // opt: think(생각 글을 싣는다), io(합계 상한 장부 Ledger. 하위 에이전트 조립기끼리 같이 쓴다), img(이미지 상한·저장 상태), sub(하위 에이전트 기록 조립기)
   constructor(max, provider, keepOlder = false, opt = {}) {
     this.max = max;
     this.older = keepOlder ? [] : null; // max 를 넘어 화면에서 빠진 메시지(다른 AI에게 건넬 대화 전체용)
@@ -124,37 +180,45 @@ class Builder {
     this.firstAt = 0;
     this.seq = 0;
     this.think = !!opt.think;
-    this.io = opt.io || { total: 0, queue: [], head: 0 };
+    this.io = opt.io || new Ledger(opt.sub ? SUB_IO_TOTAL : IO_TOTAL);
     this.img = opt.img || null;
     this.sub = !!opt.sub;
+    this.skipped = 0; // 하위 에이전트 기록: 첫 메시지와 마지막 것들 사이에서 뺀 메시지 수
+    this.ent = new WeakMap(); // 메시지·도구·생각 → 장부에 올린 항목들(뺄 때 몫을 돌려받는다)
     this.textMax = opt.sub ? SUB_TEXT : TEXT_MAX;
   }
 
-  // 합계 상한 장부에 올린다. 넘으면 가장 오래된 것부터 drop 으로 비운다(마지막 하나는 남긴다)
-  spend(size, drop) {
-    if (!(size > 0)) return;
-    const io = this.io;
-    io.queue.push({ size, drop });
-    io.total += size;
-    while (io.total > IO_TOTAL && io.head < io.queue.length - 1) {
-      const e = io.queue[io.head];
-      io.queue[io.head++] = null;
-      io.total -= e.size;
-      e.drop();
-    }
-    if (io.head > 4096 && io.head * 2 > io.queue.length) { io.queue = io.queue.slice(io.head); io.head = 0; }
+  // 합계 상한 장부에 올린다(obj 의 몫으로 기억해 둔다). 넘으면 시각이 가장 오래된 것부터 비운다
+  spend(obj, size, at, drop) {
+    const e = this.io.add(size, at, drop);
+    if (!e) return;
+    const list = this.ent.get(obj);
+    if (list) list.push(e); else this.ent.set(obj, [e]);
+  }
+
+  // 버리는 메시지의 몫을 장부에서 돌려받는다(버릴 것에 예산을 쓰지 않게)
+  #refund(m) {
+    for (const o of [m, ...(m.blocks || []), ...(m.think || [])]) for (const e of this.ent.get(o) || []) this.io.refund(e);
+    for (const b of m.blocks || []) if (this.tools.get(b.id) === b) this.tools.delete(b.id);
   }
 
   #push(m) {
     this.list.push(m);
     this.total++;
     if (!this.firstAt && m.createdAt) this.firstAt = m.createdAt;
+    // 하위 에이전트 기록은 첫 메시지와 마지막 SUB_MSGS-1 개만 남긴다: 읽는 동안 가운데 것을 바로 빼고 그 몫을 돌려받는다
+    if (this.sub && this.list.length > SUB_MSGS) {
+      const d = this.list.splice(1, 1)[0];
+      this.#refund(d);
+      this.skipped++;
+      return;
+    }
     if (this.list.length > this.max) { // 마지막 max개만 유지
       const d = this.list.shift();
       if (this.older) {
         for (const b of d.blocks) { b.input = undefined; b.output = ''; } // 화면에 안 싣는 메시지는 넘기는 파일용(fi·fo)만 남긴다
         this.older.push(d);
-      }
+      } else this.#refund(d);
     }
   }
 
@@ -163,9 +227,9 @@ class Builder {
     this.tools.clear();
     this.users++;
     if (!this.firstUser) this.firstUser = text;
-    const m = { role: 'user', text: clip(text, this.textMax), createdAt: at, status: 'done', attachments, blocks: [] };
+    const m = { role: 'user', text: clip(noData(text), this.textMax), createdAt: at, status: 'done', attachments, blocks: [] };
     this.#push(m);
-    if (this.sub) this.spend(m.text.length, () => { m.text = ''; m.gone = true; });
+    if (this.sub) this.spend(m, m.text.length, at, () => { m.text = ''; m.gone = true; });
   }
 
   #agent(at) {
@@ -180,44 +244,61 @@ class Builder {
     const m = this.#agent(at);
     if (m.text.length >= this.textMax) return;
     const was = m.text.length;
-    m.text = clip(m.text ? `${m.text}\n\n${t}` : t, this.textMax);
-    if (this.sub) this.spend(m.text.length - was, () => { m.text = ''; m.gone = true; });
+    const s = noData(String(t ?? ''));
+    m.text = clip(m.text ? `${m.text}\n\n${s}` : s, this.textMax);
+    if (this.sub) this.spend(m, m.text.length - was, at, () => { m.text = ''; m.gone = true; });
   }
 
   tool(id, name, input, at, status = 'done') {
     const m = this.#agent(at);
     const f = fullInput(input, TOOL_IN_FULL);
-    const blk = { id: typeof id === 'string' && id ? id : `blk-${++this.seq}`, kind: 'tool', name: String(name || '도구'), input: clipInput(input), output: '', status, fi: f.s, ic: f.omitted, fo: '', oc: 0, pos: m.text.length, at };
+    const blk = { id: typeof id === 'string' && id ? id : `blk-${++this.seq}`, kind: 'tool', name: String(name || '도구'), status, fi: f.s, ic: f.omitted, fo: '', oc: 0, pos: m.text.length, at };
+    if (!this.sub) { // 화면용 입력(값마다 2,000자). 실제로 자른 값이 있으면 "전체 보기"를 단다
+      const cut = {};
+      blk.input = clipInput(input, cut);
+      blk.output = '';
+      if (cut.cut) blk.cutIn = true;
+    }
     m.blocks.push(blk);
-    if (m.blocks.length > BLOCKS_MAX) { m.blocks.shift(); m.toolsOmitted = (m.toolsOmitted || 0) + 1; }
+    if (m.blocks.length > BLOCKS_MAX) {
+      const d = m.blocks.shift();
+      for (const e of this.ent.get(d) || []) this.io.refund(e);
+      m.toolsOmitted = (m.toolsOmitted || 0) + 1;
+    }
     if (id) this.tools.set(id, blk);
-    this.spend(blk.fi.length, () => { blk.ic += blk.fi.length; blk.fi = ''; blk.gone = true; });
+    this.spend(blk, blk.fi.length, at, () => { blk.ic += blk.fi.length; blk.fi = ''; blk.gone = true; });
   }
+
+  // 결과를 받을 도구가 이 메시지에 있는지(없는 도구의 결과 그림은 저장하지 않는다)
+  has(id) { return this.tools.has(id); }
+
+  // 이 조립기가 장부에 올린 몫을 모두 돌려받는다(붙일 자리가 없어 버리는 하위 에이전트 기록)
+  release() { for (const m of this.list) this.#refund(m); }
 
   result(id, out, isError, images = []) {
     const blk = this.tools.get(id);
     if (!blk) return;
-    const s = String(out ?? '');
-    blk.output = clip(s, OUT_MAX);
+    const s = noData(String(out ?? ''));
+    if (!this.sub) { blk.output = clip(s, OUT_MAX); if (s.length > OUT_MAX) blk.cutOut = true; }
     const f = cutTo(s, TOOL_OUT_FULL);
     blk.fo = f.s;
     blk.oc = f.omitted;
     if (images.length) blk.images = images;
     if (isError) blk.status = 'error';
     this.tools.delete(id);
-    this.spend(blk.fo.length, () => { blk.oc += blk.fo.length; blk.fo = ''; blk.gone = true; });
+    this.spend(blk, blk.fo.length, blk.at, () => { blk.oc += blk.fo.length; blk.fo = ''; blk.gone = true; });
   }
 
   // 원본 기록에 평문으로 있는 생각 글(켰을 때만). 서명·암호화된 생각 데이터는 부르는 쪽이 넘기지 않는다
   thinking(t, at) {
     if (!this.think) return;
-    const s = String(t ?? '').trim();
+    const s = noData(String(t ?? '').trim());
     if (!s) return;
     const m = this.#agent(at);
     const f = cutTo(s, THINK_MAX);
     const th = { x: f.s, more: f.omitted, pos: m.text.length };
     (m.think ||= []).push(th);
-    this.spend(th.x.length, () => { th.more += th.x.length; th.x = ''; th.gone = true; });
+    this.spend(th, th.x.length, at, () => { th.more += th.x.length; th.x = ''; th.gone = true; });
   }
 
   // 하위 에이전트 기록(rec.b: 그 기록의 조립기)을 지금 AI 메시지에 붙인다(본 기록 안에 섞여 나온 서브에이전트 줄)
@@ -229,7 +310,7 @@ class Builder {
     return true;
   }
 
-  // 따로 있는 하위 에이전트 기록 파일: 그 기록이 시작된 시각 직전의 AI 메시지(없으면 첫 AI 메시지) 끝에 붙인다
+  // 따로 있는 하위 에이전트 기록 파일(finishSub 로 이미 줄인 것): 그 기록이 시작된 시각 직전의 AI 메시지(없으면 첫 AI 메시지) 끝에 붙인다
   attachSub(rec) {
     let first = null;
     let best = null;
@@ -239,50 +320,72 @@ class Builder {
       if (!rec.at || !m.createdAt || m.createdAt <= rec.at) best = m;
     }
     const m = best || first;
-    if (!m || (m.subs ||= []).length >= SUBS_MAX) return;
+    if (!m || (m.subs ||= []).length >= SUBS_MAX) return false;
     // 그 기록이 시작되기 전에 부른 마지막 도구 바로 뒤(대개 그 서브에이전트를 띄운 도구), 그런 도구가 없으면 글 끝
     const call = rec.at ? m.blocks.filter((x) => x.at && x.at <= rec.at).at(-1) : null;
     rec.pos = call ? call.pos : m.text.length;
     m.subs.push(rec);
+    return true;
   }
 
-  // 기록 안의 base64 이미지: 상한 안이면 저장하고 첨부 정보를, 아니면 null(부르는 쪽은 자리표시 글을 남긴다)
+  // 기록 안의 base64 이미지: 상한 안이면 데이터를 풀어 둔 자리표시({ pending, mime })를, 아니면 null(부르는 쪽은 "[이미지]" 글만 남긴다).
+  // 파일로 저장하는 것은 다 읽은 뒤 실제로 남은 메시지·도구에 붙은 것만(saveImages): 버려진 도구·메시지의 그림이 업로드 폴더에 남지 않게
   image(mime, data) {
     const st = this.img;
     if (!st || typeof data !== 'string' || !data) return null;
-    const bytes = Math.floor((data.length * 3) / 4);
-    if (bytes > IMAGE_MAX || st.bytes + bytes > IMAGES_TOTAL || st.count >= IMAGES_COUNT) { st.over++; return null; }
+    const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+    const bytes = Math.floor((data.length * 3) / 4) - pad;
+    if (bytes > IMAGE_MAX) { st.skip.size++; return null; }
+    if (st.count >= IMAGES_COUNT) { st.skip.count++; return null; }
+    if (st.bytes + bytes > IMAGES_TOTAL) { st.skip.total++; return null; }
     const buf = Buffer.from(data, 'base64');
-    if (!buf.length) return null;
-    let att = null;
-    try { att = st.save(buf, String(mime || '').toLowerCase()); } catch { att = null; }
-    if (!att) { st.over++; return null; }
+    if (!buf.length) { st.skip.kind++; return null; }
     st.bytes += buf.length;
     st.count++;
-    return att;
+    return { pending: buf, mime: String(mime || '').toLowerCase() };
   }
 }
 
-// 하위 에이전트 기록을 메시지 목록으로 마무리한다(첫 메시지와 마지막 것들만, 빠진 수는 skipped)
+// 다 읽은 뒤 남은 메시지·도구에 붙은 그림만 파일로 저장한다(형식이 안 맞으면 빼고 skip.kind 로 센다)
+function saveImages(msgs, st) {
+  const save = (a) => {
+    if (!a?.pending) return a;
+    let meta = null;
+    try { meta = st.save(a.pending, a.mime); } catch { meta = null; }
+    if (!meta) { st.skip.kind++; return null; }
+    if (meta.reused) { st.reused++; const { reused, ...rest } = meta; return rest; }
+    st.saved++;
+    return meta;
+  };
+  for (const m of msgs) {
+    if (m.attachments?.length) m.attachments = m.attachments.map(save).filter(Boolean);
+    for (const b of m.blocks || []) if (b.images?.length) b.images = b.images.map(save).filter(Boolean);
+  }
+}
+
+// 하위 에이전트 기록 → 메시지 목록(조립기가 읽는 동안 이미 첫 메시지와 마지막 것들만 남겼다, 빠진 수는 skipped)
 function finishSub(rec) {
-  const all = rec.b.list;
-  const keep = all.length > SUB_MSGS ? [all[0], ...all.slice(all.length - (SUB_MSGS - 1))] : all;
+  const b = rec.b;
   return {
-    label: String(rec.label || '').slice(0, 80), at: rec.at || rec.b.firstAt || 0, pos: rec.pos || 0, skipped: all.length - keep.length,
-    messages: keep.map((m) => ({ role: m.role, text: m.text, createdAt: m.createdAt, blocks: m.blocks, ...(m.think ? { think: m.think } : {}), ...(m.gone ? { gone: true } : {}) })),
+    label: String(rec.label || '').slice(0, 80), at: rec.at || b.firstAt || 0, pos: rec.pos || 0, skipped: b.skipped,
+    messages: b.list.map((m) => ({ role: m.role, text: m.text, createdAt: m.createdAt, blocks: m.blocks, ...(m.think ? { think: m.think } : {}), ...(m.gone ? { gone: true } : {}) })),
   };
 }
 
 /**
- * 불러온 메시지 → 세션에 싣는 화면용 메시지. 넘기는 파일용 필드(fi·fo 등)는 빼고, 더 긴 원문이 있는 도구 블록에 more,
- * 생각 글은 접힌 생각 블록 하나로, 하위 에이전트 기록은 요약({label, n, at})만(펼치면 불러온 대화 원문 파일에서 읽는다)
+ * 불러온 메시지 → 세션에 싣는 화면용 메시지. 넘기는 파일용 필드(fi·fo 등)는 빼고, 화면에서 실제로 잘렸고 원문 파일에 더 긴 것이 남은 도구 블록에 more,
+ * 합계 상한으로 원문을 뺀 도구 블록에 gone. 생각 글은 접힌 생각 블록 하나로(상한으로 뺀 것이 있으면 gone),
+ * 하위 에이전트 기록은 요약({label, n, at})만(펼치면 불러온 대화 원문 파일에서 읽는다)
  */
 export function forScreen(m) {
   const { think, subs, older, ...rest } = m;
-  const blocks = (m.blocks || []).map(({ fi, fo, ic, oc, pos, gone, at, ...b }) =>((fo?.length > OUT_MAX || fi?.length > IN_MAX) ? { ...b, more: true } : b));
+  const blocks = (m.blocks || []).map(({ fi, fo, ic, oc, pos, gone, at, cutIn, cutOut, ...b }) => ({
+    ...b, ...((cutIn || cutOut) && !gone ? { more: true } : {}), ...(gone ? { gone: true } : {}),
+  }));
   if (think?.length) {
     const text = think.map((x) => x.x).filter(Boolean).join('\n\n');
-    if (text) blocks.unshift({ id: 'thinking', kind: 'thinking', text: clip(text, THINK_MAX), status: 'done' });
+    const gone = think.some((x) => x.gone);
+    if (text || gone) blocks.unshift({ id: 'thinking', kind: 'thinking', text: clip(text, THINK_MAX), status: 'done', ...(gone ? { gone: true } : {}) });
   }
   return { ...rest, blocks, ...(subs?.length ? { subs: subs.map((r) => ({ label: r.label, n: r.messages.length + (r.skipped || 0), at: r.at })) } : {}) };
 }
@@ -315,10 +418,10 @@ function claudeUserText(t) {
 // Claude 이미지 블록({type:'image', source:{type:'base64', media_type, data}}): 저장했으면 첨부 정보
 const claudeImage = (x, b) => (x?.source?.type === 'base64' ? b.image(x.source.media_type, x.source.data) : null);
 
-// 도구 결과 내용 → { 글, 저장한 이미지들 }
-function claudeResult(content, b) {
+// 도구 결과 내용 → { 글, 저장할 이미지들 }. 결과를 받을 도구가 없으면(id 를 모름) 그림은 풀지 않는다
+function claudeResult(content, b, id) {
   const images = [];
-  if (Array.isArray(content)) for (const x of content) if (x?.type === 'image') { const a = claudeImage(x, b); if (a) images.push(a); }
+  if (Array.isArray(content) && b.has(id)) for (const x of content) if (x?.type === 'image') { const a = claudeImage(x, b); if (a) images.push(a); }
   return { text: blockText(content), images };
 }
 
@@ -331,7 +434,7 @@ function claudeUser(o, b, at) {
   else if (Array.isArray(c)) {
     for (const x of c) {
       if (!x || typeof x !== 'object') continue;
-      if (x.type === 'tool_result') { const r = claudeResult(x.content, b); b.result(x.tool_use_id, r.text, !!x.is_error, r.images); }
+      if (x.type === 'tool_result') { const r = claudeResult(x.content, b, x.tool_use_id); b.result(x.tool_use_id, r.text, !!x.is_error, r.images); }
       else if (x.type === 'text') parts.push(claudeUserText(x.text));
       else if (x.type === 'image') { parts.push('[이미지]'); const a = claudeImage(x, b); if (a) atts.push(a); }
       else if (x.type === 'document') parts.push('[문서]');
@@ -351,7 +454,7 @@ function claudeAssistant(o, b, st, at) {
     if (!x || typeof x !== 'object') continue;
     if (x.type === 'text') { if (x.text?.trim() && x.text.trim() !== '(no content)') b.text(x.text, at); }
     else if (x.type === 'tool_use' || x.type === 'server_tool_use') b.tool(x.id, x.name, x.input, at);
-    else if (typeof x.type === 'string' && x.type.endsWith('_tool_result')) { const r = claudeResult(x.content, b); b.result(x.tool_use_id, r.text, false, r.images); }
+    else if (typeof x.type === 'string' && x.type.endsWith('_tool_result')) { const r = claudeResult(x.content, b, x.tool_use_id); b.result(x.tool_use_id, r.text, false, r.images); }
     // 생각(thinking)은 평문 글(thinking)만, 켰을 때만 싣는다. 서명(signature)과 가려진 생각(redacted_thinking)의 데이터는 싣지 않는다
     else if (x.type === 'thinking' && typeof x.thinking === 'string') b.thinking(x.thinking, at);
   }
@@ -361,6 +464,7 @@ const isToolResultLine = (o) => Array.isArray(o.message?.content) && o.message.c
 
 // opt.subs: 본 기록 안의 서브에이전트 줄(isSidechain)을 하위 에이전트 기록으로 묶어 그때의 AI 메시지에 붙인다(끄면 뺀다)
 // opt.inSub: 하위 에이전트 기록 파일 자체를 읽는 중(그 안의 줄은 모두 그 기록의 대화다)
+// opt.subIo: 하위 에이전트 기록이 같이 쓰는 합계 장부(본 대화의 장부와 따로)
 function claudeHandler(st, b, opt = {}) {
   const side = opt.subs ? new Map() : null;
   const sidechain = (o) => {
@@ -368,7 +472,7 @@ function claudeHandler(st, b, opt = {}) {
     const at = Date.parse(o.timestamp) || st.lastAt;
     let cur = side.get(key);
     if (!cur || (o.type === 'user' && o.parentUuid == null && !isToolResultLine(o))) {
-      cur = { label: key, at, b: new Builder(Infinity, 'claude', false, { think: b.think, io: b.io, sub: true }) };
+      cur = { label: key, at, b: new Builder(Infinity, 'claude', false, { think: b.think, io: opt.subIo, sub: true }) };
       side.set(key, cur);
       if (!b.addSub(cur, at)) cur.b = new Builder(Infinity, 'claude', false, { sub: true }); // 붙일 자리가 없으면 버린다
     }
@@ -445,7 +549,8 @@ function codexUserText(p, b) {
   return { text: parts.join('\n'), atts };
 }
 
-// 도구 출력: 문자열(옛 형식은 {"output","metadata":{"exit_code"}} JSON), 배열(input_text/input_image), 객체
+// 도구 출력: 문자열(옛 형식은 {"output","metadata":{"exit_code"}} JSON), 배열(input_text/input_image), 객체.
+// b 가 null 이면(결과를 받을 도구가 없음) 그림은 풀지 않는다
 function codexOutput(out, b) {
   if (typeof out === 'string') {
     const j = parseMaybe(out);
@@ -456,7 +561,7 @@ function codexOutput(out, b) {
     return { text: out, error: false, images: [] };
   }
   const list = Array.isArray(out) ? out : Array.isArray(out?.content) ? out.content : [];
-  const images = list.filter((c) => c?.type === 'input_image').map((c) => codexImage(c, b)).filter(Boolean);
+  const images = b ? list.filter((c) => c?.type === 'input_image').map((c) => codexImage(c, b)).filter(Boolean) : [];
   if (out && typeof out === 'object' && !Array.isArray(out)) return { text: blockText(out.content ?? out), error: out.success === false, images };
   return { text: blockText(out), error: false, images };
 }
@@ -479,8 +584,9 @@ function codexItem(p, b, at) {
   }
   if (typeof t !== 'string' || CODEX_SKIP_ITEM.has(t)) return;
   if (t.endsWith('_call_output')) {
-    const r = codexOutput(p.output, b);
-    b.result(p.call_id || p.id, r.text, r.error, r.images);
+    const id = p.call_id || p.id;
+    const r = codexOutput(p.output, b.has(id) ? b : null);
+    b.result(id, r.text, r.error, r.images);
     return;
   }
   if (t.endsWith('_call')) {
@@ -852,10 +958,19 @@ export async function listImportable({ query = '', limit = 300 } = {}) {
 }
 
 // Claude 하위 에이전트 기록 파일: <프로젝트>/<세션id>/subagents/agent-*.jsonl, 옛 형식은 <프로젝트>/agent-*.jsonl 중 앞부분에 이 세션 id 가 있는 것
+// <세션id>/subagents 가 링크여도 실제 위치가 그 프로젝트 기록 폴더 안일 때만 읽는다. 옛 형식은 앞부분을 열어 보는 파일 수에 상한(OLD_SUB_SCAN)
 async function claudeSubFiles(entry, id) {
   const base = path.join(claudeRoot(), entry.dirName);
   const out = [];
+  let opened = 0;
+  const inside = async (dir) => {
+    try {
+      const [real, root] = await Promise.all([fsp.realpath(dir), fsp.realpath(base)]);
+      return real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+    } catch { return false; }
+  };
   const mentions = async (file) => {
+    if (++opened > OLD_SUB_SCAN) return false;
     try {
       const fh = await fsp.open(file, 'r');
       try {
@@ -866,10 +981,11 @@ async function claudeSubFiles(entry, id) {
     } catch { return false; }
   };
   const add = async (dir, check) => {
+    if (!(await inside(dir))) return;
     let names;
     try { names = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const f of names.sort((x, y) => x.name.localeCompare(y.name))) {
-      if (out.length >= SUB_FILES) return;
+      if (out.length >= SUB_FILES || (check && opened >= OLD_SUB_SCAN)) return;
       if (!f.isFile() || !/^agent-[\w-]{1,120}\.jsonl$/.test(f.name)) continue;
       const file = path.join(dir, f.name);
       if (check && !(await mentions(file))) continue;
@@ -884,11 +1000,12 @@ async function claudeSubFiles(entry, id) {
 // Codex 서브에이전트 스레드 중 부모가 이 세션인 것(목록을 만들 때 표시해 둔 것)
 const codexSubFiles = (id) => [...cache.values()].map((c) => c.entry).filter((e) => e?.sub && e.parent === id).slice(0, SUB_FILES);
 
-// 하위 에이전트 기록 파일 하나 → { label, at, b } (못 읽거나 대화가 없으면 null)
+// 하위 에이전트 기록 파일 하나 → { rec: 줄인 기록 { label, at, skipped, messages }, release: 그 몫을 장부에서 돌려받기 } (못 읽거나 대화가 없으면 null).
+// 읽는 동안 첫 메시지와 마지막 것들만 남기고(조립기가 가운데 것을 바로 빼고 몫을 돌려받는다) 다 읽으면 바로 finishSub 로 줄인다
 async function readSub(source, file, label, { think, io }) {
   const st = newState();
   const b = new Builder(Infinity, source, false, { think, io, sub: true });
-  const fb = new Builder(Infinity, source, false, { think, sub: true });
+  const fb = new Builder(Infinity, source, false, { think, io, sub: true }); // 옛 Codex 이벤트 쪽(같은 대화를 또 적은 것): 쓰지 않는 쪽의 몫은 다 읽은 뒤 돌려받는다
   const h = handlerFor(source, st, b, fb, { inSub: true });
   try {
     await eachLine(file, (buf) => {
@@ -898,7 +1015,8 @@ async function readSub(source, file, label, { think, io }) {
     });
   } catch { return null; }
   const out = pick(b, fb);
-  return out.list.length ? { label, at: out.firstAt, b: out } : null;
+  (out === b ? fb : b).release();
+  return out.list.length ? { rec: finishSub({ label, at: out.firstAt, b: out }), release: () => out.release() } : null;
 }
 
 /**
@@ -906,20 +1024,23 @@ async function readSub(source, file, label, { think, io }) {
  * id 는 세션 id만 받는다(경로 아님). 목록에 있는 기록만 찾는다.
  * keepOlder: 화면에 안 싣는 앞부분 메시지도 older 로 돌려준다(넘기는 파일용 도구 입력·출력 포함)
  * thinking: 원본에 평문으로 있는 생각 글을 싣는다. subagents: 서브에이전트 기록을 그때의 AI 메시지에 하위 에이전트 기록(subs)으로 붙인다
- * saveImage(buf, mime) → 첨부 정보|null: 기록 안의 이미지 데이터를 저장한다(상한은 IMAGE_MAX·IMAGES_TOTAL)
+ * saveImage(buf, mime) → 첨부 정보|null: 기록 안의 이미지 데이터를 저장한다(상한은 IMAGE_MAX·IMAGES_TOTAL·IMAGES_COUNT).
+ *   같은 그림을 이미 저장했으면 { ...그 첨부 정보, reused: true } 를 돌려줘도 된다
+ * entries: scanImportable() 로 미리 훑은 목록(일괄 불러오기가 한 번만 훑게). 없으면 여기서 훑는다
  */
-export async function readTranscript(source, id, { maxMessages = 400, keepOlder = false, thinking = false, subagents = false, saveImage = null } = {}) {
+export async function readTranscript(source, id, { maxMessages = 400, keepOlder = false, thinking = false, subagents = false, saveImage = null, entries = null } = {}) {
   if (source !== 'claude' && source !== 'codex') throw fail(400, '알 수 없는 기록 종류야. (claude 또는 codex)');
   if (typeof id !== 'string' || !SAFE_ID.test(id)) throw fail(400, '세션 id 형식이 올바르지 않아.');
-  const entry = (await scanAll()).find((e) => e.source === source && e.id === id);
+  const entry = (entries || await scanAll()).find((e) => e.source === source && e.id === id);
   if (!entry) throw fail(404, '그 세션 기록을 찾을 수 없어.');
   const max = Math.max(1, Math.floor(Number(maxMessages)) || 400);
   const st = newState();
-  const io = { total: 0, queue: [], head: 0 };
-  const img = typeof saveImage === 'function' ? { save: saveImage, bytes: 0, count: 0, over: 0 } : null;
+  const io = new Ledger(IO_TOTAL); // 본 대화의 합계 장부
+  const subIo = new Ledger(SUB_IO_TOTAL); // 하위 에이전트 기록의 합계 장부(따로 떼어서 본 대화를 밀어내지 않게)
+  const img = typeof saveImage === 'function' ? { save: saveImage, bytes: 0, count: 0, saved: 0, reused: 0, skip: { size: 0, total: 0, count: 0, kind: 0 } } : null;
   const b = new Builder(max, source, keepOlder, { think: thinking, io, img });
   const fb = new Builder(max, source, keepOlder, { think: thinking }); // 옛 Codex 이벤트 쪽(같은 대화를 또 적은 것이라 합계 장부는 따로)
-  const h = handlerFor(source, st, b, fb, { subs: subagents });
+  const h = handlerFor(source, st, b, fb, { subs: subagents, subIo });
   try {
     await eachLine(entry.file, (buf) => {
       if (!wanted(source, buf.toString('latin1', 0, Math.min(buf.length, PEEK)), thinking)) return;
@@ -930,14 +1051,17 @@ export async function readTranscript(source, id, { maxMessages = 400, keepOlder 
     throw fail(500, `기록 파일을 읽지 못했어: ${e.message}`);
   }
   const out = pick(b, fb);
+  const all = () => [...(out.older || []), ...out.list];
   if (subagents) {
+    // 본 기록 안에 섞여 나온 서브에이전트 줄로 만든 기록도 줄인다(따로 있는 기록 파일은 readSub 이 이미 줄였다)
+    for (const m of all()) if (m.subs) m.subs = m.subs.map((r) => (r.b ? finishSub(r) : r));
     const files = source === 'claude' ? await claudeSubFiles(entry, id) : codexSubFiles(id);
     for (const f of files) {
-      const rec = await readSub(source, f.file, f.label, { think: thinking, io });
-      if (rec) out.attachSub(rec);
+      const r = await readSub(source, f.file, f.label, { think: thinking, io: subIo });
+      if (r && !out.attachSub(r.rec)) r.release(); // 붙일 자리가 없으면 버리고 그 몫을 돌려받는다
     }
-    for (const m of [...(out.older || []), ...out.list]) if (m.subs) m.subs = m.subs.map(finishSub);
   }
+  if (img) saveImages(all(), img);
   // 전체를 읽었으니 목록 캐시도 정확한 값으로 고친다
   entry.messageCount = out.total;
   entry.messageCountApprox = false;
@@ -954,6 +1078,10 @@ export async function readTranscript(source, id, { maxMessages = 400, keepOlder 
     model: st.model || out.model || '', messages: out.list, older: out.older || [],
     truncated: out.total > out.list.length, total: out.total,
     firstAsk: oneLine(out.firstUser).slice(0, 300), lastAt: st.lastAt || entry.updatedAt || 0, // 같은 프로젝트의 다른 불러온 세션 요약 목록에 쓴다
-    images: img ? { saved: img.count, over: img.over } : null,
+    // 그림: 저장한 수, 전에 저장한 같은 그림을 다시 쓴 수, 이유별로 저장하지 않은 수(하나 크기·합계 크기·개수·형식)
+    images: img ? { saved: img.saved, reused: img.reused, skipped: { ...img.skip } } : null,
   };
 }
+
+// 불러올 수 있는 기록 목록을 한 번 훑는다(일괄 불러오기가 readTranscript 의 entries 로 넘겨 기록마다 다시 훑지 않게)
+export const scanImportable = () => scanAll();

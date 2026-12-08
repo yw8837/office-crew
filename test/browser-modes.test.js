@@ -216,7 +216,7 @@ test('설정 검증: browserMode(auto 포함)·browserChannel 은 정한 값만,
 });
 
 test('인자 허용 목록: 어떤 설정 조합으로도 커넥터 인자의 플래그는 정한 것뿐(--user-agent·--init-script·--storage-state·--extension·--cdp-endpoint·--executable-path·--caps 등은 끼지 않는다)', () => {
-  const PW_FLAGS = ['-y', '--browser', '--user-data-dir', '--isolated', '--headless', '--ignore-roots', '--output-dir', '--blocked-origins', '--allowed-origins'];
+  const PW_FLAGS = ['-y', '--browser', '--user-data-dir', '--isolated', '--headless', '--ignore-roots', '--output-dir', '--blocked-origins', '--allowed-origins', '--config'];
   const ASIDE_FLAGS = ['--incognito'];
   const hostile = ['--init-script=/tmp/x.js', '--user-agent=Mozilla', '--cdp-endpoint=http://127.0.0.1:9222', '--extension', '--storage-state=s.json', '--executable-path=/tmp/evil', '--executable-path', '--caps=storage'];
   const settingsList = [
@@ -230,17 +230,24 @@ test('인자 허용 목록: 어떤 설정 조합으로도 커넥터 인자의 �
       for (const channel of ['chrome', 'msedge', '--cdp-endpoint=x', '--executable-path=/x', '--user-agent']) {
         for (const confine of [false, true]) {
           for (const appPort of [null, 4317, '--cdp-endpoint=x']) {
-            const c = mode === 'aside' ? asideConnector(s) : browserConnector('/out', s, { confine, profile: mode === 'profile' ? { channel, dir: '/p' } : null, appPort });
-            const ok = mode === 'aside' ? ASIDE_FLAGS : PW_FLAGS;
-            const bad = c.args.filter((a) => String(a).startsWith('-') && !ok.includes(a));
-            assert.deepEqual(bad, [], `${mode} ${channel} ${confine} ${appPort} ${JSON.stringify(s)}`);
-            n++;
+            // 실시간 보기의 설정 파일(결정 0040): 절대 경로일 때만, 진짜 브라우저 방식에만 --config 로 붙는다
+            for (const live of [null, path.resolve('/tmp/browser-live-1-abcd1234.json'), '--init-script=x', 'relative.json']) {
+              const c = mode === 'aside' ? asideConnector(s) : browserConnector('/out', s, { confine, profile: mode === 'profile' ? { channel, dir: '/p' } : null, appPort, live });
+              const ok = mode === 'aside' ? ASIDE_FLAGS : PW_FLAGS;
+              const bad = c.args.filter((a) => String(a).startsWith('-') && !ok.includes(a));
+              assert.deepEqual(bad, [], `${mode} ${channel} ${confine} ${appPort} ${live} ${JSON.stringify(s)}`);
+              const real = mode === 'profile' && ['chrome', 'msedge'].includes(channel);
+              const cfg = c.args.indexOf('--config');
+              assert.equal(cfg >= 0, real && live === path.resolve('/tmp/browser-live-1-abcd1234.json'), `--config: ${mode} ${channel} ${live}`);
+              if (cfg >= 0) assert.equal(c.args[cfg + 1], live);
+              n++;
+            }
           }
         }
       }
     }
   }
-  assert.equal(n, settingsList.length * 3 * 5 * 2 * 3);
+  assert.equal(n, settingsList.length * 3 * 5 * 2 * 3 * 4);
   assert.deepEqual(browserConnector('/out', { browserOrigins: hostile }).args, ['-y', PKG, '--isolated', '--headless', '--output-dir', '/out'], 'http(s) 가 아닌 저장 값은 버린다');
 });
 
@@ -265,6 +272,14 @@ let launchFails = false; // 다음 띄우기가 오류로 끝나는가(실행 �
 const fakeChrome = () => ({ channel: 'chrome', file: path.join(t.root, 'fake-browser', 'chrome.exe') }); // 시험 폴더 안(가짜 전용 검사를 지난다). 띄우기도 바꿔 끼운다
 const env = () => t.app.orch.browserEnv;
 const SELF = () => ['--blocked-origins', appOrigins(t.port).join(';')]; // 시험 앱 자신의 주소를 막는 인자(앱이 듣는 포트)
+// 실시간 보기(결정 0040, 기본 켬)의 설정 파일 인자: 진짜 브라우저 방식에만, 앱 임시 폴더의 browser-live-<시각>-<무작위>.json
+const LIVE = (args) => {
+  const i = args.indexOf('--config');
+  assert.ok(i > 0, '--config 가 있다');
+  assert.equal(path.dirname(args[i + 1]), t.app.dirs.tmp);
+  assert.match(path.basename(args[i + 1]), /^browser-live-\d+-[0-9a-f]{8}\.json$/);
+  return ['--config', args[i + 1]];
+};
 before(async () => {
   // 띄우기 흉내: 진짜 프로세스처럼 다음 차례에 spawn(또는 error)을 알린다
   t = await startTestApp({ browserEnv: { launch: (file, args) => {
@@ -322,7 +337,7 @@ test('Claude·진짜 브라우저: 기본값(설치된 크롬을 찾음)이면 -
     assert.equal(msg.browserMode, 'profile');
     const srv = claudeMcp(log)[BROWSER_KEY];
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(srv.args, ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--output-dir', out, ...SELF()]);
+    assert.deepEqual(srv.args, ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, ...LIVE(srv.args), '--output-dir', out, ...SELF()]);
     assert.equal(t.app.dirs.browserProfile, path.join(t.app.dirs.home, 'browser-profile'), '프로필 폴더는 데이터 폴더 안');
     const args = claudeArgs(log);
     const at = args.indexOf('--allowedTools');
@@ -354,7 +369,7 @@ test('Codex·진짜 브라우저: -c 로 받은 인자에 --browser msedge(채�
     const args = log.find((l) => l.cli === 'codex').args;
     const val = (k) => codexVal(args, BROWSER_KEY, k);
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(JSON.parse(val('args')), ['-y', PKG, '--browser', 'msedge', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out, ...SELF()]);
+    assert.deepEqual(JSON.parse(val('args')), ['-y', PKG, '--browser', 'msedge', '--user-data-dir', t.app.dirs.browserProfile, ...LIVE(JSON.parse(val('args'))), '--ignore-roots', '--output-dir', out, ...SELF()]);
     assert.equal(JSON.parse(val('cwd')), out);
     assert.deepEqual(JSON.parse(val('enabled_tools')), PROFILE_TOOLS);
     assert.deepEqual(JSON.parse(val('disabled_tools')), [...BROWSER_BLOCKED, 'browser_network_request']);
@@ -486,6 +501,8 @@ test('예약 실행(사람이 안 보는 실행): 진짜 브라우저·Aside 를
     let r = await runOnce(a, 'BROWSE 열어 봐', { schedule: 'sch-test' });
     assert.equal(r.msg.browserMode, 'isolated');
     assert.deepEqual(claudeMcp(r.log)[BROWSER_KEY].args.slice(2, 4), ['--isolated', '--headless']);
+    assert.equal(claudeMcp(r.log)[BROWSER_KEY].args.includes('--config'), false, '예약 실행에는 실시간 보기 설정 파일(디버깅 포트)도 없다(결정 0040, 설정은 기본 켬)');
+    assert.equal(t.app.store.settings.browserLive, undefined, '실시간 보기 설정은 기본값(켬) 그대로');
     assert.deepEqual(notices(r.msg), [{ text: NOTE(ISO, UNATT), quiet: true }]);
     assert.equal(lock().busy, null);
     await put({ browserMode: 'aside' });
@@ -881,7 +898,7 @@ test('이어받기: Claude 가 한도에 걸려 Codex 가 이어받으면 커넥
     assert.ok(claudeMcp(log)[BROWSER_KEY].args.includes('--user-data-dir'), 'Claude 호출');
     const cargs = log.find((l) => l.cli === 'codex').args;
     const out = path.join(t.app.dirs.browser, sid, a.id);
-    assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'args')), ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, '--ignore-roots', '--output-dir', out, ...SELF()], 'Codex 규칙(가두기)으로 다시 만들었다');
+    assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'args')), ['-y', PKG, '--browser', 'chrome', '--user-data-dir', t.app.dirs.browserProfile, ...LIVE(JSON.parse(codexVal(cargs, BROWSER_KEY, 'args'))), '--ignore-roots', '--output-dir', out, ...SELF()], 'Codex 규칙(가두기)으로 다시 만들었다');
     assert.equal(JSON.parse(codexVal(cargs, BROWSER_KEY, 'cwd')), out);
     assert.deepEqual(JSON.parse(codexVal(cargs, BROWSER_KEY, 'enabled_tools')), PROFILE_TOOLS);
     assert.equal(lock().busy, null);

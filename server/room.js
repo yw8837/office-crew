@@ -21,9 +21,10 @@ export const POST_FILE_MAX = 600;
 export const CALL_N = 600; // 참가자마다 RATE_MS 안의 방 도구 호출(읽기 포함. 앱을 두드리지 못하게)
 export const FAIL_ASK = 3; // 같은 과제의 실패 보고가 이만큼 쌓이면 다시 맡기기 전에 한 번 더 묻는다
 export const MEMBERS_MAX = 20; // 한 방의 끊기지 않은 참가자
-// 참가 명령의 MCP 서버 이름. 사용자가 이 항목을 앱도 쓰는 CLI 의 사용자 범위 설정에 넣으면 앱이 띄운 실행에도 붙을 수 있어서,
-// 앱이 띄우는 Claude 는 지금 있는 방마다 이 이름의 도구를 막는다(결정 0035, claude.js)
-export const roomServerKey = (id) => `office-crew-${id}`;
+// 참가 명령의 MCP 서버 이름. 참가자마다 다르게(office-crew-<방>-<참가자>) 해서, 한 CLI 설정에 두 참가자를 넣어도 서로 덮지 않게 한다.
+// 참가자 없이 부르면 예전 이름(office-crew-<방>, 이 변경 전에 복사한 참가자의 설정)이다.
+// 사용자가 이 항목을 앱도 쓰는 CLI 의 사용자 범위 설정에 넣으면 앱이 띄운 실행에도 붙을 수 있어서, 앱이 띄우는 Claude 는 지금 있는 방의 이 이름들의 도구를 막는다(결정 0035, claude.js)
+export const roomServerKey = (id, memberId = '') => (memberId ? `office-crew-${id}-${String(memberId).replace(/^mem-/, '')}` : `office-crew-${id}`);
 
 // 참가 설정 글(결정 0035 개정 2026-12-08). claude·codex 형식은 각 CLI 의 공식 문서로 확인한 형식만 쓴다:
 // - claude: `claude mcp add [options] <name> -- <command> [args...]`, --scope local(그 폴더에서만·나만, 커밋되는 .mcp.json 이 아닌 ~/.claude.json).
@@ -31,6 +32,8 @@ export const roomServerKey = (id) => `office-crew-${id}`;
 // - codex: config.toml 의 [mcp_servers.<이름>] command·args 와 [mcp_servers.<이름>.env] 표. 문자열은 JSON 꼴(TOML 기본 문자열과 같은 이스케이프)
 // 참가 코드는 어느 형식이든 환경 변수 칸으로만 들어간다
 export const CONNECT_FORMATS = ['json', 'claude', 'codex'];
+// 셸이 바꿔 읽을 수 있는 글자(% 는 명령 프롬프트의 환경 변수, $·` 는 셸의 치환, 따옴표는 감싸기를 깬다)가 실행 경로에 있으면 명령을 만들지 않는다
+export const shellUnsafe = (server) => [server.command, ...server.args].some((a) => /[%$`"']/.test(String(a)));
 export function connectText(format, key, server, platform = process.platform) {
   const code = server.env[CODE_ENV];
   if (format === 'claude') {
@@ -46,7 +49,12 @@ export function connectText(format, key, server, platform = process.platform) {
 // 데이터 폴더의 rooms 에 지금 있는 방(room.json 이 있는 폴더)의 서버 이름. 방 폴더가 없으면 빈 목록
 export function roomServerKeys(dir) {
   try {
-    return fs.readdirSync(dir).filter((n) => /^room-[a-z0-9]+$/.test(n) && fs.existsSync(path.join(dir, n, 'room.json'))).sort().map(roomServerKey);
+    // 방마다 예전 이름(방 하나에 하나)과 참가자별 이름(끊긴 참가자 포함: 그 설정이 아직 남아 있을 수 있다)을 다 낸다
+    return fs.readdirSync(dir).filter((n) => /^room-[a-z0-9]+$/.test(n) && fs.existsSync(path.join(dir, n, 'room.json'))).sort().flatMap((n) => {
+      let members = [];
+      try { members = JSON.parse(fs.readFileSync(path.join(dir, n, 'room.json'), 'utf8')).members || []; } catch { /* 읽지 못하면 예전 이름만 */ }
+      return [roomServerKey(n), ...members.filter((m) => /^mem-[a-z0-9]+$/.test(String(m?.id || ''))).map((m) => roomServerKey(n, m.id))];
+    });
   } catch { return []; }
 }
 const SHOW_POSTS = 200; // 화면에 한 번에 보내는 최근 글
@@ -264,25 +272,33 @@ export class Rooms {
     for (const t of openTasks) this.#tell(r, t);
     return this.#memberView(m);
   }
-  // 참가 설정(복사용): 바깥 에이전트의 MCP 설정에 넣을 서버 항목. 누를 때마다 새 코드를 만들고(옛 코드는 이때 막힌다) 해시만 저장한다.
-  // 참가 코드는 명령줄 인자가 아니라 환경 변수로 넘긴다(프로세스 목록에 안 보이게). port: 지금 앱 서버가 듣는 포트, node: 이 앱을 돌리는 node 실행 파일, script: bin/office-crew.js
-  // format: json(MCP 서버 설정, 기본) · claude(Claude Code 의 claude mcp add 명령) · codex(Codex config.toml 의 서버 항목). 형식이 틀리면 코드를 바꾸기 전에 거절한다
+  // 참가 설정(복사용): 바깥 에이전트의 MCP 설정에 넣을 서버 항목. 누를 때마다 새 코드를 만들고(옛 코드는 이때 막힌다) 코드의 해시와 끝 네 자리만 저장한다.
+  // 방 서버(bin/office-crew.js room)는 참가 코드를 명령줄 인자가 아니라 환경 변수로 받는다(그 서버 프로세스의 인자에는 안 보이게). 다만 claude 형식은
+  // 그 코드를 `claude mcp add --env` 명령의 인자로 담아서, 사용자가 그 명령을 실행하는 동안의 프로세스 목록과 셸 기록에는 남을 수 있다(화면 안내에 적었다).
+  // port: 지금 앱 서버가 듣는 포트, node: 이 앱을 돌리는 node 실행 파일, script: bin/office-crew.js
+  // format: json(MCP 서버 설정, 기본) · claude(Claude Code 의 claude mcp add 명령) · codex(Codex config.toml 의 서버 항목).
+  // 형식이 틀리거나 claude 형식인데 경로에 셸이 바꿔 읽는 글자가 있으면 코드를 바꾸기 전에 거절한다(먼저 복사한 코드가 괜히 막히지 않게)
   connect(id, memberId, { port, node, script, format = 'json', platform = process.platform }) {
     if (!CONNECT_FORMATS.includes(format)) fail(400, tr('참가 설정 형식이 이상해.'));
+    if (format === 'claude' && shellUnsafe({ command: node, args: [script] })) {
+      fail(409, tr('이 앱의 경로에 % · $ · ` · 따옴표 중 하나가 있어서 명령으로 만들면 셸이 경로를 바꿔 읽을 수 있어. "참가 명령 복사"(JSON)를 Claude Code 의 MCP 설정에 넣어 줘.'));
+    }
     const r = this.#room(id);
     const m = r.members.find((x) => x.id === memberId);
     if (!m) fail(404, tr('참가자가 없어.'));
     if (m.cutAt) fail(409, tr('끊긴 참가자야. 다시 들이려면 새 참가자로 추가해 줘.'));
     const code = newCode();
     const replaced = !!m.codeHash;
+    const key = roomServerKey(r.id, m.id);
+    // 먼저 복사한 설정의 서버 이름(옛 항목을 빼라는 안내에 쓴다). 서버 이름에 참가자를 붙이기 전에 복사한 참가자는 serverKey 가 없어서 예전 이름이다
+    const oldKey = replaced ? (m.serverKey || roomServerKey(r.id)) : null;
     if (m.codeHash) this.byCode.delete(m.codeHash);
-    Object.assign(m, { codeHash: hash(code), code4: code.slice(-4), codeAt: Date.now() });
+    Object.assign(m, { codeHash: hash(code), code4: code.slice(-4), codeAt: Date.now(), serverKey: key });
     this.byCode.set(m.codeHash, { roomId: r.id, memberId: m.id });
     this.#save(r);
     this.#emit(r);
-    const key = roomServerKey(r.id);
     const server = { command: node, args: [script, 'room', '--port', String(port)], env: { [CODE_ENV]: code } };
-    return { key, server, format, text: connectText(format, key, server, platform), replaced };
+    return { key, server, format, text: connectText(format, key, server, platform), replaced, ...(oldKey ? { oldKey } : {}) };
   }
   userPost(id, text) {
     const r = this.#room(id);

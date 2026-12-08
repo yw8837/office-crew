@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp } from './helpers.js';
-import { isLoginError } from '../server/failover.js';
+import { isLoginError, isTransientError } from '../server/failover.js';
 
 let t;
 before(async () => { t = await startTestApp(); });
@@ -48,6 +48,55 @@ test('isLoginError: 문서에 나온 로그인 오류는 잡고, 한도·일시 
   ]) assert.equal(isLoginError(e), false, e);
 });
 
+test('stderr 끝줄에서 온 오류는 CLI 가 직접 찍는 로그인 문구에만 걸고, 커넥터가 찍은 401·토큰 만료 줄은 로그인 만료로 보지 않는다(일시 장애 판정도 같은 표시로)', () => {
+  for (const e of ['Login expired · Please run /login', 'Not logged in · Please run /login',
+    'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.']) assert.equal(isLoginError(e, { stderr: true }), true, e);
+  for (const e of ['[mcp:fake-connector] 401 Unauthorized: token has expired 가짜 stderr 실패', 'Error: 401 Unauthorized', 'OAuth token has expired',
+    'Failed to authenticate: token rejected', 'Claude AI usage limit reached · please run /login']) assert.equal(isLoginError(e, { stderr: true }), false, e);
+  // 같은 글이 CLI 의 결과 이벤트에서 왔으면 지금처럼 로그인 만료로 본다
+  assert.equal(isLoginError('[mcp:fake-connector] 401 Unauthorized: token has expired'), true);
+  const net = '[mcp:fake-connector] 401 Unauthorized: token has expired Error: read ECONNRESET';
+  assert.equal(isTransientError(net, { stderr: true }), true, 'stderr 에서 왔으면 일시 장애');
+  assert.equal(isTransientError(net), false, '결과 이벤트에서 왔으면 로그인 만료라 일시 장애가 아니다');
+  assert.equal(isTransientError('Not logged in · Please run /login ECONNRESET', { stderr: true }), false, 'CLI 의 로그인 문구가 있으면 일시 장애가 아니다');
+});
+
+test('Claude: 커넥터가 stderr 에 401·토큰 만료를 찍고 CLI 는 이어 갈 대화를 못 찾아 죽으면, 로그인 안내 없이 지금처럼 새 대화로 다시 돌리고 계정 상태도 다시 탐지하지 않는다', async () => {
+  t.app.orch.detect = true;
+  const { a, sid } = await newChat({ name: 'stderr401', provider: 'claude', model: 'opus' });
+  await say(sid, '첫 질문');
+  const id1 = t.app.store.getSession(sid).providerSessions[a.id];
+  assert.ok(id1);
+  const before = runs('claude');
+  const auth = checks('claude', 'auth');
+  const m = await say(sid, 'STDERRAUTH 두 번째');
+  assert.equal(m.status, 'done', m.error);
+  assert.equal(runs('claude'), before + 2, '이어 가기 실패 뒤 새 대화로 한 번 더');
+  assert.notEqual(t.app.store.getSession(sid).providerSessions[a.id], id1, '새 대화 id');
+  assert.equal(checks('claude', 'auth'), auth, '계정 상태를 다시 탐지하지 않는다');
+  assert.equal(t.app.providers.detected.claude.loggedIn, true);
+});
+
+test('Codex: 커넥터가 stderr 에 401·토큰 만료를 찍고 다른 까닭으로 죽으면 원문 그대로(로그인 안내·다시 탐지 없음)', async () => {
+  t.app.orch.detect = true;
+  const { sid } = await newChat({ name: 'stderr코덱스', provider: 'codex', model: 'gpt-6-astra' });
+  // 가짜 codex 의 login status 는 기록을 남기지 않아서, 다시 탐지했는지는 탐지 함수를 불렀는지로 본다
+  const reg = t.app.providers;
+  const refresh = reg.refresh;
+  const asked = [];
+  reg.refresh = (...a) => { asked.push(a[0]); return refresh.apply(reg, a); };
+  try {
+    const m = await say(sid, 'CODEXSTDERR');
+    assert.equal(m.status, 'error');
+    assert.equal(m.error, '[mcp:fake-connector] 401 Unauthorized: token has expired Error: 가짜 codex stderr 실패');
+    assert.equal(m.errorFrom, 'stderr');
+    // 같은 앱에서 진짜 로그인 만료(오류 이벤트)는 지금처럼 다시 탐지한다(탐지 함수를 바꿔 끼운 게 동작하는지 같이 본다)
+    const m2 = await say((await newChat({ name: 'stderr코덱스2', provider: 'codex', model: 'gpt-6-astra' })).sid, 'CODEXLOGIN');
+    assert.match(m2.error, /codex login/);
+    assert.deepEqual(asked, ['codex'], 'stderr 오류로는 다시 탐지하지 않고, 로그인 만료 오류로만');
+  } finally { reg.refresh = refresh; }
+});
+
 test('Claude: 로그인 만료 오류면 원문 앞에 `claude auth login` 안내를 붙이고, 대화 id 를 버리지 않고, 계정 상태를 다시 탐지한다(30초 안에는 한 번만)', async () => {
   t.app.orch.detect = true;
   const { a, sid } = await newChat({ name: '로그인만료', provider: 'claude', model: 'opus' });
@@ -58,7 +107,7 @@ test('Claude: 로그인 만료 오류면 원문 앞에 `claude auth login` 안�
   // "session" 이 든 문구여도 이어하기 실패로 보고 새 대화로 다시 돌리지 않는다
   const m = await say(sid, 'LOGINEXPIRED LOGINSESSION 두 번째');
   assert.equal(m.status, 'error');
-  assert.match(m.error, /^Claude 로그인이 만료됐거나 로그인돼 있지 않아\. 터미널에서 `claude auth login` 을 한 뒤 다시 보내 줘\.\n원래 오류: Not logged in · Please run \/login \(session expired\)$/);
+  assert.match(m.error, /^Claude 로그인이 만료됐거나 로그인돼 있지 않아\. 설정 → AI 계정·로그인에서 Claude 줄의 로그인을 눌러 다시 로그인한 뒤 다시 보내 줘\(터미널에서 직접 하려면 `claude auth login`\)\.\n원래 오류: Not logged in · Please run \/login \(session expired\)$/);
   assert.equal(runs('claude'), before + 1, 'Claude 실행 1번뿐(새 대화로 다시 돌리지 않음)');
   assert.equal(t.app.store.getSession(sid).providerSessions[a.id], id1, '원래 대화 id 유지');
   await t.waitFor(() => t.app.providers.detected.claude?.loggedIn === false, 10000, '다시 탐지해 로그아웃으로');
@@ -89,7 +138,7 @@ test('Codex: 기본 계정은 `codex login` 안내, 추가 계정은 설정의 �
   const { sid } = await newChat({ name: '코덱스', provider: 'codex', model: 'gpt-6-astra' });
   const m = await say(sid, 'CODEXLOGIN');
   assert.equal(m.status, 'error');
-  assert.match(m.error, /^Codex 로그인이 만료됐거나 로그인돼 있지 않아\. 터미널에서 `codex login` 을 한 뒤 다시 보내 줘\.\n원래 오류: Your access token could not be refreshed/);
+  assert.match(m.error, /^Codex 로그인이 만료됐거나 로그인돼 있지 않아\. 설정 → AI 계정·로그인에서 Codex 줄의 로그인을 눌러 다시 로그인한 뒤 다시 보내 줘\(터미널에서 직접 하려면 `codex login`\)\.\n원래 오류: Your access token could not be refreshed/);
   await t.waitFor(() => t.app.providers.detected.codex?.loggedIn === false, 10000, '기본 Codex 다시 탐지');
 
   const acc = await t.api('POST', '/api/accounts/codex', { name: '회사', copyConfig: false });

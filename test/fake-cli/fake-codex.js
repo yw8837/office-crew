@@ -51,6 +51,19 @@ process.stdin.on('end', async () => {
     out({ type: 'turn.failed', error: { message: 'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.' } });
     process.exit(1);
   }
+  // CODEXSTDERR: 오류 이벤트 없이 stderr 에 커넥터(MCP 서버)의 401·토큰 만료 줄과 다른 실패 줄을 남기고 죽는다(로그인 만료가 아니다)
+  if (input.includes('CODEXSTDERR')) {
+    process.stderr.write('[mcp:fake-connector] 401 Unauthorized: token has expired\nError: 가짜 codex stderr 실패\n', () => process.exit(1));
+    return;
+  }
+  // CODEXHOLD: 답과 누적 사용량(turn.completed)을 낸 뒤 끝내지 않고 기다린다(앱이 멈추기로 끈다)
+  if (input.includes('CODEXHOLD')) {
+    out({ type: 'item.completed', item: { id: 'item_h', type: 'agent_message', text: '기다리는 중' } });
+    turnDone();
+    if (process.env.FAKE_LOG) fs.writeFileSync(`${process.env.FAKE_LOG}.codex-held`, String(process.pid));
+    await new Promise((r) => setTimeout(r, 120000));
+    process.exit(0);
+  }
   // 헛도는 CLI 흉내: 출력은 계속 나오는데 같은 경고(LOOPNOW)나 같은 계획(LOOPTOOL)만 되풀이한다. LOOPFEW 는 9번만 경고하고 정상으로 끝난다
   const warn = 'Heads up: Long threads and multiple compactions can cause the model to be less accurate.';
   const loops = input.includes('LOOPNOW') || input.includes('LOOPTOOL') ? 400 : input.includes('LOOPFEW') ? 9 : 0;

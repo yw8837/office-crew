@@ -19,6 +19,9 @@ const KINDS = () => [['person', t('사람')], ['creature', t('크리처')], ['im
 const SPECIES = () => [['puff', t('뭉게 머리')], ['ears', t('긴 귀')], ['horn', t('작은 뿔')]];
 const EMOJIS = ['🤖', '🔎', '🗂️', '🧠', '🛠️', '✍️', '🎨', '📊', '🧪', '🛡️', '📣', '🧭', '🔁'];
 
+// 이 AI 들에서는 "자동 판단"이 전부 허용과 같다: ACP 에이전트는 권한 요청을 전부 수락하고(server/providers/acp.js 의 allowed), Gemini CLI 는 yolo 로 돈다(server/providers/gemini.js 의 approval)
+const AUTO_ALLOWS_ALL = ['acp', 'gemini'];
+
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function PageHead({ title, desc, children }) {
@@ -83,13 +86,26 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           setAuto(want);
         }
         if (!permTouched) {
-          const research = d.kind === 'research';
+          const research = d.autoPerm === true; // 권한은 좁은 판정(조사·리서치)으로. 스킬 기본값은 넓은 판정(kind)을 그대로 쓴다
           if (research && !autoPerm) { set('permission', 'auto'); setAutoPerm(true); } else if (!research && autoPerm) { set('permission', 'default'); setAutoPerm(false); }
         }
       }).catch(() => {});
     }, 350); // 역할을 치는 동안 매 글자마다 묻지 않게
     return () => { live = false; clearTimeout(timer); };
   }, [a.role, a.provider, touched, permTouched]);
+
+  // 자동 라우팅이면 이 역할에 고를 수 있는 AI 계열을 받아 둔다(자동 판단이 전부 허용과 같아지는 AI 가 후보에 있으면 경고한다)
+  const [route, setRoute] = useState([]);
+  useEffect(() => {
+    if (a.routing !== 'auto') return undefined;
+    let live = true;
+    const timer = setTimeout(() => {
+      get(`/api/skill-defaults?role=${encodeURIComponent(a.role || '')}`).then((d) => { if (live) setRoute(d.route || []); }).catch(() => {});
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [a.role, a.routing]);
+  const allowAll = a.permission !== 'auto' ? [] : a.routing === 'auto' ? route.filter((id) => AUTO_ALLOWS_ALL.includes(id)) : AUTO_ALLOWS_ALL.includes(a.provider) ? [a.provider] : [];
+  const allowAllNames = allowAll.map((id) => providerById(id)?.label || id).join(' · ');
 
   // 새 대화마다 보내는 고정 글(결정 0026): 서버가 지금 고친 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(화면은 스킬 본문을 받지 않는다)
   const [fixed, setFixed] = useState(null);
@@ -196,6 +212,9 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${isNew && autoPerm && a.permission === 'auto' && html`<div class="hint">${t('조사 역할이라 권한을 "자동 판단"으로 바꿨어(조사 스킬은 명령을 돌려야 동작해). 저장 전에 바꿀 수 있어. 목표 모드의 조사 차례는 이 권한과 상관없이 그 실행만 읽기 전용으로 돌아.')}</div>`}
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
+          ${allowAll.length > 0 && html`<div class="warnbox" role="note" style="margin-top:6px">⚠ ${a.routing === 'auto'
+            ? t('자동 라우팅 후보에 {ai} 가 있어. 그 AI 가 맡으면 자동 판단은 전부 허용과 같아(도구 요청을 묻지 않고 모두 허락해서 명령 실행·파일 수정이 승인 없이 돼). 믿을 수 있는 작업 폴더에서만 써.', { ai: allowAllNames })
+            : t('{ai} 에서는 자동 판단이 전부 허용과 같아(도구 요청을 묻지 않고 모두 허락해서 명령 실행·파일 수정이 승인 없이 돼). 믿을 수 있는 작업 폴더에서만 써.', { ai: allowAllNames })}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}
         <div class="field"><label>${t('역할 지침 (시스템 프롬프트)')}</label>

@@ -485,7 +485,18 @@ async function pump() {
     }
     if (goalLine.includes('NETSLOW')) await sleep(1500);
     if (netWho('NETFAILWRITE')) { fs.mkdirSync('src', { recursive: true }); fs.writeFileSync('src/net-write.js', `// ${Date.now()}\n`); }
+    // NETSTDERR: 결과 이벤트 없이 stderr 에 커넥터(MCP 서버)의 401·토큰 만료 줄과 네트워크 끊김을 남기고 죽는다(로그인 만료가 아닌 일시 장애)
+    if (goalLine.includes('NETSTDERR')) { process.stderr.write('[mcp:fake-connector] 401 Unauthorized: token has expired\nError: read ECONNRESET\n', () => process.exit(1)); return; }
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', session_id: sid, usage: {} });
+  } else if (netWho('STDERRFAIL')) {
+    // STDERRFAIL:<이름>: 그 에이전트의 일 차례가 결과 이벤트 없이 stderr 에 커넥터의 토큰 만료 줄과 다른 실패 줄을 남기고 죽는다(로그인 만료가 아닌 보통 실패).
+    // 401·unauthorized 는 넣지 않는다(그 낱말이 든 오류는 결정 0030 의 환경 오류라 원래부터 실패 기록에 세지 않는다)
+    process.stderr.write('[mcp:fake-connector] OAuth token has expired\n가짜 stderr 실패\n', () => process.exit(1));
+    return;
+  } else if (text.includes('STDERRAUTH') && resume) {
+    // STDERRAUTH: 이어 간 실행만 결과 이벤트 없이 stderr 에 커넥터의 401·토큰 만료 줄과 이어 갈 대화를 못 찾았다는 줄을 남기고 죽는다(새 대화는 보통 답)
+    process.stderr.write(`[mcp:fake-connector] 401 Unauthorized: token has expired\nNo conversation found with session ID: ${resume}\n`, () => process.exit(1));
+    return;
   } else if (wq) {
     if (wq === 'event') out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', unifiedWindows: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: wq === 'text' ? 'Usage limit reached. Try again in 2 hours.' : 'Claude AI usage limit reached', session_id: sid, usage: {} });

@@ -37,11 +37,12 @@ function addUsage(u, m) {
   for (const k in u) u[k] += m.usage[k] || 0;
   if (!m.usage.output && m.usage.estOutput) { u.output += m.usage.estOutput; u.estimated = true; }
 }
-function agentUsage(s, agentId) {
+// 답들의 사용량 합과 부분 집계 표시(*의 까닭). 에이전트 카드·세션 합계·사용량 탭이 같은 조건으로 *를 단다(답 아래 줄은 그 답 하나)
+function sumUsage(messages, keep = () => true) {
   const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   let partial = false, resumeUnknown = false, subOld = 0, subW = 0;
-  for (const m of s?.messages || []) {
-    if (m.agentId !== agentId || !m.usage) continue;
+  for (const m of messages || []) {
+    if (!m.usage || !keep(m)) continue;
     addUsage(u, m);
     partial ||= m.usage.partial === true;
     resumeUnknown ||= m.usage.resumeUnknown === true;
@@ -49,6 +50,7 @@ function agentUsage(s, agentId) {
   }
   return Object.assign(u, partial ? { partial } : {}, resumeUnknown ? { resumeUnknown } : {}, subOld ? { subOld } : {}, subW ? { subW } : {});
 }
+const agentUsage = (s, agentId) => sumUsage(s?.messages, (m) => m.agentId === agentId);
 // 사용량 도움말 줄: 하위 에이전트 몫이 빠졌을 수 있는지(partial, Claude), 이어 간 대화의 직전 누적을 몰라 그 답의 몫을 세지 않았는지(resumeUnknown, Codex),
 // 주 에이전트 밖에서 쓴 양(하위 에이전트 등)을 얼마나 셌는지.
 // 옆 숫자와 같은 환산(subW, 결정 0026). 환산 몫을 적지 않던 옛 답(sub 만 있음, 여럿을 더한 값은 subOld)은 1:1 합이라고 밝혀 따로
@@ -61,14 +63,12 @@ const treeTip = (u) => {
 };
 // 부분 집계 표시(*). 마우스 없이도 알 수 있게 도움말과 같은 글을 화면 낭독기 이름으로 단다
 const partialMark = (u) => (u.partial || u.resumeUnknown ? html` <span role="img" aria-label=${treeTip(u).join(' ')}>*</span>` : '');
+// 사용량 줄을 보일지: 센 값이 있거나, 0 이어도 "모름"(*)으로 센 답이 있으면 보인다(답 아래 줄·에이전트 카드가 같은 조건)
+const showUsage = (u) => usageTotal(u) > 0 || !!u.resumeUnknown;
 // 사용량 한 숫자는 환산(결정 0026: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 회의 사용량 상한과 같은 함수). 나눈 값과 1:1 합은 도움말에
 export const usageTip = (u = {}) => [t('새 입력 {i} · 캐시 쓰기 {cw} · 캐시 읽기 {cr} · 출력 {o}', { i: fmtTok(u.input || 0), cw: fmtTok(u.cacheWrite || 0), cr: fmtTok(u.cacheRead || 0), o: fmtTok(u.output || 0) }),
   t('환산 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})', { raw: fmtTok(rawSum(u)) })].join('\n');
-function sessionUsage(s) {
-  const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  for (const m of s?.messages || []) if (m.usage) addUsage(u, m);
-  return u;
-}
+const sessionUsage = (s) => sumUsage(s?.messages);
 
 // ── 활동 로그(세션별 최근 상태 변화) ──
 const logs = {};
@@ -495,7 +495,7 @@ class Message extends Component {
         ${m.error && html`<div class="msg-err">⚠ ${m.error}</div>`}
         <div class="msg-foot">
           ${m.status === 'stopped' && html`<span class="chip warn">${t('중지됨')}</span>`}
-          ${(usageTotal(u) > 0 || u.resumeUnknown) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
+          ${showUsage(u) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
           ${!usageTotal(u) && u.estOutput > 0 && html`<span title=${t('CLI가 턴을 끝내면 실제 값으로 바뀌어')}>~${t('{n} 토큰 (작성 중 추정)', { n: fmtTok(u.estOutput) })}</span>`}
           ${u.cost > 0 && html`<span>${fmtCost(u.cost)}</span>`}
           ${u.durationMs > 0 && !streaming && html`<span>${fmtDur(u.durationMs)}</span>`}
@@ -681,7 +681,7 @@ function RunBar({ s, run, stages = true }) {
   const u = sessionUsage(s);
   const usageText = `${u.estimated ? '~' : ''}${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })} ${fmtCost(u.cost)}`;
   const cls = stages ? 'runbar' : 'runbar thin';
-  if (!run) return html`<div class=${cls}>${stages && html`<span class="muted small">${t('아직 실행 없음')}</span>`}<span class="grow"></span><${MemoryBadge} s=${s} /><span class="small muted">${t('세션 사용량 {usage}', { usage: usageText })}</span></div>`;
+  if (!run) return html`<div class=${cls}>${stages && html`<span class="muted small">${t('아직 실행 없음')}</span>`}<span class="grow"></span><${MemoryBadge} s=${s} /><span class="small muted" title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('세션 사용량 {usage}', { usage: usageText })}${partialMark(u)}</span></div>`;
   const ctl = (action) => post(`/api/sessions/${s.id}/control`, { action }).catch((e) => toast(e.message, 'error'));
   return html`<div class=${cls}>
     ${stages ? html`<div class="stages">
@@ -692,7 +692,7 @@ function RunBar({ s, run, stages = true }) {
       ${!active && html`<span class=${`chip ${run.status === 'done' ? 'ok' : run.status === 'error' ? 'err' : 'warn'}`} style="margin-left:6px">${{ done: t('완료'), error: t('오류'), stopped: t('중지됨') }[run.status] || run.status}</span>`}
     </div>` : html`<span class="grow"></span>`}
     <${MemoryBadge} s=${s} />
-    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : ''].filter(Boolean).join('\n')}>${t('세션 {usage}', { usage: usageText })}</span>
+    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : '', ...treeTip(u)].filter(Boolean).join('\n')}>${t('세션 {usage}', { usage: usageText })}${partialMark(u)}</span>
     ${active && run.stages[run.stageIndex]?.meetingNow && run.stages[run.stageIndex].meetingNow.phase !== 'conclude' && !run.stages[run.stageIndex].meetingNow.again && html`<button class="btn sm" onClick=${() => ctl('conclude')} title=${t('지금까지 나온 의견으로 진행자가 바로 결론을 내')}>${t('회의 끝내기')}</button>`}
     ${active && html`
       ${run.status === 'paused' || run.pauseRequested
@@ -792,7 +792,6 @@ function Composer({ s, run }) {
   useEffect(() => { if (state.ui.draft) { setText(state.ui.draft); state.ui.draft = null; setTimeout(() => ta.current?.focus(), 0); } });
   // 우클릭 메뉴의 '지시하기': 받는 에이전트를 정하고 입력칸으로 간다
   useEffect(() => { if (state.ui.mentionTo) { setMention(state.ui.mentionTo); state.ui.mentionTo = null; setTimeout(() => ta.current?.focus(), 0); } });
-  useEffect(() => { setAtts([]); setMention(null); setGoalWhy(''); setNav(null); }, [s.id]);
   useEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -861,14 +860,17 @@ function Composer({ s, run }) {
   };
 
   const onKey = (e) => {
-    if (pop && items.length) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx + 1) % items.length }); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(패널·사이드바의 Esc 로 가지 않게)
+    if (pop) {
+      if (items.length) {
+        if (e.key === 'ArrowDown') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx + 1) % items.length }); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
+      }
+      if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(맞는 항목이 없어도. 패널·사이드바의 Esc 로 가지 않게)
     }
-    // 입력 기록: 칸이 비었거나 커서가 첫 줄 맨 앞(↑)·마지막 줄 맨 끝(↓)이면 이 세션에서 보낸 말을 최근 것부터 불러온다(@·/ 목록이 열려 있으면 위에서 그 목록이 먼저)
-    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    // 입력 기록: 칸이 비었거나 커서가 첫 줄 맨 앞(↑)·마지막 줄 맨 끝(↓)이면 이 세션에서 보낸 말을 최근 것부터 불러온다.
+    // @·/ 목록이 열려 있으면(맞는 항목이 0개여도) 기록을 열지 않는다: 쓰던 "@이름"을 기록이 덮지 않게, ↑/↓ 는 평소처럼 커서만 옮긴다
+    if (!pop && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
       const el = e.target;
       const sent = sentTexts(s.messages);
       const at = nav && el.value === sent[nav.idx] ? nav : null; // 불러온 글이 다른 길(목록 고르기·초안 넣기 등)로 바뀌었으면 기록 밖으로 본다
@@ -1083,7 +1085,7 @@ export function RightPanel({ s }) {
               <div class="sub">${a.role} · ${agentModelText(a, s)}</div>
               <div class="detail">${l?.detail || ' '}</div>
               ${going && l?.state === 'paused' && html`<button type="button" class="btn sm" style="margin:4px 0" title=${t('이 에이전트만 멈추고 다음으로')} onClick=${(e) => skipWait(e, a.id)}><${Icon} name="skip" /> ${t('건너뛰기')}</button>`}
-              ${usageTotal(au) > 0 && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
+              ${showUsage(au) && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
             </div>
           </div>`;
         })}
@@ -1094,7 +1096,8 @@ export function RightPanel({ s }) {
           <div class="stat"><span>${t('캐시 쓰기')}</span><span>${fmtTok(u.cacheWrite)}</span></div>
           <div class="stat"><span>${t('캐시 읽기')}</span><span>${fmtTok(u.cacheRead)}</span></div>
           <div class="stat"><span>${t('출력')}</span><span>${fmtTok(u.output)}</span></div>
-          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('환산')}</b></span><span>${fmtTok(weighted(u))}</span></div>
+          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('환산')}</b></span><span>${fmtTok(weighted(u))}${partialMark(u)}</span></div>
+          ${treeTip(u).map((x) => html`<div class="small muted">* ${x}</div>`)}
           <div class="stat muted"><span>${t('네 값을 1:1 로 더한 합')}</span><span>${fmtTok(rawSum(u))}</span></div>
           <div class="stat"><span>${t('비용(추정, API 환산)')}</span><span>${fmtCost(u.cost) || '$0'}</span></div>
         </div>
@@ -1252,7 +1255,7 @@ export function SessionView({ s }) {
     ${vm !== 'office' && html`<${Chat} s=${s} run=${run} />`}
     ${vm === 'office' && html`<${Gate} s=${s} run=${run} />`}
     <${RunBar} s=${s} run=${run} stages=${vm === 'office'} />
-    <${Composer} s=${s} run=${run} />
+    <${Composer} key=${s.id} s=${s} run=${run} />
     ${state.ui.inspector && html`<${Inspector} s=${s} agentId=${state.ui.inspector} />`}
   </div>`;
 }

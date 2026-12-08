@@ -1,6 +1,7 @@
 // Claude 사용량 정산: 하위 에이전트 몫까지 세고(modelUsage), 이어 간 대화의 누적은 직전 누적을 빼서 겹쳐 세지 않는다(가짜 값·가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { treeTotals, settleClaude, settleCodex, versionAtLeast } from '../server/usage.js';
 import { meetingSpend } from '../server/orchestrator.js';
 import { startTestApp } from './helpers.js';
@@ -433,11 +434,12 @@ test('Codex 정산: 새 대화의 첫 결과는 그대로, 이어 간 결과는 
   assert.deepEqual(cxTokens(settleCodex({ usage: CX(10, 20, 30, 12, 8), baseline: CX(4, 5, 6, 7, 3), resumed: true })), CX(6, 15, 24, 5, 5));
 });
 
-test('Codex 정산: 값이 직전 누적보다 작으면 빼지 않고 그 값을 이번 몫으로(누적은 남기지 않음), 직전 누적을 모르는 이어하기는 더하지 않고 partial', () => {
+test('Codex 정산: 값이 직전 누적보다 작으면 빼지 않고 그 값을 이번 몫으로(그 값이 새 직전 누적), 직전 누적을 모르는 이어하기는 더하지 않고 partial', () => {
   const shrink = settleCodex({ usage: CX(200, 100, 3), baseline: CX(600, 400, 7), resumed: true });
   assert.deepEqual(cxTokens(shrink), CX(200, 100, 3));
   assert.equal(shrink.partial, false);
-  assert.equal(shrink.cumulative, null, '믿을 수 없는 누적은 직전 누적으로 남기지 않는다');
+  assert.deepEqual(shrink.cumulative, CX(200, 100, 3), '줄어든 값을 새 직전 누적으로 남긴다(다음 결과는 여기서 늘어난 만큼만)');
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(800, 500, 10), baseline: shrink.cumulative, resumed: true })), CX(600, 400, 7));
   // 하나만 줄어도 누적이 아니다
   assert.deepEqual(cxTokens(settleCodex({ usage: CX(700, 300, 9), baseline: CX(600, 400, 7), resumed: true })), CX(700, 300, 9));
   const unknown = settleCodex({ usage: CX(1200, 800, 14), resumed: true });
@@ -447,6 +449,21 @@ test('Codex 정산: 값이 직전 누적보다 작으면 빼지 않고 그 값�
   assert.deepEqual(unknown.cumulative, CX(1200, 800, 14), '다음 이어하기에 쓸 누적은 남긴다');
   // 이상한 직전 누적(Claude 의 누적처럼 추론 칸이 없음)은 모르는 것으로 본다
   assert.equal(settleCodex({ usage: CX(1, 1, 1), baseline: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, resumed: true }).resumeUnknown, true);
+});
+
+test('Codex 정산: 직전 누적을 낸 Codex 판이 지금과 다르면 그 첫 이어하기는 빼지 않고 "모름"(누적은 남긴다). 같은 판·둘 다 모르는 판은 뺀다', () => {
+  const base = { ...CX(600, 400, 7), version: '0.172.0' };
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(1200, 800, 14), baseline: base, resumed: true, version: '0.172.0' })), CX(600, 400, 7), '같은 판');
+  const changed = settleCodex({ usage: CX(1200, 800, 14), baseline: base, resumed: true, version: '0.173.0' });
+  assert.deepEqual(cxTokens(changed), CX(0, 0, 0));
+  assert.equal(changed.resumeUnknown, true);
+  assert.deepEqual(changed.cumulative, CX(1200, 800, 14), '다음 이어하기는 이 누적에서 뺀다');
+  // 한쪽만 판을 모르면(판 없이 남긴 직전 누적 포함) 다른 판으로, 둘 다 모르면 같은 판으로
+  assert.equal(settleCodex({ usage: CX(1200, 800, 14), baseline: CX(600, 400, 7), resumed: true, version: '0.172.0' }).resumeUnknown, true);
+  assert.equal(settleCodex({ usage: CX(1200, 800, 14), baseline: base, resumed: true, version: null }).resumeUnknown, true);
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(1200, 800, 14), baseline: CX(600, 400, 7), resumed: true })), CX(600, 400, 7), '둘 다 모름');
+  // 새 대화(이어 가지 않음)는 판과 상관없이 받은 값 그대로
+  assert.deepEqual(cxTokens(settleCodex({ usage: CX(600, 400, 7), version: '0.173.0' })), CX(600, 400, 7));
 });
 
 const codexAgent = async (name, provider = 'codex') => (await t.api('POST', '/api/agents', { name, role: '분석', provider, model: 'gpt-6.1-sol', permission: 'plan', routing: 'manual' })).json;
@@ -469,27 +486,67 @@ test('Codex: 같은 대화를 세 번 이어 가면 메시지마다 이번 몫�
   assert.ok(ms.every((m) => !m.usage.partial && !m.usage.resumeUnknown));
   assert.equal(ms.reduce((n, m) => n + m.usage.input + m.usage.cacheRead, 0), 61731, '합 = 마지막 input_tokens(캐시 포함)');
   const sess = t.app.store.getSession(s.id);
-  assert.deepEqual(sess.usageBase[a.id], { id: sess.providerSessions[a.id], kind: 'codex', ...CX(2339, 59392, 17) }, '직전 누적은 이어 갈 대화 id 와 같이 둔다');
+  assert.deepEqual(sess.usageBase[a.id], { id: sess.providerSessions[a.id], kind: 'codex', version: null, ...CX(2339, 59392, 17) }, '직전 누적은 이어 갈 대화 id·그 누적을 낸 판(시험은 탐지를 꺼서 모름)과 같이 둔다');
   const u = await snapshot();
   assert.deepEqual(tokens(u.byAgent[a.id]), { input: 2339, output: 17, cacheRead: 59392, cacheWrite: 0 }, '에이전트별 합계도 이번 몫의 합');
   assert.equal(total(u.today.codex) - total(today0), 2339 + 17 + 59392);
 });
 
-test('Codex: 값이 줄면 그 값을 이번 몫으로 쓰고 직전 누적을 버린다 → 다음 이어하기는 더하지 않고 표시만(resumeUnknown) → 그다음부터 다시 이번 몫', async () => {
+test('Codex: 값이 줄면 그 값을 이번 몫으로 쓰고 새 직전 누적으로 남긴다 → 다음 이어하기는 거기서 늘어난 만큼만', async () => {
   const a = await codexAgent('코덱스줄어듦');
   const s = await solo(a);
   await say(s.id, '첫째');
   assert.deepEqual(tokens(replies(s.id)[0].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
   await say(s.id, 'CODEXSHRINK 둘째');
   assert.deepEqual(tokens(replies(s.id)[1].usage), { input: 200, output: 3, cacheRead: 100, cacheWrite: 0 }, '빼지 않고 받은 값');
-  assert.equal(baseOf(s.id, a.id), undefined, '줄어든 누적은 직전 누적으로 남기지 않는다');
+  assert.deepEqual(tokens(baseOf(s.id, a.id)), { input: 200, output: 3, cacheRead: 100, cacheWrite: 0 }, '줄어든 값이 새 직전 누적');
   await say(s.id, '셋째');
   const m3 = replies(s.id)[2];
-  assert.deepEqual(tokens(m3.usage), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-  assert.equal(m3.usage.resumeUnknown, true);
-  assert.equal(m3.usage.partial, undefined, 'Claude 의 "하위 에이전트" 표시와 가른다');
-  await say(s.id, '넷째');
-  assert.deepEqual(tokens(replies(s.id)[3].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
+  assert.deepEqual(tokens(m3.usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 }, '새 직전 누적에서 늘어난 만큼');
+  assert.ok(!m3.usage.resumeUnknown && !m3.usage.partial);
+});
+
+test('Codex: 탐지한 판이 바뀌면 그 첫 이어하기는 더하지 않고 표시만(resumeUnknown), 다음부터 다시 이번 몫', async () => {
+  const reg = t.app.providers;
+  const saved = reg.detected;
+  reg.detected = { ...saved, codex: { ...(saved.codex || {}), version: '0.172.0' } };
+  try {
+    const a = await codexAgent('코덱스판');
+    const s = await solo(a);
+    await say(s.id, '첫째');
+    assert.equal(baseOf(s.id, a.id).version, '0.172.0');
+    reg.detected = { ...reg.detected, codex: { ...reg.detected.codex, version: '0.173.0' } };
+    await say(s.id, '둘째');
+    const m2 = replies(s.id)[1];
+    assert.deepEqual(tokens(m2.usage), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    assert.equal(m2.usage.resumeUnknown, true);
+    assert.equal(baseOf(s.id, a.id).version, '0.173.0', '새 판으로 남긴 누적');
+    await say(s.id, '셋째');
+    assert.deepEqual(tokens(replies(s.id)[2].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 });
+    assert.ok(!replies(s.id)[2].usage.resumeUnknown);
+  } finally { reg.detected = saved; }
+});
+
+test('Codex: 결과를 낸 뒤 멈추면 마지막 누적을 직전 누적으로 둔다 → 다음 이어하기는 앞 차례를 다시 세지 않는다(Claude 는 버린다)', async () => {
+  const a = await codexAgent('코덱스멈춤');
+  const s = await solo(a);
+  await say(s.id, '첫째');
+  const held = `${process.env.FAKE_LOG}.codex-held`;
+  try { fs.rmSync(held, { force: true }); } catch { /* 없음 */ }
+  const n = runs(s.id).length;
+  await t.api('POST', `/api/sessions/${s.id}/messages`, { text: 'CODEXHOLD 둘째' });
+  await t.waitFor(() => fs.existsSync(held) && replies(s.id)[1]?.usage?.output === 7, 15000, '둘째가 사용량을 내고 기다림');
+  await ctl(s.id, { action: 'stop' });
+  await t.waitFor(() => runs(s.id).length > n && runs(s.id).at(-1).endedAt, 15000, '실행 끝');
+  assert.deepEqual(tokens(replies(s.id)[1].usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 }, '멈춘 차례도 받은 몫은 센다');
+  assert.deepEqual(tokens(baseOf(s.id, a.id)), { input: 1200, output: 14, cacheRead: 800, cacheWrite: 0 }, '마지막 누적을 그대로 둔다');
+  const from = t.fakeLog().length;
+  await say(s.id, '셋째');
+  assert.equal(codexArgs(from)[0]?.[1], 'resume', '멈춘 대화를 이어 갔다');
+  const m3 = replies(s.id)[2];
+  assert.equal(m3.status, 'done');
+  assert.deepEqual(tokens(m3.usage), { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 }, '앞 두 차례를 다시 세지 않는다');
+  assert.ok(!m3.usage.resumeUnknown);
 });
 
 test('Codex: 직전 누적을 모르는 이어하기(고치기 전에 만든 세션)는 더하지 않고 표시만, 다음부터 이번 몫 / 한 프로세스에서 결과가 두 번 와도 두 번 세지 않는다', async () => {
@@ -524,4 +581,41 @@ test('Codex 추가 계정(다른 CODEX_HOME)도 같은 대화의 직전 누적�
   assert.deepEqual(ms.map((m) => m.provider), [acc.json.providerId, acc.json.providerId]);
   assert.deepEqual(ms.map((m) => m.usage.output), [7, 7]);
   assert.equal(baseOf(s.id, a.id).kind, 'codex');
+});
+
+test('한도 이어받기로 Codex 가 새 대화를 맡으면 그 대화의 첫 누적을 그대로 세고 Codex 직전 누적(판 포함)으로 남긴다 → 그 대화를 이어 가면 자기 몫만', async () => {
+  const reg = t.app.providers;
+  const saved = { detected: reg.detected, modelCache: reg.modelCache };
+  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true, version: '0.172.0' } };
+  reg.modelCache = { // 모델 목록 캐시는 탐지한 판과 같을 때만 쓴다(providers/index.js 의 models)
+    claude: { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top' }, { id: 'sonnet', label: 'Sonnet', tier: 'balanced' }] },
+    codex: { at: Date.now(), version: '0.172.0', list: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', tier: 'balanced', efforts: ['low', 'medium', 'high'] }] },
+  };
+  await t.api('DELETE', '/api/cooldown/codex'); // 앞 시험(CODEXQUOTA)이 남긴 Codex 쉬는 시간이 있으면 이어받을 AI 에서 빠진다
+  try {
+    const a = await claude('클로드한도', '정리'); // 정리 역할은 Codex 를 균형 등급(gpt-6.1-sol)으로 고른다(routing.js 의 organize)
+    const s = await solo(a);
+    await say(s.id, 'QUOTAFAIL 정리해줘');
+    const [m1] = replies(s.id);
+    assert.equal(m1.status, 'done', m1.error);
+    assert.equal(m1.provider, 'codex', 'Codex 가 이어받았다');
+    const sess = t.app.store.getSession(s.id);
+    assert.equal(sess.sessionProvider[a.id], 'codex');
+    const own = { input: 600, output: 7, cacheRead: 400, cacheWrite: 0 };
+    assert.deepEqual(tokens(m1.usage), own, '새 대화라 그 누적 그대로');
+    // partial 은 앞 Claude 차례의 몫이다(글을 쓰다 사용량 없이 한도 오류로 끝나서 Claude 정산이 표시한다. 이어받기를 꺼도 같다). Codex 몫은 "모름"이 아니다
+    assert.ok(!m1.usage.resumeUnknown, JSON.stringify(m1.usage));
+    assert.deepEqual(baseOf(s.id, a.id), { id: sess.providerSessions[a.id], kind: 'codex', version: '0.172.0', ...CX(600, 400, 7) }, '직전 누적은 이어받은 Codex 대화의 것(Claude 의 칸과 섞지 않는다)');
+    await t.api('PUT', `/api/agents/${a.id}`, { ...a, provider: 'codex', model: 'gpt-6.1-sol' });
+    const from = t.fakeLog().length;
+    await say(s.id, '둘째');
+    assert.equal(codexArgs(from)[0]?.[1], 'resume', '같은 Codex 대화를 이어 갔다');
+    const m2 = replies(s.id).at(-1);
+    assert.equal(m2.status, 'done', m2.error);
+    assert.deepEqual(tokens(m2.usage), own, '이어받은 대화의 앞 몫을 다시 세지 않는다');
+    assert.ok(!m2.usage.partial && !m2.usage.resumeUnknown);
+  } finally {
+    Object.assign(reg, saved);
+    await t.api('DELETE', '/api/cooldown/claude');
+  }
 });

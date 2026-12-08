@@ -132,14 +132,15 @@ export function sentTexts(messages = [], max = 100) {
   return out.slice(-max);
 }
 
-// ↑/↓ 한 번의 기록 이동. 입력칸이 비었거나, ↑ 는 커서가 첫 줄 맨 앞(0), ↓ 는 마지막 줄 맨 끝일 때만 움직인다(글을 고르고 있으면 안 움직인다).
+// ↑/↓ 한 번의 기록 이동. 기록 밖에서는 입력칸이 비었거나, ↑ 는 커서가 첫 줄 맨 앞(0), ↓ 는 마지막 줄 맨 끝일 때만 연다(글을 고르고 있으면 안 연다).
+// 기록을 보는 중(nav 가 있다)에는 커서 자리를 보지 않고 넘긴다(불러온 글의 커서를 어디에 두었든 계속 넘어가게. 글을 고치면 기록 밖이 된다).
 // nav: 지금 기록 위치 { idx: sent 의 칸, draft: 기록을 열기 전에 쓰던 글 } 또는 null(기록 밖).
 // 돌려주는 값: { text, nav, caret(놓을 커서 자리) } 또는 null(평소처럼 커서를 옮긴다).
 // ↑ 로 불러온 글은 커서를 맨 앞에, ↓ 로 불러온 글은 맨 끝에 둔다(같은 키를 이어 누르면 계속 넘어가게). 가장 최근 말 다음(↓)은 쓰던 글로 돌아간다
 export function historyStep(key, { text = '', start = 0, end = start, sent = [], nav = null } = {}) {
   const up = key === 'ArrowUp';
-  if ((!up && key !== 'ArrowDown') || start !== end) return null;
-  if (text && (up ? start !== 0 : start !== text.length)) return null;
+  if (!up && key !== 'ArrowDown') return null;
+  if (!nav && (start !== end || (text && (up ? start !== 0 : start !== text.length)))) return null;
   if (up) {
     const idx = nav ? nav.idx - 1 : sent.length - 1;
     if (idx < 0 || idx >= sent.length) return null; // 보낸 말이 없거나 가장 오래된 말에서 더 올라가지 않는다

@@ -247,7 +247,8 @@ export default {
       if (sysFile) fs.rmSync(sysFile, { force: true });
       fs.rmSync(settingsFile, { force: true });
       const err = stopped ? null : (errorMsg || (code !== 0 ? (stderr.trim().split('\n').slice(-3).join(' ') || tr('종료 코드 {code}', { code })) : null));
-      h.resolve({ text, providerSessionId: sessionId, error: err, stopped });
+      // errorFrom: 오류를 결과 이벤트가 아니라 stderr 끝줄에서 만들었다(로그인 판정을 CLI 고유 문구로 좁힌다, failover.js 의 isLoginError)
+      h.resolve({ text, providerSessionId: sessionId, error: err, stopped, ...(err && !errorMsg && stderr.trim() ? { errorFrom: 'stderr' } : {}) });
     });
 
     // 이어 간 대화는 첫 요청 때 기록한 시스템 지시를 압축 전까지 그대로 쓴다(Claude Code CLI 문서 "System prompt flags in resumed conversations").

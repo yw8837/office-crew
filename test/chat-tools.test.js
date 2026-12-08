@@ -72,7 +72,7 @@ test('입력 기록 목록: 내 메시지 글만(방 실행 꼬리표·에이전
   assert.deepEqual(sentTexts(undefined), []);
 });
 
-test('입력 기록 이동: 빈 칸에서 ↑ 는 최근 것부터, 끝에서 ↓ 는 더 최근 것, 가장 최근 다음은 쓰던 글. 가장자리가 아니거나 글을 고르는 중이면 평소대로', () => {
+test('입력 기록 이동: 빈 칸에서 ↑ 는 최근 것부터, 끝에서 ↓ 는 더 최근 것, 가장 최근 다음은 쓰던 글. 기록 안에서는 커서 자리와 상관없이 움직이고, 기록 밖에서 가장자리가 아니거나 글을 고르는 중이면 평소대로', () => {
   const sent = ['하나', '둘\n두 줄', '셋'];
   // 빈 칸: ↑ 는 가장 최근 것, 커서는 맨 앞(이어 누르면 계속 올라간다)
   let r = historyStep('ArrowUp', { text: '', start: 0, sent });
@@ -82,12 +82,12 @@ test('입력 기록 이동: 빈 칸에서 ↑ 는 최근 것부터, 끝에서 �
   r = historyStep('ArrowUp', { text: r.text, start: 0, sent, nav: r.nav });
   assert.equal(r.text, '하나');
   assert.equal(historyStep('ArrowUp', { text: '하나', start: 0, sent, nav: r.nav }), null, '가장 오래된 말에서 더 올라가지 않는다');
-  // ↓ 는 마지막 줄 맨 끝에서만. 두 줄짜리 글의 첫 줄 끝에서는 평소대로(커서가 다음 줄로)
+  // 기록을 넘기는 중에는 커서 자리와 상관없이 움직인다: 불러온 두 줄짜리 글의 첫 줄 끝에서 ↓, 둘째 줄에서 ↑, 글을 고른 채로도
   const two = { text: '둘\n두 줄', sent, nav: { idx: 1, draft: '' } };
-  assert.equal(historyStep('ArrowDown', { ...two, start: 1 }), null);
+  assert.deepEqual(historyStep('ArrowDown', { ...two, start: 1 }), { text: '셋', nav: { idx: 2, draft: '' }, caret: 1 });
   assert.deepEqual(historyStep('ArrowDown', { ...two, start: 5 }), { text: '셋', nav: { idx: 2, draft: '' }, caret: 1 });
-  // ↑ 도 첫 줄 맨 앞에서만(둘째 줄에서는 평소대로 위 줄로)
-  assert.equal(historyStep('ArrowUp', { ...two, start: 3 }), null);
+  assert.deepEqual(historyStep('ArrowUp', { ...two, start: 3 }), { text: '하나', nav: { idx: 0, draft: '' }, caret: 0 });
+  assert.deepEqual(historyStep('ArrowUp', { ...two, start: 0, end: 2 }), { text: '하나', nav: { idx: 0, draft: '' }, caret: 0 });
   // 가장 최근 것 다음(↓)은 기록을 열기 전에 쓰던 글로 돌아간다
   const open = historyStep('ArrowUp', { text: '쓰던 글', start: 0, sent });
   assert.deepEqual(open, { text: '셋', nav: { idx: 2, draft: '쓰던 글' }, caret: 0 });

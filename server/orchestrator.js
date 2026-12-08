@@ -11,7 +11,8 @@ import { toolCategory, resolveCommand } from './providers/util.js';
 import { resolveRoute, roleKind, aiKey, baseProvider } from './routing.js';
 import { Cooldown, isQuotaError, isTransientError, isLoginError, nearLimit, avoidUntil, resetTime, resetFromText, limitResetAt, availableCatalog, pickFallback, continuationPrompt, handoffFacts } from './failover.js';
 import { nextMidnight, lowerEffort } from './budget.js';
-import { settleClaude, settleCodex, tokenSum } from './usage.js';
+import { settleClaude, settleCodex, tokenSum, versionAtLeast } from './usage.js';
+import { ROOM_OFF_FROM } from './providers/codex.js';
 import { tr } from './i18n.js';
 import { ASK_MAX, parseAsk, cleanAnswers, answered, answerPrompt, answerRecord, askNote, stripAsks, answerText, answerAbout } from './ask.js';
 import { pickOpposer, turnOrder, parseVerdict, verdictBlock, CHECK_MAX, parseCheck, checkBlock, pickResearcher, stalled, MEET_ASK_MAX } from './meeting.js';
@@ -1377,7 +1378,7 @@ export class Orchestrator {
         // 미리 시작한 카드(결정 0037)가 실패했으면 그 카드를 시작하기 전의 git 상태부터 본다(단계를 돌기 전 상태로는 그 카드가 먼저 바꾼 파일을 못 본다).
         // 끊기기 전에 미리 돌아 오류로 끝난 카드가 섞였으면 그때의 상태를 몰라 자동으로 다시 하지 않는다(오류 대기로 묻는다)
         const pre = failed.map((f) => early.find((a) => a.result === f)).filter(Boolean);
-        if (!fromCut && !retried && !pre.some((a) => a.resumed) && this.#canRetry(ctx, st) && failed.every((f) => !f.halted && isTransientError(f.error))) {
+        if (!fromCut && !retried && !pre.some((a) => a.resumed) && this.#canRetry(ctx, st) && failed.every((f) => !f.halted && isTransientError(f.error, { stderr: f.errorFrom === 'stderr' }))) {
           retried = true;
           if (await this.#transientRetry(ctx, i, failed, pre.reduce((b, a) => this.#earlierSnap(b, a.snap), snap))) {
             await this.#outsideAsk(ctx, i); // 바깥 보고를 기다려 받은 물결이면 자동 다시(앱 호출) 앞에서 이어가기를 기다린다(결정 0038)
@@ -2679,7 +2680,7 @@ export class Orchestrator {
         : miss.length ? tr('"{label}" 단계의 {id}({name})이(가) 오류로 끝났어. 기다린 앞 카드 {ids}은(는) 결과 없이 끝났어.', { label: st.label, id: card.id, name, ids: miss.join(', ') })
           : tr('"{label}" 단계의 {id}({name})이(가) 오류로 끝났어.', { label: st.label, id: card.id, name });
       // 일시 장애(결정 0030)는 오류 문구로 코드가 가르는 종류라 넘겨받음보다 먼저
-      logLine(m, 'error', text).fail = isQuotaError(f.error || '') ? 'outside' : isTransientError(f.error || '') ? 'transient' : miss.length ? 'input' : 'unknown';
+      logLine(m, 'error', text).fail = isQuotaError(f.error || '') ? 'outside' : isTransientError(f.error || '', { stderr: f.errorFrom === 'stderr' }) ? 'transient' : miss.length ? 'input' : 'unknown';
     }
     this.emitMission(ctx.s);
   }
@@ -5211,8 +5212,10 @@ export class Orchestrator {
           // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
           // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
           ...(once?.outsideRead || (once?.prep?.kind === 'sum' && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
-          // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 사용자 범위에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게(Claude 만 막는다)
+          // 지금 있는 방의 MCP 서버 이름(결정 0035): 사용자가 참가 명령을 앱도 쓰는 CLI 의 설정에 넣었을 때 앱이 띄운 실행에 방 도구가 붙지 않게.
+          // Claude 는 그 서버의 도구를 빼고, Codex 는 그 서버를 끈다(roomOff: 탐지한 Codex 판이 소스로 확인한 판 이상일 때만. 판을 모르면 끄지 않는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
+          roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
         };
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다
@@ -5253,9 +5256,11 @@ export class Orchestrator {
           const sent = lead ? `${lead}\n\n${p}` : p;
           const raw = pv.run({ ...base, prompt: sent, resumeId: rid, forkSession }, emit);
           // 앱이 끄는 CLI(중지·건너뛰기·회의 끝내기·멈춤·헛돌기·앱 종료)는 누적을 저장하지 못할 수 있다(Claude 는 정상 종료 때만 저장).
-          // 이미 결과를 낸 호출이면 그 결과로 남긴 직전 누적을 버린다(끈 뒤에 온 결과도 #settle 이 저장하지 않는다)
+          // 이미 결과를 낸 호출이면 그 결과로 남긴 직전 누적을 버린다(끈 뒤에 온 결과도 #settle 이 저장하지 않는다).
+          // Codex 는 결과마다 대화 기록에 바로 남겨서 마지막으로 받은 누적을 그대로 둔다(#settleCodex)
           const kill = raw.stop;
-          raw.stop = (...a) => { call.killed = true; if (call.n) delete (call.bases || s.usageBase)?.[agentId]; return kill.apply(raw, a); };
+          const keepBase = baseProvider(ag.provider) === 'codex';
+          raw.stop = (...a) => { call.killed = true; if (call.n && !keepBase) delete (call.bases || s.usageBase)?.[agentId]; return kill.apply(raw, a); };
           const h = watch.attach(raw);
           // 호출이 끝났는데(성공·오류·중지) 아직 도는 중으로 남은 도구 블록은 'stopped'(끝나지 않음)로 닫는다: 한도 오류로 끊긴 Claude 의 Task 와
           // 그 서브에이전트 도구가 같은 답을 다른 AI 가 이어 쓰는 동안 계속 도는 것으로 보이지 않게. 실패로 치지 않는다(이어받기 사실은 "안 끝남"으로 본다).
@@ -5328,7 +5333,7 @@ export class Orchestrator {
       const firstPrompt = once ? full : recall.text + (resumeId ? (conv ? prompt : this.#withMissed(prompt, ctx, agent)) : prov.caps.resume ? this.#withHistory(prompt, s, msg, undefined, recall.chars, { ctx, agent, prov }) : prompt);
       res = await callCli(firstPrompt, resumeId);
       // (한도 오류는 이어하기 실패가 아니다: "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
-      if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+      if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else delete s.providerSessions[agentId];
         res = await callCli(recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
@@ -5422,7 +5427,7 @@ export class Orchestrator {
         this.#state(s.id, agentId, 'thinking', tr('답을 받아 이어서 진행 중…'));
         res = await callCli(rid ? reply : fresh(), rid);
         // 오래 기다린 사이 CLI 대화가 없어졌으면 새 대화로 한 번 다시 한다
-        if (res.error && rid && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+        if (res.error && rid && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
           this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
           if (conv) delete conv.id; else delete s.providerSessions[agentId];
           res = await callCli(fresh(), null);
@@ -5458,7 +5463,7 @@ ${lead.reply}`;
       remember(res.providerSessionId);
       this.#state(s.id, agentId, 'thinking', tr('진행자 답을 받아 이어서 진행 중…'));
       res = await callCli(ridL ? lead.reply : freshLead(), ridL);
-      if (res.error && ridL && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+      if (res.error && ridL && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else delete s.providerSessions[agentId];
         res = await callCli(freshLead(), null);
@@ -5499,12 +5504,15 @@ ${lead.reply}`;
     if (res.error) {
       // 앱이 멈춤·헛돌기로 끈 답(halted): 일시 장애 자동 다시와 반복 실패 줄이 이 답만 빼고 본다(결정 0030. 실행 전체의 ctx.stalled 가 아니라 답마다)
       if (res.halted) (ctx.halted ||= new Set()).add(msg.id);
-      // 로그인 만료·미로그인: 원문 앞에 다시 로그인하는 길을 붙이고, 그 AI 의 계정 상태를 다시 탐지한다
-      if (isLoginError(res.error)) res.error = this.#loginError(msg.provider || worker.provider, res.error);
+      // 로그인 만료·미로그인: 원문 앞에 다시 로그인하는 길을 붙이고, 그 AI 의 계정 상태를 다시 탐지한다.
+      // 오류가 결과 이벤트가 아니라 stderr 끝줄에서 왔으면(errorFrom) CLI 고유 문구에만 건다(커넥터가 찍은 401 등을 로그인 만료로 보지 않게). 뒤의 일시 장애·실패 기록 판정도 같은 표시로 본다
+      const fromStderr = res.errorFrom === 'stderr';
+      if (fromStderr) msg.errorFrom = 'stderr';
+      if (isLoginError(res.error, { stderr: fromStderr })) res.error = this.#loginError(msg.provider || worker.provider, res.error);
       finish('error', res.error);
       this.#atWorking(ctx, si(), agentId, false);
       this.#state(s.id, agentId, 'error', res.error.slice(0, 80));
-      return { agent: worker, text: msg.text, error: res.error, ...(res.halted ? { halted: true } : {}) };
+      return { agent: worker, text: msg.text, error: res.error, ...(fromStderr ? { errorFrom: 'stderr' } : {}), ...(res.halted ? { halted: true } : {}) };
     }
     // 대화 전체 파일을 건넸으면 실제로 열었는지 도구 기록으로 확인해 알려 준다(중간 출력이 없는 CLI는 알 수 없어 생략)
     const told = ctx.talkOut?.get(agentId);
@@ -5575,7 +5583,8 @@ ${lead.reply}`;
     const list = [];
     for (const b of msg.blocks || []) if (b.kind === 'tool' && b.status === 'error') { const k = failKey(b.output || '', b.name || ''); if (k) list.push(k); }
     const e = msg.status === 'error' ? String(msg.error || '') : '';
-    if (e && !ctx.halted?.has(msg.id) && !isQuotaError(e) && !isTransientError(e) && !isLoginError(e) && !envError(e) && !this.#appError(e)) { const k = failKey(e); if (k) list.push(k); }
+    const stderr = msg.errorFrom === 'stderr'; // stderr 끝줄에서 온 오류는 로그인 판정을 CLI 고유 문구로 좁힌다(failover.js)
+    if (e && !ctx.halted?.has(msg.id) && !isQuotaError(e) && !isTransientError(e, { stderr }) && !isLoginError(e, { stderr }) && !envError(e) && !this.#appError(e)) { const k = failKey(e); if (k) list.push(k); }
     if (!list.length) return;
     const local = msg.provider === 'local' || (msg.aiChain || []).includes('local');
     const id = ctx.mission.id;
@@ -6507,18 +6516,20 @@ ${lead.reply}`;
   }
 
   // Codex 결과 하나의 이번 몫. codex exec 의 usage 는 그 대화 전체의 누적이라 Claude 와 같은 칸(usageBase·카드 대화·한 번 실행의 칸, 같은 호출은 call.base)에
-  // 직전 누적을 두고 뺀다. 칸에는 kind: 'codex' 를 붙여 Claude 의 누적과 섞지 않는다. 믿을 수 없는 누적(값이 줄었다)·앱이 끈 호출은 직전 누적을 지운다
+  // 직전 누적을 두고 뺀다. 칸에는 kind: 'codex' 와 그 누적을 낸 Codex 판(version)을 붙인다(Claude 의 누적과 섞지 않고, 판이 바뀐 첫 이어하기는 "모름"으로 센다).
+  // Codex 는 결과를 낼 때마다 그 대화 기록에 바로 남겨서(Claude 처럼 정상 종료 때만 저장하지 않는다) 앱이 끈 호출의 결과도 직전 누적으로 남긴다
   #settleCodex(s, agentId, ev, call) {
     const bases = call.bases || (call.once ? {} : (s.usageBase ||= {}));
     const prev = bases[agentId];
+    const version = this.providers?.detected?.codex?.version || null;
     const baseline = call.n ? call.base : (call.rid && prev?.id === call.rid && prev.kind === 'codex' ? prev : null);
-    const got = settleCodex({ usage: ev, baseline, resumed: !!call.rid || call.n > 0 });
+    const got = settleCodex({ usage: ev, baseline, resumed: !!call.rid || call.n > 0, version });
     call.n++;
     const cum = got.cumulative;
     const id = call.sid || call.rid;
-    if (!cum || !id || call.killed) { delete bases[agentId]; call.base = call.killed ? null : cum; return got; }
-    bases[agentId] = { id, kind: 'codex', ...cum };
-    call.base = cum;
+    if (!cum || !id) { delete bases[agentId]; call.base = cum ? { version, ...cum } : null; return got; }
+    bases[agentId] = { id, kind: 'codex', version, ...cum };
+    call.base = { version, ...cum };
     return got;
   }
 
@@ -6562,9 +6573,11 @@ ${lead.reply}`;
       seen.set(provider, now);
       this.providers.refresh(provider).then(() => this.bus.emit('providers', this.providers.list())).catch(() => {});
     }
-    const hint = base === 'claude' ? tr('Claude 로그인이 만료됐거나 로그인돼 있지 않아. 터미널에서 `claude auth login` 을 한 뒤 다시 보내 줘.')
+    // 먼저 앱의 로그인 길(설정 → AI 계정·로그인의 로그인 단추)을 알린다. 터미널 명령은 공식 문서·소스로 있는 것을 확인한 것만 덧붙인다:
+    // `claude auth login`(Claude Code CLI 참고 문서 code.claude.com/docs/en/cli-reference), `codex login`(Codex 0.172.0 소스 codex-rs/cli/src/main.rs 의 Login 하위 명령). 2026-12-08 확인
+    const hint = base === 'claude' ? tr('Claude 로그인이 만료됐거나 로그인돼 있지 않아. 설정 → AI 계정·로그인에서 Claude 줄의 로그인을 눌러 다시 로그인한 뒤 다시 보내 줘(터미널에서 직접 하려면 `claude auth login`).')
       : pv?.account ? tr('Codex 계정 "{name}"의 로그인이 만료됐거나 로그인돼 있지 않아. 설정 → AI 계정·로그인에서 그 계정 줄의 로그인을 누른 뒤 다시 보내 줘.', { name: pv.account })
-        : tr('Codex 로그인이 만료됐거나 로그인돼 있지 않아. 터미널에서 `codex login` 을 한 뒤 다시 보내 줘.');
+        : tr('Codex 로그인이 만료됐거나 로그인돼 있지 않아. 설정 → AI 계정·로그인에서 Codex 줄의 로그인을 눌러 다시 로그인한 뒤 다시 보내 줘(터미널에서 직접 하려면 `codex login`).');
     return `${hint}
 ${tr('원래 오류: {msg}', { msg: error })}`;
   }

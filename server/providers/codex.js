@@ -20,6 +20,9 @@ export const LIGHT_OFF = ['plugins', 'apps', 'browser_use', 'browser_use_externa
 // 진짜 Codex 가 우리 도구 대신 자체 도구(cua_repl 등)를 먼저 집은 것을 봤다(2026-11-28, 2번 중 2번). Codex 0.172.0 의 도움말에 --disable <FEATURE>(= -c features.<이름>=false)가 있고
 // 기능 목록에 넷 다 있다(읽기 명령으로 확인). 끈 뒤 그 도구가 실제로 빠지는지, 옛 Codex 가 모르는 이름에 오류를 내는지는 진짜 실행으로 확인 못 했다(결정 0029 개정)
 export const BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use', 'in_app_browser'];
+// 방 서버 끄기(결정 0035, run 의 설명): 소스로 확인한 Codex 판(이보다 옛 판·판을 모르면 넘기지 않는다)과, 끈 항목에 넣는 자리 표시 명령(띄우지 않으니 없는 이름이어도 된다)
+export const ROOM_OFF_FROM = '0.172.0';
+export const ROOM_OFF_COMMAND = 'office-crew-room-off';
 
 function sandbox(p) {
   if (p === 'full') return null;
@@ -176,6 +179,11 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
         args.push('-c', `${key}.default_tools_approval_mode="approve"`);
       }
     }
+    // 방(결정 0035): 사용자가 방 참가 항목을 Codex 설정(사용자 범위나 작업 폴더의 .codex/config.toml)에 넣었으면 앱이 띄운 이 실행에도 방 도구가 붙어서, 지금 있는 방의 서버 이름마다 끈다.
+    // Codex 0.172.0 소스로 확인(진짜 CLI 로는 아직): enabled=false 인 서버는 띄우지 않는다(config/src/mcp_types.rs). -c 는 사용자·프로젝트 설정 위에 표끼리 합쳐진 뒤(config/src/merge.rs)
+    // 한꺼번에 읽혀서, 설정에 그 이름이 있으면 command 만 바뀌고 꺼지며 없으면 꺼진 항목이 하나 생긴다. 설정에 없는 이름에 enabled 만 주면 command·url 이 없어 "invalid transport" 로
+    // 설정 전체를 못 읽으니 자리 표시 command 를 같이 준다. 이름 하나에 -c 하나(명령줄 길이). roomOff: 오케스트레이터가 탐지한 판이 ROOM_OFF_FROM 이상일 때만
+    if (opts.roomOff) for (const k of opts.roomServers || []) args.push('-c', `mcp_servers.${k}={command=${tomlStr(ROOM_OFF_COMMAND)},enabled=false}`);
     for (const img of images) args.push('-i', img);
     args.push('-'); // 프롬프트는 stdin 으로(명령줄 길이 제한·특수문자 회피)
 
@@ -260,7 +268,8 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
       } catch { /* 한도 기록을 못 읽어도 결과는 돌려준다 */ }
       const tail = stderr.split('\n').filter((l) => l.trim() && !/Reading additional input|rmcp::|WARN/.test(l)).slice(-3).join(' ');
       const err = stopped ? null : (errorMsg || (code !== 0 ? (tail || tr('종료 코드 {code}', { code })) : null));
-      h.resolve({ text, providerSessionId: threadId, error: err, stopped });
+      // errorFrom: 오류를 error·turn.failed 이벤트가 아니라 stderr 끝줄에서 만들었다(로그인 판정을 CLI 고유 문구로 좁힌다, failover.js 의 isLoginError)
+      h.resolve({ text, providerSessionId: threadId, error: err, stopped, ...(err && !errorMsg && tail ? { errorFrom: 'stderr' } : {}) });
     });
     return { done: h.done, stop: () => { stopped = true; killTree(child); } };
   },

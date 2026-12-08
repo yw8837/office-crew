@@ -9,9 +9,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startTestApp, freePort } from './helpers.js';
-import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys, connectText } from '../server/room.js';
+import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys, roomServerKey, shellUnsafe, connectText } from '../server/room.js';
 import { CODE_ENV, TOOL_NAMES, MODERN } from '../server/room-mcp.js';
-import { LIGHT_OFF } from '../server/providers/codex.js';
+import { LIGHT_OFF, ROOM_OFF_FROM, ROOM_OFF_COMMAND } from '../server/providers/codex.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'office-crew.js');
 const META = { 'io.modelcontextprotocol/protocolVersion': MODERN[0], 'io.modelcontextprotocol/clientCapabilities': {} };
@@ -127,7 +127,7 @@ test('방 만들기·참가자 추가·참가 명령: 화면 응답에는 코드
   assert.ok(!JSON.stringify(v).includes(a.code), '방 화면 응답에 코드가 없다');
   assert.ok(!(await t.api('GET', '/api/rooms')).text.includes(a.code), '방 목록 응답에 코드가 없다');
   const { key, server, text } = a.conf;
-  assert.equal(key, `office-crew-${r.id}`);
+  assert.equal(key, `office-crew-${r.id}-${a.id.replace(/^mem-/, '')}`, '서버 이름은 방과 참가자로(같은 PC 에 참가자 둘을 붙여도 겹치지 않게)');
   assert.equal(server.command, process.execPath);
   assert.deepEqual([path.resolve(server.args[0]), ...server.args.slice(1)], [BIN, 'room', '--port', String(t.port)]);
   assert.ok(!server.args.some((x) => x.includes(a.code)), '명령줄 인자에는 코드가 없다(프로세스 목록에 보이지 않게)');
@@ -164,7 +164,7 @@ test('방 만들기·참가자 추가·참가 명령: 화면 응답에는 코드
 test('CLI 별 참가 설정: claude(로컬 범위 claude mcp add 명령)·codex(config.toml 항목)도 코드는 환경 변수 칸에만, 누를 때마다 새 코드, 형식이 이상하면 코드를 바꾸지 않고 거절', async () => {
   const r = await mkRoom('형식 방');
   const a = await join(r.id, '형식봇');
-  const key = `office-crew-${r.id}`;
+  const key = `office-crew-${r.id}-${a.id.replace(/^mem-/, '')}`;
   const cl = await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/connect`, { format: 'claude' });
   assert.equal(cl.status, 200, cl.text);
   const c1 = cl.json.server.env[CODE_ENV];
@@ -192,6 +192,63 @@ test('CLI 별 참가 설정: claude(로컬 범위 claude mcp add 명령)·codex(
   // 화면 응답·서버 이벤트에는 어느 형식의 코드도 없다
   const seen = JSON.stringify(await view(r.id)) + JSON.stringify(t.events);
   for (const c of [c1, c2, js.json.server.env[CODE_ENV]]) assert.ok(!seen.includes(c));
+});
+
+test('서버 이름: 방마다 예전 이름과 참가자별 이름(끊긴 참가자 포함)을 막을 목록에 넣고, room.json 을 못 읽으면 예전 이름만', async () => {
+  const r = await mkRoom('이름 방');
+  const a = await join(r.id, '이름 하나');
+  const b = await join(r.id, '이름 둘');
+  assert.notEqual(a.conf.key, b.conf.key, '같은 방 참가자 둘의 서버 이름이 다르다');
+  assert.equal((await t.api('POST', `/api/rooms/${r.id}/members/${b.id}/cut`)).status, 200);
+  const dir = path.join(t.app.dirs.home, 'rooms');
+  const keys = roomServerKeys(dir);
+  for (const k of [`office-crew-${r.id}`, a.conf.key, b.conf.key]) assert.ok(keys.includes(k), `${k} 를 막는다`);
+  // room.json 을 못 읽는 방: 예전 이름만
+  const bad = fs.mkdtempSync(path.join(t.root, 'rooms-bad-'));
+  fs.mkdirSync(path.join(bad, 'room-zz9'));
+  fs.writeFileSync(path.join(bad, 'room-zz9', 'room.json'), '{깨짐');
+  assert.deepEqual(roomServerKeys(bad), ['office-crew-room-zz9']);
+  assert.equal(roomServerKey('room-zz9', 'mem-abc'), 'office-crew-room-zz9-abc');
+});
+
+test('Claude Code 명령: 앱 경로에 % · $ · ` · 따옴표가 있으면 새 코드를 만들기 전에 409 로 거절하고 JSON 을 권한다(코드는 그대로). JSON·Codex 형식은 그대로 만든다', () => {
+  const dir = fs.mkdtempSync(path.join(t.root, 'rooms-unsafe-'));
+  const rooms = new Rooms({ dir, bus: null });
+  const r = rooms.create('경로 방');
+  const m = rooms.addMember(r.id, '경로봇');
+  const ok = rooms.connect(r.id, m.id, { port: 4317, node: '/usr/bin/node', script: '/opt/app/bin/office-crew.js', format: 'claude', platform: 'linux' });
+  const hash = () => JSON.parse(fs.readFileSync(path.join(dir, r.id, 'room.json'), 'utf8')).members[0].codeHash;
+  const before = hash();
+  assert.ok(ok.text.startsWith('claude mcp add '));
+  for (const script of ['C:\\100%\\bin\\office-crew.js', '/home/$USER/bin/office-crew.js', '/opt/a`b`/office-crew.js', 'C:\\"x"\\office-crew.js', "/home/it's/office-crew.js"]) {
+    assert.throws(() => rooms.connect(r.id, m.id, { port: 4317, node: '/usr/bin/node', script, format: 'claude', platform: 'linux' }),
+      (e) => e.status === 409 && /참가 명령 복사/.test(e.message), script);
+    assert.equal(hash(), before, `${script}: 거절된 요청은 코드를 바꾸지 않는다`);
+  }
+  assert.equal(shellUnsafe({ command: '/usr/bin/node', args: ['/opt/app/bin/office-crew.js', 'room', '--port', '4317'] }), false);
+  // JSON·Codex 형식은 셸을 거치지 않아서 그대로 만든다
+  for (const format of ['json', 'codex']) assert.ok(rooms.connect(r.id, m.id, { port: 4317, node: '/usr/bin/node', script: '/home/$USER/100%/office-crew.js', format }).text);
+});
+
+test('다시 복사: 옛 항목을 뺄 이름(oldKey)은 먼저 복사한 설정의 이름이다. 서버 이름에 참가자를 붙이기 전에 복사한 참가자는 예전 이름', () => {
+  const dir = fs.mkdtempSync(path.join(t.root, 'rooms-oldkey-'));
+  const opts = { port: 4317, node: '/usr/bin/node', script: '/opt/app/bin/office-crew.js', format: 'claude', platform: 'linux' };
+  const rooms = new Rooms({ dir, bus: null });
+  const r = rooms.create('옛이름 방');
+  const m = rooms.addMember(r.id, '옛이름봇');
+  const first = rooms.connect(r.id, m.id, opts);
+  assert.deepEqual([first.replaced, 'oldKey' in first, first.key], [false, false, `office-crew-${r.id}-${m.id.replace(/^mem-/, '')}`]);
+  // 이 변경 전에 복사한 참가자처럼: room.json 에 serverKey 가 없다
+  const file = path.join(dir, r.id, 'room.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete saved.members[0].serverKey;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const reopened = new Rooms({ dir, bus: null });
+  const legacy = reopened.connect(r.id, m.id, opts);
+  assert.deepEqual([legacy.replaced, legacy.oldKey, legacy.key], [true, `office-crew-${r.id}`, first.key], '예전 이름을 빼라고 안내한다');
+  const again = reopened.connect(r.id, m.id, opts);
+  assert.deepEqual([again.replaced, again.oldKey], [true, first.key], '참가자별 이름으로 복사한 뒤에는 그 이름');
+  assert.ok(!JSON.stringify(reopened.view(r.id)).includes('serverKey'), '화면 응답에는 저장용 이름 칸을 내지 않는다');
 });
 
 test('참가 설정 글(순수 함수): Windows 는 공백·한글 든 경로를 큰따옴표로, 그 밖은 작은따옴표로(안의 작은따옴표는 끊어 잇기), TOML 은 역슬래시·따옴표를 이스케이프', () => {
@@ -852,6 +909,34 @@ test('방 폴더·파일 권한은 앱 토큰 파일과 같다(0700/0600). 넓�
   fs.chmodSync(path.join(base, r.id, 'posts.jsonl'), 0o644);
   assert.ok(new Rooms({ dir: base, bus: null }).view(r.id), '다시 켠 것처럼 읽는다');
   assert.deepEqual([mode(path.join(base, r.id, 'room.json')), mode(path.join(base, r.id, 'posts.jsonl'))], [0o600, 0o600]);
+});
+
+test('앱이 띄우는 Codex 실행: 탐지한 판이 0.172.0 이상이면 지금 있는 방의 서버 이름마다 -c mcp_servers.<이름>={command=자리 표시,enabled=false} 하나로 끈다. 옛 판·판을 모르면 넘기지 않는다', async () => {
+  const r = await mkRoom('코덱스 끄기 방');
+  const a = await join(r.id, '끄기봇');
+  const keys = roomServerKeys(path.join(t.app.dirs.home, 'rooms'));
+  for (const k of [`office-crew-${r.id}`, a.conf.key]) assert.ok(keys.includes(k), `${k} 를 끈다`);
+  const ag = (await t.api('POST', '/api/agents', { name: '끄기코덱스', role: '분석', provider: 'codex', model: 'gpt-5-codex', permission: 'edit', routing: 'manual', skills: [], connectors: [] })).json;
+  const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: ag.id })).json;
+  const det = t.app.providers.detected;
+  const keep = det.codex;
+  const runArgs = async (version, text) => {
+    det.codex = { ...(keep || {}), version };
+    const from = t.fakeLog().length;
+    const n = t.app.store.getSession(s.id)?.runs?.length || 0;
+    assert.equal((await t.api('POST', `/api/sessions/${s.id}/messages`, { text })).status, 200);
+    await t.waitFor(() => { const runs = t.app.store.getSession(s.id)?.runs || []; return runs.length > n && runs.at(-1).endedAt; }, 20000, 'Codex 실행 끝');
+    return t.fakeLog().slice(from).find((l) => l.cli === 'codex' && l.args).args;
+  };
+  // -c 뒤의 방 서버 값들
+  const offs = (args) => args.filter((x, i) => args[i - 1] === '-c' && String(x).startsWith('mcp_servers.office-crew-'));
+  try {
+    const a1 = await runArgs('0.172.0', '확인한 판');
+    assert.deepEqual(offs(a1), keys.map((k) => `mcp_servers.${k}={command="${ROOM_OFF_COMMAND}",enabled=false}`), '이름마다 하나, 자리 표시 명령과 함께');
+    assert.equal(ROOM_OFF_FROM, '0.172.0');
+    assert.equal(offs(await runArgs('0.173.1', '더 새 판')).length, keys.length, '더 새 판도 끈다');
+    for (const v of ['0.171.9', null]) assert.deepEqual(offs(await runArgs(v, `판 ${v}`)), [], `${v}: 넘기지 않는다`);
+  } finally { det.codex = keep; }
 });
 
 test('방 실행은 절약 설정과 상관없이 가벼운 모드: Codex 는 --disable 기능 목록 그대로, 배정 기록에 room. 판단 함수는 방 실행의 Claude·Codex 만', async () => {

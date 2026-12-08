@@ -70,7 +70,7 @@ Pass options after `--`, for example `npm start -- --port 5000`.
   - Codex: the terminal runs `codex login`; sign in with your ChatGPT account in the browser that opens.
   - Hermes: the terminal runs `hermes model`; pick a provider and sign in.
   - When you're done, press **Recheck**. If no terminal can be opened, the app shows the command so you can run it yourself.
-- **Gemini CLI** has no Log in button: enter a Gemini API key under **Settings → API keys & local models**. OpenAI-compatible APIs and ACP agents are added there too. Local models (Ollama, LM Studio, llama.cpp, vLLM, Jan) are found automatically while they run.
+- **Gemini CLI** has no Log in button: enter a Gemini API key under **Settings → API keys & local models**. On the same tab, add an OpenAI-compatible API with **Add profile** in the **API key models (OpenAI-compatible)** card, and an ACP agent with **Add manually**. Local models (Ollama, LM Studio, llama.cpp, vLLM, Jan) are found automatically while they run.
 - **Several ChatGPT accounts:** **Add account** on the Codex row. Each account signs in to its own Codex folder inside the data folder and works as a separate AI with its own limits. Only with subscription sign-in.
 - **Billing** (Claude Code and Codex only): **Subscription sign-in** ignores a stray `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (Claude) or `CODEX_API_KEY` (Codex) in your environment. **API key** bills per use; enter the key under API keys & local models, or the key in your environment is used.
 - Use API keys when you build something for others, use it at work or run it unattended. See [Using your accounts](../../README.md#-using-your-accounts).
@@ -98,11 +98,11 @@ Open **Agents → New agent**. The editor has:
 | Allow all ⚠ | skips permission checks | no approvals, no sandbox | yolo | every request accepted |
 
 - Hermes, API models and local models have no permission setting.
-- The app can't answer a CLI's permission questions while it runs, so pick a level that lets the agent do its job.
+- The app doesn't ask you about permissions during a run. It can't answer the permission questions that Claude Code, Codex or Gemini CLI raise themselves, and it answers an ACP agent's permission requests automatically according to the level in the table above, so pick a level that lets the agent do its job.
 - **Allow all**, and **Auto decide** on Gemini CLI and ACP agents, run commands without asking. Use them only in folders you trust.
 - **Research agents default to Auto decide.** When you type a role the app recognizes as research in a new agent, the permission switches to Auto decide, unless you have already picked a permission yourself. You can change it before saving. An agent created through the API with a research role and no permission also gets Auto decide. Existing agents and the built-in ones are not changed, and in goal mode the research turns still run read-only.
 
-**Auto-routing** considers Claude Code, Codex, OpenAI-compatible APIs and local models, plus Gemini CLI for research. Hermes and ACP agents are not candidates. Review agents go to a different AI than the builder whenever possible. The **Routing** page edits every agent's AI, model, effort and permission in one table, with **All at once:** buttons to set everyone to Auto with a profile.
+**Auto-routing** considers Claude Code, Codex, API key models (OpenAI-compatible) and local models, plus Gemini CLI for research. Build and review don't consider API key models. Hermes and ACP agents are not candidates. Review agents go to a different AI than the builder whenever possible. The **Routing** page edits every agent's AI, model, effort and permission in one table, with **All at once:** buttons to set everyone to Auto with a profile.
 
 <a id="teams"></a>
 ## 4. Teams, stages and meetings
@@ -112,7 +112,7 @@ Open **Teams → New team** (or pick a quick template).
 - **Stages** run from top to bottom. Agents in the same stage work at the same time. Up to 8 agents per stage are saved (the 9th and later are dropped when saving); a stage with no agent is removed.
 - **Stage instructions (optional)** are added to that stage's prompt.
 - **Wait for my approval after this stage** stops the run when the stage ends. The approval card offers **Approve & continue**, **Request changes** (write what to change; the stage runs again with it) and **Stop here**.
-- **Run as a meeting** appears for a stage with two or more agents: everyone writes an opinion at the same time, then the others answer in turn, and the chair concludes. Only the conclusion goes to the next stage. Settings: **Rounds** (1 to 3, default 2), **Chair** (first agent by default), **Opposer** (Auto or a participant), **Usage limit** (weighted tokens, default 1,000,000, 0 for none) and a stall check for three-round meetings with four or more participants. With three participants, two rounds take six AI calls.
+- **Run as a meeting** appears for a stage with two or more agents: everyone writes an opinion at the same time, then the others answer in turn, and the chair concludes. Only the conclusion goes to the next stage. Settings: **Rounds** (1 to 3, default 2), **Chair** (first agent by default), **Opposer** (Auto or a participant), **Usage limit** (weighted tokens, default 1,000,000, 0 for none) and a stall check for three-round meetings with four or more participants. With three participants, two rounds take six AI calls (a goal-mode meeting adds one judging call by the chair after round one, so up to seven, or five if everyone's stance is the same).
 - **Ladder team** and **Cross-review by default** are team switches used by goal mode.
 - New sessions use **Settings → Defaults → Default team for new sessions**. In a session, the chip at the top switches between **Teams (pipelines)** and **Chat with one agent**.
 
@@ -139,7 +139,7 @@ Turn on the **To the goal** switch below the message box and send.
 
 1. The lead turns your request into a **goal card** with acceptance criteria (up to 7), out-of-scope items, what you decide and what must not change.
 2. Nothing runs until you press **Start as is** or **Edit and start** (or **Drop it**).
-3. On the card you also choose: **Research and meet first**, **Cross-review** (one more call per check), and the way of working, team stages or **Split into task cards** (2 to 6 cards with owners; cards that don't depend on each other run at the same time).
+3. On the card you also choose: **Research and meet first**, **Cross-review** (one more call per check), and the way of working, team stages or **Split into task cards** (up to 6 cards with owners, and the lead is asked for at least 2; cards that don't wait for each other and don't share an owner or files run at the same time).
 4. At the end another team member judges each criterion. What fails goes back to the last work stage once; what is still open is your call.
 
 - Before passing 40 CLI calls the goal stops and asks whether to allow 20 more.
@@ -154,11 +154,11 @@ Turn on the **To the goal** switch below the message box and send.
 
 Attach a text document that says which AI, model and effort to use for which work, and send a short request.
 
-- The message must be **one line of up to 120 characters**, must not start with `/`, must not contain `@name`, and must **end by asking for a team**, for example "set up a team from this doc", "이 문서대로 팀 짜 줘", "按这个文档组建团队" or "このドキュメントでチームを作って". Words like "how to" or "don't" in front of it stop the match.
+- The message must be **one line of up to 120 characters**, must not start with `/`, must not contain `@name`, and must **end by asking for a team**, and is only recognized when sent from the chat while no run is going on in that session, for example "set up a team from this doc", "이 문서대로 팀 짜 줘", "按这个文档组建团队" or "このドキュメントでチームを作って". In English, words like "how to" or "don't" in front of it stop the match.
 - Attachments: `.md`, `.markdown` or `.txt`, each up to 200 KB. The first three are read, up to 60,000 characters in total (longer text is cut and the card says so). Images and PDFs are not read.
-- The lead AI (it must be signed in and able to run read-only) reads the document and shows a **team proposal card** with each agent's AI, model and effort, the document's wording, and warnings where the app had to change something (an AI that isn't signed in goes to auto-routing; a model that isn't in the list goes to the closest one).
+- The AI of the writing agent (the session team's lead, else the session's default agent, else the default agent in Settings, whichever can be used first; its AI must be signed in and runnable read-only by the app, so not Hermes) reads the document and shows a **team proposal card** with each agent's AI, model and effort, the document's wording, and warnings where the app had to change something (an AI that isn't signed in goes to auto-routing; a model that isn't in the list goes to the closest one).
 - **Permissions are never taken from the document.** Pick them per agent on the card (Default unless you change it). Instructions, skills and connectors from the document are ignored too.
-- Nothing is created until you press **Create**. **Drop it** or **Just send it** sends the message normally instead.
+- Nothing is created until you press **Create**. **Drop it** only closes the card and sends nothing; **Just send it** sends the message and the document normally instead.
 - The new team is a ladder team that asks after 2 failures.
 
 **Not covered:** the request is recognized by word rules, not by an AI, so other wording can be missed. Up to 8 agents and 8 stages.
@@ -168,22 +168,22 @@ Attach a text document that says which AI, model and effort to use for which wor
 
 A short message such as "hire another researcher" shows a **hire card** instead of starting a run.
 
-- The message must be **one line of up to 80 characters**, must not start with `/`, and must end with a hiring word: in Korean 영입·채용·고용·스카우트 (or a person word plus 추가·만들어·데려와 and so on), in English hire / recruit / add / I need + a / another / one more + agent, researcher, reviewer, developer, writer, analyst, tester, planner or organizer, and similar rules in Chinese and Japanese.
+- The message must be **one line of up to 80 characters**, must not start with `/`, and must end with a hiring word: in Korean 영입·채용·고용·스카우트 followed only by an ending like 해줘, together with a person word (에이전트, 리서처, 검수자 and so on) or a head count like 한 명 in the same sentence (weaker words like 추가·만들어·데려와 count only when the word is 에이전트 or a person word is followed by a count such as 한 명 or 하나), in English starting with hire / recruit / onboard / add / bring in / get / I need / we need and ending with a / another / one more + agent, researcher, reviewer, developer, builder, writer, analyst, tester, planner or organizer, and similar rules in Chinese and Japanese.
 - It isn't treated as hiring in goal mode, with `@name`, with attachments, or when sent as Interject now during a run.
-- The new agent copies an agent with the same role (model, permission, instructions, skills and connectors). If the session's team has that role, you can add the new agent to that stage, which changes the team for every session that uses it.
-- Nothing is created until you press **Hire**. **Not a hire — send it as it is** sends the message normally.
+- The new agent copies an agent with the same role (all its settings: AI, model, permission, instructions, skills, connectors and so on, but not the picture; only the name and role can be edited on the card). The agent copied is looked up in the session's team, then among all agents, and failing that it is the team's first agent or the default agent. If the session's team has that role, you can add the new agent to that stage, which changes the team for every session that uses it.
+- Nothing is created until you press **Hire**. **Cancel** only closes the card, and **Not a hire — send it as it is** sends the message normally.
 
 **Not covered:** word rules, not an AI, so other wording can be missed. The agent isn't added to a stage that is already full (8).
 
 <a id="schedules"></a>
 ## 9. Schedules
 
-Open **Schedules → New schedule**: name, **Team or agent**, **Instruction sent each time**, time, days (Every day, Weekdays, Weekend), optional work folder, **Schedule on**.
+Open **Schedules → New schedule**: **Schedule name**, **Team or agent**, **Instruction sent each time**, **Time**, **Days** (the **Daily**, **Weekdays** and **Weekends** buttons also set them), **Work folder (optional)**, **Schedule on**.
 
 - **Where results go:** **New session each time** or **Continue the same session** (only while the target and folder stay the same).
 - Schedules use this PC's clock and run only while the app (server) is running. A time missed while the app was off is skipped and shown as missed, unless **Run a missed time once when the app opens** is on. Up to 10 minutes late still counts as on time.
 - If the previous run hasn't finished (waiting for approval counts), that time is skipped.
-- **Run now** runs it at once after a confirmation.
+- **Run now** runs it at once after a confirmation that it uses AI usage. If the previous run hasn't finished, it is skipped this time too.
 
 **Not covered:** scheduled runs can't use goal mode, can't ask you questions, don't wait for a limit to reset, and always use the empty browser. An AI that used up its daily budget skips that time (Run now ignores the budget). With two apps on one data folder only one runs schedules.
 
@@ -193,7 +193,7 @@ Open **Schedules → New schedule**: name, **Team or agent**, **Instruction sent
 Open **Kanban board**. A card is a task, not a session: **To do** text, **Details (optional)**, **Team or agent** and an optional work folder.
 
 - **Hand over** creates a new session for the card and starts it.
-- Columns follow the session's state: **To do** (no session), **In progress** (running), **Needs a look** (waiting for approval, paused, finished, failed or stopped). A card goes to **Done** only when you press **Done**.
+- Columns follow the session's state: **To do** (no session), **In progress** (running), **Needs a look** (waiting for approval, paused, finished, failed or stopped). Whether a card goes to **Done** is up to you: press **Done** on a card in **Needs a look**, or drag the card into the **Done** column (not while it is working).
 - Dragging works for To do → In progress (hand over, after a confirmation), any column → Done, and Done → another column (reopen; the column then follows the session's state).
 - **Hand over again** creates another new session. Deleting a card leaves its session.
 
@@ -204,16 +204,16 @@ Open **Kanban board**. A card is a task, not a session: **To do** text, **Detail
 
 **Watch sessions** shows the Claude Code and Codex sessions you run yourself in a terminal, drawn in the village.
 
-- It reads only the end of each CLI's own log files (Claude Code under `~/.claude/projects`, Codex under `~/.codex/sessions`) and never runs the CLI, so it uses no usage.
-- It shows the project folder name, the CLI, the state and a short description (file names only, the program name of a command only, common token patterns masked). Up to 12 sessions at a time.
+- It reads only the end of each CLI's own log files (Claude Code under `~/.claude/projects`, Codex under `~/.codex/sessions`) (plus the start of each file once, to find its work folder) and never runs the CLI, so it uses no usage.
+- It shows the project folder name, the CLI, the model, the state and a short description. The description is the last line the AI was writing (its last 70 characters) or a tool name with a file name (only the program name for a command); common token patterns are masked, but not every secret is caught. Up to 12 sessions at a time, with a note of how many are hidden beyond that.
 - It runs while the page is open and stops a minute after you leave.
 
-**Not covered:** Gemini CLI, Antigravity, other ACP agents and extra Codex accounts aren't shown. Log formats can change between CLI versions; unknown lines are skipped. The empty-page text says "last 10 minutes", but the code follows files changed in the last 30 minutes.
+**Not covered:** Gemini CLI, Antigravity, other ACP agents and extra Codex accounts aren't shown. Log formats can change between CLI versions; unknown lines are skipped.
 
 <a id="feed"></a>
 ## 12. Session feed
 
-**Session feed** (top of the menu) lists every session's finishes, questions and blocks. **Running now** sessions stay on top (those waiting for you first); **Recent** below, newest first. Click a row to open the session.
+**Session feed** (top of the menu) lists every session's finishes, questions and blocks. **Running now** sessions stay on top (those waiting for you first); **Recent activity** below, newest first. Click a row to open the session.
 
 How it differs from **Needs you** in the sidebar: Needs you shows only what waits for you, hides the session you have open, hides results once opened or after a day, and hides itself while you search. The feed keeps what you have seen and also shows sessions that are working.
 
@@ -252,7 +252,7 @@ Each agent keeps short notes on its role, in **📒 Role notes** at the bottom o
 
 - **What this role does** (up to 8 lines) and items of four kinds: method, pitfall, criterion, tool use. An item can be limited to local models.
 - In a session, select text in an agent's answer and right-click → **Add to role notes** (up to 400 characters, added as a method).
-- Your own items are confirmed at once and go into the next runs (up to 2,000 characters of confirmed items in total). Items from elsewhere wait as drafts: **Accept**, **Accept all drafts** or discard. A draft count chip appears on the agent card and in the session's right panel.
+- Your own items are confirmed at once and go into the next runs. Each run gets at most 2,000 characters of items (item text plus the source address); beyond that the app picks items that share words with the request first, then those recorded as having helped, then the most recent, and tells the agent how many it left out (confirmed items themselves can pile up beyond that). Items from elsewhere wait as drafts: **Accept**, **Accept all drafts** or discard. A draft count chip appears on the agent card and in the session's right panel.
 - **Recent changes** can be undone, unless the same item changed again afterwards. Items are archived, not deleted.
 
 **Not covered:** the app doesn't write drafts by itself yet; drafts come only through the API.
@@ -263,7 +263,7 @@ Each agent keeps short notes on its role, in **📒 Role notes** at the bottom o
 Turn on **Use a web browser** in a Claude Code or Codex agent's editor. The agent can open pages, click, type and take screenshots through Microsoft's Playwright MCP server (a pinned version, started by your CLI with `npx`, with the tools that run arbitrary code removed).
 
 - It is attached only with **Allow file edits**, **Auto decide** or **Allow all**. With auto-routing it is attached only when the run lands on Claude Code or Codex.
-- **Settings → Defaults:** a global switch, **Browser mode** (Auto, Real browser, Empty browser, Aside), the browser for the real mode (Chrome or Edge), and allowed origins.
+- **Settings → Defaults:** a global switch (**Use a web browser**), **Browser mode** (**Auto**, **Real browser**, **Empty browser**, **Aside**), **Browser for the real browser mode** (Auto (Chrome first), Chrome, Edge), and **Allowed origins** (they don't apply to Aside). Aside is attached only to agents whose permission is **Allow all**.
 - **Real browser** uses an app-only profile of your installed Chrome or Edge. Sign in to sites beforehand with **Open the browser to sign in**. **Delete profile** clears it.
 - Screenshots show in the **Browser** tab of the session's right panel (the latest 20; not live video).
 
@@ -281,20 +281,20 @@ A room lets agents Office Crew doesn't start, such as Claude Code or Codex in a 
 **Claude Code: Copy Claude Code command.** It copies a command like this:
 
 ```
-claude mcp add --scope local --env OFFICE_CREW_ROOM_CODE=<code> --transport stdio office-crew-room-xxxx -- <node> <office-crew.js> room --port 4317
+claude mcp add --scope local --env OFFICE_CREW_ROOM_CODE=<code> --transport stdio office-crew-room-xxxx-yyyy -- <node> <office-crew.js> room --port 4317
 ```
 
-Run it in a terminal in the folder the agent works in. On Windows, use Command Prompt: whether PowerShell passes `--` through unchanged wasn't checked. With `--scope local` the server is added only for that folder and only for you, and is stored in `~/.claude.json`, not in a `.mcp.json` that gets committed. The join code is in the command, so it can stay in your shell history. When you copy again, first remove the old entry with `claude mcp remove office-crew-room-xxxx` in that folder.
+Run it in a terminal in the folder the agent works in. On Windows, use Command Prompt: whether PowerShell passes `--` through unchanged wasn't checked. With `--scope local` the server is added only for that folder and only for you, and is stored in `~/.claude.json`, not in a `.mcp.json` that gets committed. The join code is in the command, so it can stay in your shell history. When you copy again, first remove the old entry with `claude mcp remove office-crew-room-xxxx-yyyy` in that folder. If the path where the app lives has `%`, `$`, `` ` `` or a quote, a shell could read the path differently, so the app doesn't make the command and asks you to put "Copy join command" (JSON) into Claude Code's MCP settings instead.
 Source: [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp), checked 2026-12-08 (`claude mcp add [options] <name> -- <command> [args...]`, `--env`, `--scope local`).
 
 **Codex: Copy Codex settings.** It copies a `config.toml` entry like this:
 
 ```toml
-[mcp_servers.office-crew-room-xxxx]
+[mcp_servers.office-crew-room-xxxx-yyyy]
 command = "<node>"
 args = ["<office-crew.js>", "room", "--port", "4317"]
 
-[mcp_servers.office-crew-room-xxxx.env]
+[mcp_servers.office-crew-room-xxxx-yyyy.env]
 OFFICE_CREW_ROOM_CODE = "<code>"
 ```
 
@@ -307,13 +307,13 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 
 **Keep these in mind**
 
-- Don't put the entry in the user-wide settings of a CLI Office Crew also runs (Claude Code, Codex): the room tools could then attach to the app's own runs of that CLI. The app blocks them in its Claude runs but not in Codex or other CLIs. The same applies if the app runs Codex in a folder where you put the Codex entry.
-- The join code works only for that room and participant, the app keeps only its hash, and **Disconnect** stops it at once.
+- Don't put the entry in the user-wide settings of a CLI Office Crew also runs (Claude Code, Codex): the room tools could then attach to the app's own runs of that CLI. The app removes them from its Claude runs, and in its Codex runs, when the detected Codex is 0.172.0 or later, it passes `-c mcp_servers.<name>={command="office-crew-room-off",enabled=false}` for every room server name so that server stays off (checked in the Codex 0.172.0 source, not yet with a real Codex; `enabled=false` alone makes reading the config fail for a name the config doesn't have, so a placeholder command that never starts goes with it). With an unknown or older Codex version, and in other CLIs, the app doesn't block them. So it's safer not to put the Codex entry above in a folder the app will use Codex in.
+- The join code works only for that room and participant, the app doesn't store the whole code, only its hash and last 4 characters, and **Disconnect** stops it at once.
 - Outside agents can accept a task, ask you a question with choices and report a result. A report shows as "Reported (unverified)".
 - App agents answer in a room only when you press **Have it reply** or **Have it draft a task**; that run is read-only.
 - The app can't wake an outside agent; tell it yourself to check the room.
 
-**Cloud-only AI services can't join.** A room works through a tool process started on this PC by an MCP client that runs here, so a service that runs only in the cloud has no way in. To work with such an AI, connect it inside the app instead: as an OpenAI-compatible profile (Settings → API keys & local models) if it offers an API, or as an ACP agent if it has an ACP-compatible local CLI.
+**Cloud-only AI services can't join.** A room works through a tool process started on this PC by an MCP client that runs here, so a service that runs only in the cloud has no way in. To work with such an AI, connect it inside the app instead: by adding a profile in the **API key models (OpenAI-compatible)** card (**Settings → API keys & local models**) and picking it as the agent's **API profile** if it offers an API, or as an ACP agent if it has an ACP-compatible local CLI.
 
 **Not covered:** checked only with stand-in CLIs and a stand-in MCP client, not with a real Claude Code or Codex. Details: [decision 0035](../decisions/0035-rooms-for-outside-agents.md).
 
@@ -321,12 +321,12 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 ## 18. Usage, limits and saving
 
 - The **Usage** page shows account limits, today's usage, and totals by AI and by agent: weighted tokens (new input + cache writes + output + cache reads ÷ 10), cost when the CLI reports it, calls and cache hit rate. Weighted tokens are not a price list.
-- **Limits:** Claude's 5-hour and weekly windows and Codex's weekly window, with the time until reset. They appear only after a run on that AI. The small indicator at the bottom right of every page except Usage shows each AI's fullest window (colors change at 60% and 90%).
-- A `*` next to a usage number means only part of it was counted; point at it to see why. For example, when a resumed Codex conversation's earlier total isn't known, that answer's share isn't counted.
+- **Limits:** the 5-hour and weekly windows that Claude and Codex report, with the time until reset. Claude's appear only after a run on that AI. For Codex the app reads the limit lines in Codex's own recent session records (`~/.codex/sessions`) when it starts and when it runs Codex, never its sign-in files. The small indicator at the bottom right of every page except Usage shows each AI's fullest window (colors change at 60% and 90%).
+- A `*` next to a usage number on the session page (the line under an answer, the session total in the run bar, and the agent cards and Usage tab in the right panel; not on the Usage page in the left menu) means only part of it was counted; point at it to see why. For example, Claude's sub-agent usage may be missing, and when a resumed Codex conversation's earlier total isn't known, or the Codex version changed in between, that answer's share isn't counted.
 - **Routing page:**
   - **Automatic handoff** (on by default) moves work to an AI with headroom when one hits its limit. **Avoid in advance at** (95% by default) skips AIs above it before a run starts.
   - **Subscription cap** (90% by default; off, 70 to 100): a goal asks before starting new work when its AI is above it. Ordinary runs don't ask.
-  - **Wait for a limit that resets soon** (0 to 30 minutes), a daily budget (off by default), and one automatic retry after a temporary outage.
+  - **Wait for a limit that resets soon** (minutes, 0 to 30, default 0 which is off; it applies to an AI you picked yourself and needs automatic handoff on), **Daily budget** (off by default), and **Retry a temporary outage once** (on by default: a goal's work step or card that ends on a network, timeout or server error is retried once).
 - **Saving:** **Settings → Defaults → How much text is handed on → Lean** hands on half the recent conversation, the research note as a file with a summary, only the last stage's result in full (earlier ones cut to their last 1,500 characters), and runs small read-only writing turns in Claude's or Codex's light mode. Answers may get worse.
 - **Auto profiles:** Economy moves the model down a grade, Best uses the top grade.
 
@@ -339,7 +339,7 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 
 - Turn on **Send approvals, finished work and failures to my phone**, pick where to send (**ntfy** or **Webhook**), enter the address and press **Send a test**.
 - A notification goes out when a run starts waiting (approval, goal verdict, call cap, limit wait, subscription cap, a fork or another decision), finishes or fails. The same state of the same run is sent once.
-- It contains only a title and the team or agent name, never the session title or the conversation. A webhook body carries both `text` (Slack) and `content` (Discord).
+- It contains only a status title (such as approval needed, finished, failed) and the team or agent name ("Office Crew" if there is none), never the session title or the conversation. A webhook body carries `title`, `message`, `status`, and the same text as both `text` (Slack) and `content` (Discord).
 - **Desktop notifications** on the same tab show only while the window is in the background, and also cover agent questions.
 
 **Not covered:** no email or SMS. Agent questions don't go to the phone. A failed send isn't retried. There is no field for an auth header.
@@ -355,10 +355,10 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 <a id="trouble"></a>
 ## 21. Troubleshooting
 
-**"Sign-in expired" or "not logged in".** When a Claude Code or Codex run on a subscription fails because the sign-in expired, the error comes with a hint in your UI language and the app checks that AI's sign-in again. Such a run isn't retried by resuming the conversation and isn't recorded as a repeated failure in project memory.
+**"Sign-in expired" or "not logged in".** When a Claude Code or Codex run on a subscription sign-in fails with a sign-in error, a hint in your UI language is put in front of the error and the original error follows it unchanged. The app checks that AI's install and sign-in status again (not more than once in 30 seconds per AI). Such a run isn't retried in a new conversation on the assumption that resuming broke, and isn't recorded as a repeated failure in project memory. An error the CLI only printed to its error output (stderr), not in its result, counts as a sign-in error only with a phrase the CLI itself writes (such as telling you to run `/login`). A line such as "401 Unauthorized" printed there by a connector (MCP server) doesn't add the hint, and retries and failure records work as usual.
 
-- Claude Code: run `claude auth login` in a terminal (or press Log in in Settings and type `/login`), then send again. `claude auth login` is listed in the [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) (checked 2026-12-08).
-- Codex: run `codex login` in a terminal. For an extra ChatGPT account, press Log in on that account's row in **Settings → AI accounts**. Then send again.
+- First, press **Log in** on that AI's row in **Settings → AI accounts**, press **Recheck**, then send again. For an extra ChatGPT account, press **Log in** on that account's row.
+- To do it in a terminal yourself, run `claude auth login` for Claude Code or `codex login` for Codex. Both commands are in the official documentation: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), [Codex CLI reference](https://developers.openai.com/codex/cli/reference) (checked 2026-12-08).
 - In API key mode and for other AIs the original error is shown unchanged. The texts that count as a sign-in error were taken from documentation and source, not seen from a real CLI.
 
 **The port is already in use.** Office Crew doesn't move to another port. It prints that the port is in use, opens a window at that address (unless `--no-open`) and exits, assuming Office Crew is already running there. If another program uses the port, start with `--port <n>`.

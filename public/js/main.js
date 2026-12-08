@@ -1,5 +1,5 @@
 // 앱 뼈대: 사이드바(세션·메뉴) + 메인 화면 라우팅 + 오른쪽 패널 + 토스트 + 단축키
-import { render } from 'preact';
+import { render, Component } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, ago } from './ui.js';
 import { state, useStore, boot, go, changed, toast, currentSession, agentById } from './state.js';
@@ -17,7 +17,7 @@ import { MemoryPage } from './views/memory.js';
 import { BodySearch } from './views/search.js'; // 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색)
 import { RoomPage } from './views/room.js';
 import { ImportModal } from './views/import.js';
-import { t, setLang } from './i18n/index.js';
+import { t, setLang, getLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
 import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
 import { closeRightPanel } from './views/session.js';
@@ -100,6 +100,14 @@ function SessionItem({ s }) {
   </div>`;
 }
 
+// 목록 한 줄: 세션 값(바뀌면 새 객체로 온다)·지금 보는 세션인지·도는 중인지·시각 글·언어가 그대로면 다시 그리지 않는다.
+// 세션이 많으면 스트리밍 델타마다 목록 전체를 다시 그리던 비용이 컸다(결정 0041). 줄 안의 더보기 메뉴는 제 상태로 다시 그린다
+class SessionRow extends Component {
+  shouldComponentUpdate(np) { const p = this.props; return np.s !== p.s || np.on !== p.on || np.running !== p.running || np.when !== p.when || np.lang !== p.lang; }
+  render({ s }) { return html`<${SessionItem} s=${s} />`; }
+}
+const sessionRow = (s) => html`<${SessionRow} key=${s.id} s=${s} on=${state.route.view === 'session' && state.route.id === s.id} running=${state.active.has(s.id)} when=${ago(s.updatedAt)} lang=${getLang()} />`;
+
 function Sidebar() {
   const q = state.ui.search.toLowerCase();
   const list = state.sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || (s.preview || '').toLowerCase().includes(q));
@@ -118,9 +126,9 @@ function Sidebar() {
     <div class="side-search"><input placeholder=${t('세션 검색')} value=${state.ui.search} onInput=${(e) => { state.ui.search = e.target.value; changed(); }} aria-label=${t('세션 검색')} /></div>
     <div class="side-list">
       ${waiting.length > 0 && html`<div class="side-label attn-label">${t('기다리는 일')} <span class="attn-n">${waiting.length}</span></div>${waiting.map((s) => html`<${AttentionItem} key=${`attn-${s.id}`} s=${s} />`)}`}
-      ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}`}
+      ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map(sessionRow)}`}
       <div class="side-label">${t('최근')}</div>
-      ${rest.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}
+      ${rest.map(sessionRow)}
       ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('제목·미리보기에서 찾은 게 없어.') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
       ${q.trim() && html`<${BodySearch} q=${state.ui.search} />`}
     </div>

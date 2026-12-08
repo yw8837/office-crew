@@ -57,6 +57,7 @@ export class Store {
     this.meta = new Map(); // 전체 세션 목록 정보(가벼움)
     this.pinned = new Set(); // 실행 중이라 캐시에서 내리면 안 되는 세션
     this.timers = new Map();
+    this.sizes = new Map(); // 세션 id → 지난번에 쓴 파일 글자 수(스트리밍 중 저장 간격, streamDelay)
     this.indexTimer = null;
     this.onDelete = []; // 세션을 지운 뒤 부를 함수(세션 id). 브라우저 화면 폴더·기록 지우기(결정 0029)
   }
@@ -291,13 +292,19 @@ export class Store {
     this.timers.set(s.id, { due, t: setTimeout(() => this.saveSessionNow(s), delay) });
   }
 
+  // CLI 출력이 들어오는 동안의 저장 간격(결정 0041): 저장할 때마다 세션 전체를 JSON 으로 만들어 다시 쓰므로, 큰 세션은 지난번에 쓴 크기 4KB 당 1ms 로 늘린다
+  // (약 3MB 까지는 base 그대로, 15MB 면 약 3.7초, 최대 4초). 끝·멈춤·승인 같은 다른 저장은 그대로 빠르고, 끌 때는 flush 가 바로 쓴다
+  streamDelay(id, base = 800) { return Math.max(base, Math.min(4000, Math.round((this.sizes.get(id) || 0) / 4096))); }
+
   saveSessionNow(s) {
     const cur = this.timers.get(s.id);
     if (cur) clearTimeout(cur.t);
     this.timers.delete(s.id);
     if (this.closed || !this.meta.has(s.id)) return;
     try {
-      writeAtomic(path.join(this.dirs.sessions, `${s.id}.json`), JSON.stringify(s));
+      const text = JSON.stringify(s);
+      writeAtomic(path.join(this.dirs.sessions, `${s.id}.json`), text);
+      this.sizes.set(s.id, text.length);
       this.meta.set(s.id, this.#metaOf(s));
       this.#saveIndexSoon();
     } catch (e) {
@@ -313,6 +320,7 @@ export class Store {
     this.sessions.delete(id);
     this.meta.delete(id);
     this.pinned.delete(id);
+    this.sizes.delete(id);
     fs.rmSync(path.join(this.dirs.sessions, `${id}.json`), { force: true });
     // 건네려고 만든 대화 파일도 같이. 에이전트가 읽는 중이라 못 지워도 세션 삭제는 끝낸다
     try { if (this.dirs.handoff && /^[\w-]+$/.test(String(id))) fs.rmSync(path.join(this.dirs.handoff, id), { recursive: true, force: true }); } catch { /* 못 지운 폴더는 남는다(저장 공간 보고의 handoff 크기에 잡힌다) */ }

@@ -19,8 +19,8 @@
 ## 폴더 구조
 ```
 bin/office-crew.js            실행기(서버 + 앱 창)
-server/index.js             HTTP 라우팅, 정적 파일, 보안
-server/store.js             JSON 저장소(원자적 쓰기, 디바운스). 켤 때 옛 데이터 이전 처리(없앤 데모 팀·데모 에이전트 정리는 한 번만, 결정 0021)
+server/index.js             HTTP 라우팅, 정적 파일(앱 셸이 화면 파일을 버전 태그 붙은 주소 /v/<태그>/... 로 받아 1년 캐시, 정적 모듈 modulepreload 는 서버가 켤 때 비동기로 미리 만든다. 태그 없는 주소는 ETag, 결정 0041), 보안
+server/store.js             JSON 저장소(원자적 쓰기, 디바운스. CLI 출력이 들어오는 동안은 큰 세션일수록 저장 간격을 늘린다: streamDelay, 결정 0041). 켤 때 옛 데이터 이전 처리(없앤 데모 팀·데모 에이전트 정리는 한 번만, 결정 0021)
 server/bus.js               SSE 이벤트 허브
 server/orchestrator.js      실행(run) 엔진: 단계 진행, 병렬, 승인 게이트, 개입
 server/ask.js               에이전트가 사용자에게 묻기: 답 끝의 oc-ask 블록 읽기, 답을 돌려주는 글(결정 0009)
@@ -74,6 +74,7 @@ public/js/office/*.js       사무실 렌더러(독립 모듈)
 public/css/*.css
 test/*.test.js              node:test
 test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023)
+test/measure/speed*.js      속도 실측(npm run bench:speed, 테스트 목록 밖. 합성 데이터 10·100·500 세션, 가짜 CLI·가상 팀, 설치된 Chrome·Edge 를 임시 프로필로 띄워 CDP 로 잰다. 결정 0041)
 ```
 
 ## 데이터 모델

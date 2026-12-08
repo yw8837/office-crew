@@ -501,6 +501,8 @@ test('예약 실행(사람이 안 보는 실행): 진짜 브라우저·Aside 를
     let r = await runOnce(a, 'BROWSE 열어 봐', { schedule: 'sch-test' });
     assert.equal(r.msg.browserMode, 'isolated');
     assert.deepEqual(claudeMcp(r.log)[BROWSER_KEY].args.slice(2, 4), ['--isolated', '--headless']);
+    assert.equal(claudeMcp(r.log)[BROWSER_KEY].args.includes('--config'), false, '예약 실행에는 실시간 보기 설정 파일(디버깅 포트)도 없다(결정 0040, 설정은 기본 켬)');
+    assert.equal(t.app.store.settings.browserLive, undefined, '실시간 보기 설정은 기본값(켬) 그대로');
     assert.deepEqual(notices(r.msg), [{ text: NOTE(ISO, UNATT), quiet: true }]);
     assert.equal(lock().busy, null);
     await put({ browserMode: 'aside' });

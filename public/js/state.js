@@ -12,7 +12,7 @@ export const state = {
   noteDrafts: {}, // 에이전트 id → 역할 노트의 받지 않은 초안 수(bootstrap 과 notes 이벤트)
   sessionData: {}, // id → 전체 세션
   live: {}, // sessionId → agentId → 상태
-  browserLive: {}, // sessionId → { on, agentId }: 지금 볼 수 있는 진짜 브라우저 실시간 화면(결정 0040)
+  browserLive: {}, // sessionId → { on, agentId, reason }: 지금 볼 수 있는 진짜 브라우저 실시간 화면(결정 0040). reason: 진짜 브라우저 호출인데 포트를 안 붙인 까닭('unasked')
   route: { view: 'session', id: null },
   ui: { right: localStorage.getItem('ui.right') !== '0', inspector: null, toasts: [], modal: null, search: '' },
 };
@@ -223,7 +223,7 @@ function handle(type, d) {
     case 'skins': state.skins = d; break;
     case 'schedules': state.schedules = d; break;
     case 'watch': state.watch = d; break;
-    case 'browserLive': state.browserLive = { ...state.browserLive, [d.sessionId]: { on: !!d.on, agentId: d.agentId || null } }; break;
+    case 'browserLive': state.browserLive = { ...state.browserLive, [d.sessionId]: { on: !!d.on, agentId: d.agentId || null, reason: d.reason || null } }; break;
     case 'tasks': state.tasks = d; break;
     case 'skillKo': toast(d.saved ? t('스킬 설명 {n}개를 한글로 저장했어. 남은 것 {left}개.', { n: d.saved, left: d.missing }) : d.failed ? t('스킬 설명 번역이 끝나지 못했어. 세션을 확인해줘.') : t('번역 결과를 읽지 못했어. 세션의 답을 확인해줘.'), d.saved ? 'ok' : 'error'); break;
     case 'settings': state.settings = d; applyTheme(); applyLang(); break;

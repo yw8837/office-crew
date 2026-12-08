@@ -868,7 +868,6 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
     Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034), 실시간 보기(결정 0040). 잘못된 값은 400
-    if (b.browserLive === false) orch.browserLive.dropViewers(); // 끄면 보고 있던 실시간 화면도 바로 닫는다(이미 열린 디버깅 포트는 그 호출이 끝날 때 닫힌다)
     if ('desktopNotify' in b) b.desktopNotify = b.desktopNotify === true;
     if ('phoneNotify' in b) b.phoneNotify = b.phoneNotify === true;
     if ('phoneType' in b) b.phoneType = b.phoneType === 'webhook' ? 'webhook' : 'ntfy';
@@ -905,6 +904,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const langChanged = 'lang' in b && b.lang !== cur.lang;
     store.settings = { ...cur, ...b };
     store.saveSettings();
+    // 실시간 보기를 끄면(결정 0040) 검증이 다 지나 저장한 뒤에 보던 화면을 닫는다. 이미 열린 디버깅 포트는 그 호출이 끝날 때 닫히고, 그 뒤의 호출(같은 답의 다음 호출 포함)은 포트를 열지 않는다
+    if (b.browserLive === false) orch.browserLive.dropViewers();
     bus.emit('settings', publicSettings());
     if ('dailyBudget' in b || 'dailyBudgetPercent' in b) bus.emit('cooldown', orch.restingList());
     if (acpChanged) { delete providers.modelCache.acp; providers.refresh('acp').then(() => bus.emit('providers', providers.list())).catch(() => {}); }

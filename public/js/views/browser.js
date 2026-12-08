@@ -100,10 +100,13 @@ function LiveFrame({ sid, agentId }) {
   </div>`;
 }
 
-// 탭 위의 안내 한 줄: 지금 실시간 화면이 있으면 그것, 아니면 마지막 방식에 맞는 까닭(결정 0040)
-function shotNote(s, live) {
+// 탭 위의 안내 한 줄: 지금 실시간 화면이 있으면 그것, 아니면 마지막 방식에 맞는 까닭(결정 0040).
+// reason: 지금 도는 진짜 브라우저 호출에 포트를 붙이지 않은 까닭(서버 browserLive 의 reason). 없으면 브라우저를 쓴 마지막 답에 남은 것(liveOff)
+function shotNote(s, live, reason) {
   if (live) return t('위는 지금 브라우저의 실시간 화면이야(이 탭을 보는 동안만 받아 오고 1초에 몇 번 바뀌어). 에이전트가 찍은 화면은 아래에 남아.');
-  const mode = (s.messages || []).filter((m) => m.browserMode).at(-1)?.browserMode;
+  const last = (s.messages || []).filter((m) => m.browserMode).at(-1);
+  const mode = last?.browserMode;
+  if (state.settings.browserLive !== false && (reason || (mode === 'profile' && last.liveOff)) === 'unasked') return t('에이전트가 찍은 화면이야(실시간 아님). 이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.');
   if (mode === 'aside') return t('Aside 브라우저는 실시간 화면도 안 돼: 앱이 붙지 않는 Aside 의 브라우저야.');
   if (mode === 'isolated') return t('에이전트가 찍은 화면이야(실시간 아님). 빈 브라우저 방식은 실시간 화면이 안 돼: Playwright MCP 가 창 없는 브라우저를 임시 폴더에 띄워서 앱이 붙을 포트를 안전하게 알 수 없어.');
   if (state.settings.browserLive === false) return t('에이전트가 찍은 화면이야(실시간 아님). 실시간 보기는 설정 → 기본값에서 꺼져 있어.');
@@ -119,9 +122,9 @@ export function BrowserTab({ s }) {
   useEffect(() => { markSeen(s.id, latest?.at || 0); }, [s.id, latest?.at]);
   useEffect(() => { setPick(null); setBig(false); }, [s.id]);
   // 탭을 열 때 지금 상태를 한 번 읽는다(그 뒤로는 browserLive 이벤트로 바뀐다)
-  useEffect(() => { get(`/api/browser-live/${encodeURIComponent(s.id)}`).then((d) => { state.browserLive = { ...state.browserLive, [s.id]: { on: !!d.on, agentId: d.agentId || null } }; changed(); }, () => {}); }, [s.id]);
+  useEffect(() => { get(`/api/browser-live/${encodeURIComponent(s.id)}`).then((d) => { state.browserLive = { ...state.browserLive, [s.id]: { on: !!d.on, agentId: d.agentId || null, reason: d.reason || null } }; changed(); }, () => {}); }, [s.id]);
   const lv = state.settings.browserLive !== false && state.browserLive[s.id]?.on ? state.browserLive[s.id] : null;
-  const note = html`<div class="small muted bshot-note">${shotNote(s, !!lv)}</div>`;
+  const note = html`<div class="small muted bshot-note">${shotNote(s, !!lv, state.browserLive[s.id]?.reason || null)}</div>`;
   const liveBox = lv && html`<${LiveFrame} sid=${s.id} agentId=${lv.agentId} />`;
   // Aside 방식(결정 0034)은 출력 폴더가 없어서 화면을 기록하지 않는다
   const asideNote = (s.messages || []).some((m) => m.browserMode === 'aside') && html`<div class="muted small">${t('Aside 브라우저로 붙인 실행은 화면을 기록하지 않아(출력 폴더가 없어).')}</div>`;
@@ -270,8 +273,8 @@ export function BrowserSettings({ save }) {
       <${ProfileBox} st=${st} load=${load} picked=${picked} />
     </div>
     <div class="field"><div class="row"><${Toggle} checked=${s.browserLive !== false} onChange=${(v) => save({ browserLive: v })} title=${t('진짜 브라우저 실시간 보기')} /><b>${t('진짜 브라우저 실시간 보기')}</b></div>
-      <div class="hint">${t('진짜 브라우저 방식으로 에이전트가 브라우저를 쓰는 동안, 세션 오른쪽 패널의 "브라우저" 탭을 보고 있으면 그 화면을 1초에 몇 번씩 보여 줘. 빈 브라우저·Aside 방식에는 안 돼. 화면을 눌러 직접 조작하는 기능은 없어.')}</div>
-      <div class="hint bswitch-perm">${t('보안: 켜 두면 그 브라우저가 이 PC 안에서만(127.0.0.1) 받는 원격 디버깅 포트를 호출이 끝날 때까지 열어 둬(탭을 안 봐도). 그동안 이 PC 의 다른 프로그램(이 PC 의 다른 사용자 계정에서 도는 것 포함)이 그 포트로 브라우저에 붙어 로그인된 사이트를 다룰 수 있어. 이 PC 를 다른 사람과 같이 쓰면 꺼 둬.')}</div>
+      <div class="hint">${t('진짜 브라우저 방식으로 에이전트가 브라우저를 쓰는 동안, 세션 오른쪽 패널의 "브라우저" 탭을 보고 있으면 그 화면을 1초에 몇 번씩 보여 줘. 권한이 읽기 전용·파일 편집 허용인 에이전트에서만 돼(읽기 전용에는 브라우저가 안 붙으니 실제로는 파일 편집 허용일 때야). 자동 판단·전부 허용 에이전트는 명령을 묻지 않고 돌릴 수 있어서 디버깅 포트를 열지 않아. 빈 브라우저·Aside 방식에는 안 돼. 화면을 눌러 직접 조작하는 기능은 없어.')}</div>
+      <div class="hint bswitch-perm">${t('보안: 켜 두면 그 브라우저가 이 PC 안에서만(127.0.0.1) 받는 원격 디버깅 포트를 호출이 끝날 때까지 열어 둬(탭을 안 봐도). 그동안 명령을 실행할 수 있는 에이전트와 이 PC 의 다른 프로그램(다른 사용자 계정에서 도는 것 포함)이 그 포트로 브라우저에 붙어, 로그인된 사이트를 다루고 로그인 쿠키를 평문으로 가져갈 수 있어. 앱이 막아 둔 도구(페이지에서 스크립트 실행, 요청 자세히 보기)도 그 포트로는 막히지 않아. 이 PC 를 다른 사람과 같이 쓰거나 이게 걱정되면 꺼 둬.')}</div>
     </div>
     ${picked === 'aside' && html`<div class="field"><div class="row"><${Toggle} checked=${s.asideSignedIn === true} onChange=${(v) => save({ asideSignedIn: v })} title=${t('Aside 에 로그인된 내 계정 쓰기')} /><b>${t('Aside 에 로그인된 내 계정 쓰기')}</b></div>
       <div class="hint bswitch-perm">${t('켜면 시크릿 창(--incognito) 없이 열려서, Aside 에 로그인된 내 계정들로 에이전트가 행동할 수 있어. 꺼 두면 로그인 없는 시크릿 창이야.')}</div></div>`}

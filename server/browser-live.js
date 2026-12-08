@@ -19,6 +19,13 @@ const CALL_MS = 10000;
 const VIEWERS_MAX = 6; // 앱 전체에서 동시에 여는 스트림 수
 const BOUNDARY = 'ocliveframe';
 
+// 명령을 묻지 않고 돌릴 수 있는 권한 단계인가(결정 0040 개정, 사용자 결정): 그런 실행에는 디버깅 포트를 붙이지 않는다. 앱의 권한 값으로 본다.
+// 공급자마다 CLI 인자는 달라도(Claude 의 --permission-mode auto·--dangerously-skip-permissions, Codex 의 --dangerously-bypass-approvals-and-sandbox,
+// ACP 의 묻지 않고 다 허락) 모두 앱 값 auto·full 에서 나온다. 포트를 붙여도 되는 것은 사용자가 정한 두 단계뿐: 읽기 전용(plan)·파일 편집 허용(edit).
+// 그 밖(기본 default·자동 판단 auto·전부 허용 full·모르는 값)은 셸을 주는지 확인하지 않았거나 주는 단계라 true(안전 쪽). 기본은 브라우저 자체가 안 붙는 단계(결정 0029)라 지금은 결과가 같다
+const LIVE_PERMS = ['plan', 'edit'];
+export const mayRunUnasked = (permission) => !LIVE_PERMS.includes(permission);
+
 // 이번 CLI 호출의 Playwright MCP 설정 파일(앱 임시 폴더, 호출을 준비할 때 쓰고 그 답이 끝나면 지운다). 브라우저 인자 하나만 담는다. → 경로 또는 null
 export function writeLiveConfig(tmpDir) {
   try {
@@ -32,11 +39,20 @@ export function writeLiveConfig(tmpDir) {
 // 브라우저가 프로필 폴더에 적은 포트(첫 줄)와 브라우저 끝점 경로(둘째 줄). 이 호출이 시작된 뒤(since) 쓰인 보통 파일만 믿는다. → { port, path } 또는 null
 export function readActivePort(dir, since = 0) {
   const f = path.join(String(dir || ''), ACTIVE_PORT);
+  const ok = (st) => st.isFile() && st.size <= 512 && st.mtimeMs >= since - 2000;
+  // 먼저 lstat 으로 링크를 거른다(윈도우에는 O_NOFOLLOW 가 없다). 그다음 연 파일 자체를 fstat 으로 다시 보고(그사이 바뀌어도) 512바이트만 읽는다.
+  // O_NONBLOCK: 그사이 이름 있는 파이프로 바뀌었어도 여는 데서 멈추지 않는다(보통 파일에는 영향 없음)
   let st;
   try { st = fs.lstatSync(f); } catch { return null; }
-  if (!st.isFile() || st.size > 512 || st.mtimeMs < since - 2000) return null;
+  if (!ok(st)) return null;
+  let fd;
+  try { fd = fs.openSync(f, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0)); } catch { return null; }
   let txt;
-  try { txt = fs.readFileSync(f, 'utf8'); } catch { return null; }
+  try {
+    if (!ok(fs.fstatSync(fd))) return null;
+    const buf = Buffer.alloc(512);
+    txt = buf.subarray(0, fs.readSync(fd, buf, 0, 512, 0)).toString('utf8');
+  } catch { return null; } finally { try { fs.closeSync(fd); } catch { /* 이미 닫힘 */ } }
   const [p = '', w = ''] = txt.split(/\r?\n/).map((x) => x.trim());
   const port = Number(p);
   if (!/^\d{1,5}$/.test(p) || port < 1 || port > 65535 || !/^\/devtools\/browser\/[\w-]{1,80}$/.test(w)) return null;
@@ -47,7 +63,9 @@ export function readActivePort(dir, since = 0) {
 class WsConn {
   constructor(socket, head) {
     this.socket = socket;
-    this.buf = head?.length ? Buffer.from(head) : Buffer.alloc(0);
+    // 받은 조각은 배열에 쌓아 두고(have: 합친 길이), 틀 하나에 필요한 길이가 다 찼을 때만 한 번 합친다(큰 메시지에서 조각마다 다시 합치지 않게)
+    this.chunks = head?.length ? [Buffer.from(head)] : [];
+    this.have = head?.length || 0;
     this.parts = [];
     this.size = 0;
     this.closed = false;
@@ -58,31 +76,53 @@ class WsConn {
     socket.on('data', (d) => this.#data(d));
     socket.on('close', () => this.#end());
     socket.on('error', () => this.#end());
-    if (this.buf.length) setImmediate(() => this.#data(Buffer.alloc(0)));
+    if (this.have) setImmediate(() => this.#data(Buffer.alloc(0)));
+  }
+
+  // 앞 n 바이트(틀 머리, 14바이트 이하)를 본다. 첫 조각이 짧을 때만 필요한 만큼 작게 합친다
+  #peek(n) {
+    if (this.chunks[0].length >= n) return this.chunks[0];
+    const list = [];
+    let got = 0;
+    for (const c of this.chunks) { list.push(c); got += c.length; if (got >= n) break; }
+    return Buffer.concat(list, Math.min(got, n));
+  }
+
+  // 앞 n 바이트를 떼어 새 버퍼 하나로(이때 한 번만 합친다)
+  #take(n) {
+    const list = [];
+    let got = 0;
+    while (got < n) {
+      const c = this.chunks[0];
+      if (got + c.length <= n) { list.push(c); got += c.length; this.chunks.shift(); } else { list.push(c.subarray(0, n - got)); this.chunks[0] = c.subarray(n - got); got = n; }
+    }
+    this.have -= n;
+    return Buffer.concat(list, n);
   }
 
   #data(d) {
     if (this.ended) return;
-    if (d.length) this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    if (d.length) { this.chunks.push(d); this.have += d.length; }
     for (;;) {
-      if (this.buf.length < 2) return;
-      const b0 = this.buf[0];
-      const b1 = this.buf[1];
+      if (this.have < 2) return;
+      const h = this.#peek(Math.min(this.have, 14));
+      const b0 = h[0];
+      const b1 = h[1];
       let len = b1 & 0x7f;
       let off = 2;
-      if (len === 126) { if (this.buf.length < 4) return; len = this.buf.readUInt16BE(2); off = 4; } else if (len === 127) {
-        if (this.buf.length < 10) return;
-        if (this.buf.readUInt32BE(2) !== 0) { this.close(); return; }
-        len = this.buf.readUInt32BE(6);
+      if (len === 126) { if (h.length < 4) return; len = h.readUInt16BE(2); off = 4; } else if (len === 127) {
+        if (h.length < 10) return;
+        if (h.readUInt32BE(2) !== 0) { this.close(); return; }
+        len = h.readUInt32BE(6);
         off = 10;
       }
       if (len > MSG_MAX) { this.close(); return; }
       const masked = (b1 & 0x80) !== 0; // 서버는 가리지 않지만, 가려 와도 푼다
       const body = off + (masked ? 4 : 0);
-      if (this.buf.length < body + len) return;
-      const payload = Buffer.from(this.buf.subarray(body, body + len));
-      if (masked) for (let i = 0; i < payload.length; i++) payload[i] ^= this.buf[off + (i & 3)];
-      this.buf = this.buf.subarray(body + len);
+      if (this.have < body + len) return;
+      const all = this.#take(body + len);
+      const payload = all.subarray(body);
+      if (masked) for (let i = 0; i < payload.length; i++) payload[i] ^= all[off + (i & 3)];
       const op = b0 & 0x0f;
       const fin = (b0 & 0x80) !== 0;
       if (op === 0x8) { this.close(); return; }
@@ -207,6 +247,7 @@ export class BrowserLive {
     this.retryMs = retryMs; // 브라우저가 아직 안 떴거나 끊겼을 때 다시 볼 간격
     this.gapMs = gapMs; // 프레임 사이 최소 간격(받았다는 답을 늦춰 브라우저가 다음 프레임을 늦게 보내게 한다)
     this.sources = new Map(); // 열쇠(답 id) → { key, sid, agentId, dir, since }
+    this.blocked = new Map(); // 열쇠(답 id) → { sid, agentId, reason, since }: 진짜 브라우저 호출인데 실시간 보기를 붙이지 않은 것(까닭을 탭에 한 줄로)
     this.viewers = new Map(); // 세션 → Set<{ res, busy }>
     this.links = new Map(); // 세션 → 붙은 상태
   }
@@ -217,10 +258,17 @@ export class BrowserLive {
     this.#refresh(String(sid));
   }
 
+  // 진짜 브라우저 호출인데 포트를 붙이지 않은 호출이 시작될 때(결정 0040 개정. reason 'unasked': 명령을 묻지 않고 돌릴 수 있는 권한). 끝은 end 로 같이
+  block({ key, sid, agentId, reason }) {
+    this.blocked.set(String(key), { sid: String(sid), agentId: String(agentId), reason: String(reason), since: Date.now() });
+    this.#refresh(String(sid));
+  }
+
   end(key) {
-    const src = this.sources.get(String(key));
+    const src = this.sources.get(String(key)) || this.blocked.get(String(key));
     if (!src) return;
     this.sources.delete(String(key));
+    this.blocked.delete(String(key));
     this.#refresh(src.sid);
   }
 
@@ -231,9 +279,13 @@ export class BrowserLive {
     return cur;
   }
 
+  // 실시간 화면이 있으면 그것, 없고 그 세션에 포트를 붙이지 않은 진짜 브라우저 호출이 돌고 있으면 그 까닭(가장 늦게 시작한 것)
   status(sid) {
     const c = this.#current(String(sid));
-    return c ? { on: true, agentId: c.agentId } : { on: false, agentId: null };
+    if (c) return { on: true, agentId: c.agentId };
+    let b = null;
+    for (const x of this.blocked.values()) if (x.sid === String(sid) && (!b || x.since >= b.since)) b = x;
+    return b ? { on: false, agentId: b.agentId, reason: b.reason } : { on: false, agentId: null };
   }
 
   #refresh(sid) {
@@ -256,6 +308,7 @@ export class BrowserLive {
     for (const sid of [...this.links.keys()]) this.#unlink(sid);
     for (const sid of [...this.viewers.keys()]) this.#endViewers(sid);
     this.sources.clear();
+    this.blocked.clear();
   }
 
   // GET 스트림 응답(multipart/x-mixed-replace 의 JPEG). 원천이 없으면 false(라우트가 404). 연결이 닫히면 보는 쪽에서 뺀다
@@ -363,7 +416,8 @@ export class BrowserLive {
   #attach(link, cdp, targetId) {
     link.chain = link.chain.then(async () => {
       if (link.stop || link.cdp !== cdp || targetId === link.target || !link.urls.has(targetId)) return;
-      if (link.session) { const old = link.session; link.session = null; cdp.call('Target.detachFromTarget', { sessionId: old }).catch(() => {}); }
+      // 떼는 자리에서 target 도 비운다: 새 페이지에 붙다 실패해도 "보던 페이지"가 남지 않아, 그 페이지가 다시 바뀌거나 새 페이지가 생기면 다시 붙는다
+      if (link.session) { const old = link.session; link.session = null; link.target = null; cdp.call('Target.detachFromTarget', { sessionId: old }).catch(() => {}); }
       const { sessionId } = await cdp.call('Target.attachToTarget', { targetId, flatten: true });
       if (link.stop || link.cdp !== cdp) return;
       Object.assign(link, { session: sessionId, target: targetId });

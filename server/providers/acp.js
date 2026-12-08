@@ -181,8 +181,9 @@ export async function workList(root, { ms = LIST_MS, scan = LIST_SCAN, home } = 
           if (late()) { over = true; break; } // 개수 예산(over)에 걸렸어도 이미 읽은 항목은 다룬다. 시간만 본다
           if (e.name.startsWith('.')) continue;
           let kind = e.isSymbolicLink() ? null : e.isDirectory() ? 'dir' : e.isFile() ? 'file' : null;
-          // 윈도우는 OneDrive 파일 같은 다른 재분석 지점도 링크로 알려 준다: lstat 로 진짜 링크(심볼릭 링크·정션)인지 다시 본다
-          if (e.isSymbolicLink()) {
+          // 윈도우는 OneDrive 파일 같은 다른 재분석 지점도 링크로 알려 준다: lstat 로 진짜 링크(심볼릭 링크·정션)인지 다시 본다.
+          // 폴더로 알려 온 것도 다시 본다: 윈도우의 Node 20 은 정션을 폴더로 알려 준다(CI 의 windows-latest·Node 20 에서 확인. Node 22 는 링크로 알려 준다)
+          if (e.isSymbolicLink() || e.isDirectory()) {
             try { const st = await fs.promises.lstat(path.join(abs, e.name)); kind = st.isSymbolicLink() ? null : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : null; } catch { /* 그새 사라짐 */ }
             if (late()) { over = true; break; }
           }

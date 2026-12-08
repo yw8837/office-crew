@@ -18,7 +18,7 @@ const ROLE_WORDS = {
   review: /review|verif|audit|test|qa|security|lint|검토|검수|검증|테스트|리뷰/i,
   writing: /writ|copy|humaniz|blog|translat|docs|content|글|작성|번역|윤문/i,
 };
-function roleKind(role = '') {
+export function roleKind(role = '') {
   const r = String(role).toLowerCase();
   if (/조사|검색|리서치|research|search|调研|调查|検索|調査|リサーチ/.test(r)) return 'research';
   if (/정리|요약|organize|summar|整理|总结|要約/.test(r)) return 'organize';

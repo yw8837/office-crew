@@ -170,10 +170,10 @@ export function stripAnsi(s) {
   return String(s).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '');
 }
 
-export function runQuick(name, args, timeoutMs = 15000, { env, unset } = {}) {
+export function runQuick(name, args, timeoutMs = 15000, { env, unset, cwd } = {}) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawnCli(name, args, { stdin: 'ignore', env, unset }); } catch (e) { resolve({ ok: false, out: '', err: e.message, code: -1 }); return; }
+    try { child = spawnCli(name, args, { stdin: 'ignore', env, unset, cwd }); } catch (e) { resolve({ ok: false, out: '', err: e.message, code: -1 }); return; }
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });

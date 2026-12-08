@@ -5,7 +5,7 @@ import { onActivate } from '../a11y.js';
 import { state, changed, toast, agentById, providerById } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { RoutingFields, routeText, PROFILE_LABEL } from './routing.js';
-import { SkillPicker, SOURCE_LABEL, skillDesc } from './skillpick.js';
+import { SkillPicker, SOURCE_LABEL, skillDesc, roleKind } from './skillpick.js';
 import { t, locale } from '../i18n/index.js';
 import { RoleNotes, DraftChip } from './rolenotes.js';
 import { BrowserSwitch } from './browser.js';
@@ -185,6 +185,8 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
         ${prov?.caps?.permissions !== false && html`<div class="field"><label>${t('권한')}</label>
           <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => set('permission', k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, (v) => set('permission', v))}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
+          ${state.settings.researchWeb !== false && roleKind(a.role) === 'research' && !['edit', 'auto', 'full'].includes(a.permission) && (a.routing === 'auto' || a.provider === 'claude' || /^codex(-|$)/.test(a.provider || ''))
+            && html`<div class="hint">🌐${t('웹 검색 켜짐: 조사 역할이고 권한이 읽기 전용·기본이라, Claude·Codex 로 도는 보통 실행에서 웹 검색·웹 가져오기를 묻지 않고 써(설정 → 조사 차례 웹 검색).')}</div>`}
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}

@@ -83,7 +83,8 @@ async function pump() {
   if (turn === 1) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `tu${turn}`, name: 'WebSearch', input: { query: '검색어' } }] } });
     await sleep(30);
-    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `tu${turn}`, content: '검색 결과' }] } });
+    // WEBDENY: 그 웹 검색이 거부된 모양(오류 결과. 결정 0017 개정의 "웹 못 읽음"과 거부·실패 수를 보려고. 거부 글의 모양은 짐작)
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `tu${turn}`, ...(text.includes('WEBDENY') ? { content: 'Permission to use WebSearch has been denied.', is_error: true } : { content: '검색 결과' }) }] } });
     out({ type: 'stream_event', event: { type: 'message_start' } });
   }
   // 진행자 정리(결정 0025 개정): 머리 줄 "[완주 정리]"(읽기 전용 한 번 실행). 신호어는 사실 표의 "목표: …" 줄에서만 보고 다른 신호어는 보지 않는다

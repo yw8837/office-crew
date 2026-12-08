@@ -13,6 +13,7 @@ export function defaultSettings() {
     defaultAgentId: 'researcher',
     defaultCwd: '',             // 비우면 세션마다 ~/.office-crew/workspaces/<세션id>
     agentAsks: true,            // 에이전트가 사용자에게 선택지를 띄워 물을 수 있게 할지(질문마다 AI를 한 번 더 부른다)
+    researchWeb: true,          // 조사 차례 웹 검색(결정 0017 개정): 끄면 조사 실행에도 Claude·Codex 의 웹 검색·가져오기를 따로 켜지 않는다
     autoHandoff: false,         // 다른 AI가 처음 맡기 전에 인수인계 메모를 자동으로 쓰게 할지(AI 호출 1번이 든다)
     historyTurns: 8,            // 기억(resume) 못 하는 모델에 넣어줄 최근 대화 수
     memory: false,              // 프로젝트 기억: 끝난 대화를 작업 폴더별로 쌓고, 실행을 시작할 때 관련 조각을 넣는다

@@ -305,7 +305,7 @@ test('4. 확인: 본 것과 저장된 것이 글자까지 같아야 시작한다
   assert.ok(ps.every((p) => p.startsWith(head)), ps[0].slice(0, 300));
   assert.ok(all.every((p) => !p.includes('가짜 사용자 결정')), '사용자가 정할 것은 지시에 넣지 않는다');
   assert.ok(all.every((p) => !p.includes('목표를 정리했어')), '진행자의 초안 답은 넘기는 대화에 넣지 않는다');
-  assert.deepEqual(s.mission.log.map((x) => x.kind), ['goal', 'goal', 'confirm', 'confirm', 'work', 'work', 'work', 'work', 'review', 'sum', 'done']);
+  assert.deepEqual(s.mission.log.map((x) => x.kind), ['goal', 'goal', 'confirm', 'confirm', 'work', 'work', 'work', 'work', 'review', 'sum', 'next', 'done']); // next: 다음 일 제안이 없다는 줄(결정 0042, 끝 줄 바로 앞)
   assert.equal(s.mission.log.at(-1).text, '기준 2개 중 2개 통과. 목표를 끝냈어.');
   assert.equal(s.mission.log.find((x) => x.text === '"분석" 단계 끝').msgId, s.messages.findLast((x) => x.role === 'agent' && x.stageIndex === 1).id);
 

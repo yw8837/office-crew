@@ -10,7 +10,7 @@ import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
 import { DraftChip } from './rolenotes.js';
 import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
-import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown } from './mission.js';
+import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown, NextCard } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard } from './teamdoc.js';
 import { researcherOf, meetingView, boardCards } from '../office/meeting.js';
@@ -429,14 +429,14 @@ class Message extends Component {
           ${m.attachments?.length ? html`<div class="att">${m.attachments.map((a) => html`<${AttThumb} a=${a} />`)}</div>` : ''}
           ${ag && html`<span class="mention">@${ag.name} </span>`}${m.text}
         </div>
-        <div class="msg-foot meta" style="justify-content:flex-end">${m.status === 'queued' ? html`<span class="chip warn">${t('대기열 — 지금 작업 끝나면 실행')}</span>` : ''}${m.missionNote ? html`<span class="chip" title=${t('목표가 도는 동안 보낸 말이라 그 뒤에 시작하는 단계들에 추가 지시로 들어가')}>${t('추가 지시')}</span>` : ''}
+        <div class="msg-foot meta" style="justify-content:flex-end">${m.status === 'queued' ? html`<span class="chip warn">${t('대기열 — 지금 작업 끝나면 실행')}</span>` : ''}${m.missionNote ? html`<span class="chip" title=${t('목표가 도는 동안 보낸 말이라 그 뒤에 시작하는 단계들에 추가 지시로 들어가')}>${t('추가 지시')}</span>` : ''}${m.nextOf ? html`<span class="chip" title=${t('지난 목표의 다음 일 제안에서 "이걸로 새 목표"를 눌러 만든 요청이야(직접 쓴 말이 아니야).')}>${t('다음 일 제안에서 고름')}</span>` : ''}
           <span class="act">
             <button class="btn ghost sm" title=${t('입력창으로 가져와 고쳐 보내기')} onClick=${() => { state.ui.draft = m.text; changed(); }}><${Icon} name="edit" /> ${t('고쳐 쓰기')}</button>
             <button class="btn ghost sm" title=${t('같은 내용으로 다시 실행')} onClick=${() => resend(m)}><${Icon} name="refresh" /> ${t('다시 보내기')}</button>
           </span></div>
       </div></div>`;
     }
-    if (m.role === 'proposal') return m.kind === 'goal' ? html`<${GoalCard} m=${m} />` : m.kind === 'research' ? html`<${ResearchCard} m=${m} />` : m.kind === 'plan' ? html`<${PlanCard} m=${m} />` : m.kind === 'team' ? html`<${TeamCard} m=${m} />` : m.kind === 'report' ? html`<${ReportCard} m=${m} />` : m.kind === 'fork' ? html`<${ForkCard} m=${m} />` : html`<${HireCard} m=${m} />`;
+    if (m.role === 'proposal') return m.kind === 'goal' ? html`<${GoalCard} m=${m} />` : m.kind === 'research' ? html`<${ResearchCard} m=${m} />` : m.kind === 'plan' ? html`<${PlanCard} m=${m} />` : m.kind === 'team' ? html`<${TeamCard} m=${m} />` : m.kind === 'report' ? html`<${ReportCard} m=${m} />` : m.kind === 'fork' ? html`<${ForkCard} m=${m} />` : m.kind === 'next' ? html`<${NextCard} m=${m} />` : html`<${HireCard} m=${m} />`;
     if (m.role === 'system') return html`<div class="msg system"><span>${m.text}</span></div>`;
     const a = agentById(m.agentId) || { name: t('삭제된 에이전트'), emoji: '❔' };
     const streaming = m.status === 'streaming';

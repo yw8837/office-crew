@@ -271,7 +271,13 @@ const noBrowser = (log) => {
   const claude = log.filter((l) => l.cli === 'claude');
   assert.ok(claude.length, 'Claude 가 돌았다');
   assert.ok(!claude.some((l) => l.mcp?.mcpServers?.[BROWSER_KEY]), '내장 커넥터 없음');
-  assert.ok(!claude.some((l) => l.args?.includes('--allowedTools')), '허용 규칙 없음');
+  // 브라우저 허용 규칙 없음. 조사 역할의 읽기 전용·기본 실행에 붙는 웹 검색·가져오기 허용(결정 0017 개정)만은 있을 수 있다
+  const allowed = (args = []) => {
+    const out = [];
+    args.forEach((x, i) => { if (x === '--allowedTools') for (let k = i + 1; k < args.length && !String(args[k]).startsWith('--'); k++) out.push(args[k]); });
+    return out;
+  };
+  assert.ok(!claude.some((l) => allowed(l.args).some((n) => !['WebSearch', 'WebFetch'].includes(n))), '허용 규칙 없음');
   assert.ok(!claude.some((l) => typeof l.text === 'string' && l.text.includes(HEAD)), '앞머리 줄 없음');
 };
 

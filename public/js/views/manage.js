@@ -5,7 +5,7 @@ import { onActivate } from '../a11y.js';
 import { state, changed, toast, agentById, providerById } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { RoutingFields, routeText, PROFILE_LABEL } from './routing.js';
-import { SkillPicker, SOURCE_LABEL, skillDesc } from './skillpick.js';
+import { SkillPicker, SOURCE_LABEL, skillDesc, roleKind } from './skillpick.js';
 import { t, locale } from '../i18n/index.js';
 import { RoleNotes, DraftChip } from './rolenotes.js';
 import { BrowserSwitch } from './browser.js';
@@ -211,6 +211,8 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => setPerm(k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, setPerm)}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${isNew && autoPerm && a.permission === 'auto' && html`<div class="hint">${t('조사 역할이라 권한을 "자동 판단"으로 바꿨어(조사 스킬은 명령을 돌려야 동작해). 저장 전에 바꿀 수 있어. 목표 모드의 조사 차례는 이 권한과 상관없이 그 실행만 읽기 전용으로 돌아.')}</div>`}
+          ${state.settings.researchWeb !== false && roleKind(a.role) === 'research' && !['edit', 'auto', 'full'].includes(a.permission) && (a.routing === 'auto' || a.provider === 'claude' || /^codex(-|$)/.test(a.provider || ''))
+            && html`<div class="hint">🌐${t('웹 검색 켜짐: 조사 역할이고 권한이 읽기 전용·기본이라, Claude·Codex 로 도는 보통 실행에서 웹 검색·웹 가져오기를 묻지 않고 써(설정 → 조사 차례 웹 검색).')}</div>`}
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
           ${allowAll.length > 0 && html`<div class="warnbox" role="note" style="margin-top:6px">⚠ ${a.routing === 'auto'
             ? t('자동 라우팅 후보에 {ai} 가 있어. 그 AI 가 맡으면 자동 판단은 전부 허용과 같아(도구 요청을 묻지 않고 모두 허락해서 명령 실행·파일 수정이 승인 없이 돼). 믿을 수 있는 작업 폴더에서만 써.', { ai: allowAllNames })

@@ -364,6 +364,8 @@ function Defaults() {
       <div class="hint">${t('다른 AI가 세션을 처음 이어받기 전에, 그 세션을 맡던 AI가 지금까지 한 일을 메모로 먼저 정리해. 그때마다 AI를 한 번 더 불러서 사용량이 들어. 꺼 두면 최근 대화, 앞 대화에서 고른 부분, 대화 전체 파일만 건네(AI 호출 없음).')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.agentAsks !== false} onChange=${(v) => saveSettings({ agentAsks: v })} title=${t('에이전트가 묻기')} /><b>${t('에이전트가 묻기')}</b></div>
       <div class="hint">${t('에이전트가 혼자 정할 수 없는 것을 선택지로 물어. 답하면 그 에이전트가 이어서 일해. 질문 하나마다 AI를 한 번 더 불러서 사용량이 들어. 예약 실행, 회의, 인수인계 메모에서는 묻지 않아. 꺼 두면 묻지 않고 가정을 정해서 진행해.')}</div>
+      <div class="row" style="margin-top:14px"><${Toggle} checked=${s.researchWeb !== false} onChange=${(v) => saveSettings({ researchWeb: v })} title=${t('조사 차례 웹 검색')} /><b>${t('조사 차례 웹 검색')}</b></div>
+      <div class="hint">${t('목표의 훑어보기·조사 차례, 회의 중 조사, 권한이 읽기 전용·기본인 조사 역할 에이전트의 실행(예약 실행 포함)에서 Claude·Codex 가 웹 검색·웹 가져오기를 묻지 않고 써. Codex 는 그 실행에서 내 Codex 설정의 웹 검색 값을 실시간 검색으로 덮어써. 쓰기 권한으로 도는 실행, 방 실행, 바깥 보고를 읽는 실행, 인수인계 메모에는 켜지 않아. 꺼 두면 앱이 웹을 따로 켜지 않고 각 CLI 의 자기 설정대로 돌아.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.memory === true} onChange=${(v) => saveSettings({ memory: v })} title=${t('프로젝트 기억')} /><b>${t('프로젝트 기억')}</b></div>
       <div class="hint">${t('끝난 대화를 작업 폴더별로 내 PC에 원문 그대로 쌓아 두고, 실행을 시작할 때 요청과 관련된 조각만 정해진 양만큼 넣어 줘. 찾는 데 AI를 쓰지 않고, 넣은 만큼 "최근 대화"를 줄여서 전체 양을 맞춰. 켠 뒤의 대화는 저절로 쌓이고, 켜기 전 대화는 기억 화면의 "지금까지의 대화도 넣기"로 넣을 수 있어. 낱말이 겹치는 내용만 찾을 수 있어.')}
         ${s.memory === true && html` <button type="button" class="btn ghost sm" onClick=${() => go('memory')}>${t('기억 화면 열기')}</button>`}</div>

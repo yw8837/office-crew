@@ -15,7 +15,20 @@ let input = '';
 process.stdin.on('data', (d) => { input += d; });
 process.stdin.on('end', async () => {
   // pw: 받은 환경의 PLAYWRIGHT_MCP_* 이름(결정 0034, 값은 적지 않는다)
-  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)) })}\n`);
+  // doctor 는 작업 폴더(cwd)도 적는다(앱이 계정 폴더에서 돌리는지 시험이 본다)
+  if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'codex', args, prompt: input.slice(0, 5000), key: (process.env.CODEX_API_KEY || '').slice(-4), pw: Object.keys(process.env).filter((k) => /^PLAYWRIGHT_MCP_/i.test(k)), ...(args[0] === 'doctor' ? { cwd: process.cwd() } : {}) })}\n`);
+  // codex doctor --json: Codex 0.172.0 소스의 보고서 모양(checks 가 확인 id 로 묶이고, config.load 의 details 에 "model provider").
+  // 제공자 id 는 진짜처럼 이 계정 폴더(CODEX_HOME)의 config.toml 의 model_provider 줄에서, 없으면 내장 openai.
+  // 그 설정에 "# DOCTORFAIL" 줄이 있으면 보고서 대신 오류 글만 내고 실패한다(설정 읽기 실패 흉내. 앱이 다음 탐지에서 다시 읽는지 보려고)
+  if (args[0] === 'doctor') {
+    let cfg = '';
+    try { cfg = fs.readFileSync(`${process.env.CODEX_HOME}/config.toml`, 'utf8'); } catch { /* 설정 없음 */ }
+    if (/^# DOCTORFAIL$/m.test(cfg)) { process.stderr.write('Error loading config.toml: fake failure\n'); process.exit(1); }
+    const provider = cfg.match(/^model_provider\s*=\s*"([^"]*)"/m)?.[1] ?? 'openai';
+    const check = (id, details) => ({ id, category: id.split('.')[0], status: 'ok', summary: '', details, remediation: null, durationMs: 1 });
+    process.stdout.write(`${JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), overallStatus: 'ok', codexVersion: '0.0.0-fake', checks: { 'config.load': check('config.load', { model: '<default>', 'model provider': provider }), 'network.env': check('network.env', {}) } }, null, 2)}\n`);
+    process.exit(0);
+  }
   const resume = args[0] === 'exec' && args[1] === 'resume' ? args[2] : null;
   const thread = resume || `codex-thread-${process.pid}-${randomUUID().slice(0, 8)}`; // 프로세스 번호가 다시 쓰여도 대화 id 가 겹치지 않게
   out({ type: 'thread.started', thread_id: thread });
@@ -103,6 +116,16 @@ process.stdin.on('end', async () => {
     turnDone();
     process.exit(0);
   }
+  // CODEXWEB: 웹 검색을 한 번 쓴다(exec --json 의 web_search 항목 흉내. 받은 인자와 상관없이 신호어로만. 결정 0017 개정의 "웹을 읽지 못한 답" 표시를 보려고).
+  // 확장 검색 도구(Lite 모델)처럼 시작 항목은 빈 질의·other, 성공한 완료 항목엔 결과 목록이 있다(목록 항목의 모양은 짐작. 앱은 목록인지만 본다).
+  // CODEXWEBFAIL 은 검색 주소 호출이 실패한 모양(결과 없이 완료, 실행은 계속)
+  if (input.includes('CODEXWEB')) {
+    const fail = input.includes('CODEXWEBFAIL');
+    out({ type: 'item.started', item: { id: 'ws_1', type: 'web_search', query: '', action: { type: 'other' } } });
+    out({ type: 'item.completed', item: { id: 'ws_1', type: 'web_search', query: '가짜 검색어', action: { type: 'search', query: '가짜 검색어' }, ...(fail ? {} : { results: [{ url: 'https://example.com/', title: 'Example Domain' }] }) } });
+  }
+  // CODEXMANY: 그 뒤에 서로 다른 명령 310개(메시지의 도구 블록이 300개를 넘어 앞쪽 블록이 잘리는 모양)
+  if (input.includes('CODEXMANY')) for (let k = 0; k < 310; k++) out({ type: 'item.completed', item: { id: `many_${k}`, type: 'command_execution', command: `echo ${k}`, aggregated_output: `${k}\n`, exit_code: 0, status: 'completed' } });
   out({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: 'ls', aggregated_output: '', status: 'in_progress' } });
   if (input.includes('HANGNOW')) await new Promise((r) => setTimeout(r, 120000)); // 출력 없이 멈춘 CLI 흉내
   await new Promise((r) => setTimeout(r, input.includes('SLOW') ? 1500 : 30));

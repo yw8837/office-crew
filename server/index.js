@@ -1044,6 +1044,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('transientRetry' in b) b.transientRetry = b.transientRetry !== false; // 일시 장애 1번 자동 다시(결정 0030, 기본 켬)
     if ('autoHandoff' in b) b.autoHandoff = b.autoHandoff === true;
     if ('agentAsks' in b) b.agentAsks = b.agentAsks !== false;
+    if ('researchWeb' in b) b.researchWeb = b.researchWeb !== false; // 조사 차례 웹 검색(결정 0017 개정, 기본 켬)
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));

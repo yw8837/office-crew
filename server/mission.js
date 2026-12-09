@@ -1714,6 +1714,23 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'WebSe
   'read_file', 'read_many_files', 'list_directory', 'glob', 'search_file_content', 'google_web_search']);
 const BROWSER_READ = ['browser_snapshot', 'browser_take_screenshot', 'browser_console_messages', 'browser_network_requests'];
 const BROWSER_NAME = new RegExp(`^(?:mcp__${BROWSER_KEY}__|mcp:${BROWSER_KEY}\\.)(browser_[a-z_]+)$`);
+// ── 조사 답이 웹을 읽었는가(결정 0017 개정) ──
+// 웹 검색·가져오기 도구는 제공자가 이벤트에 붙인 언어 무관 표시(b.web: claude.js 의 WebSearch·WebFetch, 하위 에이전트 포함, gemini.js 의 google_web_search·web_fetch,
+// codex.js 의 web_search 항목)로 안다. 표시가 생기기 전의 블록은 CLI 가 준 원래 이름(번역 안 된 이름)으로만 본다.
+// 이 표시를 보내는 CLI(WEB_SEEN, 기본 프로바이더 이름)만 셀 수 있다. ACP 에이전트(도구 이름이 제목)·Hermes(도구 기록 없음)·데모·도구 없는 AI 는 모른다
+export const WEB_SEEN = ['claude', 'codex', 'gemini'];
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch', 'google_web_search', 'web_fetch']);
+// → 성공으로 끝난(done) 웹 도구 호출 수. 거부·실패(error)와 아직 안 끝난(running)·중지된 호출은 세지 않는다.
+// 오케스트레이터는 메시지에 따로 센 값(msg.web)을 먼저 쓰고, 이건 그 값이 없는 옛 메시지에 쓴다
+export function webCalls(blocks = []) {
+  let n = 0;
+  for (const b of blocks || []) {
+    if (b?.kind !== 'tool' || b.status !== 'done') continue;
+    if (b.web === true || WEB_TOOLS.has(String(b.name || '').replace(/^↳\s*/, '').trim())) n++;
+  }
+  return n;
+}
+
 // → 읽기만 하는 도구로 모르는 도구 이름 목록(겹치지 않게). 빈 목록이면 도구를 안 썼거나 다 읽기만 하는 도구
 export function unsafeTools(blocks = []) {
   const codexRead = new Set([tr('웹 검색'), '웹 검색', tr('계획(todo)'), '계획(todo)']);

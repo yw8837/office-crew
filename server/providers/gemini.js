@@ -53,7 +53,8 @@ export default {
         case 'message':
           if (ev.role === 'assistant' && ev.content) { text += ev.content; emit({ type: 'text', text: ev.content }); }
           break;
-        case 'tool_use': emit({ type: 'tool', id: ev.tool_id, name: ev.tool_name, input: ev.parameters, status: 'running' }); break;
+        // web: 웹 검색·가져오기 표시(화면 언어와 무관. 결과 이벤트엔 이름이 없어 오케스트레이터가 블록에 남겨 둔다)
+        case 'tool_use': emit({ type: 'tool', id: ev.tool_id, name: ev.tool_name, input: ev.parameters, status: 'running', ...(['google_web_search', 'web_fetch'].includes(ev.tool_name) ? { web: true } : {}) }); break;
         case 'tool_result': emit({ type: 'tool', id: ev.tool_id, status: ev.status === 'success' ? 'done' : 'error', output: String(ev.output ?? ev.error?.message ?? '').slice(0, 4000) }); break;
         case 'error': if (ev.severity === 'error') errorMsg = ev.message; else emit({ type: 'notice', text: ev.message, quiet: true }); break;
         case 'result': {

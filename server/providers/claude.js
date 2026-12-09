@@ -35,6 +35,9 @@ export function claudeModelName(id = '') {
   return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}${m[4] ? ' (1M)' : ''}`;
 }
 
+// 웹 검색·가져오기 도구 이벤트에 붙이는 화면 언어와 무관한 표시(오케스트레이터가 메시지의 웹 호출 수를 센다, 결정 0017 개정)
+const webMark = (name) => (name === 'WebSearch' || name === 'WebFetch' ? { web: true } : {});
+
 const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 // Claude Code 설정에서 모델 관련 값만 읽는다(계정 정보는 쓰지 않음)
@@ -159,6 +162,17 @@ export default {
     // 그 서버의 도구를 통째로 뺀다(문서: 이름만 쓴 거부 규칙은 도구를 목록에서 빼고, mcp__<서버> 는 그 서버의 모든 도구에 맞는다).
     // 방의 한 번 실행과 바깥 보고를 읽는 기준 판정(결정 0039, opts.noWeb)은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
     deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead || opts.noWeb ? ['WebFetch', 'WebSearch'] : []));
+    // 조사 차례(결정 0017 개정, opts.webSearch): 웹 검색·웹 가져오기를 묻지 않고 쓰게 허용 규칙으로 준다. 문서(권한·권한 모드·CLI 참조, 2026-12-08 확인): 둘 다 승인이 필요한 도구이고,
+    // plan 모드에서는 허용 규칙이 없으면 auto 모드 분류기로 가거나(쓸 수 있을 때) 승인 질문으로 가는데 --permission-prompts none 은 그 질문을 거부한다. 이름만 쓴 허용 규칙은 그 도구의 모든 호출을 허락한다.
+    // 위 noWeb·strictRead(거부)와는 같이 붙지 않는다
+    // 웹을 연 실행의 웹 가져오기는 이 컴퓨터 자신(앱 서버 등)을 부르지 않게 루프백 주소를 거부 규칙으로 막는다(내장 브라우저 커넥터의 자기 주소 차단과 같은 취지).
+    // 문서(권한·도구 참조·오류, 2026-12-09 확인): WebFetch(domain:<호스트>) 는 주소의 호스트 이름에 맞고(대소문자 무시), 거부는 어느 단계에서든 허용보다 이긴다.
+    // WebFetch 는 점이 없는 호스트(localhost 등)를 요청 전에 거절한다(v2.1.268 부터). IP 주소·[::1] 표기가 이 규칙에 맞는지는 문서에 없어 확인 못 했고,
+    // 다른 루프백 표기(127.0.0.2 등)나 루프백으로 풀리는 이름은 못 막는다
+    if (opts.webSearch && !opts.noWeb && !opts.strictRead) {
+      args.push('--allowedTools', 'WebSearch', 'WebFetch');
+      deny.push('WebFetch(domain:127.0.0.1)', 'WebFetch(domain:localhost)', 'WebFetch(domain:[::1])');
+    }
     if (deny.length) args.push('--disallowedTools', ...deny);
     for (const d of addDirs) args.push('--add-dir', d);
     if (agent.light) args.push('--safe-mode');
@@ -178,9 +192,9 @@ export default {
         const content = ev.message?.content;
         const parent = String(ev.parent_tool_use_id);
         if (ev.type === 'assistant' && Array.isArray(content)) {
-          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true, parent }); }
+          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true, parent, ...webMark(b.name) }); }
         } else if (ev.type === 'user' && Array.isArray(content)) {
-          for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: `↳ ${tools.get(b.tool_use_id) || 'tool'}`, status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), sub: true, parent });
+          for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: `↳ ${tools.get(b.tool_use_id) || 'tool'}`, status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), sub: true, parent, ...webMark(tools.get(b.tool_use_id)) });
         }
         return;
       }
@@ -208,14 +222,14 @@ export default {
         }
         case 'assistant':
           for (const b of ev.message?.content || []) {
-            if (b.type === 'tool_use' && !tools.has(b.id)) { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: b.name, input: b.input, status: 'running' }); }
+            if (b.type === 'tool_use' && !tools.has(b.id)) { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: b.name, input: b.input, status: 'running', ...webMark(b.name) }); }
           }
           break;
         case 'user': {
           const content = ev.message?.content;
           const isToolResult = Array.isArray(content) && content.some((b) => b.type === 'tool_result');
           if (isToolResult) {
-            for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: tools.get(b.tool_use_id), status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000) });
+            for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: tools.get(b.tool_use_id), status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), ...webMark(tools.get(b.tool_use_id)) });
           } else feeder.ack(); // --replay-user-messages: 보낸 메시지가 소비됨
           break;
         }

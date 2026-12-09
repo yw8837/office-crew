@@ -9,6 +9,7 @@
 //   FAKE_ACP_AGENT_NAME=<이름>  initialize 에 agentInfo.name 을 넣는다
 //   FAKE_ACP_LATE=finish  프롬프트 중에 묻지 않는 모드(auto)로 바뀌었다고 알린 바로 뒤에(같은 덩어리로) 글·권한 요청·파일 쓰기·읽기를 더 보낸다
 //   FAKE_ACP_LATE=stop  ACPSLOW 로 기다리다 취소를 받으면 권한 요청·파일 쓰기·읽기를 더 보내고 그 답을 기록한 뒤 끝낸다
+//   FAKE_ACP_FULL=1  받은 프롬프트 글 전체도 기록한다(full. 보통은 앞 3000자만)
 // 프롬프트에 ACPLOCS 가 있으면 locations(작업 폴더 안·밖 경로)가 든 파일 변경 권한 요청을 보낸다
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ const answerOf = (r) => (r.result?.outcome?.outcome === 'selected' ? r.result.ou
 
 async function prompt(id, p) {
   const text = p.prompt.find((b) => b.type === 'text')?.text || '';
-  log({ method: 'session/prompt', text: text.slice(0, 3000), images: p.prompt.filter((b) => b.type === 'image').length, mode });
+  log({ method: 'session/prompt', text: text.slice(0, 3000), images: p.prompt.filter((b) => b.type === 'image').length, mode, ...(process.env.FAKE_ACP_FULL ? { full: text } : {}) });
   const sid = p.sessionId;
   update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '생각 중' } });
   if (process.env.FAKE_ACP_LATE === 'finish') {

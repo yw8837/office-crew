@@ -186,6 +186,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           <div class="pick" role="radiogroup" aria-label=${t('권한')}>${Object.entries(PERM_LABEL).map(([k, [l, d]], _i, all) => html`<button type="button" class=${`chip${a.permission === k ? ' on' : ''}`} role="radio" aria-checked=${a.permission === k ? 'true' : 'false'} tabindex=${radioTab(all.map((x) => x[0]), a.permission, k)} title=${d} onClick=${() => set('permission', k)} onKeyDown=${(e) => radioKeyDown(e, all.map((x) => x[0]), a.permission, (v) => set('permission', v))}>${l}</button>`)}</div>
           <div class="hint">${PERM_LABEL[a.permission]?.[1]}</div>
           ${a.permission === 'full' && html`<div class="warnbox" style="margin-top:6px">⚠ ${t('전부 허용은 에이전트가 승인 없이 명령을 실행하고 파일을 바꿔. 믿을 수 있는 작업 폴더에서만 써.')}</div>`}
+          ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && html`<div class="hint">${t('안티그래비티 CLI: 읽기 전용·기본 = 파일 읽기만(폴더 목록은 앱이 붙여 줘), 파일 편집 허용 = 실행 안 함, 자동 판단·전부 허용 = 작업 폴더 밖 파일도 묻지 않고 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}
         <div class="field"><label>${t('역할 지침 (시스템 프롬프트)')}</label>

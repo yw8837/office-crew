@@ -48,11 +48,13 @@ export async function upload(file) {
 export const uploadUrl = (id) => `/api/uploads/${id}?token=${encodeURIComponent(token)}`;
 // 에이전트 브라우저가 찍은 화면 그림(결정 0029)
 export const browserUrl = (sid, agentId, file) => `/api/browser/${encodeURIComponent(sid)}/${encodeURIComponent(agentId)}/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`;
+// 진짜 브라우저의 실시간 화면 스트림(결정 0040). n: 다시 열 때 주소를 바꿔 새 요청이 되게
+export const liveUrl = (sid, n = 0) => `/api/browser-live/${encodeURIComponent(sid)}/stream?token=${encodeURIComponent(token)}&n=${n}`;
 
 export function connectEvents(onEvent, onStatus) {
   let es = null, retry = 0, closed = false;
   const types = ['hello', 'session', 'sessionDeleted', 'message', 'delta', 'block', 'messageDone', 'messageUsage', 'messageMeta',
-    'agentState', 'run', 'handoff', 'usage', 'providers', 'agents', 'teams', 'skills', 'connectors', 'plugins', 'skins', 'schedules', 'watch', 'tasks', 'skillKo', 'settings', 'sessionsReset', 'cooldown', 'notes', 'mission', 'room'];
+    'agentState', 'run', 'handoff', 'usage', 'providers', 'agents', 'teams', 'skills', 'connectors', 'plugins', 'skins', 'schedules', 'watch', 'tasks', 'skillKo', 'settings', 'sessionsReset', 'cooldown', 'notes', 'mission', 'room', 'browserLive'];
   const open = () => {
     es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
     es.onopen = () => { retry = 0; onStatus(true); };

@@ -156,7 +156,7 @@ function Keys() {
       <button class="btn sm" onClick=${() => setProfiles([...profiles, { id: '', name: t('새 프로필'), baseUrl: 'https://', apiKey: '', model: '' }])}><${Icon} name="plus" /> ${t('프로필 추가')}</button>
     </div>
     <div class="card"><h4>${t('ACP 에이전트 (Agent Client Protocol)')}</h4>
-      <div class="hint" style="margin-bottom:8px">${t('ACP 표준을 지원하는 코딩 에이전트를 그대로 붙여. 에이전트 편집에서 AI를 ACP 에이전트로 고르고, 모델 칸에서 여기 추가한 에이전트를 골라. 로그인·요금은 각 에이전트 규정을 따라.')}</div>
+      <div class="hint" style="margin-bottom:8px">${t('ACP 표준을 지원하는 코딩 에이전트(Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose·Qwen Code 등)를 그대로 붙여. 에이전트 편집에서 AI를 ACP 에이전트로 고르고, 모델 칸에서 여기 추가한 에이전트를 골라. 로그인·요금은 각 에이전트 규정을 따라.')}</div>
       ${acps.map((a, i) => html`<div class="row" style="margin-bottom:6px;flex-wrap:wrap">
         <input class="input" style="max-width:200px" value=${a.name} placeholder=${t('이름')} onInput=${(e) => setAcp(i, 'name', e.target.value)} />
         <input class="input mono" style="max-width:160px" value=${a.command} placeholder="gemini" onInput=${(e) => setAcp(i, 'command', e.target.value)} title=${t('명령')} />

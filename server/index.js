@@ -762,6 +762,15 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
 
   browserRoute(route, { shots: orch.browser, store }); // 에이전트 브라우저가 찍은 화면 그림(결정 0029)
   browserProfileRoute(route, { dirs, store, lock: orch.profileLock, env: orch.browserEnv }); // 앱 전용 프로필의 상태·로그인용 열기·지우기(결정 0034)
+  // 실시간 화면(결정 0040): 상태(지금 그 세션에 볼 수 있는 진짜 브라우저 호출이 있나)와 스트림(multipart JPEG, 보는 동안만 브라우저에 붙는다). 토큰은 다른 /api 처럼 위에서 본다
+  route('GET', '/api/browser-live/([\\w-]+)', (req, url, [sid]) => {
+    if (!store.getSession(sid)) throw new HttpError(404, tr('세션 없음'));
+    return { ...orch.browserLive.status(sid), enabled: store.settings.browserLive !== false };
+  });
+  route('GET', '/api/browser-live/([\\w-]+)/stream', (req, url, [sid], res) => {
+    if (!store.getSession(sid) || store.settings.browserLive === false || !orch.browserLive.stream(sid, res)) throw new HttpError(404, tr('지금 볼 수 있는 실시간 화면이 없어.'));
+    return undefined;
+  });
 
   // 설정
   route('GET', '/api/settings', () => publicSettings());
@@ -937,7 +946,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
-    Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034). 잘못된 값은 400
+    Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034), 실시간 보기(결정 0040). 잘못된 값은 400
     if ('desktopNotify' in b) b.desktopNotify = b.desktopNotify === true;
     if ('phoneNotify' in b) b.phoneNotify = b.phoneNotify === true;
     if ('phoneType' in b) b.phoneType = b.phoneType === 'webhook' ? 'webhook' : 'ntfy';
@@ -974,6 +983,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const langChanged = 'lang' in b && b.lang !== cur.lang;
     store.settings = { ...cur, ...b };
     store.saveSettings();
+    // 실시간 보기를 끄면(결정 0040) 검증이 다 지나 저장한 뒤에 보던 화면을 닫는다. 이미 열린 디버깅 포트는 그 호출이 끝날 때 닫히고, 그 뒤의 호출(같은 답의 다음 호출 포함)은 포트를 열지 않는다
+    if (b.browserLive === false) orch.browserLive.dropViewers();
     bus.emit('settings', publicSettings());
     if ('dailyBudget' in b || 'dailyBudgetPercent' in b) bus.emit('cooldown', orch.restingList());
     if (acpChanged) { delete providers.modelCache.acp; providers.refresh('acp').then(() => bus.emit('providers', providers.list())).catch(() => {}); }
@@ -1013,7 +1024,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (koJobs.size) throw new HttpError(409, tr('스킬 설명 번역이 이미 진행 중이야. 끝난 뒤 다시 눌러줘.'));
     const s = store.createSession({ title: tr('🌐 스킬 설명 한글화 ({n}개)', { n: items.length }), teamId: null, agentId: agent.id, cwd: '' });
     // 남의 스킬 설명(외부 글)을 다루므로 읽기 전용·커넥터·스킬 없이 실행(설명 속 지시문이 명령을 실행하지 못하게)
-    s.agentOverride = { permission: 'plan', connectors: [], skills: [], light: true };
+    // noFileList: 작업 폴더와 상관없는 일이라 안티그래비티 CLI 에도 작업 폴더 파일 목록·권한 안내를 붙이지 않는다(결정 0033 개정)
+    s.agentOverride = { permission: 'plan', connectors: [], skills: [], light: true, noFileList: true };
     store.saveSessionNow(s);
     bus.emit('session', store.sessionMeta(s));
     koJobs.set(s.id, items.map((x) => x.key));

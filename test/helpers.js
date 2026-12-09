@@ -121,11 +121,21 @@ export async function startTestApp({ browserEnv = {}, home = null, record = true
   // SSE 처럼 보낸 순간의 값을 복사해 둔다(같은 객체가 나중에 바뀌어도 기록은 그대로)
   if (record) app.bus.on((type, data) => events.push({ type, data: structuredClone(data), at: Date.now() }));
   const base = `http://127.0.0.1:${port}`;
+  // 응답을 하나도 못 받고 연결이 끊긴 경우(fetch failed + 연결 오류 코드)에만 한 번 다시 보낸다.
+  // CI 의 윈도우·Node 20 에서 한 번 이렇게 끊긴 적이 있다(원인 코드는 기록에 없었다). 다시도 실패하면 원인 코드를 오류에 붙인다
+  const RETRY = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED']);
+  const why = (e) => e.cause?.code || e.cause?.message || '없음';
   const api = async (method, p, body, headers = {}) => {
-    const r = await fetch(base + p, {
+    const init = {
       method, headers: { 'Content-Type': 'application/json', 'X-Office-Token': app.token, ...headers },
       body: body === undefined ? undefined : (Buffer.isBuffer(body) ? body : JSON.stringify(body)),
-    });
+    };
+    let r;
+    try { r = await fetch(base + p, init); } catch (e) {
+      if (!RETRY.has(e.cause?.code)) throw new Error(`${e.message} (${method} ${p}, 원인: ${why(e)})`, { cause: e });
+      process.stderr.write(`[시험 도우미] ${method} ${p} 연결이 끊겨(${e.cause.code}) 한 번 다시 보냄\n`);
+      try { r = await fetch(base + p, init); } catch (e2) { throw new Error(`${e2.message} (${method} ${p}, 다시 보내도 실패, 원인: ${why(e2)})`, { cause: e2 }); }
+    }
     const text = await r.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* 비JSON */ }

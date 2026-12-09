@@ -1,7 +1,7 @@
 // 설정(AI 계정 로그인·API 키·화면/사무실 스킨·기본값) + 사용량 화면
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Modal, Toggle, ProviderChip, providerColor, fmtTok, fmtCost, officeMod, EFFORT_LABEL, imageFileToDataURL } from '../ui.js';
-import { state, changed, toast, applyTheme, applyLang, agentById, askNotifyPermission } from '../state.js';
+import { state, changed, toast, applyTheme, applyLang, agentById, askNotifyPermission, go } from '../state.js';
 import { get, post, put, patch, del } from '../api.js';
 import { PageHead } from './manage.js';
 import { Limits, usageTip } from './session.js';
@@ -365,7 +365,8 @@ function Defaults() {
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.agentAsks !== false} onChange=${(v) => saveSettings({ agentAsks: v })} title=${t('에이전트가 묻기')} /><b>${t('에이전트가 묻기')}</b></div>
       <div class="hint">${t('에이전트가 혼자 정할 수 없는 것을 선택지로 물어. 답하면 그 에이전트가 이어서 일해. 질문 하나마다 AI를 한 번 더 불러서 사용량이 들어. 예약 실행, 회의, 인수인계 메모에서는 묻지 않아. 꺼 두면 묻지 않고 가정을 정해서 진행해.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.memory === true} onChange=${(v) => saveSettings({ memory: v })} title=${t('프로젝트 기억')} /><b>${t('프로젝트 기억')}</b></div>
-      <div class="hint">${t('끝난 대화를 작업 폴더별로 내 PC에 원문 그대로 쌓아 두고, 실행을 시작할 때 요청과 관련된 조각만 정해진 양만큼 넣어 줘. 찾는 데 AI를 쓰지 않고, 넣은 만큼 "최근 대화"를 줄여서 전체 양을 맞춰. 켠 뒤의 대화부터 쌓여. 낱말이 겹치는 내용만 찾을 수 있어.')}</div>
+      <div class="hint">${t('끝난 대화를 작업 폴더별로 내 PC에 원문 그대로 쌓아 두고, 실행을 시작할 때 요청과 관련된 조각만 정해진 양만큼 넣어 줘. 찾는 데 AI를 쓰지 않고, 넣은 만큼 "최근 대화"를 줄여서 전체 양을 맞춰. 켠 뒤의 대화는 저절로 쌓이고, 켜기 전 대화는 기억 화면의 "지금까지의 대화도 넣기"로 넣을 수 있어. 낱말이 겹치는 내용만 찾을 수 있어.')}
+        ${s.memory === true && html` <button type="button" class="btn ghost sm" onClick=${() => go('memory')}>${t('기억 화면 열기')}</button>`}</div>
       ${s.memory === true && html`<div class="field" style="max-width:260px;margin-top:8px"><label>${t('실행마다 넣는 기억의 최대 글자 수')}</label><input class="input" type="number" min="300" max="8000" step="100" value=${s.memoryBudget ?? 2000} onChange=${(e) => saveSettings({ memoryBudget: Number(e.target.value) })} /></div>`}
     </div>
     <${BrowserSettings} save=${saveSettings} />`;

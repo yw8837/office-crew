@@ -506,6 +506,19 @@ test('권한·시스템 지시는 블록과 문서가 뭐라든 무시: 고르�
   }
 });
 
+test('조사 역할이 든 초안도 권한은 고른 값이나 기본(default): 새 에이전트 API 의 "자동 판단" 기본값을 따르지 않는다', async () => {
+  const { s } = await draft();
+  const c = card(s.id);
+  // 저장된 초안의 역할을 조사로 바꿔 둔다. 서버는 저장본을 다시 정리하는데 역할에 따라 라우팅 성향이 달라져서 한 번은 409 와 새 판을 낸다(화면처럼 새 판으로 다시 누른다)
+  for (const [i, role] of ['조사', 'research', '리서치', '調査'].entries()) c.draft.agents[i].role = role;
+  const body = { action: 'accept', switchTeam: false, permissions: { 1: 'plan' } };
+  assert.equal((await resolve(s.id, c.id, { ...body, rev: 0 })).status, 409);
+  const res = await resolve(s.id, c.id, { ...body, rev: card(s.id).rev });
+  assert.equal(res.status, 200, res.text);
+  const made = res.json.agentIds.map((id) => t.app.store.get('agents', id));
+  assert.deepEqual(made.map((a) => [a.role, a.permission]), [['조사', 'default'], ['research', 'plan'], ['리서치', 'default'], ['調査', 'default']]);
+});
+
 test('그사이 AI 가 로그아웃됐으면 409 와 새 초안(그 사람은 자동 라우팅). 화면이 본 판(rev)으로만 만든다', async () => {
   const { s } = await draft();
   const c = card(s.id);

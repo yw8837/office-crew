@@ -136,6 +136,21 @@ test('2. 단계표: 한 사람만 일시 장애로 끝나면 그 사람만 한 �
   assert.equal(buildReport({ m, messages: S(sid).messages, runs: S(sid).runs }).fails.transient, 1);
 });
 
+test('2-2. stderr 끝줄에서 온 오류는 CLI 고유 로그인 문구가 없으면 로그인 만료로 보지 않는다: 커넥터가 401·토큰 만료를 찍어도 네트워크 끊김이면 지금처럼 한 번 저절로 다시', { timeout: 120000 }, async (tt) => {
+  if (!hasGit) { tt.skip('git 이 없어 바뀐 파일을 확인할 수 없음(자동 다시 없음)'); return; }
+  await app();
+  const { b, tm } = await team2('일시stderr');
+  const sid = await goal(tm, repo('net-stderr'), `NETFAIL1:${b.name} NETSTDERR`);
+  await ended(sid);
+  const m = S(sid).mission;
+  assert.equal(m.status, 'done', JSON.stringify(m.log.slice(-6).map((x) => x.text)));
+  assert.equal(lines(sid, 'transient').length, 1, '한 번 저절로 다시');
+  assert.equal(lines(sid, 'error').length, 0, '묻지 않았다');
+  const [err] = errorAnswers(sid, b.id);
+  assert.equal(err.error, '[mcp:fake-connector] 401 Unauthorized: token has expired Error: read ECONNRESET', '로그인 안내를 붙이지 않은 원문');
+  assert.equal(err.errorFrom, 'stderr');
+});
+
 test('3. 두 번째도 실패하면 지금처럼 묻고, 파일을 바꿨거나 git 이 아니면 자동으로 다시 하지 않는다. 설정으로 끄면 바로 묻는다', { timeout: 180000 }, async (tt) => {
   await app();
   const { b, tm } = await team2('일시2');

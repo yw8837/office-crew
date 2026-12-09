@@ -575,6 +575,11 @@ test('18. 다른 회사 AI 의 레드팀(Codex): 같은 판정 블록으로 판�
   assert.equal(cx.length, 2);
   for (const l of cx) assert.ok(l.args.some((a) => /read-only/.test(a)), JSON.stringify(l.args));
   assert.ok(m.crossLog[0].b === x.red.id);
+  // 한 번 실행(기준 판정)의 Codex 사용량: 판정마다 그 판정의 몫만 세고(앞 판정을 다시 세지 않음), 세션의 직전 누적 칸에는 남기지 않는다
+  const rv = S(sid).messages.filter((y) => y.role === 'agent' && y.agentId === x.red.id && y.once);
+  assert.equal(rv.length, 2);
+  for (const y of rv) assert.deepEqual([y.usage.input, y.usage.output, y.usage.cacheRead, !!y.usage.resumeUnknown], [600, 7, 400, false]);
+  assert.equal(S(sid).usageBase?.[x.red.id], undefined);
 });
 
 // ── 검토 반영(결정 0032) ──

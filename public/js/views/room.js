@@ -90,18 +90,26 @@ function Members({ r }) {
   // 참가 명령(참가 코드가 든 MCP 서버 설정)은 화면에 그리지 않고 바로 클립보드로. 누를 때마다 서버가 새 코드를 만든다(먼저 복사한 코드는 막힌다).
   // 클립보드 쓰기는 누른 그 순간(사용자 동작 안)에 부르고 내용은 서버 답이 오면 채운다(ClipboardItem 에 Promise). 그게 없으면 답을 받은 뒤 writeText.
   // 둘 다 막히면 그 명령을 한 번만 선택 상자로 보여 준다(닫으면 사라지고 다시 안 보인다)
-  const copy = async (m) => {
-    const req = post(`/api/rooms/${r.id}/members/${m.id}/connect`);
+  // format: json(MCP 서버 설정) · claude(Claude Code 의 claude mcp add 명령) · codex(Codex config.toml 항목). 형식은 결정 0035 개정(2026-12-08) 참고
+  const copy = async (m, format = 'json') => {
+    const req = post(`/api/rooms/${r.id}/members/${m.id}/connect`, { format });
     const wrote = typeof ClipboardItem === 'function' && navigator.clipboard?.write
       ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': req.then((d) => new Blob([d.text], { type: 'text/plain' })) })]).then(() => true, () => false)
       : null;
     let d;
     try { d = await req; } catch (err) { toast(err.message, 'error'); return; }
     const ok = wrote ? await wrote : await (navigator.clipboard?.writeText(d.text).then(() => true, () => false) ?? false);
-    if (!ok) { setShown({ name: m.name, text: d.text }); return; }
-    toast(d.replaced
-      ? t('{name}의 참가 명령을 새 코드로 복사했어. 먼저 복사한 설정의 코드는 이제 막혀. 그 에이전트의 MCP 설정을 바꿔 줘.', { name: m.name })
-      : t('{name}의 참가 명령을 복사했어. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘.', { name: m.name }), 'ok', 6000);
+    if (!ok) { setShown({ name: m.name, text: d.text, format }); return; }
+    const v = { name: m.name, key: d.oldKey || d.key }; // 옛 항목을 뺄 때 쓰는 이름은 먼저 복사한 설정의 이름(참가자를 붙이기 전에 복사했으면 예전 이름)
+    toast(format === 'claude' ? (d.replaced
+      ? t('{name}의 Claude Code 용 명령을 새 코드로 복사했어. 먼저 복사한 코드는 이제 막혀. 그 폴더에서 `claude mcp remove {key}` 로 옛 항목을 뺀 뒤 붙여 넣어 실행해 줘.', v)
+      : t('{name}의 Claude Code 용 명령을 복사했어. 그 에이전트가 일할 폴더에서 터미널(Windows 는 명령 프롬프트)에 붙여 넣어 실행해 줘.', v))
+      : format === 'codex' ? (d.replaced
+        ? t('{name}의 Codex 용 설정을 새 코드로 복사했어. 먼저 복사한 코드는 이제 막혀. 그 폴더의 .codex/config.toml 에 있는 옛 항목을 이걸로 바꿔 줘.', v)
+        : t('{name}의 Codex 용 설정을 복사했어. 그 에이전트가 일할 폴더의 .codex/config.toml 에 붙여 넣고, 그 파일은 커밋하지 마.', v))
+        : d.replaced
+          ? t('{name}의 참가 명령을 새 코드로 복사했어. 먼저 복사한 설정의 코드는 이제 막혀. 그 에이전트의 MCP 설정을 바꿔 줘.', v)
+          : t('{name}의 참가 명령을 복사했어. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘.', v), 'ok', 7000);
   };
   const doCut = async () => {
     const m = cutting;
@@ -118,13 +126,23 @@ function Members({ r }) {
       <span class="small muted">${m.cut ? '' : !m.code ? t('참가 명령을 아직 안 복사함') : m.seenAt ? t('마지막 소식 {when}', { when: ago(m.seenAt) }) : t('아직 안 들어옴')}</span>
       <span class="grow"></span>
       ${!m.cut && html`<button type="button" class="btn sm" title=${t('누를 때마다 새 참가 코드를 만들어. 먼저 복사한 설정의 코드는 그때 막혀.')} onClick=${() => copy(m)}><${Icon} name="copy" /> ${t('참가 명령 복사')}</button>
+        <button type="button" class="btn sm" title=${t('claude mcp add 명령(로컬 범위)을 복사해. 누를 때마다 새 참가 코드를 만들어.')} onClick=${() => copy(m, 'claude')}><${Icon} name="copy" /> ${t('Claude Code 용 명령 복사')}</button>
+        <button type="button" class="btn sm" title=${t('Codex config.toml 의 MCP 서버 항목을 복사해. 누를 때마다 새 참가 코드를 만들어.')} onClick=${() => copy(m, 'codex')}><${Icon} name="copy" /> ${t('Codex 용 설정 복사')}</button>
         <button type="button" class="btn sm danger" onClick=${() => setCutting(m)}>${t('끊기')}</button>`}
     </div>`)}
     <form class="row" style="margin-top:8px" onSubmit=${add}>
       <input class="input" maxlength="40" placeholder=${t('참가자 이름 (예: 터미널의 코덱스)')} aria-label=${t('참가자 이름')} value=${name} onInput=${(e) => setName(e.target.value)} />
       <button class="btn" disabled=${busy || !name.trim()}><${Icon} name="plus" /> ${t('추가')}</button>
     </form>
-    <p class="small muted room-note">${t('참가 명령은 MCP 서버 설정(JSON)이야. 바깥 에이전트가 일하는 폴더에만 걸리는 MCP 설정에 넣어 줘(프로젝트에 커밋되는 설정 파일에는 넣지 마). 그러면 그 에이전트가 방 도구 일곱 개(읽기·쓰기·참가자·과제 보기·과제 받기·질문·끝남 보고)를 써. 앱도 쓰는 CLI(Claude Code·Codex)의 사용자 범위에 넣으면 앱이 띄우는 그 CLI 에도 이 방 도구가 붙을 수 있어서 폴더 범위를 권해(앱은 Claude 실행에서만 막아). 방의 글·질문·보고는 방의 모든 참가자가 읽어. 앱은 바깥 CLI 의 설정 파일을 읽거나 고치지 않아. 참가 코드는 환경 변수로 넘어가고, 앱은 코드의 해시와 끝 네 자리만 저장해. 누를 때마다 새 코드를 만들고 먼저 복사한 코드는 막히니, 다시 복사했으면 그 설정도 바꿔 줘. 앱 포트가 바뀌어도 다시 복사해 줘.')}</p>
+    <p class="small muted room-note">${t('참가 명령은 MCP 서버 설정(JSON)이야. 바깥 에이전트가 일하는 폴더에만 걸리는 MCP 설정에 넣어 줘(프로젝트에 커밋되는 설정 파일에는 넣지 마). 그러면 그 에이전트가 방 도구 일곱 개(읽기·쓰기·참가자·과제 보기·과제 받기·질문·끝남 보고)를 써. 앱도 쓰는 CLI(Claude Code·Codex)의 사용자 범위에 넣으면 앱이 띄우는 그 CLI 에도 이 방 도구가 붙을 수 있어서 폴더 범위를 권해(앱은 Claude 실행과 0.172.0 이상의 Codex 실행에서 막아). 방의 글·질문·보고는 방의 모든 참가자가 읽어. 앱은 바깥 CLI 의 설정 파일을 읽거나 고치지 않아. 참가 코드는 환경 변수로 넘어가고, 앱은 코드의 해시와 끝 네 자리만 저장해. 누를 때마다 새 코드를 만들고 먼저 복사한 코드는 막히니, 다시 복사했으면 그 설정도 바꿔 줘. 앱 포트가 바뀌어도 다시 복사해 줘.')}</p>
+    <details class="small room-note"><summary>${t('CLI 별로 넣는 법')}</summary>
+      <ul>
+        <li>${t('Claude Code: "Claude Code 용 명령 복사"를 누르고, 그 에이전트가 일할 폴더에서 터미널(Windows 는 명령 프롬프트)에 붙여 넣어 실행해. 로컬 범위(--scope local)라 그 폴더에서만, 너에게만 붙고 커밋되는 .mcp.json 이 아니라 ~/.claude.json 에 저장돼. 명령에 참가 코드가 들어 있어서 셸 기록에 남을 수 있어. Windows PowerShell 이 `--` 를 그대로 넘기는지는 확인 못 해서 명령 프롬프트를 권해.')}</li>
+        <li>${t('Codex: "Codex 용 설정 복사"를 누르고, 그 에이전트가 일할 폴더의 .codex/config.toml 에 붙여 넣어(Codex 는 신뢰한 프로젝트에서만 이 파일을 읽어). 참가 코드가 들어 있으니 그 파일은 커밋하지 말고 .gitignore 에 넣어 줘. 앱이 그 폴더에서 Codex 를 돌릴 때 탐지한 Codex 가 0.172.0 이상이면 방 서버를 끄고 돌려(Codex 소스로 확인했고 실제 실행으로는 아직 확인 못 했어). 판을 모르거나 그보다 옛 판이면 못 꺼서 그 Codex 에도 방 도구가 붙으니, 앱이 Codex 로 일할 폴더에는 넣지 않는 게 안전해.')}</li>
+        <li>${t('그 밖의 MCP 클라이언트: "참가 명령 복사"(JSON)를 그 프로그램의 MCP 설정 형식에 맞춰 넣어 줘. 다른 CLI 의 명령 형식은 확인 못 해서 따로 만들지 않았어.')}</li>
+      </ul>
+    </details>
+    <p class="small muted room-note">${t('클라우드에서만 도는 AI 서비스는 방에 들어올 수 없어. 방에는 이 PC 에서 MCP 클라이언트로 도는 에이전트만 들어와(참가 도구가 이 PC 의 앱에 붙어서 동작해). 그런 AI 는 설정 → API 키·로컬 모델의 "API 키 모델 (OpenAI 호환)"(에이전트 편집에서 "API 프로필"로 고른다)이나 "ACP 에이전트"로 붙여 앱 안의 에이전트로 써 줘.')}</p>
     ${shown && html`<${ShownCommand} shown=${shown} onClose=${() => setShown(null)} />`}
     ${cutting && html`<${Modal} title=${t('{name}의 연결 끊기', { name: cutting.name })} onClose=${() => setCutting(null)} foot=${html`
       <button type="button" class="btn" onClick=${() => setCutting(null)}>${t('취소')}</button>
@@ -144,7 +162,9 @@ function ShownCommand({ shown, onClose }) {
   return html`<${Modal} title=${t('{name}의 참가 명령', { name: shown.name })} onClose=${onClose} foot=${html`
     <button type="button" class="btn" onClick=${again}><${Icon} name="copy" /> ${t('다시 복사해 보기')}</button>
     <button type="button" class="btn primary" onClick=${onClose}>${t('닫기')}</button>`}>
-    <div class="warnbox">${t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘. 창을 닫으면 다시 안 보여.')}</div>
+    <div class="warnbox">${shown.format === 'claude' ? t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 든 명령이야. 그 에이전트가 일할 폴더에서 터미널에 붙여 넣어 실행해 줘. 창을 닫으면 다시 안 보여.')
+      : shown.format === 'codex' ? t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 든 설정이야. 그 에이전트가 일할 폴더의 .codex/config.toml 에 붙여 넣고 커밋하지 마. 창을 닫으면 다시 안 보여.')
+        : t('브라우저가 클립보드를 막아서 여기에 한 번만 보여 줘. 전부 선택돼 있으니 Ctrl+C(맥은 ⌘+C)로 복사해. 참가 코드가 들어 있으니 그 에이전트가 일하는 폴더에만 걸리는 MCP 설정(커밋되지 않는 곳)에 붙여 넣어 줘. 창을 닫으면 다시 안 보여.')}</div>
     <textarea ref=${box} class="textarea mono room-cmd" readonly rows="8" aria-label=${t('참가 명령(참가 코드 포함)')} onFocus=${(e) => e.currentTarget.select()} value=${shown.text}></textarea>
   </${Modal}>`;
 }

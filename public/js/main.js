@@ -16,6 +16,7 @@ import { FeedPage } from './views/feed.js';
 import { MemoryPage } from './views/memory.js';
 import { BodySearch } from './views/search.js'; // 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색)
 import { RoomPage } from './views/room.js';
+import { HelpPage } from './views/help.js';
 import { ImportModal } from './views/import.js';
 import { t, setLang, getLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
@@ -138,6 +139,7 @@ function Sidebar() {
     <div class="side-foot">
       ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
       <span class="small" style="width:100%">${t('{n}개 CLI 사용 가능', { n: okCount })}</span>
+      <button type="button" class=${`side-help${state.route.view === 'help' ? ' on' : ''}`} onClick=${() => { go('help'); if (narrow()) { state.ui.side = false; changed(); } }}>❓ ${t('도움말')}</button>
     </div>
   </aside>`;
 }
@@ -211,6 +213,7 @@ function App() {
   else if (v === 'plugins') main = html`<${PluginsPage} />`;
   else if (v === 'usage') main = html`<${UsagePage} />`;
   else if (v === 'settings') main = html`<${SettingsPage} />`;
+  else if (v === 'help') main = html`<${HelpPage} newSession=${newSession} />`;
 
   return html`<div class=${`app${sideOpen ? ' side-open' : ' no-side'}`}>
     <${Sidebar} />

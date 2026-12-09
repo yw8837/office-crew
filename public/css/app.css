@@ -769,3 +769,14 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .owner-pick select { max-width: 100%; min-width: 0; }
 .outside-info, .outside-auto { margin-top: 3px; overflow-wrap: anywhere; }
 .outside-info details { margin-top: 3px; }
+.side-help { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; }
+.side-help:hover, .side-help.on { text-decoration: underline; }
+/* 도움말 화면: 왼쪽 주제 목록, 오른쪽 요점 */
+.help { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.help-topics { display: flex; flex-direction: column; gap: 2px; }
+.help-topic { text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 8px; cursor: pointer; color: var(--text-2); font: inherit; font-size: 13px; }
+.help-topic:hover { background: var(--panel-3); }
+.help-topic.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 700; }
+.help-body h2 { margin: 0 0 10px; font-size: 16px; }
+.help-body ul { margin: 0 0 14px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.55; }
+@media (max-width: 720px) { .help { grid-template-columns: minmax(0, 1fr); } .help-topics { flex-direction: row; flex-wrap: wrap; } }

@@ -43,6 +43,7 @@ import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { roomServerKeys } from './room.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
+import { BrowserLive, writeLiveConfig, mayRunUnasked } from './browser-live.js';
 
 const ACTIVE = new Set(['running', 'paused', 'waiting']);
 const FORCE_END_MS = 5000; // 멈춘 CLI를 끄라고 한 뒤 이만큼 기다려도 안 끝나면 강제로 끝낸다
@@ -127,6 +128,7 @@ export class Orchestrator {
     this.capAskBusy = new Map(); // 세션 → 칩을 다시 세는 중(값: 세는 동안 또 알림이 왔는지)
     this.browser = new BrowserShots(dirs); // 웹 브라우저 쓰기의 출력 폴더와 화면 기록(결정 0029)
     store.onDelete?.push((id) => this.browser.forget(id)); // 세션을 지우면 그 폴더와 기록도
+    this.browserLive = new BrowserLive({ bus }); // 진짜 브라우저 방식의 실시간 화면(결정 0040). 보는 동안만 그 브라우저에 붙는다
   }
 
   // 서버 재시작 시 끊긴 실행 정리
@@ -5087,11 +5089,20 @@ export class Orchestrator {
     const unattended = () => !!s.scheduleId || Math.max(ctx.autoAt || 0, waitedAt) > (ctx.humanAt || 0);
     const bopts = (ag) => ({ settings: this.store.settings, agent: ag, env: this.browserEnv, lock: this.profileLock, dirs: this.dirs, unattended: unattended() });
     let bpick = browse ? previewBrowser(bopts(agent)) : null;
+    // 실시간 보기(결정 0040 개정): 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용, 확인 못 한 값 포함)의 실행에는 디버깅 포트를 붙이지 않는다.
+    // 그 호출의 CLI 가 받는 권한(ag: 세션 덮어쓰기·그 실행만 읽기 전용·이어받기까지 적용된 값)과, 실행 도중 사용자가 바꿨을 수 있는 지금 저장된 권한을 둘 다 본다.
+    // 한 답의 CLI 인자는 시작할 때 권한 그대로라서, 도중에 권한을 올렸으면 다음 호출부터 포트만 안전 쪽으로 뺀다(에이전트가 지워졌으면 모르는 값이라 뺀다)
+    const liveBlocked = (ag) => {
+      const now = this.store.get('agents', agentId);
+      const nowPerm = now ? { ...now, ...(s.agentOverride && typeof s.agentOverride === 'object' ? s.agentOverride : {}) }.permission : null;
+      return mayRunUnasked(ag.permission) || mayRunUnasked(nowPerm);
+    };
+    const liveOff = browse && bpick.mode === 'profile' && this.store.settings.browserLive !== false && liveBlocked(agent) ? 'unasked' : null;
     // 진행자 정리(결정 0025 개정)의 답은 기준 판정 단계 자리에 붙지만, 단계 이름은 "기준 판정"이 아니라 "진행자 정리"로 보인다
     const msg = {
       id: newId('m'), role: 'agent', agentId, runId: run.id, stageIndex: si(), stageLabel: given?.prep?.kind === 'sum' ? tr('진행자 정리') : run.stages[si()].label,
       text: '', blocks: [], status: 'streaming', provider: agent?.provider, model: agent?.model, effort: agent?.effort,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode } : {}),
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, durationMs: 0 }, createdAt: Date.now(), ...(route ? { route } : {}), ...(browse ? { browser: true, browserMode: bpick.mode, ...(liveOff ? { liveOff } : {}) } : {}),
     };
     const meet = ctx.meet?.get(agentId);
     if (meet) msg.meeting = { phase: meet.phase, round: meet.round || null, rounds: meet.rounds, ...(meet.opposer ? { opposer: true } : {}) };
@@ -5208,8 +5219,15 @@ export class Orchestrator {
         const bmode = bpick?.mode || null;
         const aside = bmode === 'aside';
         const box = msg.browser && pv.caps.browser && !aside ? this.browser.box(s.id, agentId) : null;
+        // 실시간 보기(결정 0040): 진짜 브라우저 방식이고 설정이 켜져 있으면 그 브라우저가 127.0.0.1 의 빈 포트로 원격 디버깅을 열게 하는 설정 파일을 붙인다(답이 끝나면 지운다).
+        // 설정은 준비하는 그때의 것을 읽는다(설정을 저장하면 설정 객체가 통째로 바뀌어서, 답을 시작할 때 잡아 둔 settings 로는 끈 것을 못 본다)
+        // 명령을 묻지 않고 돌릴 수 있는 권한의 실행에는 붙이지 않는다(위 liveBlocked)
+        const liveOn = this.store.settings.browserLive !== false;
+        const unasked = liveBlocked(ag);
+        const liveCfg = box && bmode === 'profile' && liveOn && !unasked ? writeLiveConfig(this.dirs.tmp) : null;
+        if (liveCfg) cfgFiles.push(liveCfg);
         const bc = msg.browser && pv.caps.browser && aside ? asideConnector(settings)
-          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bmode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null, appPort: this.appPort }) : null;
+          : box ? browserConnector(box.dir, settings, { confine: !!pv.caps.mcpCwd, profile: bmode === 'profile' ? { channel: bpick.channel, dir: this.dirs.browserProfile } : null, appPort: this.appPort, live: liveCfg }) : null;
         const connectors = [...(pv.caps.connectors ? this.catalog.connectorsFor(ag) : []).filter((c) => !bc || c.key !== bc.key), ...(bc ? [bc] : [])];
         const mcpConfigPath = ag.provider === 'claude' ? this.catalog.writeClaudeMcpConfig(connectors) : null;
         if (mcpConfigPath) cfgFiles.push(mcpConfigPath);
@@ -5307,7 +5325,7 @@ export class Orchestrator {
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null, light };
+        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
       };
       cur = prepare(agent);
       // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
@@ -5315,6 +5333,7 @@ export class Orchestrator {
       // CLI 호출 하나(결정 0034): 그 호출 바로 앞에서 브라우저 방식을 다시 정하고(설정·잠금·설치를 그때 본다) 진짜 브라우저면 앱 전용 프로필을 잡고, 호출이 끝나면 놓는다.
       // 방식이 바뀌었으면 그 방식으로 다시 준비한다(커넥터·앞머리 줄). 내려간 까닭은 앞 알림과 다를 때만 조용한 알림으로
       let told = '';
+      let liveWarned = false; // 실시간 보기를 권한 때문에 껐다는 알림은 이 답에 한 번만
       const callCli = async (p, rid) => {
         if (msg.browser && cur.prov.caps.browser) {
           // 잠금 파일이 없어지길 기다리는 동안에도 중지·건너뛰기를 받게 빈 핸들을 둔다(질문 창을 기다릴 때와 같다). 기다림이 끊겼거나 그사이 중지·건너뛰기가 왔으면
@@ -5327,9 +5346,20 @@ export class Orchestrator {
           msg.browserMode = bpick.mode;
           if (bpick.note && bpick.note !== told) this.#notice(s, msg, bpick.note, true);
           told = bpick.note;
-          if (cur.bmode !== bpick.mode || cur.bchannel !== bpick.channel) cur = prepare(cur.agent);
+          // 실시간 보기 설정(결정 0040)이나 권한(개정: 명령을 묻지 않고 돌릴 수 있는 단계인지)이 앞 준비 뒤에 바뀌었으면(질문 창을 기다리는 동안 끄거나 권한을 올리는 등) 이 호출도 그 값으로 다시 준비한다
+          const liveChanged = bpick.mode === 'profile' && (cur.liveOn !== (this.store.settings.browserLive !== false) || cur.unasked !== liveBlocked(cur.agent));
+          if (cur.bmode !== bpick.mode || cur.bchannel !== bpick.channel || liveChanged) cur = prepare(cur.agent);
         }
-        try { return await cur.start(p, rid).done; } finally { release(); }
+        // 실시간 보기(결정 0040): 이 호출이 띄우는 브라우저를 세션의 "브라우저" 탭에서 볼 수 있게 알린다(보는 사람이 있을 때만 붙는다). 호출이 끝나면 끊는다
+        const live = msg.browser && cur.live && held;
+        // 진짜 브라우저 호출인데 권한 때문에 포트를 붙이지 않았으면(설정이 켜져 있을 때만) 그 까닭을 "브라우저" 탭(browserLive 이벤트·상태)과 답의 조용한 알림(한 번)에 싣는다
+        const off = !live && msg.browser && held && cur.bmode === 'profile' && cur.liveOn && cur.unasked;
+        if (live) { delete msg.liveOff; this.browserLive.begin({ key: msg.id, sid: s.id, agentId, dir: this.dirs.browserProfile }); } else if (off) {
+          msg.liveOff = 'unasked';
+          this.browserLive.block({ key: msg.id, sid: s.id, agentId, reason: 'unasked' });
+          if (!liveWarned) { liveWarned = true; this.#notice(s, msg, `🎥 ${tr('이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.')}`, true); }
+        }
+        try { return await cur.start(p, rid).done; } finally { if (live || off) this.browserLive.end(msg.id); release(); }
       };
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
@@ -5496,7 +5526,8 @@ ${lead.reply}`;
       ctx.handles.delete(agentId);
       ctx.waitNotes.delete(agentId); // 기다리는 동안 받은 지시는 이번 실행에만 넣는다
       // 토큰이 들어갈 수 있는 임시 MCP 설정 파일은 실행이 끝나면 지운다
-      for (const f of cfgFiles) fs.rmSync(f, { force: true });
+      // 하나를 못 지워도(윈도우 파일 잠금 등) 나머지 파일과 뒤 정리는 계속한다
+      for (const f of cfgFiles) { try { fs.rmSync(f, { force: true }); } catch { /* 다음 파일로 */ } }
       // 실행 중에 세션이 지워졌으면, 그 뒤에 브라우저가 다시 만든 화면 폴더도 지운다(결정 0029)
       if (msg.browser && !this.store.getSession(s.id)) this.browser.forget(s.id);
       // 이어서(결정 0016): "[이어서]" 한 줄은 끊긴 단계에서 그 사람의 첫 차례에만(회의의 다음 차례·다시 하기에는 안 붙인다)
@@ -6822,6 +6853,7 @@ ${lead.reply}`;
   // 도는 목표는 도는 상태로 남아 다시 켤 때 끊김(cut)이 되고 이어서 할 수 있다. 저장 순서와 상관없다(결정 0016)
   stopAll() {
     this.closing = true;
+    this.browserLive.closeAll(); // 실시간 화면의 연결과 보는 쪽 응답을 닫는다(결정 0040)
     for (const ctx of this.ctx.values()) {
       ctx.stopped = true;
       for (const { handle } of ctx.handles.values()) { try { handle.stop(); } catch { /* 무시 */ } }

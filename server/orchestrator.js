@@ -6516,7 +6516,7 @@ ${lead.reply}`;
         break;
       default: break;
     }
-    this.store.saveSession(s, 800);
+    this.store.saveSession(s, this.store.streamDelay(s.id)); // 큰 세션은 더 드물게(결정 0041)
   }
 
   // Claude 결과 하나의 이번 몫(결정 0012). 직전 누적(baseline)은 에이전트별 CLI 대화 id(providerSessions) 옆에, 다음 호출이 이어 갈 대화 id 와 같이 둔다.

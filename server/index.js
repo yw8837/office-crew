@@ -153,6 +153,50 @@ function openTerminal(command, env = null) {
   return false;
 }
 
+// 화면 파일 버전 태그(결정 0041): 폴더 안 모든 파일의 경로·크기·수정 시각을 해시한 12자. 파일이 하나라도 바뀌거나 늘면 바뀐다
+// (앱 셸을 줄 때마다 다시 센다. 켜 둔 채 화면 파일을 고쳐도 새로고침하면 새 태그라 새 파일을 받는다.
+// 내용이 아니라 크기·시각만 보므로, 같은 크기로 고치고 시각을 보존한 복사는 못 알아챈다. 셸을 받은 뒤 파일이 바뀌면 그 탭의 늦은 요청은 옛 태그 주소로 새 파일을 받을 수 있다)
+export function assetTag(dir) {
+  const h = crypto.createHash('sha1');
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (e.isFile() && !/^\.|~$|\.(tmp|swp)$/i.test(e.name)) {
+        // 편집기 임시 파일은 세지 않고, 세는 사이 사라진 파일은 건너뛴다(셸 응답이 500 이 되지 않게)
+        let st; try { st = fs.statSync(f); } catch { continue; }
+        h.update(`${path.relative(dir, f)}\0${st.size}\0${st.mtimeMs}\n`);
+      }
+    }
+  };
+  walk(dir);
+  return h.digest('hex').slice(0, 12);
+}
+
+// 앱 셸의 첫 스크립트가 정적으로 가져오는 모듈 전부(public 기준 경로, 가져오는 순서). 셸에 modulepreload 로 미리 알려 주면
+// 브라우저가 import 를 한 겹씩 따라가며 받지 않고 한꺼번에 받는다(결정 0041). 동적 import() 는 넣지 않는다. 이름만 쓴 모듈은 셸의 import map 으로 푼다.
+// 파일 40여 개를 읽으니 비동기로 읽는다(동기로 읽으면 새로 켠 서버의 첫 셸 응답이 그만큼, 디스크가 바쁠 땐 0.6초 넘게 막혔다)
+export async function moduleGraph(dir, shell) {
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(shell)?.[1] || '{}').imports || {};
+  const entry = /<script type="module" src="\/([^"]+)"/.exec(shell)?.[1];
+  const out = [], seen = new Set();
+  const visit = async (rel) => {
+    if (!rel || seen.has(rel)) return;
+    seen.add(rel);
+    let src;
+    try { src = await fs.promises.readFile(path.join(dir, rel), 'utf8'); } catch { return; }
+    out.push(rel);
+    // 공백으로 나뉜 import·export 만 따라간다(압축해서 공백이 없는 줄은 놓치고, 그러면 미리 받기만 빠진다)
+    for (const m of src.matchAll(/^[ \t]*(?:import|export)\s[^'"`;]*?\sfrom\s*['"]([^'"]+)['"]|^[ \t]*import\s*['"]([^'"]+)['"]/gm)) {
+      const spec = m[1] || m[2];
+      if (map[spec]) await visit(String(map[spec]).replace(/^\//, ''));
+      else if (spec.startsWith('.')) await visit(path.posix.join(path.posix.dirname(rel), spec));
+    }
+  };
+  await visit(entry);
+  return out;
+}
+
 // 읽기 스트림 오류(파일이 사라짐 등)로 서버가 죽지 않게
 function pipeFile(file, res) {
   const st = fs.createReadStream(file);
@@ -1187,7 +1231,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
         throw new HttpError(404, tr('없는 API'));
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, tr('허용 안 됨'));
-      serveStatic(url.pathname, res);
+      serveStatic(url.pathname, req, res);
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error('[오류]', e);
@@ -1200,10 +1244,24 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     }
   });
 
-  function serveStatic(pathname, res) {
+  // 화면 파일 캐시(결정 0041): 앱 셸이 스크립트·스타일을 /v/<태그>/... 로 받게 고쳐 주고, 지금 셸의 태그로 온 요청은 1년 동안 묻지 않고 쓰게 한다.
+  // 태그 없는 주소와 지난 태그는 늘 다시 확인(no-cache)하되, ETag 가 같으면 본문 없이 304
+  let shellTag = '';
+  let preload = { tag: '', links: Promise.resolve('') }; // 그 태그의 modulepreload 줄(태그가 바뀔 때만 다시 만든다. 서버를 켤 때 미리 시작한다)
+  function preloadFor(shell) {
+    shellTag = assetTag(PUBLIC_DIR);
+    if (preload.tag !== shellTag) {
+      const tag = shellTag;
+      preload = { tag, links: moduleGraph(PUBLIC_DIR, shell).then((files) => files.map((f) => `<link rel="modulepreload" href="/v/${tag}/${f}">`).join('\n  '), () => '') };
+    }
+    return preload;
+  }
+  function serveStatic(pathname, req, res) {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { throw new HttpError(400, tr('잘못된 경로')); }
     if (rel === '/' || rel === '') rel = '/index.html';
+    const tagged = /^\/v\/([0-9a-f]{1,32})(\/.*)$/.exec(rel);
+    if (tagged) rel = tagged[2];
     const file = path.normalize(path.join(PUBLIC_DIR, rel));
     const inside = path.relative(PUBLIC_DIR, file);
     if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new HttpError(403, tr('경로 거부'));
@@ -1214,14 +1272,28 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
     if (ext === '.html') {
       headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
-      const html = fs.readFileSync(file, 'utf8').replace('<!--TOKEN-->', `<meta name="office-token" content="${token}">`)
+      let html = fs.readFileSync(file, 'utf8').replace('<!--TOKEN-->', `<meta name="office-token" content="${token}">`)
         // 앱 JS가 뜨기 전 첫 화면(제목·준비 중)도 설정 언어로
         .replace('<html lang="ko" translate="no">', `<html lang="${serverLang() === 'zh' ? 'zh-CN' : serverLang()}" translate="no">`)
         .replace('<title>오피스 크루</title>', `<title>${tr('오피스 크루')}</title>`)
         .replace('오피스 크루 준비 중…', tr('오피스 크루 준비 중…'));
+      if (rel === '/index.html') {
+        // 스타일·첫 스크립트·import map 의 주소에 태그를 붙인다. 그 밖의 모듈은 상대 경로라 첫 스크립트를 따라 같은 태그로 받는다
+        const { tag, links } = preloadFor(html);
+        links.then((pre) => {
+          res.writeHead(200, headers);
+          res.end(html.replace(/((?:href|src)=")\/(css|js)\//g, `$1/v/${tag}/$2/`).replace(/"\/vendor\//g, `"/v/${tag}/vendor/`).replace('</head>', `  ${pre}\n</head>`));
+        }).catch(() => { try { res.destroy(); } catch { /* 이미 닫힘 */ } });
+        return;
+      }
       res.writeHead(200, headers);
       res.end(html);
       return;
+    }
+    if (tagged && tagged[1] === shellTag) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    else {
+      headers.ETag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+      if (req.headers['if-none-match'] === headers.ETag) { res.writeHead(304, headers); res.end(); return; }
     }
     res.writeHead(200, headers);
     pipeFile(file, res);
@@ -1242,6 +1314,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
           }
           if (schedule) scheduler.start();
           resolve(actualPort);
+          // 앱 셸의 modulepreload 줄을 미리 만든다: 창이 뜨는 동안 끝나 첫 화면이 기다리지 않는다(결정 0041)
+          setImmediate(() => { try { preloadFor(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')); } catch { /* 셸을 줄 때 다시 한다 */ } });
         });
       });
     },

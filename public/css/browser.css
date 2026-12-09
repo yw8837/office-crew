@@ -22,3 +22,11 @@
 .bprofile { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 0; }
 .bprofile-btns { flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .bprofile-ask { margin-top: 4px; }
+/* 실시간 화면(결정 0040): 찍은 화면 위에. 누르는 것이 없어서 확대 커서를 쓰지 않는다. 첫 프레임 전에도 자리가 보이게 최소 높이 */
+.blive { display: flex; flex-direction: column; gap: 4px; }
+.blive-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.blive-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); animation: blive-pulse 1.6s ease-in-out infinite; }
+.blive-frame { cursor: default; min-height: 90px; }
+.blive-frame[hidden] { display: none; }
+@keyframes blive-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .blive-dot { animation: none; } }

@@ -13,20 +13,9 @@ export function aiKey(a = {}) {
   return MIXED.has(a.provider) ? `${a.provider}:${a.apiProfile || ''}:${a.model || ''}` : baseProvider(a.provider);
 }
 
-// 역할 이름 → 역할 종류
-export function roleKind(role = '') {
-  const r = String(role).toLowerCase();
-  if (/조사|검색|리서치|research|search|调研|调查|検索|調査|リサーチ/.test(r)) return 'research';
-  if (/정리|요약|organize|summar|整理|总结|要約/.test(r)) return 'organize';
-  if (/검수|리뷰|테스트|검토|검증|감수|점검|review|test|qa|verif|audit|审查|审核|测试|验证|校对|審査|レビュー|テスト|検証|校正/.test(r)) return 'review';
-  if (/빌드|구현|개발|코딩|build|implement|code|dev|构建|开发|実装|開発|ビルド/.test(r)) return 'build';
-  if (/분석|계획|기획|설계|analy|plan|design|分析|计划|設計|計画/.test(r)) return 'analysis';
-  if (/글|작성|번역|write|writ|translat|写作|翻译|執筆|翻訳/.test(r)) return 'writing';
-  return 'general';
-}
-
-// 새 에이전트의 권한 기본값("자동 판단")을 정하는 좁은 판정: 조사·리서치 낱말만 본다(검색·search 등은 빼고). 위 roleKind 의 넓은 판정은 라우팅·스킬 기본값용으로 그대로 쓴다
-export const isResearchRole = (role = '') => /조사|리서치|research|调研|调查|調査|リサーチ/i.test(String(role));
+// 역할 이름 → 역할 종류(넓은 판정)와 새 에이전트 권한 기본값의 좁은 판정은 화면과 같이 쓰는 역할 틀 모듈에 있다(결정 0042)
+import { roleKind, isResearchRole } from '../public/js/role-presets.js';
+export { roleKind, isResearchRole };
 
 // 역할별 후보: [프로바이더, 등급, 프로필별 노력]. 앞에서부터, 로그인된 것 중 첫 번째를 쓴다
 const E = (economy, balanced, best) => ({ economy, balanced, best });

@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import { html } from '../ui.js';
 import { state } from '../state.js';
 import { t, getLang } from '../i18n/index.js';
+import { roleKind } from '../role-presets.js';
 
 export const SOURCE_LABEL = () => ({ app: t('앱'), plugin: t('플러그인'), claude: 'Claude', codex: 'Codex', agents: t('공용'), gemini: 'Gemini' });
 
@@ -18,16 +19,8 @@ const ROLE_WORDS = {
   review: /review|verif|audit|test|qa|security|lint|검토|검수|검증|테스트|리뷰/i,
   writing: /writ|copy|humaniz|blog|translat|docs|content|글|작성|번역|윤문/i,
 };
-export function roleKind(role = '') {
-  const r = String(role).toLowerCase();
-  if (/조사|검색|리서치|research|search|调研|调查|検索|調査|リサーチ/.test(r)) return 'research';
-  if (/정리|요약|organize|summar|整理|总结|要約/.test(r)) return 'organize';
-  if (/검수|리뷰|테스트|검토|review|test|qa|审查|测试|レビュー|テスト/.test(r)) return 'review';
-  if (/빌드|구현|개발|코딩|build|implement|code|dev|构建|开发|実装|開発|ビルド/.test(r)) return 'build';
-  if (/분석|계획|기획|설계|analy|plan|design|分析|计划|設計|計画/.test(r)) return 'analysis';
-  if (/글|작성|번역|write|writ|translat|写作|翻译|執筆|翻訳/.test(r)) return 'writing';
-  return 'general';
-}
+// 역할 종류는 서버와 같은 함수(역할 틀 모듈, 결정 0042)
+export { roleKind };
 
 // 같은 이름의 스킬(Claude·Codex 에 같이 깔린 것)은 하나로: 이 AI 의 것을 먼저, 나머지 출처는 표시만
 function merged(skills, provider) {

@@ -1,0 +1,92 @@
+// 역할 틀(결정 0042): 역할마다 기본 권한·붙는 스킬·웹 검색·목표 모드에서 맡는 일 카드 종류·짧은 설명을 한 표에 둔다.
+// 화면(에이전트 편집의 틀 채우기·"틀 적용", 계획 카드의 배정 경고)과 서버(새 에이전트의 조사 기본값, 조사 차례 웹 검색, 라우팅의 역할 종류)가 같은 모듈을 쓴다.
+// DOM 이 없고, 글은 번역 함수(t: 화면, tr: 서버)를 받아서 만든다(키는 같은 사전 public/js/i18n)
+
+// 역할 이름 → 역할 종류(라우팅·스킬 추천·목표 모드의 담당 고르기가 쓰는 넓은 판정. server/routing.js 와 화면의 skillpick.js 가 이 함수를 다시 내보낸다)
+export function roleKind(role = '') {
+  const r = String(role).toLowerCase();
+  if (/조사|검색|리서치|research|search|调研|调查|検索|調査|リサーチ/.test(r)) return 'research';
+  if (/정리|요약|organize|summar|整理|总结|要約/.test(r)) return 'organize';
+  if (/검수|리뷰|테스트|검토|검증|감수|점검|review|test|qa|verif|audit|审查|审核|测试|验证|校对|審査|レビュー|テスト|検証|校正/.test(r)) return 'review';
+  if (/빌드|구현|개발|코딩|build|implement|code|dev|构建|开发|実装|開発|ビルド/.test(r)) return 'build';
+  if (/분석|계획|기획|설계|analy|plan|design|分析|计划|設計|計画/.test(r)) return 'analysis';
+  if (/글|작성|번역|write|writ|translat|写作|翻译|執筆|翻訳/.test(r)) return 'writing';
+  return 'general';
+}
+
+// 새 에이전트의 권한 기본값("자동 판단")을 정하는 좁은 판정: 조사·리서치 낱말만 본다(검색·search 등은 빼고). 위 roleKind 의 넓은 판정은 라우팅·스킬 기본값·웹 검색용으로 그대로 쓴다
+export const isResearchRole = (role = '') => /조사|리서치|research|调研|调查|調査|リサーチ/i.test(String(role));
+
+// 마케팅 낱말: roleKind 에 종류가 없어서(라우팅은 general 그대로) 틀을 고를 때만 본다
+const MARKETING = /마케팅|마케터|홍보|광고|marketing|marketer|promot|advertis|营销|推广|广告|マーケ|広報|宣伝/i;
+
+// 권한 단계(낮은 것부터). 틀 적용이 권한을 "올리는지" 이 순서로 본다
+export const PERM_ORDER = ['plan', 'default', 'edit', 'auto', 'full'];
+export const permRank = (p) => PERM_ORDER.indexOf(p);
+// 파일을 고칠 수 있는 권한(결정 0029 의 브라우저 판정과 같은 묶음)과 파일을 고치는 일 카드 종류(server/mission.js 의 soloCard 와 같은 묶음)
+export const EDIT_PERMS = ['edit', 'auto', 'full'];
+export const FILE_CARDS = ['write', 'build'];
+
+// 역할 틀 표. permission: 새 에이전트에 채우는 권한, skills: 'research' 면 이 PC 에 깔린 조사 스킬(server/catalog.js 의 researchSkills), web: 조사 차례 웹 검색을 받는 역할,
+// cards: 목표 모드에서 맡는 일 카드 종류(research 조사·write 글·build 만들기·check 확인). 벗어난 배정은 계획 카드가 경고만 한다(막지 않음)
+export const ROLE_PRESETS = Object.freeze({
+  research: Object.freeze({ permission: 'auto', skills: 'research', web: true, cards: Object.freeze(['research', 'check']) }),
+  analysis: Object.freeze({ permission: 'plan', skills: null, web: false, cards: Object.freeze(['research', 'check']) }),
+  marketing: Object.freeze({ permission: 'edit', skills: null, web: false, cards: Object.freeze(['research', 'write']) }),
+  writing: Object.freeze({ permission: 'edit', skills: null, web: false, cards: Object.freeze(['write', 'research']) }),
+  organize: Object.freeze({ permission: 'edit', skills: null, web: false, cards: Object.freeze(['write', 'check']) }),
+  build: Object.freeze({ permission: 'edit', skills: null, web: false, cards: Object.freeze(['build', 'write', 'check']) }),
+  review: Object.freeze({ permission: 'default', skills: null, web: false, cards: Object.freeze(['check', 'research']) }),
+});
+
+// 역할 이름 → 틀 종류(없으면 null: 아무 틀에도 안 맞는 역할). 마케팅 낱말은 조사·검수·개발 낱말이 없을 때만 마케팅
+export function presetKind(role = '') {
+  const k = roleKind(role);
+  if (['general', 'writing', 'organize', 'analysis'].includes(k) && MARKETING.test(String(role))) return 'marketing';
+  return ROLE_PRESETS[k] ? k : null;
+}
+
+// 역할 이름 → 틀 { kind, permission, skills, web, cards } 또는 null.
+// 조사 틀의 "자동 판단"은 좁은 판정(조사·리서치 낱말)일 때만: 검색 같은 넓은 낱말만 있으면 기본(지금까지의 새 에이전트 기본값과 같다)
+export function rolePreset(role = '') {
+  const kind = presetKind(role);
+  if (!kind) return null;
+  const p = ROLE_PRESETS[kind];
+  return { kind, permission: kind === 'research' && !isResearchRole(role) ? 'default' : p.permission, skills: p.skills, web: p.web, cards: [...p.cards] };
+}
+
+// 조사 차례 웹 검색을 받는 역할인가(server/orchestrator.js 의 보통 실행 판정)
+export const roleWeb = (role = '') => !!rolePreset(role)?.web;
+
+// 일 카드 배정이 틀과 맞는가: '' 맞음 · 'role' 틀이 그 카드 종류를 맡지 않음 · 'perm' 파일을 고치는 카드인데 저장된 권한이 파일을 못 고침. 에이전트가 없으면 ''
+export function cardFit(agent, kind) {
+  if (!agent || !kind) return '';
+  const p = rolePreset(agent.role);
+  if (p && !p.cards.includes(kind)) return 'role';
+  if (FILE_CARDS.includes(kind) && !EDIT_PERMS.includes(agent.permission)) return 'perm';
+  return '';
+}
+
+// 지금 에이전트에 틀을 적용하면 바뀌는 것. skillIds: 틀이 붙이는 스킬 id(조사 틀이면 서버가 준 목록).
+// → { permission: null | { from, to, up(권한이 올라감) }, skills: [더할 id] }. 이미 켠 스킬은 그대로 두고 빼지 않는다
+export function presetChanges(agent, preset, skillIds = []) {
+  const have = new Set(agent?.skills || []);
+  const skills = [...new Set((skillIds || []).map(String))].filter((id) => !have.has(id));
+  const from = agent?.permission || 'default';
+  const permission = preset && preset.permission !== from ? { from, to: preset.permission, up: permRank(preset.permission) > permRank(from) } : null;
+  return { permission, skills };
+}
+
+// 틀 이름과 짧은 설명(화면과 서버가 같은 말)
+export const presetName = (t, kind) => ({ research: t('조사'), analysis: t('기획'), marketing: t('마케팅'), writing: t('글쓰기'), organize: t('정리'), build: t('개발'), review: t('검수') }[kind] || '');
+export const presetDesc = (t, kind) => ({
+  research: t('웹·문서에서 출처 있는 사실을 모아. 조사 스킬(이 PC 에 있을 때)과 웹 검색을 쓰고, 파일을 고치는 카드는 맡지 않아.'),
+  analysis: t('계획·설계를 세우고 일을 나눠. 읽기 전용이라 파일을 고치지 않아.'),
+  marketing: t('대상·메시지·홍보 글을 만들어. 글 파일을 쓰게 작업 폴더 안 편집을 허용해.'),
+  writing: t('문서·글을 쓰고 다듬어. 작업 폴더 안 편집을 허용해.'),
+  organize: t('결과를 모아 요약·정리 문서를 써. 작업 폴더 안 편집을 허용해.'),
+  build: t('코드를 만들고 고쳐. 작업 폴더 안 편집을 허용해.'),
+  review: t('결과를 확인하고 근거를 붙여 판정해. 파일을 고치지 않고 위험한 작업은 자동 거부해.'),
+}[kind] || '');
+// 일 카드 종류 이름(계획 카드의 종류 이름과 같은 말)
+export const cardKindName = (t, k) => ({ research: t('조사'), write: t('글'), build: t('만들기'), check: t('확인') }[k] || k);

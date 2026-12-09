@@ -9,6 +9,7 @@ import { SkillPicker, SOURCE_LABEL, skillDesc, roleKind } from './skillpick.js';
 import { t, locale } from '../i18n/index.js';
 import { RoleNotes, DraftChip } from './rolenotes.js';
 import { BrowserSwitch } from './browser.js';
+import { rolePreset, presetChanges, presetName, presetDesc, cardKindName, permRank } from '../role-presets.js';
 
 const SKIN_TONES = ['#f6d5bd', '#f2c9a6', '#e3b38f', '#d9a77f', '#c98f68', '#a8714f', '#7a4e33'];
 const HAIR = ['#1d1d24', '#3a2a1e', '#5a3825', '#8a5a3b', '#b04a2f', '#d8b26a', '#9aa3ad', '#e9e4dc', '#4f46e5', '#db2777'];
@@ -68,12 +69,13 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
   const setAv = (k, v) => setA((x) => ({ ...x, avatar: { ...x.avatar, [k]: v } }));
   const setMany = (patch) => setA((x) => ({ ...x, ...patch }));
 
-  // 새 에이전트: 역할이 조사면 조사 스킬을 기본으로 켜고 권한을 "자동 판단"으로 둔다. 사용자가 스킬·권한을 직접 고른 뒤에는 그것은 건드리지 않는다
+  // 새 에이전트: 역할을 고르면 역할 틀(결정 0042)이 권한을 채우고, 조사 틀이면 조사 스킬도 기본으로 켠다. 사용자가 스킬·권한을 직접 고른 뒤에는 그것은 건드리지 않는다
   const [auto, setAuto] = useState([]); // 기본으로 켜 준 스킬 id
   const [touched, setTouched] = useState(false);
   const [permTouched, setPermTouched] = useState(false);
-  const [autoPerm, setAutoPerm] = useState(false); // 조사 역할이라 권한을 "자동 판단"으로 바꿔 줬는가(역할이 바뀌면 기본으로 되돌린다)
+  const [autoPerm, setAutoPerm] = useState(false); // 역할 틀이 권한을 기본이 아닌 값으로 바꿔 줬는가(역할이 바뀌면 그 틀의 값이나 기본으로 되돌린다)
   const setPerm = (v) => { setPermTouched(true); setAutoPerm(false); set('permission', v); };
+  const preset = rolePreset(a.role);
   useEffect(() => {
     if (!isNew || (touched && permTouched)) return undefined;
     let live = true;
@@ -86,8 +88,10 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           setAuto(want);
         }
         if (!permTouched) {
-          const research = d.autoPerm === true; // 권한은 좁은 판정(조사·리서치)으로. 스킬 기본값은 넓은 판정(kind)을 그대로 쓴다
-          if (research && !autoPerm) { set('permission', 'auto'); setAutoPerm(true); } else if (!research && autoPerm) { set('permission', 'default'); setAutoPerm(false); }
+          // 권한은 역할 틀의 값(조사 틀의 "자동 판단"은 좁은 판정, 조사·리서치 낱말만). 틀이 없는 역할은 기본
+          const want = rolePreset(a.role)?.permission || 'default';
+          set('permission', want);
+          setAutoPerm(want !== 'default');
         }
       }).catch(() => {});
     }, 350); // 역할을 치는 동안 매 글자마다 묻지 않게
@@ -136,7 +140,27 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
     if (isNew || !u.tasks) return true;
     try { await put(`/api/agents/${a.id}/notes/role`, { tasks: u.tasks }); return true; } catch (e) { toast(t('역할 노트의 하는 일을 저장하지 못했어: {msg}', { msg: e.message }), 'error'); return false; }
   };
+  // 역할 틀이 새 에이전트의 권한을 기본보다 올렸으면 만들기 전에 무엇이 올라가는지 보이고 묻는다(사용자가 권한을 직접 골랐으면 묻지 않는다)
+  const raisedByPreset = isNew && autoPerm && !permTouched && permRank(a.permission) > permRank('default');
+  const okRaise = () => !raisedByPreset || confirm(t('역할 틀이 권한을 "{from}"에서 "{to}"(으)로 올렸어: {desc}. 이대로 만들까?', { from: PERM_LABEL.default[0], to: PERM_LABEL[a.permission]?.[0] || a.permission, desc: PERM_LABEL[a.permission]?.[1] || '' }));
+  // 이미 있는 에이전트: "틀 적용"을 눌렀을 때만 편집 칸을 틀 값으로 바꾼다(저장해야 반영). 권한이 올라가면 무엇이 올라가는지 보이고 묻는다. 이미 켠 스킬은 빼지 않는다
+  const applyPreset = async () => {
+    const p = rolePreset(a.role);
+    if (!p) return;
+    let skills = [];
+    if (p.skills === 'research') {
+      try { skills = (await get(`/api/skill-defaults?role=${encodeURIComponent(a.role || '')}&provider=${encodeURIComponent(a.provider || '')}`)).skills || []; } catch (e) { toast(e.message, 'error'); return; }
+    }
+    const ch = presetChanges(a, p, skills);
+    if (!ch.permission && !ch.skills.length) { toast(t('이미 역할 틀과 같아.'), 'ok'); return; }
+    if (ch.permission?.up && !confirm(t('역할 틀을 적용하면 권한이 "{from}"에서 "{to}"(으)로 올라가: {desc}. 적용할까?', { from: PERM_LABEL[ch.permission.from]?.[0] || ch.permission.from, to: PERM_LABEL[ch.permission.to]?.[0] || ch.permission.to, desc: PERM_LABEL[ch.permission.to]?.[1] || '' }))) return;
+    if (ch.permission) { setPermTouched(true); setAutoPerm(false); }
+    if (ch.skills.length) setTouched(true);
+    setA((x) => ({ ...x, permission: ch.permission ? ch.permission.to : x.permission, skills: [...(x.skills || []), ...ch.skills.filter((id) => !(x.skills || []).includes(id))] }));
+    toast(t('역할 틀을 적용했어. 저장해야 반영돼.'), 'ok');
+  };
   const save = async () => {
+    if (!okRaise()) return;
     if (!await flushNotes()) return;
     try {
       if (isNew) await post('/api/agents', a); else await put(`/api/agents/${a.id}`, a);
@@ -155,6 +179,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
     try { await del(`/api/agents/${a.id}`); toast(t('삭제했어'), 'ok'); onClose(); } catch (e) { toast(e.message, 'error'); }
   };
   const tryIt = async () => {
+    if (!okRaise()) return;
     if (!await flushNotes()) return;
     try {
       let id = a.id;
@@ -193,9 +218,22 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
         <div class="grid3">
           <div class="field"><label>${t('이름')}</label><input class="input" value=${a.name} onInput=${(e) => set('name', e.target.value)} placeholder=${t('예: 빌더')} /></div>
           <div class="field"><label>${t('역할')}</label><input class="input" value=${a.role} onInput=${(e) => set('role', e.target.value)} placeholder=${t('예: 조사 / 정리 / 분석 / 빌드')} list="roles" />
-            <datalist id="roles">${[t('조사'), t('정리'), t('분석'), t('빌드'), t('검수'), t('기획'), t('디자인'), t('글쓰기')].map((r) => html`<option value=${r} />`)}</datalist></div>
+            <datalist id="roles">${[t('조사'), t('정리'), t('분석'), t('빌드'), t('검수'), t('기획'), t('디자인'), t('글쓰기'), t('마케팅'), t('개발')].map((r) => html`<option value=${r} />`)}</datalist></div>
           <div class="field"><label>${t('이모지')}</label><select class="select" value=${a.emoji} onChange=${(e) => set('emoji', e.target.value)}>${[...new Set([a.emoji, ...EMOJIS].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select></div>
         </div>
+        ${preset && html`<div class="field role-preset" role="group" aria-label=${t('역할 틀')}><label>${t('역할 틀')}: ${presetName(t, preset.kind)}</label>
+          <div class="small">${presetDesc(t, preset.kind)}</div>
+          <div class="hint">${t('틀의 권한: {perm} · 붙는 스킬: {skills} · 조사 차례 웹 검색: {web} · 목표 모드에서 맡는 카드: {cards}', {
+            perm: PERM_LABEL[preset.permission]?.[0] || preset.permission,
+            skills: preset.skills === 'research' ? t('조사 스킬(이 PC 에 있을 때)') : t('없음'),
+            web: preset.web ? t('받음') : t('안 받음'),
+            cards: preset.cards.map((k) => cardKindName(t, k)).join(' · '),
+          })}</div>
+          ${isNew ? html`<div class="hint">${t('역할을 고르면 틀이 권한을 채워. 저장 전에 바꿀 수 있어.')}</div>
+            ${raisedByPreset && html`<div class="warnbox" role="note" style="margin-top:4px">⚠ ${t('틀이 권한을 "{from}"에서 "{to}"(으)로 올렸어: {desc}. 만들 때 한 번 더 물어볼게.', { from: PERM_LABEL.default[0], to: PERM_LABEL[a.permission]?.[0] || a.permission, desc: PERM_LABEL[a.permission]?.[1] || '' })}</div>`}`
+          : html`<div class="row" style="gap:8px;align-items:center;margin-top:4px"><button type="button" class="btn sm" onClick=${applyPreset}>${t('틀 적용')}</button>
+            <span class="hint" style="margin:0">${t('누를 때만 권한·스킬을 틀 값으로 바꿔(이미 켠 스킬은 그대로). 권한이 올라가면 먼저 물어. 저장해야 반영돼.')}</span></div>`}
+        </div>`}
         <${RoutingFields} a=${a} set=${set} setMany=${setMany} />
         <div class="field"><label for="agent-tier">${t('등급 (사다리)')}</label>
           <select id="agent-tier" class="select" value=${a.tier ?? ''} onChange=${(e) => set('tier', e.target.value ? Number(e.target.value) : '')}>

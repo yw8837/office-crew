@@ -150,6 +150,90 @@ export function newMission({ request = '', requestMsgId = null, leadId = null } 
 // 기준 문장 목록 → 저장 모양(c1, c2 …). 판정은 아직 없어서 모두 open. 확인 방법(checks)은 있는 기준에만 check 로
 export const toCriteria = (texts, checks = []) => texts.map((text, i) => ({ id: `c${i + 1}`, text, status: 'open', evidence: '', ...(checks?.[i] ? { check: checks[i] } : {}) }));
 
+// ── 합격 기준 도중에 바꾸기(결정 0014 개정 2026-12-09) ──
+// 사용자가 도는 목표의 기준을 더하기·고치기·빼기 하면 목표에 대기(critEdit)로 두고, 다음 차례 경계에서 반영한다(applyCritEdit).
+export const REMOVED_MAX = 20; // 사용자가 뺀 기준 기록(목표 하나에. 넘으면 오래된 것부터 버린다)
+const critKey = (c) => JSON.stringify([c?.text || '', c?.check || '']);
+const critShape = (c) => ({ id: String(c?.id ?? ''), text: String(c?.text ?? ''), check: String(c?.check ?? '') });
+// 화면이 보여 줄 지금 목록: 대기 중인 바꿈이 있으면 그 목록, 없으면 지금 기준. [{ id, text, check }]
+export const critView = (m) => (m?.critEdit?.list || m?.criteria || []).map(critShape);
+// 사용자가 보낸 새 목록 다듬기: [{ id?, text, check? }]. 기준 글은 한 줄 CRIT_MAX 자, 확인 방법은 HOW_MAX 자(목표 카드와 같다). 빈 글은 뺀다.
+// known(지금 목록의 id)에 없거나 두 번 나온 id 는 새 기준('' → critIds 가 번호를 준다). 배열이 아니면 null. 개수는 부르는 쪽이 본다
+export function cleanCritList(raw, known = new Set()) {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const x of raw) {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x : { text: x };
+    const text = one(o.text, CRIT_MAX);
+    if (!text) continue;
+    const id = typeof o.id === 'string' && known.has(o.id) && !seen.has(o.id) ? o.id : '';
+    if (id) seen.add(id);
+    out.push({ id, text, check: one(o.check, HOW_MAX) });
+  }
+  return out;
+}
+// 새 기준에 번호를 준다: 지금 기준·대기 목록·뺀 기준에서 가장 큰 번호 다음부터(뺀 기준의 번호는 다시 쓰지 않는다)
+export function critIds(m, list) {
+  const nums = [...(m?.criteria || []), ...(m?.critEdit?.list || []), ...(m?.removed || [])].map((c) => Number(String(c?.id || '').match(/^c(\d+)$/)?.[1]) || 0);
+  let n = Math.max(0, ...nums);
+  return list.map((c) => (c.id ? c : { ...c, id: `c${++n}` }));
+}
+// 지금 기준(criteria)과 새 목록(list)의 차이: 더함·고침(글이나 확인 방법이 바뀜)·뺌. order: 순서만 바뀌었는지
+export function critDiff(criteria = [], list = []) {
+  const old = new Map(criteria.map((c) => [c.id, c]));
+  const ids = new Set(list.map((c) => c.id));
+  const d = {
+    added: list.filter((c) => !old.has(c.id)).map(critShape),
+    edited: list.filter((c) => old.has(c.id) && critKey(old.get(c.id)) !== critKey(c)).map(critShape),
+    removed: criteria.filter((c) => !ids.has(c.id)).map(critShape),
+  };
+  d.same = !d.added.length && !d.edited.length && !d.removed.length;
+  d.order = d.same && criteria.map((c) => c.id).join() !== list.map((c) => c.id).join();
+  return d;
+}
+// 바꾼 것 한 줄(진행 기록): "더함 c4 · 고침 c2 · 뺌 c3". 사용자 글은 넣지 않는다(내보내기에서 본문을 빼도 남는 줄)
+export function critWords(d) {
+  const ids = (list) => (list || []).map((c) => c.id).join(', ');
+  return [d.added?.length ? tr('더함 {ids}', { ids: ids(d.added) }) : '', d.edited?.length ? tr('고침 {ids}', { ids: ids(d.edited) }) : '', d.removed?.length ? tr('뺌 {ids}', { ids: ids(d.removed) }) : '']
+    .filter(Boolean).join(' · ') || tr('순서만 바꿈');
+}
+// 대기 중인 바꿈을 목표의 기준에 반영한다(다음 차례 경계에서). 그대로인 기준은 판정·근거를 그대로 두고, 고친 기준·더한 기준은 다시 판정 대상(open, 근거·표시 지움,
+// changed 'edited'|'added', 고치기 전 판정 was). 뺀 기준은 판정에서 빠지고 removed 에 남는다(완주 보고의 "사용자가 뺌"). 대기가 없으면 null, 있으면 차이(critDiff)
+export function applyCritEdit(m, now = Date.now()) {
+  const e = m?.critEdit;
+  if (!e || !Array.isArray(e.list)) return null;
+  delete m.critEdit;
+  const d = critDiff(m.criteria || [], e.list);
+  const old = new Map((m.criteria || []).map((c) => [c.id, c]));
+  m.criteria = e.list.map((c) => {
+    const o = old.get(c.id);
+    if (o && critKey(o) === critKey(c)) return o;
+    return { id: c.id, text: c.text, status: 'open', evidence: '', ...(c.check ? { check: c.check } : {}), changed: o ? 'edited' : 'added', ...(o && ['pass', 'fail', 'unknown'].includes(o.status) ? { was: o.status } : {}) };
+  });
+  if (d.removed.length) m.removed = [...(m.removed || []), ...d.removed.map((c) => ({ id: c.id, text: c.text, status: old.get(c.id)?.status || 'open', at: now }))].slice(-REMOVED_MAX);
+  const touched = new Set([...d.edited, ...d.removed].map((c) => c.id));
+  if (m.repeatFail?.length) m.repeatFail = m.repeatFail.filter((id) => !touched.has(id)); // 고치거나 뺀 기준은 "연속 불합격"이 아니다
+  return d;
+}
+// 다음 차례 프롬프트에 넣는 알림(바꾼 차례의 첫 단계만): 사용자가 바꾼 기준을 무작위 표식 안에(사용자가 바꿈 표시, < > 는 전각). 지금 기준은 위의 확정 블록
+export function critChangePrompt(d, mark = randomBytes(4).toString('hex')) {
+  const w = (s) => String(s ?? '').replace(/</g, '＜').replace(/>/g, '＞');
+  const rows = [
+    ...(d?.added || []).map((c) => `- ${tr('더함')} ${c.id}: ${w(c.text)}`),
+    ...(d?.edited || []).map((c) => `- ${tr('고침')} ${c.id}: ${w(c.text)}`),
+    ...(d?.removed || []).map((c) => `- ${tr('뺌')} ${c.id}: ${w(c.text)}`),
+  ];
+  return `${tr('[합격 기준이 바뀜 — 사용자가 바꿈]')}\n${tr('아래 "기준 {mark}" 표시 사이는 목표가 도는 중에 사용자가 바꾼 합격 기준이야. 위 확정 블록의 기준이 지금 기준이야: 고친 기준과 더한 기준은 다시 판정받고, 뺀 기준은 더 채우지 않아도 돼.', { mark })}\n--- ${tr('기준 {mark} 시작', { mark })} ---\n${rows.join('\n')}\n--- ${tr('기준 {mark} 끝', { mark })} ---`;
+}
+// 알림 두 개 합치기(앞 알림이 아직 어느 프롬프트에도 안 들어갔을 때): 같은 기준은 뒤 것만
+export function critMerge(a, b) {
+  if (!a) return b;
+  const ids = new Set([...b.added, ...b.edited, ...b.removed].map((c) => c.id));
+  const keep = (list) => list.filter((c) => !ids.has(c.id));
+  return { added: [...keep(a.added), ...b.added], edited: [...keep(a.edited), ...b.edited], removed: [...keep(a.removed), ...b.removed] };
+}
+
 // 목표에 저장된 카드 값(sameCard 로 대조하는 모양). 확인 방법·바뀌면 안 되는 것은 있을 때만(옛 목표는 빈 값)
 export const cardOf = (m) => {
   const checks = (m?.criteria || []).map((c) => c.check || '');

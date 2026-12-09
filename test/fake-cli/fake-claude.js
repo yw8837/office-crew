@@ -444,6 +444,11 @@ async function pump() {
     if (!planTurn || !process.env.FAKE_LOG) continue;
     for (let k = 0; k < 2400 && !fs.existsSync(`${process.env.FAKE_LOG}.gate-${tag}`); k++) await sleep(25);
   }
+  // GATEREVIEW:<이름표>: 기준 판정 차례가 같은 방식의 파일이 생길 때까지 끝나지 않는다(판정 중에 합격 기준을 바꾸는 시험이 고정 시간에 기대지 않게)
+  for (const [, tag] of goalLine.matchAll(/(?:^|\s)GATEREVIEW:([\w-]+)/g)) {
+    if (!reviewTurn || !process.env.FAKE_LOG) continue;
+    for (let k = 0; k < 2400 && !fs.existsSync(`${process.env.FAKE_LOG}.gate-${tag}`); k++) await sleep(25);
+  }
   if ((scanTurn && goalLine.includes('SLOWSCAN')) || (qTurn && goalLine.includes('SLOWQ')) || (rn === 2 && goalLine.includes('SLOWR2')) || (prepMeet && goalLine.includes('SLOWMEET'))) await sleep(3000);
   const forkBy = (w) => !!forkKey && !!myName && goalLine.split(/\s+/).includes(`${w}:${myName}`);
   if (forkBy('FORKSLOW')) await sleep(3000);

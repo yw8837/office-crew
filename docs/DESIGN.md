@@ -77,6 +77,10 @@ public/css/*.css
 test/*.test.js              node:test
 test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023). memory-scale.js 는 프로젝트 기억 규모 실측(npm run bench:memory, 합성 대화를 server/memory.js 에 바로 넣고 찾는다. AI·CLI·앱 없음. 결정 0004)
 test/measure/speed*.js      속도 실측(npm run bench:speed, 테스트 목록 밖. 합성 데이터 10·100·500 세션, 가짜 CLI·가상 팀, 설치된 Chrome·Edge 를 임시 프로필로 띄워 CDP 로 잰다. 결정 0041)
+scripts/bench-goals.js      목표 측정(npm run bench:meeting: 준비 회의 있음/없음, npm run bench:models: 기획·실행 모델 큰/작은 네 조합. 테스트 목록 밖). 과제(scripts/bench-tasks.js: 미리 넣을 파일·요청·목표 카드·파일만 읽는 자동 확인)마다 조건별 팀으로 목표를 돌리고,
+                            확인할 때 과제의 카드로 고쳐 확정(조건마다 같은 기준), 대기는 판정 뒤 묻기만 받아들이고 나머지는 그만, 조건별 기준 통과·호출·토큰·시간·검수 지적·역할별 실제 모델을 마크다운·JSON 표로.
+                            --blind: 끝난 작업 폴더를 무작위 이름으로 옮기고 섞어 읽기 전용 판정자가 폴더와 기준만 보고 한 번씩(reviewPrompt·parseReview). 기본은 가짜 CLI(startTestApp),
+                            --real 은 시작 전 "과제 × 조건 × 되풀이 × 목표당 호출 어림(estimateCalls) = 총 호출"을 찍고 --yes 없으면 멈춤. 둘 다 임시 데이터 폴더, 자동 이어받기 끔. 시험: test/bench-goals.test.js(가짜 CLI 만)
 ```
 
 ## 데이터 모델

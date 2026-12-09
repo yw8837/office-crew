@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
 import { onActivate, nextIndex } from '../a11y.js';
 import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
-import { post, patch, upload, uploadUrl } from '../api.js';
+import { get, post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
@@ -479,10 +479,11 @@ class Message extends Component {
           ${streaming && html`<span class="spin"></span>`}
         </div>
         ${(thinking || tools.length) ? html`<div class="blocks">
-          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120)}</span></summary><pre>${thinking.text}</pre></details>`}
-          ${tools.length > 6 ? html`<details class="tools-group"><summary>${t('도구 {n}개 사용 (펼치기)', { n: tools.length })}</summary><div class="blocks">${tools.map((b) => html`<${ToolBlock} b=${b} />`)}</div></details>`
-            : tools.map((b) => html`<${ToolBlock} b=${b} />`)}
+          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120) || (thinking.gone ? GONE_THINK() : '')}</span></summary>${thinking.text && html`<pre>${thinking.text}</pre>`}${thinking.gone && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
+          ${tools.length > 6 ? html`<details class="tools-group"><summary>${t('도구 {n}개 사용 (펼치기)', { n: tools.length })}</summary><div class="blocks">${tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}</div></details>`
+            : tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}
         </div>` : ''}
+        ${m.subs?.length > 0 && html`<${SubGroup} m=${m} />`}
         ${notices.map((b) => html`<div class="notice">${b.text}${b.count > 1 ? html` <span class="chip">×${b.count}</span>` : ''}</div>`)}
         ${asker?.check && html`<div class="msg-check"><span class="q">🔎 ${t('{name}의 질문', { name: agentById(asker.agentId)?.name || '?' })}: ${asker.check.question}</span></div>`}
         <div class=${`msg-body md${folded ? ' folded' : ''}`} id=${`body-${m.id}`} onFocusCapture=${folded ? () => { this.props.onToggle?.(); this.setState({ open: true }); } : undefined} dangerouslySetInnerHTML=${{ __html: body.trim() ? renderMarkdown(body) : (streaming && !asks.length ? `<p class="muted">${t('작업 중…')}</p>` : '') }}></div>
@@ -507,14 +508,76 @@ class Message extends Component {
   }
 }
 
-function ToolBlock({ b }) {
-  const arg = typeof b.input === 'string' ? b.input : b.input ? Object.values(b.input).map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ').slice(0, 200) : '';
+// 불러올 때 합계 상한(결정 0008 개정)을 넘어 원문에서 뺀 것: 빈 칸처럼 보이지 않게 그 자리에 적는다
+const GONE_THINK = () => t('불러올 때 합계 상한을 넘어 이 생각 글의 일부는 빠졌어.');
+const GONE_TOOL = () => t('불러올 때 합계 상한을 넘어 이 도구의 입력·출력 원문 일부는 빠졌어.');
+const GONE_TEXT = () => t('불러올 때 합계 상한을 넘어 이 메시지의 글은 빠졌어.');
+
+// 불러온 대화 원문의 행 하나(도구 "전체 보기"·하위 에이전트 기록 펼치기). 세션·행마다 한 번만 가져온다
+const rowCache = new Map();
+function importedRow(sid, row) {
+  const k = `${sid}:${row}`;
+  if (!rowCache.has(k)) {
+    if (rowCache.size > 50) rowCache.delete(rowCache.keys().next().value);
+    rowCache.set(k, get(`/api/sessions/${encodeURIComponent(sid)}/imported/${row}`).catch((e) => { rowCache.delete(k); throw e; }));
+  }
+  return rowCache.get(k);
+}
+
+// m: 이 도구가 든 메시지. 불러온 메시지(m.imp 가 행 번호)의 도구가 화면 상한(2,000자)보다 길면(b.more) "전체 보기"로 원문 파일의 더 긴 입력·출력을 보여 준다
+function ToolBlock({ b, m }) {
+  const [full, setFull] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const input = full ? full.input : b.input;
+  const output = full ? full.output : b.output;
+  const arg = typeof input === 'string' ? input.slice(0, 200) : input ? Object.values(input).map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ').slice(0, 200) : '';
   // stopped: 호출이 끝날 때 도는 중으로 남아 앱이 닫은 도구(결과를 못 받았다)
   const icon = b.status === 'running' ? html`<span class="spin"></span>` : b.status === 'error' ? '⚠' : b.status === 'stopped' ? html`<span title=${t('끝나지 않음')}>⏹</span>` : '✓';
+  const showFull = async () => {
+    setBusy(true);
+    try {
+      const r = await importedRow(state.currentId, m.imp);
+      const f = (r.blocks || []).find((x) => x.id === b.id);
+      if (!f) throw new Error(t('불러온 대화 원문에서 이 도구를 찾지 못했어.'));
+      setFull(f);
+    } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
   return html`<details class="blk"><summary><span class="st">${icon}</span><span class="nm">${b.name}</span><span class="arg">${arg}</span></summary>
-    ${b.input && html`<pre>${typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)}</pre>`}
-    ${b.output && html`<pre>${b.output}</pre>`}
+    ${input && html`<pre>${typeof input === 'string' ? input : JSON.stringify(input, null, 2)}</pre>`}
+    ${output && html`<pre>${output}</pre>`}
+    ${b.images?.length > 0 && html`<div class="blk-row">${b.images.map((a) => html`<${AttThumb} a=${a} />`)}</div>`}
+    ${b.gone && html`<div class="blk-row small muted">${GONE_TOOL()}</div>`}
+    ${b.more && m?.imp != null && !full && html`<div class="blk-row"><button class="btn ghost sm" disabled=${busy} onClick=${showFull}>${busy ? html`<span class="spin"></span>` : ''} ${t('입력·출력 전체 보기')}</button></div>`}
+    ${full && (full.ic > 0 || full.oc > 0) && html`<div class="blk-row small muted">${t('원문 파일에도 상한까지만 남아 있어: 입력 {i}자, 출력 {o}자 생략', { i: full.ic || 0, o: full.oc || 0 })}</div>`}
   </details>${b.shot && html`<${ShotThumb} b=${b} />`}`;
+}
+
+// 불러온 대화의 하위 에이전트(서브에이전트) 기록: 본 대화와 섞지 않고 접힌 묶음으로. 펼치면 불러온 대화 원문에서 읽어 온다
+function SubGroup({ m }) {
+  const [row, setRow] = useState(null);
+  const [err, setErr] = useState('');
+  const load = async (e) => {
+    if (!e.currentTarget.open || row || m.imp == null) return;
+    try { setRow(await importedRow(state.currentId, m.imp)); } catch (x) { setErr(x.message); }
+  };
+  const who = (x) => (x.role === 'user' ? t('하위 에이전트가 받은 요청') : t('하위 에이전트'));
+  return html`<details class="tools-group sub-group" onToggle=${load}>
+    <summary>${t('하위 에이전트 기록 {n}개 (펼치기)', { n: m.subs.length })}</summary>
+    ${err && html`<div class="warnbox">${err}</div>`}
+    ${m.imp == null ? html`<div class="small muted">${t('불러온 대화 원문이 없어서 펼칠 수 없어.')}</div>` : !row && !err ? html`<div class="small muted"><span class="spin"></span></div>` : ''}
+    ${row && html`<div class="blocks">${(row.subs || []).map((u) => html`<details class="blk">
+      <summary><span class="st">🧩</span><span class="nm">${u.label || t('하위 에이전트')}</span><span class="arg">${t('메시지 {n}개', { n: u.messages.length + (u.skipped || 0) })}</span></summary>
+      <div class="sub-body">
+        ${u.messages.map((x, i) => html`${i === 1 && u.skipped > 0 ? html`<div class="small muted">${t('…(가운데 메시지 {n}개 생략)', { n: u.skipped })}</div>` : ''}<div>
+          <div class="small"><b>${who(x)}</b></div>
+          ${x.text && html`<div class="sub-text">${x.text}</div>`}
+          ${x.gone && html`<div class="small muted">${GONE_TEXT()}</div>`}
+          ${x.think?.length > 0 && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span></summary><pre>${x.think.map((h) => h.x).filter(Boolean).join('\n\n')}</pre>${x.think.some((h) => h.gone) && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
+          ${x.blocks?.length > 0 && html`<div class="blocks">${x.blocks.map((bb) => html`<${ToolBlock} b=${bb} />`)}</div>`}
+        </div>`)}
+      </div>
+    </details>`)}</div>`}
+  </details>`;
 }
 
 function AttThumb({ a, onRemove, uploading }) {
@@ -539,6 +602,26 @@ function Chat({ s, run }) {
   const hidden = Math.max(0, s.messages.length - shown);
   const visible = hidden ? s.messages.slice(hidden) : s.messages;
   const showMore = () => { grow.current = ref.current?.scrollHeight || 0; stick.current = false; setShown((n) => n + CHAT_WINDOW); };
+  // 불러온 세션에서 화면에 안 실은 앞 대화(불러온 대화 원문 파일의 앞부분): 세션 메시지를 다 그린 뒤 맨 위에서 CHAT_WINDOW 개씩 더 읽어 온다
+  const imp = s.importedFrom && !s.importedFrom.cleared ? s.importedFrom : null;
+  const [early, setEarly] = useState({ sid: s.id, list: [], left: null, busy: false });
+  const earlyList = early.sid === s.id ? early.list : [];
+  const earlyLeft = early.sid === s.id && early.left !== null ? early.left : (imp?.olderRows || 0);
+  const loadEarly = async () => {
+    if (early.busy && early.sid === s.id) return;
+    const sid = s.id;
+    const before = earlyList.length ? `&before=${earlyList[0].imp}` : '';
+    setEarly({ sid, list: earlyList, left: earlyLeft, busy: true });
+    try {
+      const r = await get(`/api/sessions/${encodeURIComponent(sid)}/imported?limit=${CHAT_WINDOW}${before}`);
+      grow.current = ref.current?.scrollHeight || 0;
+      stick.current = false;
+      setEarly((e) => (e.sid === sid ? { sid, list: [...(r.messages || []), ...e.list], left: Number(r.left) || 0, busy: false } : e));
+    } catch (x) {
+      toast(x.message, 'error');
+      setEarly((e) => (e.sid === sid ? { ...e, busy: false } : e));
+    }
+  };
   const jump = useRef(null); // 가려고 하는 메시지 id(그려진 뒤에 그 자리로 간다)
   const [find, setFind] = useState(null); // null: 닫힘, { q, at }: 열림
   const hits = useMemo(() => (find ? findInMessages(s.messages, find.q) : []), [find?.q, s.messages.length, last?.text?.length]);
@@ -642,6 +725,8 @@ function Chat({ s, run }) {
     </div>`}
     <div class="chat-inner">
       ${hidden > 0 && html`<button class="chat-more" onClick=${showMore}>${t('이전 대화 {n}개 더 보기', { n: Math.min(hidden, CHAT_WINDOW) })} <span class="muted">${t('(남은 {n}개)', { n: hidden })}</span></button>`}
+      ${hidden === 0 && earlyLeft > 0 && html`<button class="chat-more" disabled=${early.busy && early.sid === s.id} onClick=${loadEarly}>${early.busy && early.sid === s.id ? html`<span class="spin"></span> ` : ''}${t('앞 대화 {n}개 더 보기', { n: Math.min(earlyLeft, CHAT_WINDOW) })} <span class="muted">${t('(불러온 기록, 남은 {n}개)', { n: earlyLeft })}</span></button>`}
+      ${hidden === 0 && earlyList.map((m) => html`<div class="msg-wrap" key=${m.id} data-mid=${m.id}><${Message} m=${m} fold=${m.role === 'agent'} onToggle=${unstick} /></div>`)}
       ${s.messages.length === 0 ? html`<${Welcome} s=${s} />` : visible.map((m) => html`<div class="msg-wrap" key=${m.id} data-mid=${m.id}><${Message} m=${m} fold=${m.role === 'agent' && !keepOpen(m)} onToggle=${unstick} /></div>`)}
       ${/* 승인·오류 카드는 결과 바로 아래(채팅 흐름 안)에 둬서 결과를 가리지 않게 */ ''}
       <${Gate} s=${s} run=${run} inline=${true} />

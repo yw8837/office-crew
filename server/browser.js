@@ -223,10 +223,11 @@ export const appOrigins = (port) => (Number.isInteger(port) && port > 0 && port 
 // profile: 진짜 브라우저 방식(결정 0034)의 { channel: 'chrome'|'msedge', dir: 앱 전용 프로필 폴더 }. 주면 --isolated·--headless 대신 --browser <채널> --user-data-dir <폴더>
 // (창이 보이는 설치된 브라우저, 디스크에 남는 프로필). 출력 폴더·허용 도메인·가두기는 두 방식이 같고, 도구 규칙은 진짜 브라우저 방식에서 요청 자세히 보기(BROWSER_PROFILE_BLOCKED)를 더 막는다
 // appPort: 앱이 듣는 포트(알면). 앱 자신의 주소(appOrigins: 토큰이 든 화면을 주는 곳)를 --blocked-origins 로 준다. README 0.0.86: 보안 경계가 아니고 리디렉트에는 듣지 않는다
-export function browserConnector(dir, settings = {}, { confine = false, profile = null, appPort = null } = {}) {
+// live: 실시간 보기(결정 0040)의 Playwright MCP 설정 파일 경로(server/browser-live.js 의 writeLiveConfig). 진짜 브라우저 방식에만 --config 로 준다
+export function browserConnector(dir, settings = {}, { confine = false, profile = null, appPort = null, live = null } = {}) {
   const ch = profile && ['chrome', 'msedge'].includes(profile.channel) ? profile.channel : null;
   const real = !!(ch && profile.dir);
-  const how = real ? ['--browser', ch, '--user-data-dir', profile.dir] : ['--isolated', '--headless'];
+  const how = real ? ['--browser', ch, '--user-data-dir', profile.dir, ...(typeof live === 'string' && path.isAbsolute(live) ? ['--config', live] : [])] : ['--isolated', '--headless'];
   const allow = real ? BROWSER_TOOLS.filter((n) => !BROWSER_PROFILE_BLOCKED.includes(n)) : [...BROWSER_TOOLS];
   const deny = real ? [...BROWSER_BLOCKED, ...BROWSER_PROFILE_BLOCKED] : [...BROWSER_BLOCKED];
   const args = ['-y', `${BROWSER_MCP}@${BROWSER_MCP_VERSION}`, ...how, ...(confine ? ['--ignore-roots'] : []), '--output-dir', dir];
@@ -322,6 +323,7 @@ export function cleanBrowserSettings(b) {
     out.asideSignedIn = b.asideSignedIn;
   }
   if ('browserTool' in b) out.browserTool = b.browserTool !== false;
+  if ('browserLive' in b) out.browserLive = b.browserLive !== false; // 실시간 보기(결정 0040, 기본 켬)
   if ('browserOrigins' in b) {
     const raw = Array.isArray(b.browserOrigins) ? b.browserOrigins : String(b.browserOrigins || '').split(/[\n,]+/);
     const list = [];

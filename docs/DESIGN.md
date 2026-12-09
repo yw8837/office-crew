@@ -19,8 +19,8 @@
 ## 폴더 구조
 ```
 bin/office-crew.js            실행기(서버 + 앱 창)
-server/index.js             HTTP 라우팅, 정적 파일, 보안
-server/store.js             JSON 저장소(원자적 쓰기, 디바운스). 켤 때 옛 데이터 이전 처리(없앤 데모 팀·데모 에이전트 정리는 한 번만, 결정 0021)
+server/index.js             HTTP 라우팅, 정적 파일(앱 셸이 화면 파일을 버전 태그 붙은 주소 /v/<태그>/... 로 받아 1년 캐시, 정적 모듈 modulepreload 는 서버가 켤 때 비동기로 미리 만든다. 태그 없는 주소는 ETag, 결정 0041), 보안
+server/store.js             JSON 저장소(원자적 쓰기, 디바운스. CLI 출력이 들어오는 동안은 큰 세션일수록 저장 간격을 늘린다: streamDelay, 결정 0041). 켤 때 옛 데이터 이전 처리(없앤 데모 팀·데모 에이전트 정리는 한 번만, 결정 0021)
 server/bus.js               SSE 이벤트 허브
 server/orchestrator.js      실행(run) 엔진: 단계 진행, 병렬, 승인 게이트, 개입
 server/ask.js               에이전트가 사용자에게 묻기: 답 끝의 oc-ask 블록 읽기, 답을 돌려주는 글(결정 0009)
@@ -35,7 +35,7 @@ server/mission.js           목표 모드: oc-goal 목표 카드 블록 읽기·
                             준비된 카드 미리 시작(결정 0037): 깨끗하게 끝난 카드 답인지(cardClean), 밖에서 맡은 카드(outsideCard), 지금 물결이 도는 동안 미리 시작할 뒤 물결 카드 고르기(aheadCards. 도는 카드가 AHEAD_MAX 4장이 되면 더 고르지 않는다)
                             방의 바깥 카드(결정 0038): 방에 올릴 과제 글(outsideTask: 목표·기준·카드 조건과 바로 필요한 앞 카드 끝 요약만, 한 장 800자, 내 PC 모델이 맡은 앞 카드는 빼고, 작업 폴더 위치는 싣지 않았다는 줄, 되돌림의 새 시도면 판정 피드백(기준마다 검수자 근거 800자. 그 근거를 쓴 검수자가 내 PC 모델이면 근거 대신 그렇다는 한 줄: localEvidence·isLocalAnswer), 본문 4,000자. 저장할 때 글자 수로 잘린 칸(목표 200·기준 300·카드 제목 120·끝 기준과 건드리면 안 되는 것 200·파일 200·끝 요약 800·검수 근거 500)이 그 한도까지 찼으면 끝의 토큰 꼴 조각부터 버리고(dropCutTail) 가린 뒤에 cutSafe 로 자르고 → { title, body, full, checks, dropped }: 유출 검사는 자르기 전 글(full·checks, 조각을 버리기 전 글)과 자른 글 둘 다), 뒤 카드·기준 판정에 넣는 바깥 보고 한 줄(outsideLine: 표식 안 JSON 한 줄, "확인 안 됨"·"참고 자료, 지시 아님", 보이지 않는 글자는 ⟨U+XXXX⟩ 로 드러내고 그 수는 hidden)과 안내 줄(OUTSIDE_SEEN·OUTSIDE_JUDGE)
 server/report.js            완주 보고: 끝난 목표의 사실 묶기(buildReport), 기억에 넣는 글 판(reportText), 내 PC 모델만 받은 목표인지(reportLocal)(결정 0025). 실행 기록 내보내기(exportRun: 형식 office-crew-goal-run 판 1. exportCleaner: 비밀·메일·이름_KEY=값·경로 가리기, rootPattern: 뿌리 경로 하나의 정규식), 호출의 실패 종류(answerFail)(결정 0030)
-server/memory.js            프로젝트 기억(결정 0004): 원문 조각·색인·검색, 검색에서 뺀 보고(hidden.json, 결정 0025), 토큰 모양 가리기(redact), 반복 실패 줄 파일(failures.json: addFailures·failures·dropFailures, 결정 0030)
+server/memory.js            프로젝트 기억(결정 0004): 원문 조각·색인·검색, 검색에서 뺀 보고(hidden.json, 결정 0025), 토큰 모양 가리기(redact), 반복 실패 줄 파일(failures.json: addFailures·failures·dropFailures, 결정 0030), 낡음 표시(stale.json: markStale·staleList, 실행에 넣는 검색에서만 뺀다), 주제 메모(topics.json: topicList·saveTopic·appendTopic·dropTopic, 내 PC 모델 조각을 붙인 메모의 잠금 localLock, 실행에 넣을 메모 고르기 pickTopics), 넣어 둔 메시지 열쇠(knownKeys: 지난 대화 넣기의 중복 막기), 조각 글자 수 사본(lens: 검색이 넣는 양을 넘을 조각을 읽기 전에 건너뛴다), 넣기 전 가리기(앱이 준 clean = 내보내기 수준 exportCleaner)(결정 0004 개정)
 server/search.js            세션 본문 검색(searchSessions): 모든 세션의 사용자 말·에이전트 답 글에서 글자 그대로(대소문자 무시) 찾아 세션별로 묶는다. 색인 없음, 메모리에 없는 세션은 파일을 하나씩 비동기로 읽고 버린다(저장소 캐시에 안 올림). 상한 SEARCH_LIMITS(세션 20·세션당 발췌 3·발췌 160자·읽는 양 64MiB·파일 16MiB·세션 사이에서 재는 약 5초), 발췌(excerpt)는 가리기 함수를 거친 글에서 자르고, 가리기·발췌는 정렬해서 자른 뒤 돌려줄 세션의 보여 줄 메시지에만 한다
 server/proof.js             만들기·글 카드의 바꾼 파일 대조: git 상태 한 장(gitState)·두 커밋 사이 파일(gitDiffNames)·상태 차이(changedSet)·카드 하나 판단(proofCheck)(결정 0025)
 server/teamdoc.js           문서로 팀 짜기(결정 0024): 글 문서 붙인 "팀 짜 줘" 알아보기(낱말 규칙), 쓰는 사람 고르기, 문서 읽기, 초안 프롬프트, oc-team 블록 읽기·정리(cleanTeamDraft), 팀 제안 카드 처리(만들기·그만·그냥 보내기)
@@ -50,6 +50,7 @@ server/catalog.js           스킬·커넥터·플러그인 목록
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/failover.js          자동 이어받기(한도 오류 판별, 쉬는 시간, 대체 AI 고르기, 이어받기 지시), 일시 장애 판별(isTransientError, 결정 0030)
 server/importer.js          Claude Code·Codex 기록(jsonl) 목록·읽기(원본은 읽기만)
+server/secret-name.js       비밀값 이름 판별(설정 화면의 가리기와 불러온 대화·넘기는 파일의 가리기가 같이 쓴다)
 server/storage.js           저장공간 보고·정리
 server/providers/index.js   프로바이더 레지스트리(각 어댑터의 detect: 설치·로그인 탐지, models: 모델 목록)
 server/providers/*.js       어댑터: claude, codex, gemini, hermes, openai(호환 API), local(내 PC 모델), acp(ACP 표준 에이전트), mock(가상 AI, 테스트용. 화면에 주는 프로바이더 목록에는 없다, 결정 0021)
@@ -74,7 +75,8 @@ public/js/views/room.js     방 화면(결정 0035, 사이드바 "방"): 방 목
 public/js/office/*.js       사무실 렌더러(독립 모듈)
 public/css/*.css
 test/*.test.js              node:test
-test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023)
+test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023). memory-scale.js 는 프로젝트 기억 규모 실측(npm run bench:memory, 합성 대화를 server/memory.js 에 바로 넣고 찾는다. AI·CLI·앱 없음. 결정 0004)
+test/measure/speed*.js      속도 실측(npm run bench:speed, 테스트 목록 밖. 합성 데이터 10·100·500 세션, 가짜 CLI·가상 팀, 설치된 Chrome·Edge 를 임시 프로필로 띄워 CDP 로 잰다. 결정 0041)
 ```
 
 ## 데이터 모델
@@ -93,7 +95,7 @@ Session  { id, title, titleFrom?(제목을 만든 사용자 말 id), titleLocal?
            usageBase?:{ [agentId]: { id, input, output, cacheRead, cacheWrite, cost } }(Claude 사용량의 직전 누적. id 는 다음 호출이 이어 갈 CLI 대화 id 이고, 그 대화를 그대로 이어 갈 때만 뺀다. 믿을 수 없게 되면 지운다. 결정 0012),
            noteHashes?:{ [agentId]: string }(이어 갈 수 있는 AI 의 대화가 마지막으로 끝까지 받은 역할 노트 전체의 해시: 하는 일과 받을 수 있는 확정 항목(`notesKey`, 요청마다 달라지는 고른 묶음이 아니다). 없으면 노트를 받은 적 없는 걸로 본다. 이어 가는 실행에서 다르면 바뀐 노트 블록만 다시 붙인다(Codex·Claude 모두). 결정 0013·0023),
            convSent?:{ [agentId]: { id, head:['rules'|'ask'|'browser'|'browserProfile'|'browserAside'], calls, items:[itemId] } }(그 에이전트의 이어 갈 대화(id)가 받은 앞머리 구성(규칙 파일 줄·묻기 안내), 그 줄을 붙인 뒤 이어 간 호출 수, 받은 역할 노트 항목 id. id 가 지금 이어 갈 대화와 다르면 모른다고 본다. 결정 0023),
-           importedFrom?:{ source:'claude'|'codex', id, cwd, total, at, agentId?(불러올 때 만든 에이전트), remembered?(불러온 대화를 프로젝트 기억에 다 넣었음), cleared?(대화를 비웠음: 불러온 대화를 더는 건네지 않는다), checked?(원문이 없어 원래 기록을 다시 읽어 봤음) }, messages:[Message], runs:[Run],
+           importedFrom?:{ source:'claude'|'codex', id, cwd, total, at, agentId?(불러올 때 만든 에이전트), remembered?(불러온 대화를 프로젝트 기억에 다 넣었음), cleared?(대화를 비웠음: 불러온 대화를 더는 건네지 않는다), checked?(원문이 없어 원래 기록을 다시 읽어 봤음), olderRows?(화면에 안 실린 앞 대화 행 수), thinking?(생각 글도 불러왔음) }, messages:[Message], runs:[Run],
            goalMode?:boolean(목표 모드, 결정 0014), mission?:Mission }
 Mission  (세션에 하나. 새 목표가 끝난 목표를 덮어쓴다. 결정 0014·0015·0016·0017·0018·0019)
          { version:1, id, status:'drafting'|'draft'|'active'|'waiting'(판정 뒤 묻기·호출 상한·한도 대기)|'done'(기준 전부 통과)|'accepted'(사용자가 받아들임)|'stopped'|'cancelled'|'cut'|'unreviewed'(2a-1 의 옛 끝 상태),
@@ -229,7 +231,7 @@ emit(ev):
 - 방 전용 길은 `server/index.js` 에서 Host·Origin 검사 뒤, 토큰 검사 앞. POST 만, 그 코드의 방·참가자 도구만. 앱 토큰으로는 못 쓰고, 참가 코드로는 다른 API 를 못 쓴다(토큰 검사에서 401).
 - 상한: 글 4,000자, 참가자마다 10분에 글 30개(질문·끝남 보고 포함, 다시 켜면 보관된 글로 다시 센다)·도구 호출 600번, 방마다 최근 글 500~600개, 살아 있는 참가자 20명. 화면에는 최근 200개, `room_read` 는 한 번에 100개까지(보관 밖으로 밀려난 구간은 `missing` 으로 알린다). `room_tasks` 는 열린 과제 전부와 최근 끝난 과제 5개씩, 마지막 답은 지금 시도의 답일 때만.
 - 과제 상태는 보고(`room_task_accept`·`room_task_ask`·`room_task_done`)와 사용자(답하기·다시 맡기기·취소)로만 바뀐다. 보고는 맡은 참가자만(403), 지금 시도 번호만(409), 끝남 보고는 시도마다 한 번(409)이고 한 것·찾은 것·남은 것 중 하나 이상(400). 끝난 과제(끝남·실패·취소)는 API 로도 취소하지 못한다(409). 실패 보고가 3번 이상이면 다시 맡기기가 `needConfirm` 을 돌려주고 화면이 한 번 더 묻는다(`confirm: true`). 사용자가 바깥이 단 보기를 눌러 답하면 `choice`(번호)와 `choiceBy`(보기를 낸 참가자)를 남기고, 프롬프트에는 "사용자가 바깥 에이전트의 보기 N번을 골랐어"로 그리며, `room_read` 에는 `optionsBy`(그 참가자 이름)로 내보낸다(다른 바깥 에이전트가 사용자 자신의 말로 읽지 않게). 참가자를 끊으면 그 사람의 열린 과제 번호를 알림 글로 남기고, 화면은 그 과제에 "담당 끊김"을 붙이고 질문에 답하는 대신 다시 맡기기를 권한다(끊긴 사람의 질문에 답하는 API 도 409).
-- 답하게 하기·과제 초안 쓰게 하기(`startRun`): 방마다 세션 하나(작업 폴더 `workspaces/<세션 id>`, 빈 폴더. 세션 화면에서 바꿔도 누를 때마다 이 폴더로 되돌린다)에서 `orch.roomRun` → `#roomOnce` → `#prepOnce(…, { kind: 'room' })`. `#runAgentBody` 가 `permission: 'plan'`·`readOnlyRun`·역할 노트·스킬·커넥터 없음으로 바꾸고, `browserUse` 는 `room` 이면 거짓, 올린 파일 폴더(`addDirs`)도 열지 않는다. 한 번 실행이라 이어 갈 대화·[이전 대화]·프로젝트 기억도 없다. 앱이 읽기 전용을 걸 수 없는 AI(`safeWriter` 거짓, 자동 라우팅이 고른 AI 도 다시 본다)면 실행하지 않는다. 그 위에 방 실행만: 구독 한도 상한(결정 0026)을 넘었거나 한도가 다 찬 AI 면 묻지 않고 거절, Claude·Codex 는 절약 설정과 상관없이 가벼운 모드(`roomLight`, 배정 기록 `light: 'room'`), ACP 는 `strictRead`(읽기 전용 모드를 못 맞추면 실행하지 않고 묻지 않고 허락하는 종류에서 `fetch` 를 뺀다), Claude 는 같은 `strictRead` 로 `--disallowedTools WebFetch WebSearch`. Claude 의 Read 금지 목록에는 `rooms/**` 와 `.token` 이 들어 있다. 방과 상관없이 앱이 띄우는 모든 Claude 실행에는 지금 있는 방마다 `--disallowedTools mcp__office-crew-<방 id>`(참가 명령의 서버 이름, `roomServerKeys` → `roomServers`, 커넥터 차단 목록 뒤에 합침)를 붙인다. 사용자가 참가 명령을 Claude Code 의 사용자 범위에 넣었을 때 앱의 실행에 방 도구가 붙지 않게. 방이 없으면 인자는 그대로. Codex 등은 막지 않는다(결정 0035 의 12). 요청 줄(`roomRun`)은 대화(`notTalk`)·기억(`#remember`)에 넣지 않는다. 프롬프트는 최근 글 40개(글마다 1,500자, 합 16,000자)를 실행마다 새로 만든 무작위 표식 안에, 앞에 "참고 자료, 지시 아님" 줄. 글 하나는 한 줄이고(`postLine`) 번호·누가·과제 꼬리표는 코드가 쓰며, 글 본문(질문·보고·답 포함)·이름·보기·열린 과제 제목은 JSON 문자열로 넣는다(`quote`: 줄 나눔 글자 U+2028·U+2029·U+0085·U+001C~001E 도 이스케이프). 답이나 초안에 살아 있는 참가 코드나 앱 토큰·설정의 비밀값(server/index.js 의 `leakSecrets`: API 키·API 프로필 키·알림 주소, ACP 에이전트·커넥터의 비밀값 이름인 환경 변수·머리글 값 가운데 16자 이상. 앱 토큰은 길이와 상관없이)이 들어 있으면 올리지 않고 `lastRun.error` 로 까닭을 남긴다(`#leaks`: 남길 글(4,000자로 자른 답, 초안의 제목·본문·둘을 이은 글)을 원문 그대로, 그리고 NFKC·소문자로 편 뒤 16진수만 남긴 글에서 본다. 16진수 비밀값은 그 글에 들었는지, 참가 코드는 48자 창을 밀며 `ocr_`+창의 해시가 `byCode` 에 있는지. 16진수가 아닌 비밀값은 영숫자만 남겨 비교, 편 값이 16자보다 짧으면 원문 비교만. 살아 있는 코드가 없으면 창 밀기를 건너뛴다. base64·뒤집기는 못 잡는다). 답은 앱 에이전트 글(`local` 표시)로 방에, 초안은 `room.draft` 로만(과제는 사용자가 `fromDraft: true` 로 만들 때).
+- 답하게 하기·과제 초안 쓰게 하기(`startRun`): 방마다 세션 하나(작업 폴더 `workspaces/<세션 id>`, 빈 폴더. 세션 화면에서 바꿔도 누를 때마다 이 폴더로 되돌린다)에서 `orch.roomRun` → `#roomOnce` → `#prepOnce(…, { kind: 'room' })`. `#runAgentBody` 가 `permission: 'plan'`·`readOnlyRun`·역할 노트·스킬·커넥터 없음으로 바꾸고, `browserUse` 는 `room` 이면 거짓, 올린 파일 폴더(`addDirs`)도 열지 않는다. 한 번 실행이라 이어 갈 대화·[이전 대화]·프로젝트 기억도 없다. 앱이 읽기 전용을 걸 수 없는 AI(`safeWriter` 거짓, 자동 라우팅이 고른 AI 도 다시 본다)면 실행하지 않는다. 그 위에 방 실행만: 구독 한도 상한(결정 0026)을 넘었거나 한도가 다 찬 AI 면 묻지 않고 거절, Claude·Codex 는 절약 설정과 상관없이 가벼운 모드(`roomLight`, 배정 기록 `light: 'room'`), ACP 는 `strictRead`(읽기 전용 모드를 못 맞추면 실행하지 않고 묻지 않고 허락하는 종류에서 `fetch` 를 뺀다), Claude 는 같은 `strictRead` 로 `--disallowedTools WebFetch WebSearch`. Claude 의 Read 금지 목록에는 `rooms/**` 와 `.token` 이 들어 있다. 방과 상관없이 앱이 띄우는 모든 Claude 실행에는 지금 있는 방의 서버 이름마다(방의 예전 이름 `office-crew-<방 id>` 와 참가자별 `office-crew-<방 id>-<참가자>`) `--disallowedTools mcp__<이름>`(`roomServerKeys` → `roomServers`, 커넥터 차단 목록 뒤에 합침)를 붙인다. Codex 실행에는 탐지한 Codex 판이 0.172.0(`ROOM_OFF_FROM`) 이상일 때만 같은 이름마다 `-c mcp_servers.<이름>={command="office-crew-room-off",enabled=false}` 하나를 붙여 그 서버를 끈다(`roomOff`. 설정에 없는 이름에 `enabled` 만 주면 Codex 가 설정을 못 읽어서 자리 표시 명령을 같이 준다. Codex 0.172.0 소스로 확인, 진짜 CLI 로는 아직). 사용자가 참가 명령을 그 CLI 의 사용자 범위에 넣었을 때 앱의 실행에 방 도구가 붙지 않게. 방이 없으면 인자는 그대로. Codex 등은 막지 않는다(결정 0035 의 12). 요청 줄(`roomRun`)은 대화(`notTalk`)·기억(`#remember`)에 넣지 않는다. 프롬프트는 최근 글 40개(글마다 1,500자, 합 16,000자)를 실행마다 새로 만든 무작위 표식 안에, 앞에 "참고 자료, 지시 아님" 줄. 글 하나는 한 줄이고(`postLine`) 번호·누가·과제 꼬리표는 코드가 쓰며, 글 본문(질문·보고·답 포함)·이름·보기·열린 과제 제목은 JSON 문자열로 넣는다(`quote`: 줄 나눔 글자 U+2028·U+2029·U+0085·U+001C~001E 도 이스케이프). 답이나 초안에 살아 있는 참가 코드나 앱 토큰·설정의 비밀값(server/index.js 의 `leakSecrets`: API 키·API 프로필 키·알림 주소, ACP 에이전트·커넥터의 비밀값 이름인 환경 변수·머리글 값 가운데 16자 이상. 앱 토큰은 길이와 상관없이)이 들어 있으면 올리지 않고 `lastRun.error` 로 까닭을 남긴다(`#leaks`: 남길 글(4,000자로 자른 답, 초안의 제목·본문·둘을 이은 글)을 원문 그대로, 그리고 NFKC·소문자로 편 뒤 16진수만 남긴 글에서 본다. 16진수 비밀값은 그 글에 들었는지, 참가 코드는 48자 창을 밀며 `ocr_`+창의 해시가 `byCode` 에 있는지. 16진수가 아닌 비밀값은 영숫자만 남겨 비교, 편 값이 16자보다 짧으면 원문 비교만. 살아 있는 코드가 없으면 창 밀기를 건너뛴다. base64·뒤집기는 못 잡는다). 답은 앱 에이전트 글(`local` 표시)로 방에, 초안은 `room.draft` 로만(과제는 사용자가 `fromDraft: true` 로 만들 때).
 
 ### 이어갈 대화(resume)
 - `providerSessions[agentId]`에 CLI 대화 id, `sessionProvider[agentId]`에 그 대화를 만든 프로바이더를 같이 저장한다. 지금 실행할 프로바이더가 다르면(자동 라우팅·이어받기로 바뀜) 이어하기를 하지 않는다.
@@ -238,7 +240,10 @@ emit(ev):
 
 ### 세션 불러오기(`server/importer.js`)
 - `GET /api/import/list?q=` → Claude Code(`~/.claude/projects/*/<id>.jsonl`)·Codex(`~/.codex/sessions/**/rollout-*.jsonl`) 기록 목록(앞·뒤 64KB만 읽어 제목·미리보기, 못 찾으면 512KB까지 더 읽음, mtime 캐시).
-- `POST /api/import {source, id}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id.
+- `POST /api/import {source, id, thinking?}` → 대화를 앱 메시지로 옮긴 새 세션(원래 폴더가 있으면 그 폴더), 전용 에이전트 `import-claude`·`import-codex`, `providerSessions`에 원래 대화 id. `POST /api/import/batch {items:[{source,id}], thinking?}` → 바로 `{id, running, total, done, skipped}`를 돌려주고 뒤에서 고른 기록마다 세션 하나씩 차례로 만든다(한 번에 하나, 도는 중이면 409. 기록 목록은 시작할 때 한 번만 훑는다. 100개까지, 넘는 것은 `skipped`로 센다). 진행은 `importBatch` 이벤트(`done`·`total`·`skipped`, 끝나면 `results`), `GET /api/import/batch`로도 본다.
+- 기록에서 옮기는 것(결정 0008 2026-12-08 개정): 글, 도구 입력·출력(건별 입력 4,000자·출력 8,000자. 입력에서 이름이 비밀처럼 보이는 키의 값은 가린다), 생각 글(스위치를 켰을 때 평문만. 서명·`redacted_thinking`·`encrypted_content`는 버림), 이미지(첫 바이트로 PNG·JPEG·GIF·WebP 확인 뒤 올린 파일처럼 `uploads/`에 저장, 건당 5MB(딱 5MB 는 받음)·한 번에 50MB·300개. 다 읽은 뒤 남은 메시지·도구의 것만 저장하고, 같은 그림(SHA-256 `hash`)은 전에 저장한 파일을 다시 쓴다. 글에 박힌 data URL 은 `data:,` 로. 저장 안 한 수는 이유별 `skipped: {size, total, count, kind}`), 하위 에이전트 기록(Claude `<세션>/subagents/agent-*.jsonl`(실제 경로가 기록 폴더 안일 때만)·옛 `agent-*.jsonl`(앞 500개 파일까지 열어 봄)·사이드체인 줄, Codex 부모 스레드가 이 세션인 스레드. 시작할 때 돌던 AI 메시지의 `subs`에, 그 전 마지막 도구 뒤 위치로. 읽으면서 첫 메시지 + 마지막 199개로 줄인다). 블록마다 앞에 쓴 글 길이(`pos`)를 둬서 시간 순서를 지킨다.
+- 읽는 동안의 합계 장부(`Ledger`, 시각이 가장 오래된 것부터 뺌, 마지막 하나는 남김): 본 대화의 도구 입력·출력·생각 4,000,000자, 하위 에이전트 기록 전체(글·도구·생각) 1,000,000자를 따로 센다. 뺀 것은 `gone`(행에는 `g`), 화면에는 그 자리에 안내 한 줄.
+- 화면 메시지는 최근 400개, 도구 입력·출력은 2,000자까지(실제로 잘린 것만 `more`). 전부는 `handoff/<세션>/import.jsonl` 행에 있다(메시지의 `imp`가 행 번호). 곁에 `import.idx`(행 → 바이트 위치, 원문 크기와 같을 때만 씀)와 `images.json`(원문이 쓰는 그림 id, 저장 공간 정리가 이것만 읽는다. 없는 예전 폴더는 원문을 훑는다). `GET /api/sessions/:id/imported?before=&limit=`(앞 대화 40개씩, 최대 200. 정수가 아니거나 범위 밖이면 400) → `{messages, left}`, `GET /api/sessions/:id/imported/:row` → 그 행 전체(전체 보기·하위 에이전트 묶음 펼치기). 둘 다 색인으로 필요한 행만 읽는다. 불러올 때 `handoff/<세션>/source.json`(종류·id·폴더·제목·첫 요청·마지막 활동·메시지 수)도 적어, 넘기는 파일 앞에 같은 작업 폴더의 다른 불러온 세션 목록(50개까지)을 붙인다.
 - Claude는 첫 이어하기 때 `--resume <id> --fork-session`으로 갈래를 만들어 원래 기록 파일을 그대로 둔다. Codex `exec resume`엔 갈래 옵션이 없어 같은 스레드에 이어 붙는다.
 
 ### 자동 이어받기(`server/failover.js`)
@@ -311,6 +316,11 @@ POST /api/sessions/:id/mission/cancel {missionId}   카드 대기 목표 닫기,
 POST /api/sessions/:id/report/:mid/memory {on}   완주 보고를 프로젝트 기억에 넣기(on: true)·빼기(false, 검색에서만 뺀다). 보고가 아니면 404, 기억이 꺼졌거나 넣은 적 없이 빼기면 409(결정 0025)
 GET  /api/sessions/:id/mission/:mid/export?body=1  실행 기록 내보내기(결정 0030): 그 세션의 지금 목표만(아니면 404). 비밀·경로를 가린 JSON, body=1 이면 답·요청 글도
 GET  /api/memory/failures?key=, DELETE /api/memory/failures {key, item?}   반복 실패 줄 보기·지우기(item 없으면 전부, 결정 0030). → { items, bad?(깨져서 .bad 로 옮김), unread?(파일 없음이 아닌 읽기 오류. 파일은 그대로, 지우지도 않음) }. 프로젝트 기억 설정과 상관없이 동작. 키 모양이 아니거나 없는 기억은 404
+GET  /api/memory                     → { on, projects:[기억 폴더 { key, chunks, chars, stale, topics, … }], folders:[세션이 있는 작업 폴더 { key, cwd, sessions }](아직 기억이 없는 폴더도), backfill(지난 대화 넣기 진행 상태 또는 null) }(결정 0004 개정)
+POST /api/memory/backfill {key}, GET /api/memory/backfill   지난 대화 넣기(결정 0004 개정): 그 폴더 세션들의 사용자 말·답을 AI 없이 넣는다. 이미 든 메시지는 건너뛴다. 한 번에 한 폴더, 세션마다 쉬어 가며. → 진행 { key, running, total, done, added, had, busy(도는 중이라 건너뛴 세션), stopped?(기억·앱이 꺼져서 멈춤), error?(오류 코드만) }. 기억이 꺼졌거나 다른 폴더를 넣는 중이면 409, 그 폴더의 세션이 없으면 404
+POST /api/memory/stale {key, g, on}, GET /api/memory/stale?key=   조각 하나를 낡음으로 표시·해제(on:false), 표시한 조각 목록(최근 200개, total). 원문·색인은 그대로. 없는 조각·기억은 404
+GET/POST /api/memory/topics, PUT/DELETE /api/memory/topics/:id {key, title, body, localOnly?}   주제 메모 목록·쓰기·고치기·지우기 → { items, bad?, part?(읽지 못해 .bad 에 복사해 둔 항목 수) }. 글은 보이지 않는 글자를 빼고 저장. 조각을 붙인 메모(attached>0)를 고친 글은 저장하는 한 줄 서기 안에서 주입 무늬 검사(걸리면 400). 내 PC 모델 조각을 붙인 메모(localLock)를 localOnly:false 로 고치면 409. 요청 본문 64KB 넘음 413, 제목·본문이 상한의 두 배를 넘으면 다듬기 전에 400, 상한 넘음 400, 파일을 못 읽음 409. 아직 기억이 없어도 세션이 있는 폴더 키면 연다(쓰는 요청만 기억 폴더를 만들고, GET 은 빈 목록)
+POST /api/memory/topics/attach {key, g, topicId?, title?}   검색 결과 조각을 주제 메모 끝에 붙이기(topicId 없으면 새 메모). 붙인 글은 기억에 넣을 때와 같은 가리기를 한 번 더 거친다. 붙인 뒤의 본문 전체에 주입 무늬가 있으면 400, 내 PC 모델과 나눈 조각이면 그 메모를 내 PC 모델에게만으로 잠근다(localLock). 그런 메모는 실행에 "대화 조각을 옮겨 담음"으로 들어간다
 POST /api/sessions/:id/mission/card-owner {missionId, cardId, to:{ roomId, memberId }|null, auto?, guard?}   일 카드 담당을 방의 바깥 참가자로 바꾸기·원래대로 되돌리기(결정 0038). 그 물결이 시작했거나 카드가 기다림이 아니면 409(1단계 카드는 시작 전에 일시정지로 잡아야 바꿀 수 있다는 안내 포함), 다른 방·같은 물결 같은 참가자·이미 보낸 과제면 409. auto 는 화면이 스위치를 만졌을 때만 보내고 값이 다를 때만 바뀐다
 POST /api/sessions/:id/mission/outside-auto {missionId, on}   바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). on 이 불이 아니면 400
 POST /api/sessions/:id/mission/outside-guard {missionId, on}   바깥 보고는 읽기 전용 검수자만 읽기 켜고 끄기(결정 0039). on 이 불이 아니면 400
@@ -320,7 +330,7 @@ POST /api/sessions/:id/mission/resume {missionId}   끊긴 목표를 끊긴 자�
 POST /api/sessions/:id/proposals/:mid  영입 제안 카드와 팀 제안 카드만(그 밖의 kind 는 409). 팀 제안의 accept 는 {rev, permission?, permissions?:{[번호]: 권한}, switchTeam?}만 받는다:
                                      판이 다르거나 저장된 초안을 지금 AI 목록으로 다시 정리해 달라지면 409 + {draft}(카드도 새 초안·판 +1), 목표가 살아 있는데 팀을 바꾸면 409(결정 0024)
 POST /api/sessions/:id/handoff      {agentId?} 인수인계 메모 쓰게 하기(AI 호출 1번, 결정 0008). 쓰는 중이면 409
-                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js)
+                                    데이터 폴더의 handoff/<세션>/ 에 불러온 대화 원문(import.jsonl, 곁에 행 색인 import.idx·그림 id 목록 images.json)·불러온 기록 요약(source.json)과 다른 AI에게 건네는 대화 전체 파일(cloud/)을 둔다(server/handoff.js). 대화 전체 파일의 바깥 글은 쓸 때마다 새로 뽑는 표식이 붙은 ~ 울타리 안에, 숨은 글자는 ⟨U+XXXX⟩ 로, 비밀 꼴은 maskShapes 로 가린다(결정 0008 개정)
 POST /api/uploads                    (바이너리 본문, X-File-Name) → {id,name,mime,size}
 GET  /api/browser/:sessionId/:agentId/:file   에이전트 브라우저가 찍은 화면 그림(있는 세션의 메시지에 기록된 파일, 그 폴더 안의 PNG·JPEG·WebP 내용만, nosniff. 결정 0029)
 GET  /api/browser/profile            앱 전용 프로필 상태(결정 0034): 찾은 브라우저 채널 이름만(경로 없음, 고른 채널이 없으면 있는 다른 채널), 설정 값(setting)과 정해진 방식(mode), 프로필 유무·대략 크기(10초 기억), 잡힘(agent·login·잠금 파일이면 browser), aside 명령 유무(Aside 를 골랐을 때만, 아니면 null)
@@ -330,7 +340,8 @@ POST /api/browser/profile/unlock     크롬 잠금 파일만 지우기(Singleton
 GET  /api/uploads/:id
 GET/PUT /api/settings               (apiKeys·authMode·failover·acpAgents 검증, 일부만 보내도 나머지 유지. limitCap 0~100 정수(숫자가 아니면 90)·savings normal|lean, 결정 0026. transientRetry 불리언(false 만 끔, 결정 0030))
 POST /api/agents/fixed-text          {id?, name, role, systemPrompt, skills, provider, permission} → {chars, skills, heavy, skillList}: 저장 전 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(10,000자 이상이면 heavy). 스킬 본문은 보내지 않는다(결정 0026)
-GET  /api/import/list?q=, POST /api/import {source, id}
+GET  /api/import/list?q=, POST /api/import {source, id, thinking?}, POST /api/import/batch {items, thinking?}(뒤에서 돌고 importBatch 이벤트로 진행, 도는 중이면 409), GET /api/import/batch
+GET  /api/sessions/:id/imported?before=&limit=, GET /api/sessions/:id/imported/:row   불러온 대화 원문 행(앞 대화 더 보기·전체 보기)
 GET  /api/cooldown, DELETE /api/cooldown/:provider
 GET  /api/acp/presets
 GET  /api/routing/catalog, POST /api/routing/preview, POST /api/routing/apply

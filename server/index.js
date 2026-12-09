@@ -15,18 +15,19 @@ import { uniqueName, STAGE_MAX } from './hire.js';
 import { resolveTeamProposal } from './teamdoc.js';
 import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accountProviderId, codexAccountHome } from './providers/index.js';
 import { defaultCodexHome } from './providers/codex.js';
-import { resolveRoute, roleKind } from './routing.js';
+import { resolveRoute, roleKind, isResearchRole, routeCandidates } from './routing.js';
 import { storageReport, cleanup } from './storage.js';
-import { listImportable, readTranscript } from './importer.js';
-import { saveImported, handoffRequest, removeHandoff } from './handoff.js';
+import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, IMAGES_TOTAL } from './importer.js';
+import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS } from './providers/acp.js';
+import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
 import { resolveCommand, fakeOnlyError } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
 import { PhoneNotify, checkPhoneUrl, buildRequest } from './notify.js';
-import { MemoryStore, projectKey } from './memory.js';
-import { NoteStore } from './notes.js';
+import { MemoryStore, projectKey, TOPIC_TITLE_MAX, TOPIC_BODY_MAX } from './memory.js';
+import { NoteStore, strip, suspicious } from './notes.js';
 import { tr, bindLang, serverLang } from './i18n.js';
 import { Scheduler, cleanSchedule } from './scheduler.js';
 import { alive } from './mission.js';
@@ -48,62 +49,6 @@ const MIME = {
 const MASK = '••••••••';
 // 끝 4자리만 보여준다(9자 미만인 짧은 값은 끝자리도 숨긴다)
 const mask = (k) => (k ? MASK + (String(k).length > 8 ? String(k).slice(-4) : '') : '');
-// 비밀값 이름 판별: 이름을 단어로 나눠(GH_TOKEN·apiKey·X-Api-Key, 붙여 쓴 PGPASSWORD 는 한 단어) 단어마다 본다
-// - 긴 단어는 붙여 써도 잡는다(PGPASSWORD·ACCESSTOKEN·SECRETKEY·PASSPHRASE·CLIENT_SECRETS)
-// - 짧은 단어는 단어가 정확히 맞을 때만(API_KEY·GH_PAT·DB_PASS. AUTHOR·KEYBOARD_LAYOUT·SESSION_DIR 은 일반 값)
-// - 토큰 "개수" 설정(MAX_TOKENS·CLAUDE_CODE_MAX_OUTPUT_TOKENS·CONTEXT_TOKENS·X-Max-Tokens·TOKEN_LIMIT)과 TOKENIZER·SECRETARY 는
-//   그 단어만 일반 값으로 보고 나머지 단어로 계속 판별한다(TOKENIZER_API_KEY·MAX_TOKENS_SECRET 은 가림)
-//   · 복수 TOKENS: 앞 3단어 안에 MAX·MIN 이 있거나(AIDER_MAX_CHAT_HISTORY_TOKENS) 바로 앞에 개수 단어가 이어지면(CONTEXT_TOKENS) 개수 설정.
-//     단 앞 3단어에 BOT·API·ACCESS 같은 단어가 있으면 비밀값(MAX_BOT_TOKENS), SESSION·NEW·WINDOW 만으로는 개수로 안 봄(SESSION_TOKENS)
-//   · 단수 TOKEN: 이름 전체가 MAX·MIN 과 개수 단어뿐일 때만(MAX_TOKEN·MAX_OUTPUT_TOKEN. MAX_BOT_TOKEN·HBO_MAX_TOKEN 은 비밀값)
-// - 짧은 단어 끝의 숫자는 떼고 본다(API_KEY2·PASS1·BEARER2·MAX_TOKENS2). AUTH0 같은 이름은 그대로(AUTH0_DOMAIN 은 일반 값)
-// - PIN 은 마지막 단어이거나 PIN_CODE 일 때만(PIN_MEMORY 는 일반 값)
-// - AUTH·COOKIE 가 든 이름은 비밀값으로 보되, 이름 끝 단어가 설정을 뜻하면 일반 값
-//   (BASIC_AUTH·DOCKER_AUTH_CONFIG·Set-Cookie 는 비밀값, SSH_AUTH_SOCK·AUTH_GITHUB_ID·COOKIE_DOMAIN 은 일반 값)
-// - TIKTOKEN(토크나이저 라이브러리) 설정은 일반 값
-const SECRET_PARTS = ['password', 'passwd', 'passphrase', 'secret', 'token', 'credential', 'apikey', 'privatekey', 'accesskey', 'authkey'];
-const SECRET_WORDS = new Set(['key', 'keys', 'pat', 'pass', 'pwd', 'auth', 'authorization', 'bearer', 'cookie', 'cookies']);
-const NUMBERED = new Set(['key', 'keys', 'pat', 'pass', 'pwd', 'pin', 'bearer', 'cookie', 'cookies', 'authorization', 'token', 'tokens']);
-const PLAIN_TAIL = new Set(['trust', 'sock', 'socket', 'domain', 'domains', 'name', 'secure', 'samesite', 'httponly', 'path', 'url', 'urls', 'uri', 'host', 'hosts',
-  'enabled', 'enable', 'disabled', 'disable', 'active', 'required', 'type', 'method', 'methods', 'provider', 'version', 'mode', 'user', 'username', 'id', 'issuer',
-  'email', 'timeout', 'ttl', 'age', 'expiry', 'expires', 'expire', 'duration', 'scope', 'scopes', 'audience', 'realm', 'endpoint', 'callback', 'redirect', 'server',
-  'port', 'level', 'strategy', 'flow', 'dir', 'file', 'role', 'roles', 'group', 'groups', 'form', 'dn', 'providers', 'driver', 'default', 'attempts', 'creation',
-  'database', 'db', 'hook', 'once', 'logging', 'preflight', 'routes', 'route', 'protect', 'site',
-  // 설정을 뜻하는 끝 단어(비밀값일 수 있는 account·request·headers·session·config·ident·salt·hash·json 은 넣지 않는다)
-  'login', 'up', 'menu', 'icon', 'label', 'list', 'claim', 'ids', 'organizations', 'whitelist', 'allowlist', 'strict', 'insecure', 'sync', 'pkce',
-  'regex', 'format', 'guard', 'model', 'time', 'registration', 'metadata', 'endpoints', 'schedule', 'only', 'partitioned', 'masked', 'persistent',
-  'minimal', 'prefix', 'timestamp', 'limit']);
-const COUNT_WORDS = new Set(['max', 'min', 'n', 'num', 'new', 'context', 'window', 'session', 'thinking', 'reasoning', 'output', 'input', 'completion', 'prompt', 'response', 'budget', 'total', 'reserved', 'limit', 'map', 'chunk', 'size', 'overlap']);
-const WEAK_COUNT = new Set(['new', 'window', 'session']);
-const SECRETISH = new Set(['bot', 'api', 'access', 'auth', 'oauth', 'refresh', 'user', 'id', 'client', 'app', 'bearer', 'personal', 'service']);
-const COUNT_AFTER = new Set(['limit', 'limits', 'count', 'budget', 'per', 'length']);
-const isCountTokens = (ws, i) => {
-  const near = ws.slice(Math.max(0, i - 3), i);
-  if (near.some((x) => SECRETISH.has(x))) return false;
-  if (near.includes('max') || near.includes('min')) return true;
-  const run = [];
-  for (let j = i - 1; j >= 0 && COUNT_WORDS.has(ws[j]); j--) run.push(ws[j]);
-  return run.some((x) => !WEAK_COUNT.has(x));
-};
-const isSecretName = (name) => {
-  const ws = String(name).split(/[_\-.\s]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean).map((w) => {
-    const l = w.toLowerCase();
-    const bare = l.replace(/\d+$/, '');
-    return NUMBERED.has(bare) ? bare : l;
-  });
-  return ws.some((w, i) => {
-    if (/^(?:de)?tokeniz|^tiktoken|^secretar(?:y|ies|iat)$|^(?:max|min)(?:output|input|new|completion|context|thinking)?tokens?$/.test(w)) return false;
-    if (w === 'tokens' || w === 'token') {
-      const run = []; // 단수 TOKEN 바로 앞에 이어진 개수 단어(최대 3개)
-      for (let j = i - 1; j >= 0 && run.length < 3 && COUNT_WORDS.has(ws[j]); j--) run.push(ws[j]);
-      const count = w === 'tokens' ? isCountTokens(ws, i) : run.length === i && (run.includes('max') || run.includes('min'));
-      if (count || COUNT_AFTER.has(ws[i + 1])) return false;
-    }
-    if (w === 'pin') return i === ws.length - 1 || ['code', 'number'].includes(ws[i + 1]);
-    if (w === 'auth' || w === 'cookie' || w === 'cookies') return i === ws.length - 1 || !PLAIN_TAIL.has(ws.at(-1));
-    return SECRET_WORDS.has(w) || SECRET_PARTS.some((p) => w.includes(p));
-  });
-};
 const maskSecrets = (obj) => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [k, isSecretName(k) && v ? mask(v) : v]));
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -208,6 +153,50 @@ function openTerminal(command, env = null) {
   return false;
 }
 
+// 화면 파일 버전 태그(결정 0041): 폴더 안 모든 파일의 경로·크기·수정 시각을 해시한 12자. 파일이 하나라도 바뀌거나 늘면 바뀐다
+// (앱 셸을 줄 때마다 다시 센다. 켜 둔 채 화면 파일을 고쳐도 새로고침하면 새 태그라 새 파일을 받는다.
+// 내용이 아니라 크기·시각만 보므로, 같은 크기로 고치고 시각을 보존한 복사는 못 알아챈다. 셸을 받은 뒤 파일이 바뀌면 그 탭의 늦은 요청은 옛 태그 주소로 새 파일을 받을 수 있다)
+export function assetTag(dir) {
+  const h = crypto.createHash('sha1');
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (e.isFile() && !/^\.|~$|\.(tmp|swp)$/i.test(e.name)) {
+        // 편집기 임시 파일은 세지 않고, 세는 사이 사라진 파일은 건너뛴다(셸 응답이 500 이 되지 않게)
+        let st; try { st = fs.statSync(f); } catch { continue; }
+        h.update(`${path.relative(dir, f)}\0${st.size}\0${st.mtimeMs}\n`);
+      }
+    }
+  };
+  walk(dir);
+  return h.digest('hex').slice(0, 12);
+}
+
+// 앱 셸의 첫 스크립트가 정적으로 가져오는 모듈 전부(public 기준 경로, 가져오는 순서). 셸에 modulepreload 로 미리 알려 주면
+// 브라우저가 import 를 한 겹씩 따라가며 받지 않고 한꺼번에 받는다(결정 0041). 동적 import() 는 넣지 않는다. 이름만 쓴 모듈은 셸의 import map 으로 푼다.
+// 파일 40여 개를 읽으니 비동기로 읽는다(동기로 읽으면 새로 켠 서버의 첫 셸 응답이 그만큼, 디스크가 바쁠 땐 0.6초 넘게 막혔다)
+export async function moduleGraph(dir, shell) {
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(shell)?.[1] || '{}').imports || {};
+  const entry = /<script type="module" src="\/([^"]+)"/.exec(shell)?.[1];
+  const out = [], seen = new Set();
+  const visit = async (rel) => {
+    if (!rel || seen.has(rel)) return;
+    seen.add(rel);
+    let src;
+    try { src = await fs.promises.readFile(path.join(dir, rel), 'utf8'); } catch { return; }
+    out.push(rel);
+    // 공백으로 나뉜 import·export 만 따라간다(압축해서 공백이 없는 줄은 놓치고, 그러면 미리 받기만 빠진다)
+    for (const m of src.matchAll(/^[ \t]*(?:import|export)\s[^'"`;]*?\sfrom\s*['"]([^'"]+)['"]|^[ \t]*import\s*['"]([^'"]+)['"]/gm)) {
+      const spec = m[1] || m[2];
+      if (map[spec]) await visit(String(map[spec]).replace(/^\//, ''));
+      else if (spec.startsWith('.')) await visit(path.posix.join(path.posix.dirname(rel), spec));
+    }
+  };
+  await visit(entry);
+  return out;
+}
+
 // 읽기 스트림 오류(파일이 사라짐 등)로 서버가 죽지 않게
 function pipeFile(file, res) {
   const st = fs.createReadStream(file);
@@ -244,7 +233,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const providers = new ProviderRegistry(store);
   const memory = new MemoryStore(path.join(dirs.home, 'memory'));
   const notes = new NoteStore(path.join(dirs.home, 'notes')); // 역할 노트(에이전트마다 파일 하나, 결정 0013)
-  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv });
+  const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv, detect });
   const scheduler = new Scheduler({ store, orch, bus });
   const watch = new SessionWatch(bus);
   const board = new Board({ store, orch, bus, appHome: dirs.home });
@@ -273,6 +262,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
   };
   orch.secretValues = secretValues;
+  // 프로젝트 기억에 넣는 글도 내보내기 수준으로 가린다(결정 0004 개정): 설정의 비밀 값, 토큰 모양, 메일 주소, "Bearer 글자", 이름_KEY=값 꼴.
+  // 경로는 바꾸지 않는다(기억의 글은 작업 폴더 안 파일 이름을 그대로 담아야 쓸모가 있다)
+  memory.clean = (s) => exportCleaner({ secrets: secretValues() })(s);
   let actualPort = port;
 
   const publicSettings = () => {
@@ -390,6 +382,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const b = await readJson(req);
     // 스킬을 아예 안 보냈으면(화면 밖에서 만들 때) 조사 역할에는 조사 스킬을 기본으로 켠다. 빈 목록을 보냈으면 그대로 둔다
     if (b.skills === undefined && roleKind(b.role) === 'research') b.skills = catalog.researchSkills(b.provider);
+    // 권한도 안 보냈으면 조사·리서치 역할은 "자동 판단"(조사 스킬은 명령을 돌려야 동작한다. 좁은 판정, 검색 등은 빼고). 보낸 값은 그대로 둔다
+    if (b.permission === undefined && isResearchRole(b.role)) b.permission = 'auto';
     const a = store.upsert('agents', cleanAgent(b), 'agent');
     bus.emit('agents', store.all('agents'));
     return a;
@@ -539,28 +533,138 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     return a;
   };
   route('GET', '/api/import/list', async (req, url) => listImportable({ query: url.searchParams.get('q') || '' }));
-  route('POST', '/api/import', async (req) => {
-    const b = await readJson(req);
+  // 불러온 기록 안의 이미지 데이터: 올린 파일처럼 업로드 폴더에 저장한다(파일 앞부분이 그 그림 형식인 png·jpeg·gif·webp 만)
+  const IMAGE_KINDS = [['image/png', '.png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
+    ['image/jpeg', '.jpg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff], ['image/gif', '.gif', (b) => b.subarray(0, 4).toString('latin1') === 'GIF8'],
+    ['image/webp', '.webp', (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP']];
+  // 같은 그림(내용 해시가 같은 것)은 다시 저장하지 않고 전에 불러오며 저장한 파일을 다시 쓴다(같은 기록을 여러 번 불러와도 업로드 폴더가 불지 않게).
+  // 해시 목록은 처음 쓸 때 업로드 폴더의 불러온 그림 정보 파일을 한 번 읽어 만들고, 파일이 지워졌으면 새로 저장한다
+  let imageByHash = null;
+  const imageHashes = () => {
+    if (imageByHash) return imageByHash;
+    imageByHash = new Map();
+    let names = [];
+    try { names = fs.readdirSync(dirs.uploads).filter((f) => f.endsWith('.json')); } catch { /* 폴더가 아직 없다 */ }
+    for (const f of names) {
+      try { const m = JSON.parse(fs.readFileSync(path.join(dirs.uploads, f), 'utf8')); if (m?.imported && m.hash && m.id) imageByHash.set(m.hash, m); } catch { /* 깨진 정보 파일은 건너뛴다 */ }
+    }
+    return imageByHash;
+  };
+  const keepImage = (buf, mime) => {
+    const kind = IMAGE_KINDS.find(([m]) => m === (mime === 'image/jpg' ? 'image/jpeg' : mime));
+    if (!kind || !kind[2](buf)) return null;
+    const hash = crypto.createHash('sha256').update(buf).digest('hex');
+    const have = imageHashes().get(hash);
+    if (have && fs.existsSync(have.path) && fs.existsSync(path.join(dirs.uploads, `${have.id}.json`))) return { ...have, reused: true };
+    const id = newId('up');
+    const file = path.join(dirs.uploads, id + kind[1]);
+    fs.writeFileSync(file, buf);
+    const meta = { id, name: id + kind[1], mime: kind[0], size: buf.length, path: file, createdAt: Date.now(), imported: true, hash };
+    fs.writeFileSync(path.join(dirs.uploads, `${id}.json`), JSON.stringify(meta));
+    imageHashes().set(hash, meta);
+    return meta;
+  };
+  // 기록 하나를 세션 하나로 불러온다. thinking: 원본에 평문으로 있는 생각 글도 싣는다(불러오기 창의 스위치, 기본 꺼짐)
+  // entries: 일괄 불러오기가 미리 한 번 훑은 기록 목록(기록마다 다시 훑지 않게)
+  const importOne = async (source, id, { thinking = false, entries = null } = {}) => {
     let tx;
-    try { tx = await readTranscript(b.source, b.id, { keepOlder: true }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
+    try { tx = await readTranscript(source, id, { keepOlder: true, thinking: !!thinking, subagents: true, saveImage: keepImage, entries }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
     const agent = importAgent(tx.source);
     const s = store.createSession({ title: tx.title, teamId: null, agentId: agent.id, cwd: tx.cwdExists ? tx.cwd : '' });
-    s.messages = tx.messages.map((m) => ({ ...m, id: newId('m'), imported: true, ...(m.role === 'agent' ? { agentId: agent.id, provider: tx.source, model: m.model || tx.model || '' } : {}) }));
+    const at = Date.now();
+    // 대화 전체(화면에 안 싣는 앞부분 포함)를 원문 파일에 적어 둔다: 다른 AI에게 건넬 파일·프로젝트 기억·화면의 앞 대화 더 보기와 전체 보기에 쓴다.
+    // 화면 메시지에는 그 행 번호(imp)를 붙인다
+    let rows = [];
+    try { rows = saveImported(dirs.handoff, s.id, [...tx.older.map((m) => ({ ...m, older: true })), ...tx.messages]); } catch { /* 못 적어도 불러오기는 된다(화면에 보이는 만큼만 건넨다) */ }
+    try { saveSource(dirs.handoff, s.id, { source: tx.source, id: tx.id, cwd: tx.cwd, title: tx.title, firstAsk: tx.firstAsk, lastAt: tx.lastAt, total: tx.total, at }); } catch { /* 같은 프로젝트 목록에서만 빠진다 */ }
+    const base = tx.older.length;
+    const olderRows = rows.slice(0, base).filter((r) => r >= 0).length;
+    s.messages = tx.messages.map((m, i) => ({
+      ...forScreen(m), id: newId('m'), imported: true, ...(rows[base + i] >= 0 ? { imp: rows[base + i] } : {}),
+      ...(m.role === 'agent' ? { agentId: agent.id, provider: tx.source, model: m.model || tx.model || '' } : {}),
+    }));
     const from = tx.source === 'claude' ? 'Claude Code' : 'Codex CLI';
     const notes = [tr('{from}에서 하던 대화를 불러왔어 (메시지 {n}개).', { from, n: tx.total })];
     if (tx.truncated) notes.push(tr('화면에는 최근 {n}개만 보여.', { n: tx.messages.length }));
+    if (tx.truncated && olderRows) notes.push(tr('앞 대화는 맨 위의 "앞 대화 더 보기"로 불러와.'));
+    const img = tx.images;
+    if (img?.saved) notes.push(tr('기록 안의 이미지 {n}개를 저장했어.', { n: img.saved }));
+    if (img?.reused) notes.push(tr('이미지 {n}개는 전에 저장한 같은 그림을 다시 썼어.', { n: img.reused }));
+    if (img?.skipped?.size) notes.push(tr('이미지 {n}개는 하나에 {mb}MB 상한을 넘어 저장하지 않았어.', { n: img.skipped.size, mb: IMAGE_MAX / 1024 / 1024 }));
+    if (img?.skipped?.total) notes.push(tr('이미지 {n}개는 기록 하나의 이미지 합계 상한({mb}MB)을 넘어 저장하지 않았어.', { n: img.skipped.total, mb: IMAGES_TOTAL / 1024 / 1024 }));
+    if (img?.skipped?.count) notes.push(tr('이미지 {n}개는 기록 하나에 저장하는 개수 상한을 넘어 저장하지 않았어.', { n: img.skipped.count }));
+    if (img?.skipped?.kind) notes.push(tr('이미지 {n}개는 형식이 맞지 않거나 저장하지 못해 건너뛰었어.', { n: img.skipped.kind }));
     notes.push(tr('{from} 에이전트로 이어 가면 앞부분 맥락까지 그대로야. 다른 AI에게 맡기면 최근 대화와 대화 전체 파일을 건네.', { from }));
     if (!tx.cwdExists) notes.push(tr('원래 프로젝트 폴더가 없어서 새 작업 폴더에서 이어가. 이어하기가 안 되면 최근 대화를 넣어서 맥락을 잇게 해.'));
     s.messages.push({ id: newId('m'), role: 'system', text: notes.join(' '), createdAt: Date.now(), status: 'done' });
     s.providerSessions[agent.id] = tx.id;
     s.sessionProvider = { [agent.id]: tx.source };
-    s.importedFrom = { source: tx.source, id: tx.id, cwd: tx.cwd, total: tx.total, at: Date.now(), agentId: agent.id };
-    // 대화 전체(화면에 안 싣는 앞부분 포함)의 글을 따로 적어 둔다: 다른 AI에게 건넬 파일과 프로젝트 기억에 쓴다
-    try { saveImported(dirs.handoff, s.id, [...tx.older, ...tx.messages]); } catch { /* 못 적어도 불러오기는 된다(화면에 보이는 만큼만 건넨다) */ }
+    s.importedFrom = { source: tx.source, id: tx.id, cwd: tx.cwd, total: tx.total, at, agentId: agent.id, olderRows, ...(thinking ? { thinking: true } : {}) };
     store.saveSessionNow(s);
     orch.rememberImported(s);
     bus.emit('session', store.sessionMeta(s));
-    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists };
+    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists, images: tx.images };
+  };
+  route('POST', '/api/import', async (req) => {
+    const b = await readJson(req);
+    return importOne(b.source, b.id, { thinking: b.thinking === true });
+  });
+  // 여러 기록을 한 번에(같은 프로젝트의 세션들): 요청은 바로 돌려주고 뒤에서 하나씩 차례로 불러 각각 세션으로 만든다.
+  // 한 번에 하나만 돈다(도는 중에 또 부르면 409). 기록 목록은 시작할 때 한 번만 훑는다. 진행은 importBatch 이벤트로 알리고
+  // (끝난 수·전체·건너뛴 수, 끝나면 결과), GET 으로도 볼 수 있다. 하나가 실패해도 나머지는 계속한다. 100개를 넘는 것은 건너뛰고 그 수를 돌려준다
+  const BATCH_MAX = 100;
+  let batch = null;
+  const batchView = (j, full = false) => ({ id: j.id, running: j.running, total: j.total, done: j.done, skipped: j.skipped, ...(full || !j.running ? { results: j.results } : {}) });
+  route('POST', '/api/import/batch', async (req) => {
+    const b = await readJson(req);
+    const all = Array.isArray(b.items) ? b.items : [];
+    if (!all.length) throw new HttpError(400, tr('불러올 기록을 골라 줘.'));
+    if (batch?.running) throw new HttpError(409, tr('일괄 불러오기가 이미 돌고 있어. 끝난 뒤에 다시 해 줘.'));
+    const items = all.slice(0, BATCH_MAX);
+    const job = { id: newId('ib'), running: true, total: items.length, done: 0, skipped: all.length - items.length, results: [] };
+    batch = job;
+    bus.emit('importBatch', batchView(job));
+    (async () => {
+      try {
+        let entries = null;
+        try { entries = await scanImportable(); } catch { entries = null; /* 못 훑으면 기록마다 훑는다 */ }
+        for (const it of items) {
+          try { job.results.push({ source: it?.source, id: it?.id, ok: true, ...(await importOne(it?.source, it?.id, { thinking: b.thinking === true, entries })) }); } catch (e) { job.results.push({ source: it?.source, id: it?.id, ok: false, error: e.message }); }
+          job.done++;
+          if (job.done < job.total) bus.emit('importBatch', batchView(job));
+        }
+      } finally {
+        job.running = false;
+        bus.emit('importBatch', batchView(job));
+      }
+    })();
+    return batchView(job);
+  });
+  route('GET', '/api/import/batch', async () => (batch ? batchView(batch, true) : { running: false }));
+  // 불러온 세션에서 화면에 안 실린 앞 대화(원문 파일의 앞부분): before 행보다 앞의 마지막 limit 개(1~200, 기본 40).
+  // 원문 파일의 색인이 있으면 그 행들만 읽는다. before·limit 이 숫자가 아니면 400
+  route('GET', '/api/sessions/([\\w-]+)/imported', async (req, url, [id]) => {
+    const s = store.getSession(id);
+    if (!s) throw new HttpError(404, tr('세션 없음'));
+    const q = url.searchParams;
+    const before = q.has('before') ? Number(q.get('before')) : Infinity;
+    const limit = q.has('limit') ? Number(q.get('limit')) : 40;
+    if ((q.has('before') && (q.get('before') === '' || !Number.isInteger(before) || before < 0)) || (q.has('limit') && (q.get('limit') === '' || !Number.isInteger(limit) || limit < 1))) {
+      throw new HttpError(400, tr('before 는 0 이상, limit 은 1 이상의 정수여야 해.'));
+    }
+    const f = s.importedFrom;
+    if (!f || f.cleared) return { messages: [], left: 0 };
+    const page = importedOlder(dirs.handoff, id, before, Math.min(200, limit));
+    const agentId = f.agentId || Object.keys(s.sessionProvider || {})[0] || '';
+    return { messages: page.list.map((m) => ({ ...rowToScreen(m), ...(m.role === 'agent' ? { agentId, provider: f.source } : {}) })), left: page.left };
+  });
+  // 불러온 행 하나 전체(도구 입력·출력의 넘기는 파일용 길이, 하위 에이전트 기록)
+  route('GET', '/api/sessions/([\\w-]+)/imported/(\\d+)', async (req, url, [id, row]) => {
+    const s = store.getSession(id);
+    if (!s) throw new HttpError(404, tr('세션 없음'));
+    const m = s.importedFrom && !s.importedFrom.cleared ? importedRow(dirs.handoff, id, row) : null;
+    if (!m) throw new HttpError(404, tr('불러온 대화 원문에 그 메시지가 없어.'));
+    return m;
   });
   // 인수인계 메모: 이 세션을 맡던 AI에게 지금까지 한 일을 정리하게 한다(AI 호출 1번). 다른 AI가 이어받을 때 그 메모를 먼저 받는다
   route('POST', '/api/sessions/([\\w-]+)/handoff', async (req, url, [id]) => {
@@ -782,8 +886,10 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 터미널 세션 구경: 화면이 보고 있다고 알릴 때마다 지금 상태를 준다(파일만 읽는다)
   route('GET', '/api/watch', async () => { watch.view(); await watch.tick(); return watch.snapshot(); });
   route('GET', '/api/watch/hidden', () => ({ hidden: watch.hidden() }));
-  // 프로젝트 기억 보기: 목록, 한 세션이 쓰는 기억의 크기, 검색(원문 조각과 출처). 읽기만 한다
-  route('GET', '/api/memory', async () => ({ on: store.settings.memory === true, projects: await memory.list() }));
+  // 프로젝트 기억 보기: 목록, 한 세션이 쓰는 기억의 크기, 검색(원문 조각과 출처). 읽기만 한다.
+  // folders: 세션이 있는 작업 폴더(아직 기억이 없는 폴더도. 지난 대화 넣기·주제 메모를 고를 때), backfill: 지난 대화 넣기의 진행 상태(결정 0004 개정)
+  const folderList = () => [...orch.memoryFolders().values()].filter((f) => f.ids.length).map((f) => ({ key: f.key, cwd: f.cwd, sessions: f.ids.length })).sort((a, b) => b.sessions - a.sessions);
+  route('GET', '/api/memory', async () => ({ on: store.settings.memory === true, projects: await memory.list(), folders: folderList(), backfill: orch.backfillState() }));
   route('GET', '/api/sessions/([\\w-]+)/memory', async (req, url, [id]) => {
     const s = store.getSession(id);
     if (!s) throw new HttpError(404, tr('세션 없음'));
@@ -807,11 +913,85 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const m = await memory.byKey(url.searchParams.get('key') || '');
     if (!m) throw new HttpError(404, tr('그 기억이 없어.'));
     const q = String(url.searchParams.get('q') || '').slice(0, 500);
-    const r = await m.search(q, { budget: 12000, limit: 20 });
-    return { ...r, hits: r.hits.map((h) => {
-      const sess = store.getSession(h.sessionId);
-      return { ...h, sessionExists: !!sess, sessionTitle: sess?.title || h.title, who: h.role === 'user' ? '' : (store.get('agents', h.agentId)?.name || '') };
-    }) };
+    const r = await m.search(q, { budget: 12000, limit: 20, withStale: true }); // 낡음으로 표시한 조각도 표시와 함께 보인다(실행에 넣는 검색에서는 빠진다)
+    return { ...r, hits: r.hits.map(hitView) };
+  });
+  // 화면에 보일 조각 출처(세션이 남아 있는지, 지금 제목, 에이전트 이름)
+  function hitView(h) {
+    const sess = store.getSession(h.sessionId);
+    return { ...h, sessionExists: !!sess, sessionTitle: sess?.title || h.title, who: h.role === 'user' ? '' : (store.get('agents', h.agentId)?.name || '') };
+  }
+  // 키로 기억 열기. 아직 기억이 없는 폴더면 세션 목록에서 그 키의 작업 폴더를 찾아 연다(만든다. 쓰는 요청만: create). 경로를 받지 않는다. 없으면 404.
+  // 보기만 하는 요청(create 없음)은 아직 기억이 없는 폴더에 기억 폴더를 만들지 않고 null 을 준다
+  async function memoryOf(key, create = true) {
+    const k = String(key || '');
+    const m = await memory.byKey(k);
+    if (m) return m;
+    const f = /^(?:[0-9a-f]{16}|none)$/.test(k) ? orch.memoryFolders().get(k) : null;
+    if (!f?.ids.length) throw new HttpError(404, tr('그 기억이 없어.'));
+    return create ? memory.of(f.cwd) : null;
+  }
+  // 지난 대화 넣기(결정 0004 개정): 시작({ key }) → 진행 상태. 기억이 꺼졌거나 다른 폴더를 넣는 중이면 409. 진행 상태 보기
+  route('POST', '/api/memory/backfill', async (req) => {
+    const b = await readJson(req);
+    return orch.backfillMemory(String(b.key || ''));
+  });
+  route('GET', '/api/memory/backfill', () => ({ backfill: orch.backfillState() }));
+  // 낡음 표시(결정 0004 개정): 조각 하나를 표시·해제({ key, g, on }), 표시한 조각 목록. 원문은 지우지 않는다
+  route('POST', '/api/memory/stale', async (req) => {
+    const b = await readJson(req);
+    const m = await memory.byKey(String(b.key || ''));
+    if (!m) throw new HttpError(404, tr('그 기억이 없어.'));
+    return m.markStale(Number.isInteger(b.g) ? b.g : -1, b.on !== false);
+  });
+  route('GET', '/api/memory/stale', async (req, url) => {
+    const m = await memory.byKey(url.searchParams.get('key') || '');
+    if (!m) throw new HttpError(404, tr('그 기억이 없어.'));
+    const r = await m.staleList();
+    return { ...r, hits: r.hits.map(hitView) };
+  });
+  // 주제 메모(결정 0004 개정): 목록·새로 쓰기·고치기·지우기, 기억 조각 붙이기. 글은 보이지 않는 글자·제어 문자를 빼고 저장한다(역할 노트와 같은 strip).
+  // 대화에서 온 글(붙인 뒤의 본문, 조각을 붙인 메모를 고친 글)은 역할 노트처럼 흔한 주입 무늬를 검사해 걸리면 저장하지 않는다.
+  // 검사는 memory.js 가 저장하는 한 줄 서기 안에서 guard 로 부른다(검사한 뒤 저장 전에 다른 요청이 메모를 바꾸지 못하게).
+  // 요청 본문은 작게(TOPIC_REQ), 글자 수는 다듬기 전에 먼저 본다(상한의 두 배를 넘으면 다듬지 않고 거절. 정확한 상한은 다듬은 뒤 memory.js 가 본다)
+  const TOPIC_ID = /^tp-[0-9a-f]{12}$/;
+  const TOPIC_REQ = 64 * 1024;
+  const topicText = (v, max, msg) => {
+    const s = typeof v === 'string' ? v : '';
+    if (s.length > max * 2) throw new HttpError(400, msg());
+    return strip(s).replace(/\r\n?/g, '\n');
+  };
+  const titleOf = (v) => topicText(v, TOPIC_TITLE_MAX, () => tr('주제 메모 제목은 1~{max}자야.', { max: TOPIC_TITLE_MAX }));
+  const bodyOf = (v) => topicText(v, TOPIC_BODY_MAX, () => tr('주제 메모 본문은 1~{max}자야.', { max: TOPIC_BODY_MAX }));
+  const guardWith = (hint) => (title, body) => { const why = suspicious(title) || suspicious(body); return why ? `${why} ${hint}` : ''; };
+  // 보기만 하는 요청은 아직 기억이 없는 폴더에 기억 폴더를 만들지 않는다(빈 목록)
+  route('GET', '/api/memory/topics', async (req, url) => (await memoryOf(url.searchParams.get('key'), false))?.topicList() || { items: [] });
+  route('POST', '/api/memory/topics', async (req) => {
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title), body = bodyOf(b.body);
+    const m = await memoryOf(b.key);
+    return m.saveTopic({ title, body, localOnly: b.localOnly === true });
+  });
+  route('PUT', '/api/memory/topics/(tp-[0-9a-f]{12})', async (req, url, [id]) => {
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title), body = bodyOf(b.body);
+    const m = await memoryOf(b.key);
+    return m.saveTopic({ id, title, body, ...(typeof b.localOnly === 'boolean' ? { localOnly: b.localOnly } : {}),
+      guard: guardWith(tr('대화 조각을 붙인 주제 메모라 검사했어. 네가 맞다고 보면 새 주제 메모에 직접 써 넣어.')) });
+  });
+  route('DELETE', '/api/memory/topics/(tp-[0-9a-f]{12})', async (req, url, [id]) => {
+    const b = await readJson(req, TOPIC_REQ);
+    return (await memoryOf(b.key)).dropTopic(id);
+  });
+  route('POST', '/api/memory/topics/attach', async (req) => {
+    const b = await readJson(req, TOPIC_REQ);
+    const title = titleOf(b.title);
+    const m = await memory.byKey(String(b.key || ''));
+    if (!m) throw new HttpError(404, tr('그 기억이 없어.'));
+    const c = Number.isInteger(b.g) ? await m.chunk(b.g) : null;
+    if (!c) throw new HttpError(404, tr('그 조각이 없어.'));
+    const id = typeof b.topicId === 'string' && TOPIC_ID.test(b.topicId) ? b.topicId : null;
+    return m.appendTopic({ id, title, text: strip(c.text), local: c.provider === 'local', guard: guardWith(tr('네가 맞다고 보면 주제 메모에 직접 써 넣어.')) });
   });
   // 세션 본문 검색(server/search.js): 모든 세션의 사용자 말·에이전트 답에서 글자 그대로(대소문자 무시) 찾아 세션별로 묶는다. 읽기만 하고 색인을 만들지 않는다.
   // 발췌는 기억·내보내기와 같은 가리기(redact·메일·Bearer·이름_KEY=값)를 거치고, 설정의 비밀 값(API 키·API 프로필 키·알림 주소, ACP 에이전트와 커넥터의
@@ -921,10 +1101,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
 
   // 스킬
-  // 역할에 맞춰 기본으로 켤 스킬(지금은 조사 역할만). 새 에이전트를 만드는 화면이 쓴다
+  // 역할에 맞춰 기본으로 켤 스킬(지금은 조사 역할만). 새 에이전트를 만드는 화면이 쓴다.
+  // autoPerm: 새 에이전트의 권한을 "자동 판단"으로 둘지(좁은 판정). route: 자동 라우팅이 이 역할에 고를 수 있는 AI 계열(편집 화면의 경고용)
   route('GET', '/api/skill-defaults', async (req, url) => {
-    const research = roleKind(url.searchParams.get('role') || '') === 'research';
-    return { kind: research ? 'research' : '', skills: research ? catalog.researchSkills(url.searchParams.get('provider') || '') : [] };
+    const role = url.searchParams.get('role') || '';
+    const research = roleKind(role) === 'research';
+    return { kind: research ? 'research' : '', skills: research ? catalog.researchSkills(url.searchParams.get('provider') || '') : [], autoPerm: isResearchRole(role), route: routeCandidates(role) };
   });
   route('GET', '/api/skills', async (req, url) => { if (url.searchParams.get('rescan')) catalog.scanExternalSkills(); return catalog.skills(); });
   route('GET', '/api/skills/(.+)', async (req, url, [id]) => { const s = catalog.skillContent(decodeURIComponent(id)); if (!s) throw new HttpError(404, tr('스킬 없음')); return s; });
@@ -1065,7 +1247,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('GET', `/api/rooms/(${ROOM})`, (req, url, [id]) => rooms.view(id));
   route('POST', `/api/rooms/(${ROOM})/members`, async (req, url, [id]) => rooms.addMember(id, (await readJson(req, ROOM_BODY)).name));
   // 참가 설정 복사(참가 코드가 든 유일한 응답): 누를 때마다 새 코드(옛 코드는 막힌다). 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
-  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js') }));
+  // format(본문, 없으면 json): json · claude(Claude Code 명령) · codex(Codex config.toml 항목)
+  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, async (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js'), format: (await readJson(req, ROOM_BODY)).format ?? 'json' }));
   route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/cut`, (req, url, [id, mid]) => rooms.cutMember(id, mid));
   route('POST', `/api/rooms/(${ROOM})/posts`, async (req, url, [id]) => rooms.userPost(id, (await readJson(req, ROOM_BODY)).text));
   route('POST', `/api/rooms/(${ROOM})/tasks`, async (req, url, [id]) => {
@@ -1133,7 +1316,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
         throw new HttpError(404, tr('없는 API'));
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, tr('허용 안 됨'));
-      serveStatic(url.pathname, res);
+      serveStatic(url.pathname, req, res);
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error('[오류]', e);
@@ -1146,10 +1329,24 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     }
   });
 
-  function serveStatic(pathname, res) {
+  // 화면 파일 캐시(결정 0041): 앱 셸이 스크립트·스타일을 /v/<태그>/... 로 받게 고쳐 주고, 지금 셸의 태그로 온 요청은 1년 동안 묻지 않고 쓰게 한다.
+  // 태그 없는 주소와 지난 태그는 늘 다시 확인(no-cache)하되, ETag 가 같으면 본문 없이 304
+  let shellTag = '';
+  let preload = { tag: '', links: Promise.resolve('') }; // 그 태그의 modulepreload 줄(태그가 바뀔 때만 다시 만든다. 서버를 켤 때 미리 시작한다)
+  function preloadFor(shell) {
+    shellTag = assetTag(PUBLIC_DIR);
+    if (preload.tag !== shellTag) {
+      const tag = shellTag;
+      preload = { tag, links: moduleGraph(PUBLIC_DIR, shell).then((files) => files.map((f) => `<link rel="modulepreload" href="/v/${tag}/${f}">`).join('\n  '), () => '') };
+    }
+    return preload;
+  }
+  function serveStatic(pathname, req, res) {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { throw new HttpError(400, tr('잘못된 경로')); }
     if (rel === '/' || rel === '') rel = '/index.html';
+    const tagged = /^\/v\/([0-9a-f]{1,32})(\/.*)$/.exec(rel);
+    if (tagged) rel = tagged[2];
     const file = path.normalize(path.join(PUBLIC_DIR, rel));
     const inside = path.relative(PUBLIC_DIR, file);
     if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new HttpError(403, tr('경로 거부'));
@@ -1160,14 +1357,28 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
     if (ext === '.html') {
       headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
-      const html = fs.readFileSync(file, 'utf8').replace('<!--TOKEN-->', `<meta name="office-token" content="${token}">`)
+      let html = fs.readFileSync(file, 'utf8').replace('<!--TOKEN-->', `<meta name="office-token" content="${token}">`)
         // 앱 JS가 뜨기 전 첫 화면(제목·준비 중)도 설정 언어로
         .replace('<html lang="ko" translate="no">', `<html lang="${serverLang() === 'zh' ? 'zh-CN' : serverLang()}" translate="no">`)
         .replace('<title>오피스 크루</title>', `<title>${tr('오피스 크루')}</title>`)
         .replace('오피스 크루 준비 중…', tr('오피스 크루 준비 중…'));
+      if (rel === '/index.html') {
+        // 스타일·첫 스크립트·import map 의 주소에 태그를 붙인다. 그 밖의 모듈은 상대 경로라 첫 스크립트를 따라 같은 태그로 받는다
+        const { tag, links } = preloadFor(html);
+        links.then((pre) => {
+          res.writeHead(200, headers);
+          res.end(html.replace(/((?:href|src)=")\/(css|js)\//g, `$1/v/${tag}/$2/`).replace(/"\/vendor\//g, `"/v/${tag}/vendor/`).replace('</head>', `  ${pre}\n</head>`));
+        }).catch(() => { try { res.destroy(); } catch { /* 이미 닫힘 */ } });
+        return;
+      }
       res.writeHead(200, headers);
       res.end(html);
       return;
+    }
+    if (tagged && tagged[1] === shellTag) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    else {
+      headers.ETag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+      if (req.headers['if-none-match'] === headers.ETag) { res.writeHead(304, headers); res.end(); return; }
     }
     res.writeHead(200, headers);
     pipeFile(file, res);
@@ -1188,6 +1399,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
           }
           if (schedule) scheduler.start();
           resolve(actualPort);
+          // 앱 셸의 modulepreload 줄을 미리 만든다: 창이 뜨는 동안 끝나 첫 화면이 기다리지 않는다(결정 0041)
+          setImmediate(() => { try { preloadFor(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')); } catch { /* 셸을 줄 때 다시 한다 */ } });
         });
       });
     },

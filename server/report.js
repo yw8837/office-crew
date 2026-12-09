@@ -143,7 +143,8 @@ export function exportCleaner({ secrets = [], roots = [], dataDir = '', home = '
   };
 }
 // 실패 종류(코드가 오류 문구로 가를 수 있는 것만): 사용량 한도 outside, 일시 장애 transient, 그 밖 unknown
-export const answerFail = (error) => (isQuotaError(error) ? 'outside' : isTransientError(error) ? 'transient' : 'unknown');
+// stderr: 그 답의 오류가 CLI 의 stderr 끝줄에서 왔다(메시지의 errorFrom). 로그인 판정을 CLI 고유 문구로 좁혀 일시 장애를 가린다(failover.js)
+export const answerFail = (error, { stderr = false } = {}) => (isQuotaError(error) ? 'outside' : isTransientError(error, { stderr }) ? 'transient' : 'unknown');
 // 본문을 빼면(body false) 사용자가 쓴 글도 뺀다: 세션 제목(첫 요청 앞부분), 진행 기록의 추가 지시 줄과 판정 카드에 쓴 사유 줄(typed, 결정 0032)(글 없이 종류만), 완주 보고의 같은 줄.
 // 회의 질문에 사용자가 고른 답(decided, 답 줄)과 판정 카드에서 고른 것은 "사용자가 정한 것"이라 그대로 둔다
 const userText = (x) => x?.by === 'user' && (x.kind === 'note' || x.typed === true);
@@ -195,7 +196,7 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
       start: x.createdAt || 0, end: (x.createdAt || 0) + (x.usage?.durationMs || 0),
       usage: { input: x.usage?.input || 0, output: x.usage?.output || 0, cacheRead: x.usage?.cacheRead || 0, cacheWrite: x.usage?.cacheWrite || 0, cost: x.usage?.cost || 0, weighted: weighted(x.usage || {}) },
       route: x.route || null, ...(x.card ? { card: x.card.id } : {}), ...(x.aiChain ? { aiChain: [...x.aiChain] } : {}),
-      ...(x.status === 'error' ? { fail: answerFail(x.error), error: first(x.error) } : {}),
+      ...(x.status === 'error' ? { fail: answerFail(x.error, { stderr: x.errorFrom === 'stderr' }), error: first(x.error) } : {}),
       ...(body ? { text: x.text || '' } : {}),
     })),
     report,

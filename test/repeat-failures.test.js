@@ -11,6 +11,7 @@ import { failKey, failuresPrompt, pickFails, envError, FAIL_SHOW } from '../serv
 import { ProjectMemory, projectKey, FAIL_KEEP, FAIL_LINE_MAX, FAIL_GOALS } from '../server/memory.js';
 import http from 'node:http';
 import { startTestApp } from './helpers.js';
+import { isLoginError } from '../server/failover.js';
 
 bindLang(() => 'ko');
 let t = null;
@@ -185,6 +186,26 @@ test('4. 실행: 기억이 켜져 있으면 일 단계의 도구 오류·단계 
   const all = await t.api('DELETE', '/api/memory/failures', { key });
   assert.deepEqual(all.json.items, []);
   assert.equal((await t.api('GET', '/api/memory/failures?key=../x')).status, 404, '키 모양이 아니면 열지 않는다');
+});
+
+test('4-2. stderr 끝줄에서 온 단계 오류는 커넥터가 찍은 토큰 만료 줄이 있어도 로그인 만료로 빼지 않고 지금처럼 센다(401·unauthorized 가 든 오류는 원래대로 환경 오류라 안 센다)', { timeout: 120000 }, async () => {
+  await app();
+  const mk = async (name, role) => (await t.api('POST', '/api/agents', { name, role, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual' })).json;
+  const a = await mk('스테가', '빌드');
+  const v = await mk('스테다', '검수');
+  const team = (await t.api('POST', '/api/teams', { name: '스테팀', stages: [{ label: '만들기', agentIds: [a.id] }, { label: '검수', agentIds: [v.id] }] })).json;
+  const cwd = fs.mkdtempSync(path.join(t.root, 'work-'));
+  const file = path.join(t.root, 'home', 'memory', projectKey(cwd), 'failures.json');
+  t.app.store.settings.memory = true;
+  const sid = await goal(team, cwd, `STDERRFAIL:${a.name}`);
+  await t.waitFor(() => S(sid).runs.at(-1)?.hold?.reason === 'error', 30000, '오류 대기');
+  const err = S(sid).messages.findLast((m) => m.role === 'agent' && m.agentId === a.id && m.status === 'error');
+  assert.equal(err.error, '[mcp:fake-connector] OAuth token has expired 가짜 stderr 실패', '로그인 안내를 붙이지 않은 원문');
+  assert.equal(isLoginError(err.error), true, '같은 글이 결과 이벤트에서 왔으면 로그인 만료로 봐서 세지 않았을 글이다');
+  assert.equal(err.errorFrom, 'stderr');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'skip' });
+  await ended(sid);
+  await t.waitFor(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).items.some((x) => x.line.includes('가짜 stderr 실패')), 10000, 'stderr 단계 오류 줄');
 });
 
 test('1-2. 열쇠 만들기(더): 흔한 머리 줄은 건너뛰고, 지시처럼 보이는 줄은 세지도 주지도 않고, 메일·Bearer 는 가리고, 앱·CLI 환경 오류는 프로젝트 실패가 아니다', () => {

@@ -1,7 +1,7 @@
 // 채팅 화면의 작은 계산: 번호 목록 이어 쓰기, 대화에서 찾기
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { continueList, findInMessages } from '../public/js/chat-tools.js';
+import { continueList, findInMessages, sentTexts, historyStep } from '../public/js/chat-tools.js';
 
 const core = (r) => r && { text: r.text, caret: r.caret };
 const at = (text) => core(continueList(text, text.length));
@@ -60,4 +60,44 @@ test('대화에서 찾기: 대소문자 없이, 대화 순서대로, 사용자�
   assert.deepEqual(findInMessages(msgs, 'salgupay'), ['b']);
   assert.deepEqual(findInMessages(msgs, '  '), []);
   assert.deepEqual(findInMessages(msgs, '없는 말'), []);
+});
+
+test('입력 기록 목록: 내 메시지 글만(방 실행 꼬리표·에이전트 답·빈 글 빼고), 바로 앞과 같은 글은 한 번, 최근 max 개', () => {
+  const ms = [
+    { role: 'user', text: '첫 질문' }, { role: 'agent', text: '답' }, { role: 'user', text: '  ' }, { role: 'user', text: '둘째\n여러 줄' },
+    { role: 'user', text: '둘째\n여러 줄' }, { role: 'user', text: '답하게 하기', roomRun: { agentId: 'a' } }, { role: 'user', text: ' 셋째 ' }, { role: 'user', text: '첫 질문' },
+  ];
+  assert.deepEqual(sentTexts(ms), ['첫 질문', '둘째\n여러 줄', '셋째', '첫 질문']);
+  assert.deepEqual(sentTexts(ms, 2), ['셋째', '첫 질문']);
+  assert.deepEqual(sentTexts(undefined), []);
+});
+
+test('입력 기록 이동: 빈 칸에서 ↑ 는 최근 것부터, 끝에서 ↓ 는 더 최근 것, 가장 최근 다음은 쓰던 글. 기록 안에서는 커서 자리와 상관없이 움직이고, 기록 밖에서 가장자리가 아니거나 글을 고르는 중이면 평소대로', () => {
+  const sent = ['하나', '둘\n두 줄', '셋'];
+  // 빈 칸: ↑ 는 가장 최근 것, 커서는 맨 앞(이어 누르면 계속 올라간다)
+  let r = historyStep('ArrowUp', { text: '', start: 0, sent });
+  assert.deepEqual(r, { text: '셋', nav: { idx: 2, draft: '' }, caret: 0 });
+  r = historyStep('ArrowUp', { text: r.text, start: 0, sent, nav: r.nav });
+  assert.deepEqual(r, { text: '둘\n두 줄', nav: { idx: 1, draft: '' }, caret: 0 });
+  r = historyStep('ArrowUp', { text: r.text, start: 0, sent, nav: r.nav });
+  assert.equal(r.text, '하나');
+  assert.equal(historyStep('ArrowUp', { text: '하나', start: 0, sent, nav: r.nav }), null, '가장 오래된 말에서 더 올라가지 않는다');
+  // 기록을 넘기는 중에는 커서 자리와 상관없이 움직인다: 불러온 두 줄짜리 글의 첫 줄 끝에서 ↓, 둘째 줄에서 ↑, 글을 고른 채로도
+  const two = { text: '둘\n두 줄', sent, nav: { idx: 1, draft: '' } };
+  assert.deepEqual(historyStep('ArrowDown', { ...two, start: 1 }), { text: '셋', nav: { idx: 2, draft: '' }, caret: 1 });
+  assert.deepEqual(historyStep('ArrowDown', { ...two, start: 5 }), { text: '셋', nav: { idx: 2, draft: '' }, caret: 1 });
+  assert.deepEqual(historyStep('ArrowUp', { ...two, start: 3 }), { text: '하나', nav: { idx: 0, draft: '' }, caret: 0 });
+  assert.deepEqual(historyStep('ArrowUp', { ...two, start: 0, end: 2 }), { text: '하나', nav: { idx: 0, draft: '' }, caret: 0 });
+  // 가장 최근 것 다음(↓)은 기록을 열기 전에 쓰던 글로 돌아간다
+  const open = historyStep('ArrowUp', { text: '쓰던 글', start: 0, sent });
+  assert.deepEqual(open, { text: '셋', nav: { idx: 2, draft: '쓰던 글' }, caret: 0 });
+  assert.deepEqual(historyStep('ArrowDown', { text: '셋', start: 1, sent, nav: open.nav }), { text: '쓰던 글', nav: null, caret: 4 });
+  // 쓰던 글이 있고 커서가 맨 앞이 아니면 ↑ 는 평소대로, 기록 밖에서 ↓ 는 아무것도 안 한다
+  assert.equal(historyStep('ArrowUp', { text: '쓰던 글', start: 2, sent }), null);
+  assert.equal(historyStep('ArrowDown', { text: '', start: 0, sent }), null);
+  assert.equal(historyStep('ArrowDown', { text: '쓰던 글', start: 4, sent }), null);
+  // 글을 고르는 중(선택 영역)·다른 키·보낸 말이 없으면 평소대로
+  assert.equal(historyStep('ArrowUp', { text: '쓰던 글', start: 0, end: 2, sent }), null);
+  assert.equal(historyStep('Enter', { text: '', start: 0, sent }), null);
+  assert.equal(historyStep('ArrowUp', { text: '', start: 0, sent: [] }), null);
 });

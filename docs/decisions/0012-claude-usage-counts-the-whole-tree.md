@@ -4,6 +4,19 @@
 - Date: 2026-11-18
 - Related: `server/usage.js` (`treeTotals`, `versionAtLeast`, `settleClaude`, `Usage.record`), `server/providers/claude.js` (the `result` event, `detect()` reads the version), `server/orchestrator.js` (`#onEvent`, `#settle`, `#runAgent`), `server/index.js` (clearing a session), `test/fake-cli/fake-claude.js` (`SUBUSE`, `CUMUL`, `ZEROCRASH`), `public/js/views/session.js`, `test/usage-accounting.test.js`
 
+## Revision (2026-12-08): Codex results are running totals of the conversation too
+
+Codex CLI 0.172.0, checked on 2026-12-08 by sending three short messages to one conversation (a new one, then `codex exec resume` twice): `turn.completed` reported `input_tokens` 20544, 41121 and 61731, `cached_input_tokens` 18688, 39040 and 59392, and `output_tokens` 6, 11 and 17 for one-word answers. So a continued run's usage is the total of the whole conversation, and the app was adding that total to each message. Now `codex.js` marks its usage event (`thread: true`) and `settleCodex` (a pure function in `server/usage.js`) settles it with the same baseline slots as Claude (`usageBase` next to `providerSessions`, a card's own conversation, a one-off turn's slot, and within one process the previous result), tagged `kind: 'codex'` so Claude and Codex totals never mix:
+
+- Input, cached input, cache write, output and reasoning are each the total minus the baseline.
+- If any of them is smaller than the baseline (a CLI version that doesn't report totals, or a compacted conversation), the values are counted as they are, and they become the new baseline, so the next result counts only what was added after them.
+- The baseline also keeps the Codex version that `detect()` read (`codex --version`) when the totals were stored. If the version differs on the next continued run (an update, or a version that could be read only one of the two times; when it couldn't be read either time, the two count as the same, so a computer where the version can never be read isn't left with nothing counted on every continued run), the first continued run after the change is not subtracted: it is counted as unknown like the case below, because only 0.172.0 was checked to report running totals.
+- A continued run without a baseline (a session from before this change, an imported conversation, or after the baseline was dropped) adds nothing, keeps its totals as the next baseline, and is marked `resumeUnknown: true`. The `*` under the message then says the earlier usage of the continued conversation wasn't known, instead of the sub-agent sentence. The same `*` (with the same reason) is shown on the session total, the agent card and the session's Usage tab when one of the counted answers has it, for Claude's partial count as well.
+- Unlike Claude Code, Codex writes each result to its conversation record as it goes, so when the app stops a Codex process (stop, skip, the stall and loop checks) the last totals it received stay as the baseline. Tokens spent after that last result, if Codex recorded them, are counted with the next continued run.
+- Several `turn.completed` events in one process are settled against the previous one; this wasn't seen with the real CLI. Added Codex accounts (their own `CODEX_HOME`) are settled the same way, and reading the Codex limits is unchanged.
+
+Not covered: messages and records saved before this change keep their larger numbers; only version 0.172.0 was checked, and the version rule only notices a change the app detected; `test/fake-cli/fake-codex.js` (running totals by default, `CODEXMEASURED`, `CODEXSHRINK`, `CODEXTWICE`) checks the app's arithmetic, not the real CLI; whether a stopped Codex records the tokens of its unfinished turn was not checked.
+
 ## Context
 
 Claude Code's result message has three usage fields that count different things (Agent SDK cost tracking documentation, read on 2026-11-18):

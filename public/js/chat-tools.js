@@ -119,3 +119,37 @@ export function agentWrote(m, run) {
   if (['fork', 'lead', 'meet', 'sum'].includes(m.prep?.kind)) return true; // sum: 끝난 목표의 진행자 정리(결정 0025 개정)
   return m.meeting ? m.meeting.phase === 'conclude' : !m.review && !m.prep && !m.once;
 }
+
+// 입력 기록(↑/↓, 셸처럼): 이 세션에서 내가 보낸 말을 최근 것부터 입력칸에 불러온다.
+// 보낸 말 목록(오래된 것 → 최근): 사용자 메시지의 글. 앱이 만든 방 실행 꼬리표(roomRun)·빈 글은 빼고, 바로 앞과 같은 글은 한 번만, 최근 max 개
+export function sentTexts(messages = [], max = 100) {
+  const out = [];
+  for (const m of messages || []) {
+    if (m?.role !== 'user' || m.roomRun) continue;
+    const v = String(m.text || '').trim();
+    if (v && out.at(-1) !== v) out.push(v);
+  }
+  return out.slice(-max);
+}
+
+// ↑/↓ 한 번의 기록 이동. 기록 밖에서는 입력칸이 비었거나, ↑ 는 커서가 첫 줄 맨 앞(0), ↓ 는 마지막 줄 맨 끝일 때만 연다(글을 고르고 있으면 안 연다).
+// 기록을 보는 중(nav 가 있다)에는 커서 자리를 보지 않고 넘긴다(불러온 글의 커서를 어디에 두었든 계속 넘어가게. 글을 고치면 기록 밖이 된다).
+// nav: 지금 기록 위치 { idx: sent 의 칸, draft: 기록을 열기 전에 쓰던 글 } 또는 null(기록 밖).
+// 돌려주는 값: { text, nav, caret(놓을 커서 자리) } 또는 null(평소처럼 커서를 옮긴다).
+// ↑ 로 불러온 글은 커서를 맨 앞에, ↓ 로 불러온 글은 맨 끝에 둔다(같은 키를 이어 누르면 계속 넘어가게). 가장 최근 말 다음(↓)은 쓰던 글로 돌아간다
+export function historyStep(key, { text = '', start = 0, end = start, sent = [], nav = null } = {}) {
+  const up = key === 'ArrowUp';
+  if (!up && key !== 'ArrowDown') return null;
+  if (!nav && (start !== end || (text && (up ? start !== 0 : start !== text.length)))) return null;
+  if (up) {
+    const idx = nav ? nav.idx - 1 : sent.length - 1;
+    if (idx < 0 || idx >= sent.length) return null; // 보낸 말이 없거나 가장 오래된 말에서 더 올라가지 않는다
+    return { text: sent[idx], nav: { idx, draft: nav ? nav.draft : text }, caret: 0 };
+  }
+  if (!nav) return null;
+  if (nav.idx + 1 < sent.length) {
+    const v = sent[nav.idx + 1];
+    return { text: v, nav: { idx: nav.idx + 1, draft: nav.draft }, caret: v.length };
+  }
+  return { text: nav.draft, nav: null, caret: nav.draft.length };
+}

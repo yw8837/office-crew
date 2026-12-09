@@ -1,5 +1,5 @@
 // 앱 뼈대: 사이드바(세션·메뉴) + 메인 화면 라우팅 + 오른쪽 패널 + 토스트 + 단축키
-import { render } from 'preact';
+import { render, Component } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, ago } from './ui.js';
 import { state, useStore, boot, go, changed, toast, currentSession, agentById } from './state.js';
@@ -16,8 +16,9 @@ import { FeedPage } from './views/feed.js';
 import { MemoryPage } from './views/memory.js';
 import { BodySearch } from './views/search.js'; // 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색)
 import { RoomPage } from './views/room.js';
+import { HelpPage } from './views/help.js';
 import { ImportModal } from './views/import.js';
-import { t, setLang } from './i18n/index.js';
+import { t, setLang, getLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
 import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
 import { closeRightPanel } from './views/session.js';
@@ -100,6 +101,14 @@ function SessionItem({ s }) {
   </div>`;
 }
 
+// 목록 한 줄: 세션 값(바뀌면 새 객체로 온다)·지금 보는 세션인지·도는 중인지·시각 글·언어가 그대로면 다시 그리지 않는다.
+// 세션이 많으면 스트리밍 델타마다 목록 전체를 다시 그리던 비용이 컸다(결정 0041). 줄 안의 더보기 메뉴는 제 상태로 다시 그린다
+class SessionRow extends Component {
+  shouldComponentUpdate(np) { const p = this.props; return np.s !== p.s || np.on !== p.on || np.running !== p.running || np.when !== p.when || np.lang !== p.lang; }
+  render({ s }) { return html`<${SessionItem} s=${s} />`; }
+}
+const sessionRow = (s) => html`<${SessionRow} key=${s.id} s=${s} on=${state.route.view === 'session' && state.route.id === s.id} running=${state.active.has(s.id)} when=${ago(s.updatedAt)} lang=${getLang()} />`;
+
 function Sidebar() {
   const q = state.ui.search.toLowerCase();
   const list = state.sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || (s.preview || '').toLowerCase().includes(q));
@@ -118,9 +127,9 @@ function Sidebar() {
     <div class="side-search"><input placeholder=${t('세션 검색')} value=${state.ui.search} onInput=${(e) => { state.ui.search = e.target.value; changed(); }} aria-label=${t('세션 검색')} /></div>
     <div class="side-list">
       ${waiting.length > 0 && html`<div class="side-label attn-label">${t('기다리는 일')} <span class="attn-n">${waiting.length}</span></div>${waiting.map((s) => html`<${AttentionItem} key=${`attn-${s.id}`} s=${s} />`)}`}
-      ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}`}
+      ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map(sessionRow)}`}
       <div class="side-label">${t('최근')}</div>
-      ${rest.map((s) => html`<${SessionItem} key=${s.id} s=${s} />`)}
+      ${rest.map(sessionRow)}
       ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('제목·미리보기에서 찾은 게 없어.') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
       ${q.trim() && html`<${BodySearch} q=${state.ui.search} />`}
     </div>
@@ -130,6 +139,7 @@ function Sidebar() {
     <div class="side-foot">
       ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
       <span class="small" style="width:100%">${t('{n}개 CLI 사용 가능', { n: okCount })}</span>
+      <button type="button" class=${`side-help${state.route.view === 'help' ? ' on' : ''}`} onClick=${() => { go('help'); if (narrow()) { state.ui.side = false; changed(); } }}>❓ ${t('도움말')}</button>
     </div>
   </aside>`;
 }
@@ -203,6 +213,7 @@ function App() {
   else if (v === 'plugins') main = html`<${PluginsPage} />`;
   else if (v === 'usage') main = html`<${UsagePage} />`;
   else if (v === 'settings') main = html`<${SettingsPage} />`;
+  else if (v === 'help') main = html`<${HelpPage} newSession=${newSession} />`;
 
   return html`<div class=${`app${sideOpen ? ' side-open' : ' no-side'}`}>
     <${Sidebar} />
@@ -212,7 +223,7 @@ function App() {
       ${main}
     </main>
     ${v === 'session' && s && state.ui.right && html`<${RightPanel} s=${s} />`}
-    ${state.ui.importOpen && html`<${ImportModal} onClose=${closeImport} onImported=${(id) => { closeImport(); go('session', id); toast(t('불러왔어. 이어서 말하면 같은 대화로 계속돼.'), 'ok'); }} />`}
+    ${state.ui.importOpen && html`<${ImportModal} onClose=${closeImport} onImported=${(id, n) => { closeImport(); go('session', id); toast(n > 1 ? t('세션 {n}개를 불러왔어. 각각 따로 이어 갈 수 있어.', { n }) : t('불러왔어. 이어서 말하면 같은 대화로 계속돼.'), 'ok'); }} />`}
     ${state.ui.editAgent && agentById(state.ui.editAgent) && html`<${AgentEditor} key=${state.ui.editAgent} agent=${agentById(state.ui.editAgent)} focusNotes=${!!state.ui.editAgentNotes} onClose=${() => { state.ui.editAgent = null; state.ui.editAgentNotes = false; changed(); }} />`}
     ${v !== 'usage' && html`<${UsageDock} />`}
     ${!state.connected && html`<div class="conn-lost">${t('서버 연결 끊김 — 다시 연결 중…')}</div>`}

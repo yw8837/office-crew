@@ -206,12 +206,16 @@ export function fmtDur(ms = 0) {
   const s = Math.round(ms / 1000);
   return s < 60 ? t('{s}초', { s }) : t('{m}분 {s}초', { m: Math.floor(s / 60), s: s % 60 });
 }
+const dayFmt = new Map(); // 언어별 "월 일" 형식기: toLocaleDateString 은 부를 때마다 형식기를 새로 만들어, 세션 목록이 길면 그리기마다 느렸다
 export function ago(ts) {
+  if (!Number.isFinite(ts)) return ''; // Intl 형식기는 잘못된 날짜에 예외를 던진다
   const d = (Date.now() - ts) / 1000;
   if (d < 60) return t('방금');
   if (d < 3600) return t('{n}분 전', { n: Math.floor(d / 60) });
   if (d < 86400) return t('{n}시간 전', { n: Math.floor(d / 3600) });
-  return new Date(ts).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
+  const loc = locale();
+  if (!dayFmt.has(loc)) dayFmt.set(loc, new Intl.DateTimeFormat(loc, { month: 'short', day: 'numeric' }));
+  return dayFmt.get(loc).format(new Date(ts));
 }
 export function until(epochSec) {
   if (!epochSec) return '';

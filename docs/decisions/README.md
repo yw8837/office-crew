@@ -9,7 +9,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0001](0001-no-runtime-dependencies.md) | No runtime dependencies | Accepted |
 | [0002](0002-no-antigravity-cli.md) | Google Antigravity CLI isn't supported | Replaced by 0033 |
 | [0003](0003-dual-license.md) | AGPL-3.0 or a commercial license | Accepted |
-| [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030) |
+| [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030; revised 2026-12-08) |
 | [0005](0005-meeting-stage.md) | A team stage can be a meeting with fixed rounds and a chair | Accepted (its flow from round 2 is replaced by 0010; revised by 0023) |
 | [0006](0006-hire-proposal-in-chat.md) | A hire request in the chat becomes a proposal the user approves | Accepted |
 | [0007](0007-local-only-user-messages.md) | What you type to a local model stays away from cloud AIs | Accepted |
@@ -46,3 +46,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0038](0038-goal-cards-for-outside-agents.md) | A goal's task card can be handed to an outside agent in a room; the app sends a summary only, the report is unverified material, and by default the user presses Continue before app agents run again (adds an owner kind to 0018; revises 0035) | Accepted (revised by 0039) |
 | [0039](0039-outside-reports-only-to-a-read-only-reviewer.md) | A goal switch (off by default) keeps outside reports out of later task cards' prompts and gives them only to a criteria check run that is read-only (revises 0038) | Accepted |
 | [0040](0040-live-view-of-the-real-browser.md) | In the real browser mode the browser opens a local debugging port for the call, and the browser tab shows its screencast while someone watches (a setting, on by default; never for agents on Auto decide or Allow all; changes 0034 point 3) | Accepted |
+| [0041](0041-speed-bench-and-asset-caching.md) | Speed is measured with a synthetic bench (no AI); app files are cached by a version tag and preloaded, the session list redraws only changed rows, the running dot animates on the compositor, and large sessions save less often while streaming | Accepted |

@@ -68,7 +68,9 @@ a { color: var(--link); }
 .sess:hover { background: var(--panel-3); }
 .sess.on { background: var(--panel); box-shadow: var(--shadow); color: var(--text); }
 .sess .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
-.sess .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.4s infinite; flex: none; }
+/* 도는 세션 점: 둘레 고리만 커지며 흐려진다. 크기·투명도만 바꿔 합성기가 그리게 한다(그림자 애니메이션은 매 프레임 메인 스레드에서 스타일·그리기를 다시 했다, 결정 0041) */
+.sess .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.sess .dot::after { content: ""; position: absolute; inset: -3px; border: 3px solid var(--accent-soft); border-radius: 50%; animation: pulse 1.4s infinite; pointer-events: none; }
 .sess.attn .attn-ic { flex: none; width: 18px; text-align: center; font-size: 13px; }
 .sess.attn .t small { display: block; font-size: 11.5px; color: var(--faint); }
 .attn-label { display: flex; align-items: center; gap: 6px; }
@@ -227,6 +229,11 @@ button.starter { width: 100%; text-align: left; line-height: inherit; }
 .msg-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 6px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
 .msg-check .q { flex: 1; min-width: 0; }
 .tools-group > summary { font-size: 12.5px; color: var(--muted); cursor: pointer; padding: 2px 0; }
+/* 불러온 대화: 도구 블록 안의 이미지·전체 보기 줄, 하위 에이전트 기록 묶음 */
+.blk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--border); }
+.sub-group { margin: 2px 0 8px; }
+.sub-body { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--border); max-height: 520px; overflow: auto; background: var(--panel); }
+.sub-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; margin: 2px 0 4px; }
 
 /* 마크다운 */
 .md { line-height: 1.75; }
@@ -455,7 +462,7 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 50% { opacity: 0; } }
-@keyframes pulse { 50% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes pulse { 50% { transform: scale(1.46); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(4px); } }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
@@ -534,6 +541,14 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .mem-hit { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 10px 12px; }
 .mem-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
 .mem-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: 13.5px; }
+/* 낡음으로 표시한 조각: 흐린 글자와 점선 테두리(원문은 그대로). 주제 메모 본문은 길면 안에서 내린다 */
+.mem-hit.stale { border-style: dashed; background: var(--panel-2); }
+.mem-hit.stale .mem-text { color: var(--muted); }
+.mem-acts { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.mem-attach { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.mem-attach .input { flex: 1 1 180px; min-width: 0; }
+.mem-topic-body { max-height: 16em; overflow: auto; margin-top: 6px; }
+.mem-topic-edit { margin: 8px 0 12px; }
 @media (max-width: 859px) { .runbar .mem-badge { display: none; } }
 /* 긴 대화: 앞부분은 눌러서 더 불러온다 */
 .chat-more { align-self: center; margin: 4px auto 12px; display: block; padding: 6px 14px; border: 1px solid var(--border-2); border-radius: 99px; background: var(--panel); color: var(--text); font-size: 12.5px; cursor: pointer; }
@@ -754,3 +769,14 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .owner-pick select { max-width: 100%; min-width: 0; }
 .outside-info, .outside-auto { margin-top: 3px; overflow-wrap: anywhere; }
 .outside-info details { margin-top: 3px; }
+.side-help { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; }
+.side-help:hover, .side-help.on { text-decoration: underline; }
+/* 도움말 화면: 왼쪽 주제 목록, 오른쪽 요점 */
+.help { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.help-topics { display: flex; flex-direction: column; gap: 2px; }
+.help-topic { text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 8px; cursor: pointer; color: var(--text-2); font: inherit; font-size: 13px; }
+.help-topic:hover { background: var(--panel-3); }
+.help-topic.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 700; }
+.help-body h2 { margin: 0 0 10px; font-size: 16px; }
+.help-body ul { margin: 0 0 14px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.55; }
+@media (max-width: 720px) { .help { grid-template-columns: minmax(0, 1fr); } .help-topics { flex-direction: row; flex-wrap: wrap; } }

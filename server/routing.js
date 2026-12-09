@@ -25,6 +25,9 @@ export function roleKind(role = '') {
   return 'general';
 }
 
+// 새 에이전트의 권한 기본값("자동 판단")을 정하는 좁은 판정: 조사·리서치 낱말만 본다(검색·search 등은 빼고). 위 roleKind 의 넓은 판정은 라우팅·스킬 기본값용으로 그대로 쓴다
+export const isResearchRole = (role = '') => /조사|리서치|research|调研|调查|調査|リサーチ/i.test(String(role));
+
 // 역할별 후보: [프로바이더, 등급, 프로필별 노력]. 앞에서부터, 로그인된 것 중 첫 번째를 쓴다
 const E = (economy, balanced, best) => ({ economy, balanced, best });
 const CANDIDATES = {
@@ -37,6 +40,9 @@ const CANDIDATES = {
   writing: [['claude', 'balanced', E('low', 'medium', 'high')], ['codex', 'balanced', E('low', 'medium', 'high')], ['openai', 'balanced', E('low', 'medium', 'high')], ['local', 'local', E('low', 'medium', 'high')]],
   general: [['claude', 'balanced', E('low', 'medium', 'high')], ['codex', 'balanced', E('low', 'medium', 'high')], ['openai', 'balanced', E('low', 'medium', 'high')], ['local', 'local', E('low', 'medium', 'high')]],
 };
+
+// 자동 라우팅이 이 역할에 고를 수 있는 AI 계열(앞에서부터). 편집 화면이 "자동 판단이 전부 허용과 같아지는 AI 가 후보에 있는지" 알리는 데 쓴다
+export const routeCandidates = (role = '') => [...new Set((CANDIDATES[roleKind(role)] || CANDIDATES.general).map((c) => c[0]))];
 
 // 경제 프로필은 등급을 한 단계 낮추고, 최고 프로필은 한 단계 올린다
 function wantedTier(tier, profile) {

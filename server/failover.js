@@ -31,9 +31,30 @@ const TRANSIENT_RE = new RegExp([
   'internal server error', 'bad gateway', 'service (?:temporarily )?unavailable', 'gateway time-?out', 'overloaded', 'temporarily unavailable',
   '네트워크 오류', '연결이 끊', '시간 초과', '网络错误', '超时', 'ネットワークエラー', 'タイムアウト',
 ].join('|'), 'i');
-export function isTransientError(text = '') {
+// stderr: 오류가 CLI 의 결과 이벤트가 아니라 stderr 끝줄에서 왔다(아래 isLoginError 와 같은 뜻). 로그인 오류는 일시 장애가 아니다(다시 해도 안 된다)
+export function isTransientError(text = '', { stderr = false } = {}) {
   const s = String(text);
-  return !!s.trim() && !isQuotaError(s) && TRANSIENT_RE.test(s);
+  return !!s.trim() && !isQuotaError(s) && !isLoginError(s, { stderr }) && TRANSIENT_RE.test(s);
+}
+
+// 로그인 만료·미로그인(구독 로그인이 풀린 CLI): 다른 AI 로 넘길 일도, 이어하기 실패도 아니다. 문구는 Claude Code 오류 문서(code.claude.com/docs/en/errors,
+// 2026-12-08 읽음)의 로그인·인증 줄("Login expired · Please run /login", "Not logged in · Please run /login", "Failed to authenticate: …",
+// "Authentication required · Sign in again to continue", "API Error: 401 …", "OAuth token revoked" 등)과 Codex 소스의 토큰 갱신 실패 문구
+// ("Your access token could not be refreshed … Please log out and sign in again.")에서 골랐다. 진짜 CLI 로 본 문구는 아니다. 사용량 한도 문구면 한도로 본다
+const LOGIN_RE = new RegExp([
+  '\\bnot logged in\\b', '\\blog ?in (?:has )?(?:expired|reached its time limit|required|not accepted)\\b', 'run /login\\b', '\\bfailed to authenticate\\b',
+  '\\bauthentication required\\b', '\\b(?:sign|log) ?in again\\b', '\\boauth (?:token|session) (?:has )?(?:expired|revoked)\\b', '\\btoken has expired\\b',
+  'access token could not be refreshed', '\\binvalid (?:api key|auth token|authentication credentials)\\b', 'could not resolve authentication method',
+  '\\b401\\b[^\\n]{0,80}(?:unauthori[sz]ed|authentication|oauth|credential|log ?in)',
+  '로그인(?:이|을)? ?(?:만료|필요|다시)', '登录已过期', '请重新登录', '未登录', 'ログインの(?:有効期限|期限)', '再ログイン', 'ログインしていません',
+].join('|'), 'i');
+// stderr 끝줄에서 온 오류는 CLI 가 직접 찍는 문구에만 건다: stderr 에는 커넥터(MCP 서버)·하위 프로세스가 찍은 "401 Unauthorized", "token has expired" 같은 줄도
+// 섞여서, 넓은 문구로 보면 CLI 가 다른 까닭으로 죽어도 로그인 만료로 잘못 안내한다. Claude Code 는 "Please run /login", Codex 는 토큰 갱신 실패 문구(위 출처)
+const LOGIN_CLI_RE = /run \/login\b|access token could not be refreshed|log out and sign in again/i;
+// stderr: 오류가 CLI 의 결과 이벤트(Claude 의 result, Codex 의 error·turn.failed)가 아니라 stderr 끝줄에서 왔다(프로바이더가 errorFrom: 'stderr' 로 알린다)
+export function isLoginError(text = '', { stderr = false } = {}) {
+  const s = String(text);
+  return !!s.trim() && !isQuotaError(s) && (stderr ? LOGIN_CLI_RE : LOGIN_RE).test(s);
 }
 
 const HALF_HOUR = 30 * 60 * 1000;

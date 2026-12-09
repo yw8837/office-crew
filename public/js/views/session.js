@@ -4,12 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
 import { onActivate, nextIndex } from '../a11y.js';
 import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
-import { post, patch, upload, uploadUrl } from '../api.js';
+import { get, post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
 import { DraftChip } from './rolenotes.js';
-import { continueList, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
+import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
 import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard } from './teamdoc.js';
@@ -37,35 +37,38 @@ function addUsage(u, m) {
   for (const k in u) u[k] += m.usage[k] || 0;
   if (!m.usage.output && m.usage.estOutput) { u.output += m.usage.estOutput; u.estimated = true; }
 }
-function agentUsage(s, agentId) {
+// 답들의 사용량 합과 부분 집계 표시(*의 까닭). 에이전트 카드·세션 합계·사용량 탭이 같은 조건으로 *를 단다(답 아래 줄은 그 답 하나)
+function sumUsage(messages, keep = () => true) {
   const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  let partial = false, subOld = 0, subW = 0;
-  for (const m of s?.messages || []) {
-    if (m.agentId !== agentId || !m.usage) continue;
+  let partial = false, resumeUnknown = false, subOld = 0, subW = 0;
+  for (const m of messages || []) {
+    if (!m.usage || !keep(m)) continue;
     addUsage(u, m);
     partial ||= m.usage.partial === true;
+    resumeUnknown ||= m.usage.resumeUnknown === true;
     if (m.usage.subW !== undefined) subW += m.usage.subW || 0; else subOld += m.usage.sub || 0; // 환산 몫을 적지 않던 옛 답은 1:1 합으로 따로
   }
-  return Object.assign(u, partial ? { partial } : {}, subOld ? { subOld } : {}, subW ? { subW } : {});
+  return Object.assign(u, partial ? { partial } : {}, resumeUnknown ? { resumeUnknown } : {}, subOld ? { subOld } : {}, subW ? { subW } : {});
 }
-// Claude 사용량 도움말 줄: 하위 에이전트 몫이 빠졌을 수 있는지(partial), 주 에이전트 밖에서 쓴 양(하위 에이전트 등)을 얼마나 셌는지.
+const agentUsage = (s, agentId) => sumUsage(s?.messages, (m) => m.agentId === agentId);
+// 사용량 도움말 줄: 하위 에이전트 몫이 빠졌을 수 있는지(partial, Claude), 이어 간 대화의 직전 누적을 몰라 그 답의 몫을 세지 않았는지(resumeUnknown, Codex),
+// 주 에이전트 밖에서 쓴 양(하위 에이전트 등)을 얼마나 셌는지.
 // 옆 숫자와 같은 환산(subW, 결정 0026). 환산 몫을 적지 않던 옛 답(sub 만 있음, 여럿을 더한 값은 subOld)은 1:1 합이라고 밝혀 따로
 const treeTip = (u) => {
   const old = u.subOld ?? (u.subW === undefined ? u.sub : 0);
   return [u.partial && t('하위 에이전트가 쓴 양이 빠졌을 수 있어.'),
+    u.resumeUnknown && t('이어 간 대화의 앞 사용량을 몰라서 그 답의 몫은 세지 않았어.'),
     u.subW > 0 && t('주 에이전트 밖에서 쓴 환산 {n} 토큰 포함(하위 에이전트 등)', { n: fmtTok(u.subW) }),
     old > 0 && t('주 에이전트 밖에서 쓴 {n} 토큰 포함(하위 에이전트 등, 네 값 1:1 합)', { n: fmtTok(old) })].filter(Boolean);
 };
 // 부분 집계 표시(*). 마우스 없이도 알 수 있게 도움말과 같은 글을 화면 낭독기 이름으로 단다
-const partialMark = (u) => (u.partial ? html` <span role="img" aria-label=${treeTip(u).join(' ')}>*</span>` : '');
+const partialMark = (u) => (u.partial || u.resumeUnknown ? html` <span role="img" aria-label=${treeTip(u).join(' ')}>*</span>` : '');
+// 사용량 줄을 보일지: 센 값이 있거나, 0 이어도 "모름"(*)으로 센 답이 있으면 보인다(답 아래 줄·에이전트 카드가 같은 조건)
+const showUsage = (u) => usageTotal(u) > 0 || !!u.resumeUnknown;
 // 사용량 한 숫자는 환산(결정 0026: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 회의 사용량 상한과 같은 함수). 나눈 값과 1:1 합은 도움말에
 export const usageTip = (u = {}) => [t('새 입력 {i} · 캐시 쓰기 {cw} · 캐시 읽기 {cr} · 출력 {o}', { i: fmtTok(u.input || 0), cw: fmtTok(u.cacheWrite || 0), cr: fmtTok(u.cacheRead || 0), o: fmtTok(u.output || 0) }),
   t('환산 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})', { raw: fmtTok(rawSum(u)) })].join('\n');
-function sessionUsage(s) {
-  const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  for (const m of s?.messages || []) if (m.usage) addUsage(u, m);
-  return u;
-}
+const sessionUsage = (s) => sumUsage(s?.messages);
 
 // ── 활동 로그(세션별 최근 상태 변화) ──
 const logs = {};
@@ -476,10 +479,11 @@ class Message extends Component {
           ${streaming && html`<span class="spin"></span>`}
         </div>
         ${(thinking || tools.length) ? html`<div class="blocks">
-          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120)}</span></summary><pre>${thinking.text}</pre></details>`}
-          ${tools.length > 6 ? html`<details class="tools-group"><summary>${t('도구 {n}개 사용 (펼치기)', { n: tools.length })}</summary><div class="blocks">${tools.map((b) => html`<${ToolBlock} b=${b} />`)}</div></details>`
-            : tools.map((b) => html`<${ToolBlock} b=${b} />`)}
+          ${thinking && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span><span class="arg">${thinking.text.slice(-120) || (thinking.gone ? GONE_THINK() : '')}</span></summary>${thinking.text && html`<pre>${thinking.text}</pre>`}${thinking.gone && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
+          ${tools.length > 6 ? html`<details class="tools-group"><summary>${t('도구 {n}개 사용 (펼치기)', { n: tools.length })}</summary><div class="blocks">${tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}</div></details>`
+            : tools.map((b) => html`<${ToolBlock} b=${b} m=${m} />`)}
         </div>` : ''}
+        ${m.subs?.length > 0 && html`<${SubGroup} m=${m} />`}
         ${notices.map((b) => html`<div class="notice">${b.text}${b.count > 1 ? html` <span class="chip">×${b.count}</span>` : ''}</div>`)}
         ${asker?.check && html`<div class="msg-check"><span class="q">🔎 ${t('{name}의 질문', { name: agentById(asker.agentId)?.name || '?' })}: ${asker.check.question}</span></div>`}
         <div class=${`msg-body md${folded ? ' folded' : ''}`} id=${`body-${m.id}`} onFocusCapture=${folded ? () => { this.props.onToggle?.(); this.setState({ open: true }); } : undefined} dangerouslySetInnerHTML=${{ __html: body.trim() ? renderMarkdown(body) : (streaming && !asks.length ? `<p class="muted">${t('작업 중…')}</p>` : '') }}></div>
@@ -492,7 +496,7 @@ class Message extends Component {
         ${m.error && html`<div class="msg-err">⚠ ${m.error}</div>`}
         <div class="msg-foot">
           ${m.status === 'stopped' && html`<span class="chip warn">${t('중지됨')}</span>`}
-          ${usageTotal(u) > 0 && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
+          ${showUsage(u) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
           ${!usageTotal(u) && u.estOutput > 0 && html`<span title=${t('CLI가 턴을 끝내면 실제 값으로 바뀌어')}>~${t('{n} 토큰 (작성 중 추정)', { n: fmtTok(u.estOutput) })}</span>`}
           ${u.cost > 0 && html`<span>${fmtCost(u.cost)}</span>`}
           ${u.durationMs > 0 && !streaming && html`<span>${fmtDur(u.durationMs)}</span>`}
@@ -504,14 +508,76 @@ class Message extends Component {
   }
 }
 
-function ToolBlock({ b }) {
-  const arg = typeof b.input === 'string' ? b.input : b.input ? Object.values(b.input).map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ').slice(0, 200) : '';
+// 불러올 때 합계 상한(결정 0008 개정)을 넘어 원문에서 뺀 것: 빈 칸처럼 보이지 않게 그 자리에 적는다
+const GONE_THINK = () => t('불러올 때 합계 상한을 넘어 이 생각 글의 일부는 빠졌어.');
+const GONE_TOOL = () => t('불러올 때 합계 상한을 넘어 이 도구의 입력·출력 원문 일부는 빠졌어.');
+const GONE_TEXT = () => t('불러올 때 합계 상한을 넘어 이 메시지의 글은 빠졌어.');
+
+// 불러온 대화 원문의 행 하나(도구 "전체 보기"·하위 에이전트 기록 펼치기). 세션·행마다 한 번만 가져온다
+const rowCache = new Map();
+function importedRow(sid, row) {
+  const k = `${sid}:${row}`;
+  if (!rowCache.has(k)) {
+    if (rowCache.size > 50) rowCache.delete(rowCache.keys().next().value);
+    rowCache.set(k, get(`/api/sessions/${encodeURIComponent(sid)}/imported/${row}`).catch((e) => { rowCache.delete(k); throw e; }));
+  }
+  return rowCache.get(k);
+}
+
+// m: 이 도구가 든 메시지. 불러온 메시지(m.imp 가 행 번호)의 도구가 화면 상한(2,000자)보다 길면(b.more) "전체 보기"로 원문 파일의 더 긴 입력·출력을 보여 준다
+function ToolBlock({ b, m }) {
+  const [full, setFull] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const input = full ? full.input : b.input;
+  const output = full ? full.output : b.output;
+  const arg = typeof input === 'string' ? input.slice(0, 200) : input ? Object.values(input).map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ').slice(0, 200) : '';
   // stopped: 호출이 끝날 때 도는 중으로 남아 앱이 닫은 도구(결과를 못 받았다)
   const icon = b.status === 'running' ? html`<span class="spin"></span>` : b.status === 'error' ? '⚠' : b.status === 'stopped' ? html`<span title=${t('끝나지 않음')}>⏹</span>` : '✓';
+  const showFull = async () => {
+    setBusy(true);
+    try {
+      const r = await importedRow(state.currentId, m.imp);
+      const f = (r.blocks || []).find((x) => x.id === b.id);
+      if (!f) throw new Error(t('불러온 대화 원문에서 이 도구를 찾지 못했어.'));
+      setFull(f);
+    } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
   return html`<details class="blk"><summary><span class="st">${icon}</span><span class="nm">${b.name}</span><span class="arg">${arg}</span></summary>
-    ${b.input && html`<pre>${typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)}</pre>`}
-    ${b.output && html`<pre>${b.output}</pre>`}
+    ${input && html`<pre>${typeof input === 'string' ? input : JSON.stringify(input, null, 2)}</pre>`}
+    ${output && html`<pre>${output}</pre>`}
+    ${b.images?.length > 0 && html`<div class="blk-row">${b.images.map((a) => html`<${AttThumb} a=${a} />`)}</div>`}
+    ${b.gone && html`<div class="blk-row small muted">${GONE_TOOL()}</div>`}
+    ${b.more && m?.imp != null && !full && html`<div class="blk-row"><button class="btn ghost sm" disabled=${busy} onClick=${showFull}>${busy ? html`<span class="spin"></span>` : ''} ${t('입력·출력 전체 보기')}</button></div>`}
+    ${full && (full.ic > 0 || full.oc > 0) && html`<div class="blk-row small muted">${t('원문 파일에도 상한까지만 남아 있어: 입력 {i}자, 출력 {o}자 생략', { i: full.ic || 0, o: full.oc || 0 })}</div>`}
   </details>${b.shot && html`<${ShotThumb} b=${b} />`}`;
+}
+
+// 불러온 대화의 하위 에이전트(서브에이전트) 기록: 본 대화와 섞지 않고 접힌 묶음으로. 펼치면 불러온 대화 원문에서 읽어 온다
+function SubGroup({ m }) {
+  const [row, setRow] = useState(null);
+  const [err, setErr] = useState('');
+  const load = async (e) => {
+    if (!e.currentTarget.open || row || m.imp == null) return;
+    try { setRow(await importedRow(state.currentId, m.imp)); } catch (x) { setErr(x.message); }
+  };
+  const who = (x) => (x.role === 'user' ? t('하위 에이전트가 받은 요청') : t('하위 에이전트'));
+  return html`<details class="tools-group sub-group" onToggle=${load}>
+    <summary>${t('하위 에이전트 기록 {n}개 (펼치기)', { n: m.subs.length })}</summary>
+    ${err && html`<div class="warnbox">${err}</div>`}
+    ${m.imp == null ? html`<div class="small muted">${t('불러온 대화 원문이 없어서 펼칠 수 없어.')}</div>` : !row && !err ? html`<div class="small muted"><span class="spin"></span></div>` : ''}
+    ${row && html`<div class="blocks">${(row.subs || []).map((u) => html`<details class="blk">
+      <summary><span class="st">🧩</span><span class="nm">${u.label || t('하위 에이전트')}</span><span class="arg">${t('메시지 {n}개', { n: u.messages.length + (u.skipped || 0) })}</span></summary>
+      <div class="sub-body">
+        ${u.messages.map((x, i) => html`${i === 1 && u.skipped > 0 ? html`<div class="small muted">${t('…(가운데 메시지 {n}개 생략)', { n: u.skipped })}</div>` : ''}<div>
+          <div class="small"><b>${who(x)}</b></div>
+          ${x.text && html`<div class="sub-text">${x.text}</div>`}
+          ${x.gone && html`<div class="small muted">${GONE_TEXT()}</div>`}
+          ${x.think?.length > 0 && html`<details class="blk thinking"><summary><span class="st">💭</span><span class="nm">${t('생각')}</span></summary><pre>${x.think.map((h) => h.x).filter(Boolean).join('\n\n')}</pre>${x.think.some((h) => h.gone) && html`<div class="blk-row small muted">${GONE_THINK()}</div>`}</details>`}
+          ${x.blocks?.length > 0 && html`<div class="blocks">${x.blocks.map((bb) => html`<${ToolBlock} b=${bb} />`)}</div>`}
+        </div>`)}
+      </div>
+    </details>`)}</div>`}
+  </details>`;
 }
 
 function AttThumb({ a, onRemove, uploading }) {
@@ -536,6 +602,26 @@ function Chat({ s, run }) {
   const hidden = Math.max(0, s.messages.length - shown);
   const visible = hidden ? s.messages.slice(hidden) : s.messages;
   const showMore = () => { grow.current = ref.current?.scrollHeight || 0; stick.current = false; setShown((n) => n + CHAT_WINDOW); };
+  // 불러온 세션에서 화면에 안 실은 앞 대화(불러온 대화 원문 파일의 앞부분): 세션 메시지를 다 그린 뒤 맨 위에서 CHAT_WINDOW 개씩 더 읽어 온다
+  const imp = s.importedFrom && !s.importedFrom.cleared ? s.importedFrom : null;
+  const [early, setEarly] = useState({ sid: s.id, list: [], left: null, busy: false });
+  const earlyList = early.sid === s.id ? early.list : [];
+  const earlyLeft = early.sid === s.id && early.left !== null ? early.left : (imp?.olderRows || 0);
+  const loadEarly = async () => {
+    if (early.busy && early.sid === s.id) return;
+    const sid = s.id;
+    const before = earlyList.length ? `&before=${earlyList[0].imp}` : '';
+    setEarly({ sid, list: earlyList, left: earlyLeft, busy: true });
+    try {
+      const r = await get(`/api/sessions/${encodeURIComponent(sid)}/imported?limit=${CHAT_WINDOW}${before}`);
+      grow.current = ref.current?.scrollHeight || 0;
+      stick.current = false;
+      setEarly((e) => (e.sid === sid ? { sid, list: [...(r.messages || []), ...e.list], left: Number(r.left) || 0, busy: false } : e));
+    } catch (x) {
+      toast(x.message, 'error');
+      setEarly((e) => (e.sid === sid ? { ...e, busy: false } : e));
+    }
+  };
   const jump = useRef(null); // 가려고 하는 메시지 id(그려진 뒤에 그 자리로 간다)
   const [find, setFind] = useState(null); // null: 닫힘, { q, at }: 열림
   const hits = useMemo(() => (find ? findInMessages(s.messages, find.q) : []), [find?.q, s.messages.length, last?.text?.length]);
@@ -639,6 +725,8 @@ function Chat({ s, run }) {
     </div>`}
     <div class="chat-inner">
       ${hidden > 0 && html`<button class="chat-more" onClick=${showMore}>${t('이전 대화 {n}개 더 보기', { n: Math.min(hidden, CHAT_WINDOW) })} <span class="muted">${t('(남은 {n}개)', { n: hidden })}</span></button>`}
+      ${hidden === 0 && earlyLeft > 0 && html`<button class="chat-more" disabled=${early.busy && early.sid === s.id} onClick=${loadEarly}>${early.busy && early.sid === s.id ? html`<span class="spin"></span> ` : ''}${t('앞 대화 {n}개 더 보기', { n: Math.min(earlyLeft, CHAT_WINDOW) })} <span class="muted">${t('(불러온 기록, 남은 {n}개)', { n: earlyLeft })}</span></button>`}
+      ${hidden === 0 && earlyList.map((m) => html`<div class="msg-wrap" key=${m.id} data-mid=${m.id}><${Message} m=${m} fold=${m.role === 'agent'} onToggle=${unstick} /></div>`)}
       ${s.messages.length === 0 ? html`<${Welcome} s=${s} />` : visible.map((m) => html`<div class="msg-wrap" key=${m.id} data-mid=${m.id}><${Message} m=${m} fold=${m.role === 'agent' && !keepOpen(m)} onToggle=${unstick} /></div>`)}
       ${/* 승인·오류 카드는 결과 바로 아래(채팅 흐름 안)에 둬서 결과를 가리지 않게 */ ''}
       <${Gate} s=${s} run=${run} inline=${true} />
@@ -678,7 +766,7 @@ function RunBar({ s, run, stages = true }) {
   const u = sessionUsage(s);
   const usageText = `${u.estimated ? '~' : ''}${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })} ${fmtCost(u.cost)}`;
   const cls = stages ? 'runbar' : 'runbar thin';
-  if (!run) return html`<div class=${cls}>${stages && html`<span class="muted small">${t('아직 실행 없음')}</span>`}<span class="grow"></span><${MemoryBadge} s=${s} /><span class="small muted">${t('세션 사용량 {usage}', { usage: usageText })}</span></div>`;
+  if (!run) return html`<div class=${cls}>${stages && html`<span class="muted small">${t('아직 실행 없음')}</span>`}<span class="grow"></span><${MemoryBadge} s=${s} /><span class="small muted" title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('세션 사용량 {usage}', { usage: usageText })}${partialMark(u)}</span></div>`;
   const ctl = (action) => post(`/api/sessions/${s.id}/control`, { action }).catch((e) => toast(e.message, 'error'));
   return html`<div class=${cls}>
     ${stages ? html`<div class="stages">
@@ -689,7 +777,7 @@ function RunBar({ s, run, stages = true }) {
       ${!active && html`<span class=${`chip ${run.status === 'done' ? 'ok' : run.status === 'error' ? 'err' : 'warn'}`} style="margin-left:6px">${{ done: t('완료'), error: t('오류'), stopped: t('중지됨') }[run.status] || run.status}</span>`}
     </div>` : html`<span class="grow"></span>`}
     <${MemoryBadge} s=${s} />
-    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : ''].filter(Boolean).join('\n')}>${t('세션 {usage}', { usage: usageText })}</span>
+    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : '', ...treeTip(u)].filter(Boolean).join('\n')}>${t('세션 {usage}', { usage: usageText })}${partialMark(u)}</span>
     ${active && run.stages[run.stageIndex]?.meetingNow && run.stages[run.stageIndex].meetingNow.phase !== 'conclude' && !run.stages[run.stageIndex].meetingNow.again && html`<button class="btn sm" onClick=${() => ctl('conclude')} title=${t('지금까지 나온 의견으로 진행자가 바로 결론을 내')}>${t('회의 끝내기')}</button>`}
     ${active && html`
       ${run.status === 'paused' || run.pauseRequested
@@ -759,6 +847,7 @@ function Composer({ s, run }) {
   const [mention, setMention] = useState(null);
   const [mode, setMode] = useState('steer');
   const [pop, setPop] = useState(null); // {kind:'@'|'/', q, idx}
+  const [nav, setNav] = useState(null); // 입력 기록(↑/↓) 위치 { idx, draft }. 글을 고치거나 보내면 기록 밖으로
   const [drag, setDrag] = useState(false);
   const ta = useRef(null);
   const fileIn = useRef(null);
@@ -788,7 +877,6 @@ function Composer({ s, run }) {
   useEffect(() => { if (state.ui.draft) { setText(state.ui.draft); state.ui.draft = null; setTimeout(() => ta.current?.focus(), 0); } });
   // 우클릭 메뉴의 '지시하기': 받는 에이전트를 정하고 입력칸으로 간다
   useEffect(() => { if (state.ui.mentionTo) { setMention(state.ui.mentionTo); state.ui.mentionTo = null; setTimeout(() => ta.current?.focus(), 0); } });
-  useEffect(() => { setAtts([]); setMention(null); setGoalWhy(''); }, [s.id]);
   useEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -821,6 +909,7 @@ function Composer({ s, run }) {
   const onInput = (e) => {
     const v = e.target.value;
     setText(v);
+    setNav(null); // 고친 글은 기록 밖의 새 글(다시 ↑ 를 누르면 이 글을 쓰던 글로 두고 기록을 연다)
     const pos = e.target.selectionStart;
     const before = v.slice(0, pos);
     const m = before.match(/(^|\s)([@/])([^\s@/]*)$/);
@@ -843,7 +932,7 @@ function Composer({ s, run }) {
     if (!v && !atts.length) return;
     if (atts.some((a) => a.tmp)) { toast(t('파일 올리는 중이야. 잠깐만'), 'warn'); return; }
     const body = { text: v, attachments: atts.map((a) => a.id), mention, mode: active ? mode : 'queue' };
-    setText(''); setAtts([]); setMention(null); setPop(null);
+    setText(''); setAtts([]); setMention(null); setPop(null); setNav(null);
     try {
       const r = await post(`/api/sessions/${s.id}/messages`, body);
       if (r.steered) toast(t('작업 중인 에이전트에게 지시를 전달했어'), 'ok', 1800);
@@ -856,11 +945,28 @@ function Composer({ s, run }) {
   };
 
   const onKey = (e) => {
-    if (pop && items.length) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx + 1) % items.length }); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(패널·사이드바의 Esc 로 가지 않게)
+    if (pop) {
+      if (items.length) {
+        if (e.key === 'ArrowDown') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx + 1) % items.length }); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); setPop({ ...pop, idx: (pop.idx - 1 + items.length) % items.length }); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[pop.idx]); return; }
+      }
+      if (e.key === 'Escape') { e.preventDefault(); setPop(null); return; } // 고르기 목록만 닫는다(맞는 항목이 없어도. 패널·사이드바의 Esc 로 가지 않게)
+    }
+    // 입력 기록: 칸이 비었거나 커서가 첫 줄 맨 앞(↑)·마지막 줄 맨 끝(↓)이면 이 세션에서 보낸 말을 최근 것부터 불러온다.
+    // @·/ 목록이 열려 있으면(맞는 항목이 0개여도) 기록을 열지 않는다: 쓰던 "@이름"을 기록이 덮지 않게, ↑/↓ 는 평소처럼 커서만 옮긴다
+    if (!pop && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const el = e.target;
+      const sent = sentTexts(s.messages);
+      const at = nav && el.value === sent[nav.idx] ? nav : null; // 불러온 글이 다른 길(목록 고르기·초안 넣기 등)로 바뀌었으면 기록 밖으로 본다
+      const step = historyStep(e.key, { text: el.value, start: el.selectionStart, end: el.selectionEnd, sent, nav: at });
+      if (step) {
+        e.preventDefault();
+        setText(step.text);
+        setNav(step.nav);
+        requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = step.caret; });
+        return;
+      }
     }
     const sendKey = state.settings.sendOnEnter !== false ? (e.key === 'Enter' && !e.shiftKey && !e.isComposing) : (e.key === 'Enter' && (e.ctrlKey || e.metaKey));
     if (sendKey) { e.preventDefault(); submit(); return; }
@@ -1064,7 +1170,7 @@ export function RightPanel({ s }) {
               <div class="sub">${a.role} · ${agentModelText(a, s)}</div>
               <div class="detail">${l?.detail || ' '}</div>
               ${going && l?.state === 'paused' && html`<button type="button" class="btn sm" style="margin:4px 0" title=${t('이 에이전트만 멈추고 다음으로')} onClick=${(e) => skipWait(e, a.id)}><${Icon} name="skip" /> ${t('건너뛰기')}</button>`}
-              ${usageTotal(au) > 0 && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
+              ${showUsage(au) && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
             </div>
           </div>`;
         })}
@@ -1075,7 +1181,8 @@ export function RightPanel({ s }) {
           <div class="stat"><span>${t('캐시 쓰기')}</span><span>${fmtTok(u.cacheWrite)}</span></div>
           <div class="stat"><span>${t('캐시 읽기')}</span><span>${fmtTok(u.cacheRead)}</span></div>
           <div class="stat"><span>${t('출력')}</span><span>${fmtTok(u.output)}</span></div>
-          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('환산')}</b></span><span>${fmtTok(weighted(u))}</span></div>
+          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('환산')}</b></span><span>${fmtTok(weighted(u))}${partialMark(u)}</span></div>
+          ${treeTip(u).map((x) => html`<div class="small muted">* ${x}</div>`)}
           <div class="stat muted"><span>${t('네 값을 1:1 로 더한 합')}</span><span>${fmtTok(rawSum(u))}</span></div>
           <div class="stat"><span>${t('비용(추정, API 환산)')}</span><span>${fmtCost(u.cost) || '$0'}</span></div>
         </div>
@@ -1233,7 +1340,7 @@ export function SessionView({ s }) {
     ${vm !== 'office' && html`<${Chat} s=${s} run=${run} />`}
     ${vm === 'office' && html`<${Gate} s=${s} run=${run} />`}
     <${RunBar} s=${s} run=${run} stages=${vm === 'office'} />
-    <${Composer} s=${s} run=${run} />
+    <${Composer} key=${s.id} s=${s} run=${run} />
     ${state.ui.inspector && html`<${Inspector} s=${s} agentId=${state.ui.inspector} />`}
   </div>`;
 }

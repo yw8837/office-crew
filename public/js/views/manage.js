@@ -215,6 +215,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           ${allowAll.length > 0 && html`<div class="warnbox" role="note" style="margin-top:6px">⚠ ${a.routing === 'auto'
             ? t('자동 라우팅 후보에 {ai} 가 있어. 그 AI 가 맡으면 자동 판단은 전부 허용과 같아(도구 요청을 묻지 않고 모두 허락해서 명령 실행·파일 수정이 승인 없이 돼). 믿을 수 있는 작업 폴더에서만 써.', { ai: allowAllNames })
             : t('{ai} 에서는 자동 판단이 전부 허용과 같아(도구 요청을 묻지 않고 모두 허락해서 명령 실행·파일 수정이 승인 없이 돼). 믿을 수 있는 작업 폴더에서만 써.', { ai: allowAllNames })}</div>`}
+          ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && html`<div class="hint">${t('안티그래비티 CLI: 읽기 전용·기본 = 파일 읽기만(폴더 목록은 앱이 붙여 줘), 파일 편집 허용 = 실행 안 함, 자동 판단·전부 허용 = 작업 폴더 밖 파일도 묻지 않고 써.')}</div>`}
           ${a.routing !== 'auto' && a.provider === 'acp' && a.model === 'antigravity' && a.permission === 'edit' && html`<div class="hint">⚠ ${t('안티그래비티 CLI 는 이 권한으로는 실행하지 않아(작업 폴더 밖 파일을 묻지 않고 쓸 수 있어서). 저장은 되지만 실행하면 오류로 끝나.')}</div>`}
         </div>`}
         <div class="field"><label>${t('역할 지침 (시스템 프롬프트)')}</label>

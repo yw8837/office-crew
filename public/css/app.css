@@ -639,6 +639,10 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .research-q:first-of-type { border-top: 0; }
 .research-ex { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); max-height: 12em; overflow: auto; }
 .research-q .btn { align-self: flex-start; }
+/* 다음 일 제안(결정 0042): 제안 목록(글머리표 없이), 고른 제안은 왼쪽 띠로 */
+.next-list { list-style: none; margin: 0; padding: 0; }
+.next-list .research-q { overflow-wrap: anywhere; }
+.next-list .picked { border-left: 3px solid var(--accent); padding-left: 8px; }
 /* 두 갈래(결정 0031): 두 안을 나란히(좁은 창에서는 위아래로). 긴 낱말도 줄을 바꿔 가로로 넘치지 않게 */
 .fork-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; margin: 6px 0; }
 .fork-opt { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }

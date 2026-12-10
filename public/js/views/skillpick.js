@@ -19,7 +19,7 @@ const ROLE_WORDS = {
   review: /review|verif|audit|test|qa|security|lint|검토|검수|검증|테스트|리뷰/i,
   writing: /writ|copy|humaniz|blog|translat|docs|content|글|작성|번역|윤문/i,
 };
-// 역할 종류는 서버와 같은 함수(역할 틀 모듈, 결정 0042)
+// 역할 종류는 서버와 같은 함수(역할 틀 모듈, 결정 0043)
 export { roleKind };
 
 // 같은 이름의 스킬(Claude·Codex 에 같이 깔린 것)은 하나로: 이 AI 의 것을 먼저, 나머지 출처는 표시만

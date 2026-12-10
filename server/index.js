@@ -16,7 +16,7 @@ import { resolveTeamProposal } from './teamdoc.js';
 import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accountProviderId, codexAccountHome } from './providers/index.js';
 import { defaultCodexHome } from './providers/codex.js';
 import { resolveRoute, isResearchRole, routeCandidates } from './routing.js';
-import { rolePreset } from '../public/js/role-presets.js'; // 역할 틀(결정 0042): 화면과 같은 표
+import { rolePreset } from '../public/js/role-presets.js'; // 역할 틀(결정 0043): 화면과 같은 표
 import { storageReport, cleanup } from './storage.js';
 import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, IMAGES_TOTAL } from './importer.js';
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
@@ -381,7 +381,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 에이전트
   route('POST', '/api/agents', async (req) => {
     const b = await readJson(req);
-    // 스킬을 아예 안 보냈으면(화면 밖에서 만들 때) 조사 틀의 역할에는 조사 스킬을 기본으로 켠다. 빈 목록을 보냈으면 그대로 둔다(역할 틀, 결정 0042)
+    // 스킬을 아예 안 보냈으면(화면 밖에서 만들 때) 조사 틀의 역할에는 조사 스킬을 기본으로 켠다. 빈 목록을 보냈으면 그대로 둔다(역할 틀, 결정 0043)
     const preset = rolePreset(b.role);
     if (b.skills === undefined && preset?.skills === 'research') b.skills = catalog.researchSkills(b.provider);
     // 권한도 안 보냈으면 조사 틀만 그 틀의 권한(조사·리서치 낱말이면 "자동 판단", 좁은 판정). 다른 틀의 권한은 화면에서 사용자가 보고 고를 때만 채운다(몰래 올리지 않는다). 보낸 값은 그대로 둔다
@@ -1107,7 +1107,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // autoPerm: 새 에이전트의 권한을 "자동 판단"으로 둘지(좁은 판정). route: 자동 라우팅이 이 역할에 고를 수 있는 AI 계열(편집 화면의 경고용)
   route('GET', '/api/skill-defaults', async (req, url) => {
     const role = url.searchParams.get('role') || '';
-    const research = rolePreset(role)?.skills === 'research'; // 붙는 스킬은 역할 틀 표에서(결정 0042)
+    const research = rolePreset(role)?.skills === 'research'; // 붙는 스킬은 역할 틀 표에서(결정 0043)
     return { kind: research ? 'research' : '', skills: research ? catalog.researchSkills(url.searchParams.get('provider') || '') : [], autoPerm: isResearchRole(role), route: routeCandidates(role) };
   });
   route('GET', '/api/skills', async (req, url) => { if (url.searchParams.get('rescan')) catalog.scanExternalSkills(); return catalog.skills(); });

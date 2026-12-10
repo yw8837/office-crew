@@ -13,7 +13,7 @@ export function aiKey(a = {}) {
   return MIXED.has(a.provider) ? `${a.provider}:${a.apiProfile || ''}:${a.model || ''}` : baseProvider(a.provider);
 }
 
-// 역할 이름 → 역할 종류(넓은 판정)와 새 에이전트 권한 기본값의 좁은 판정은 화면과 같이 쓰는 역할 틀 모듈에 있다(결정 0042)
+// 역할 이름 → 역할 종류(넓은 판정)와 새 에이전트 권한 기본값의 좁은 판정은 화면과 같이 쓰는 역할 틀 모듈에 있다(결정 0043)
 import { roleKind, isResearchRole } from '../public/js/role-presets.js';
 export { roleKind, isResearchRole };
 

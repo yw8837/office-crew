@@ -18,7 +18,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0010](0010-meetings-take-turns.md) | Meetings take turns, and the chair judges after each round (replaces the flow part of 0005) | Accepted (see also 0031: two options after a goal meeting) |
 | [0011](0011-meetings-pause-for-research.md) | A meeting turn can ask a question, and the team's researcher looks it up once | Accepted |
 | [0012](0012-claude-usage-counts-the-whole-tree.md) | Claude usage counts sub-agents and is not counted twice in a continued conversation | Accepted |
-| [0013](0013-agents-keep-role-notes.md) | Agents keep short role notes, and only what the user accepts goes into their work | Accepted (revised by 0023) |
+| [0013](0013-agents-keep-role-notes.md) | Agents keep short role notes, and only what the user accepts goes into their work | Accepted (revised by 0023; study and learning drafts added by 0044) |
 | [0014](0014-goal-mode-confirmed-goal-card.md) | Goal mode turns a request into a goal card the user confirms, and only the confirmed values become instructions | Accepted |
 | [0015](0015-goal-mode-fresh-review.md) | Goal mode checks each confirmed criterion with a fresh reviewer, returns the work once, then asks | Replaced by 0032 |
 | [0016](0016-goal-mode-continue-a-cut-goal.md) | A goal cut off by closing the app continues from where it stopped, only when the user asks | Accepted (revised 2026-12-07) |
@@ -49,3 +49,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0041](0041-speed-bench-and-asset-caching.md) | Speed is measured with a synthetic bench (no AI); app files are cached by a version tag and preloaded, the session list redraws only changed rows, the running dot animates on the compositor, and large sessions save less often while streaming | Accepted |
 | [0042](0042-next-step-suggestions.md) | A finished goal suggests next steps in code from its own report (no AI call), and picking one only fills a goal card the user still confirms | Accepted |
 | [0043](0043-role-templates-and-permissions.md) | One table of role templates fills a new agent's permission and skills and names the goal cards each role takes; existing agents change only when the user applies the template, a raised permission is shown and asked about, and the plan card only warns about cards that don't fit | Accepted |
+| [0044](0044-agents-study-and-learn-from-work.md) | A Study button spends one read-only call to bring sourced role-note drafts; corrections in chat and failed goal reviews become drafts with no extra call, and review results count helped/harmed (extends 0013) | Accepted |

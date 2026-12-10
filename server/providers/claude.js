@@ -150,6 +150,9 @@ export default {
     }
     if (resumeId) args.push('--resume', resumeId, ...(opts.forkSession ? ['--fork-session'] : []));
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
+    // 공부하기(결정 0044, opts.strictMode): 웹 글을 읽는 실행이라 사용자가 CLI 설정(.mcp.json·~/.claude.json·플러그인)에 넣은 MCP 서버를 싣지 않는다.
+    // 문서(CLI 참조, 2026-12-10 확인): --strict-mcp-config 는 그런 설정의 서버를 건너뛰고 --mcp-config 로 준 것만 싣는다(관리자 managed-mcp.json 은 따로)
+    if (opts.strictMode) args.push('--strict-mcp-config');
     // 앱이 붙인 내장 커넥터(결정 0029): 고른 도구만 도구 이름마다 묻지 않고 쓰게 하고(앱은 권한 질문을 받지 못한다), 위험 도구는 Claude 의 도구 목록에서 빼고,
     // 파일을 쓰는 인자(filename)를 준 호출은 거부한다(인자 규칙은 설정 파일에선 건너뛰어서 --disallowedTools 로만 준다). 전부 허용(건너뛰기)에서는 허용 목록이 아무것도 줄이지 않아 차단 목록만 남는다
     const deny = [];

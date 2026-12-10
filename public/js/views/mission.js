@@ -628,7 +628,7 @@ export function NextCard({ m }) {
 }
 
 // ── 두 갈래(결정 0031) ──
-const FORK_WORD =() => ({ ask: t('묻고 요약 받기'), auto: t('바로 요약 받기'), off: t('두 갈래 안 함') });
+const FORK_WORD = () => ({ ask: t('묻고 요약 받기'), auto: t('바로 요약 받기'), off: t('두 갈래 안 함') });
 // 화면이 보여 준 글로 해시를 만든다(서버 forkHash 와 같은 모듈 fork-hash.js 의 글: 안마다 [키, 입장, 요약]). 서버는 저장된 요약으로 다시 만든 값과 대조하고 다르면 반영하지 않는다.
 // 브라우저가 못 하면(안전하지 않은 주소 등) 서버가 카드에 실어 준 값
 async function seenHash(m) {

@@ -35,7 +35,7 @@ import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_W
 import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
-import { nextSteps, nextDraft } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
+import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
@@ -80,14 +80,16 @@ const noteLine = (s) => wide(String(s ?? '').replace(/\s+/g, ' ').trim());
 // 문서로 팀 짜기(결정 0024)의 사용자 말(teamDoc)도 싣지 않는다(영입 말과 같다. 초안 답은 prep 표시로 빠진다)
 // 방(결정 0035)의 "답하게 하기"·"과제 초안" 요청 줄(roomRun)도 싣지 않는다(답은 prep 표시로 빠진다)
 // 바깥 보고를 읽은 기준 판정 답(결정 0039, outsideRead)도 목표가 끝난 뒤까지 싣지 않는다(검수자가 보고 글을 옮겨 적었을 수 있다. 화면·검색·내보내기에는 그대로 보인다)
-const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042)도 싣지 않는다(사용자가 쓴 말이 아니라 코드가 쓴 정해진 문구다. 목표·기준은 확정한 목표 카드로 간다)
+const notTalk = (m, s = null) => !!m.nextOf || !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
 // 그 에이전트의 세션 CLI 대화에 없는 답: 한 번 실행(once)과 넘겨받은 카드를 카드 전용 대화로 한 답(cardConv, 결정 0027).
 // 놓친 대화·인수인계 메모 자격·기억에서 뺄 것을 셀 때 "그 대화가 모르는 답"으로 본다(목표가 끝난 뒤 다음 말이 놓친 대화로 받는다)
 const offConv = (m) => !!m.once || !!m.cardConv;
 // 프로젝트 기억에 넣지 않는 메시지(#remember 와 지난 대화 넣기가 같이 쓴다): 글이 없는 것, 정해진 요청 문구(인수인계 메모 요청), 목표 카드 초안(사용자가 확인하기 전의 글),
 // 목표의 기준 판정 답(결정 0015), 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의, 결정 0017), 문서로 팀을 짜 달라던 말(결정 0024. "그냥 보내기"로 표시가 지워지면 그 실행이 끝날 때 넣는다),
 // 방의 한 번 실행 요청 줄(결정 0035. 답은 prep 표시로 빠진다)
-const unmemorable = (m) => !m?.text?.trim() || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042. 코드가 쓴 정해진 문구)
+const unmemorable = (m) => !m?.text?.trim() || !!m.nextOf || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
 // 배정 기록(결정 0022): 에이전트 설정 하나의 AI·모델·노력, 진행 기록에 쓰는 한 줄, 이유 코드의 이름. 이유 코드는 코드가 한 일만 적는다
 const aiOf = (a) => ({ provider: String(a?.provider || ''), model: String(a?.model || ''), effort: String(a?.effort || '') });
 const sameAi = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
@@ -477,15 +479,17 @@ export class Orchestrator {
     }
     const draft = nextDraft(old, item);
     const now = Date.now();
-    // 요청 말: 고른 제안으로 만든 목표 한 줄(사용자가 고른 글). 확인한 카드 값과 같이 일 단계의 [사용자 요청]이 된다
-    const userMsg = { id: newId('m'), role: 'user', text: draft.goal, mention: null, createdAt: now, status: 'done', attachments: [], mission: true, nextOf: { msgId: card.id, itemId: item.id } };
+    // 요청 말: 코드가 쓴 정해진 문구(제안 글은 에이전트가 쓴 글이라 [사용자 요청] 칸에 넣지 않는다). 목표·기준은 사용자가 확인한 목표 카드 값으로만 일 단계에 간다.
+    // 넘기는 대화·기억에서도 뺀다(notTalk·unmemorable). 화면은 "다음 일 제안에서 고름" 칩, 다시 보내기·고쳐 쓰기 없음
+    const userMsg = { id: newId('m'), role: 'user', text: tr('다음 일 제안에서 고른 목표야. 확인한 목표 카드의 목표와 합격 기준대로 해 줘.'), mention: null, createdAt: now, status: 'done', attachments: [], mission: true, nextOf: { msgId: card.id, itemId: item.id } };
     s.messages.push(userMsg);
     this.#premark(s, userMsg);
     if (card.local) userMsg.local = true;
     const m = newMission({ request: userMsg.text, requestMsgId: userMsg.id, leadId: lead }, now);
     s.mission = m;
-    userLine(m, 'goal', tr('다음 일 제안에서 골랐어: {text}', { text: [...item.text].slice(0, 120).join('') }), userMsg.id);
-    const goalCard = this.#goalCardMsg(s, m, lead, draft, { warn: goalWarn(draft), from: 'next', nextOf: { msgId: card.id, itemId: item.id, missionId: old.id } });
+    // 사용자가 고른 것 줄(완주 보고의 "사용자가 고른 것"에 들어간다): 제안 글(에이전트 글)은 빼고 종류와 출처 id 만
+    userLine(m, 'goal', tr('다음 일 제안에서 골랐어: {head}{ref}', { head: nextHead(item.kind), ref: item.ref ? ` (${item.ref})` : '' }), userMsg.id);
+    const goalCard = this.#goalCardMsg(s, m, lead, draft, { warn: nextWarn(item, draft), from: 'next', nextOf: { msgId: card.id, itemId: item.id, missionId: old.id } });
     logLine(m, 'goal', draft.criteria.length ? tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 확인해 줘.') : tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 기준을 직접 적어 줘.'), goalCard.id);
     Object.assign(card, { status: 'used', used: { itemId: item.id, missionId: m.id, cardMsgId: goalCard.id }, resolvedAt: now });
     this.bus.emit('message', { sessionId: s.id, message: userMsg });

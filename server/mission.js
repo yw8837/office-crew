@@ -1473,31 +1473,36 @@ export const NEXT_COUNT = 6;
 export function nextSteps(m) {
   const out = [];
   const seen = new Set();
-  const add = (x) => {
+  // raw: 다듬기 전 원문. 보이지 않는 글자·제어 문자는 다듬으면 지워지므로 경고는 원문과 다듬은 글 둘 다로 본다(warn 은 걸린 종류)
+  const add = (x, raw = []) => {
     const key = x.text.replace(/\s+/g, ' ').toLowerCase();
     if (!x.text || seen.has(key) || out.length >= NEXT_COUNT) return;
     seen.add(key);
-    const warn = !!suspiciousKind([x.text, x.why || ''].join('\n'));
-    out.push({ id: `n${out.length + 1}`, ...x, ...(warn ? { warn: true } : {}) });
+    const warn = suspiciousKind(raw.map(pick).join('\n')) || suspiciousKind([x.text, x.why || ''].join('\n'));
+    out.push({ id: `n${out.length + 1}`, ...x, ...(warn ? { warn } : {}) });
   };
-  for (const c of m?.criteria || []) if (c.status !== 'pass') add({ kind: 'criterion', ref: c.id, status: c.status || 'open', text: one(c.text, CRIT_MAX), by: 'user' });
+  for (const c of m?.criteria || []) if (c.status !== 'pass') add({ kind: 'criterion', ref: c.id, status: c.status || 'open', text: one(c.text, CRIT_MAX), by: 'user' }, [c.text]);
   for (const c of m?.cards || []) {
     if (c.status !== 'blocked' && c.status !== 'hole') continue;
     const why = one(c.reason, LEFT_MAX);
-    add({ kind: 'card', ref: c.id, status: c.status, text: one(c.title, 120), ...(why ? { why } : {}), by: 'agent' });
+    add({ kind: 'card', ref: c.id, status: c.status, text: one(c.title, 120), ...(why ? { why } : {}), by: 'agent' }, [c.title, c.reason]);
   }
-  for (const x of m?.keepBroken || []) add({ kind: 'keep', text: one(x, ITEM_MAX), by: 'agent' });
-  for (const x of m?.extras || []) add({ kind: 'extra', text: one(x, ITEM_MAX), by: 'agent' });
+  for (const x of m?.keepBroken || []) add({ kind: 'keep', text: one(x, ITEM_MAX), by: 'agent' }, [x]);
+  for (const x of m?.extras || []) add({ kind: 'extra', text: one(x, ITEM_MAX), by: 'agent' }, [x]);
   for (const c of m?.cards || []) {
     const left = c.status === 'done' && typeof c.left === 'string' ? one(c.left, LEFT_MAX) : '';
-    if (left && !NONE_ITEM.test(left)) add({ kind: 'left', ref: c.id, text: left, by: 'agent' });
+    if (left && !NONE_ITEM.test(left)) add({ kind: 'left', ref: c.id, text: left, by: 'agent' }, [c.left]);
   }
   return out;
 }
 // 제안 하나 → 새 목표 카드 초안(cleanGoal 모양). 목표는 종류 머리말 + 제안 글. 기준: 못 채운 기준이면 그 기준(과 확인 방법) 그대로, 막힌 카드면 그 카드의 끝 기준(done),
 // 그 밖은 비운다(사용자가 "고쳐서 시작"으로 적는다). 바뀌면 안 되는 것은 끝난 목표에서 사용자가 확인한 것을 그대로 옮긴다. 범위 밖·사용자가 정할 것은 비운다
+// 제안 종류의 머리말(목표 초안의 앞머리, 진행 기록의 "골랐어" 줄)
+export const nextHead = (kind) => ({ criterion: tr('못 채운 기준 채우기'), card: tr('막힌 카드 다시 하기'), keep: tr('지킬 것 어긴 것 바로잡기'), extra: tr('검수가 본 남은 일 처리'), left: tr('남은 것 마무리') }[kind] || tr('다음 일'));
+// 제안으로 채운 목표 카드의 경고: 제안을 고를 때 원문에서 걸린 종류가 있으면 그 문구, 없으면 초안 글로 다시 본다
+export const nextWarn = (item, draft) => (item?.warn && WARN[item.warn]?.()) || goalWarn(draft);
 export function nextDraft(m, item) {
-  const head = { criterion: tr('못 채운 기준 채우기'), card: tr('막힌 카드 다시 하기'), keep: tr('지킬 것 어긴 것 바로잡기'), extra: tr('검수가 본 남은 일 처리'), left: tr('남은 것 마무리') }[item?.kind] || tr('다음 일');
+  const head = nextHead(item?.kind);
   const crit = [];
   if (item?.kind === 'criterion') {
     const c = (m?.criteria || []).find((x) => x.id === item.ref);

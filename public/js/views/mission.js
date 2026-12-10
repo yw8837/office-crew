@@ -604,7 +604,9 @@ export function NextCard({ m }) {
     : !mission || mission.id !== m.missionId ? t('이 제안을 낸 목표 뒤에 다른 목표가 있어서 새 목표로 고를 수 없어.')
       : LIVE.includes(mission.status) ? t('살아 있는 목표가 있어서 지금은 고를 수 없어.')
         : !s?.goalMode ? t('목표 모드가 꺼져 있어서 지금은 고를 수 없어. 켜면 고를 수 있어.') : '';
-  const chip = m.status === 'used' ? [t('골랐어'), ' ok'] : m.status === 'closed' ? [t('닫음'), ''] : [t('고르기 기다림'), ' warn'];
+  const chip = m.status === 'used' ? [m.used?.auto ? t('스스로 이어 가기가 가져감') : t('골랐어'), ' ok'] : m.status === 'closed' ? [t('닫음'), ''] : [t('고르기 기다림'), ' warn'];
+  // 고른 제안: 사용자가 고른 하나(itemId), 또는 스스로 이어 가기가 한 목표로 묶어 가져간 전부(itemIds, 결정 0045)
+  const picked = (x) => m.used?.itemId === x.id || !!m.used?.itemIds?.includes(x.id);
   return html`<div class="msg proposal"><div class="hire goal-card next-card" role="group" aria-label=${t('다음 일 제안')}>
     <div class="hire-head"><b>🧭 ${t('다음 일 제안')}</b><span class=${`chip${chip[1]}`}>${chip[0]}</span>
       <span class="small muted">${t('완주 보고 재료에서 코드가 골랐어 · AI 호출 없음')}</span></div>
@@ -612,11 +614,12 @@ export function NextCard({ m }) {
     ${m.local && html`<div class="small muted">${t('내 PC 모델만 받은 목표에서 나온 제안이야. 내 PC 모델만으로 짠 팀에서만 새 목표로 고를 수 있어.')}</div>`}
     ${why && html`<div class="notice" role="status">${why}</div>`}
     <ul class="next-list" aria-label=${t('다음 일 제안')}>
-      ${items.map((x) => html`<li class=${`research-q${m.used?.itemId === x.id ? ' picked' : ''}`}>
+      ${m.used?.auto && html`<div class="small muted">${t('스스로 이어 가기가 이 제안 전부를 한 목표로 묶어 사용자 확인 없이 시작했어(코드가 씀 · AI 호출 없음).')}</div>`}
+      ${items.map((x) => html`<li class=${`research-q${picked(x) ? ' picked' : ''}`}>
         <div class="small"><b>${NEXT_KIND()[x.kind] || x.kind}${x.ref ? ` ${x.ref}` : ''}</b>${x.kind === 'criterion' ? ` · ${verdictWord(t, x.status)}` : x.kind === 'card' ? ` · ${x.status === 'blocked' ? t('막힘') : t('구멍')}` : ''}
           ${x.by === 'agent' ? html` <span class="chip">${t('에이전트가 씀')}</span>` : html` <span class="chip ok">${t('사용자가 확인한 기준')}</span>`}
           ${x.warn ? html` <span class="chip warn" title=${t('지시처럼 보이는 글이 있어. 고르기 전에 잘 읽어 봐.')}>⚠ ${t('지시처럼 보이는 글')}</span>` : ''}
-          ${m.used?.itemId === x.id ? html` <span class="chip ok">${t('고른 제안')}</span>` : ''}</div>
+          ${picked(x) ? html` <span class="chip ok">${t('고른 제안')}</span>` : ''}</div>
         <div class="small">${x.text}</div>
         ${x.why && html`<div class="small muted">${t('막힌 까닭(에이전트가 씀)')}: ${x.why}</div>`}
         ${m.status === 'open' && html`<div class="hire-acts"><button type="button" class="btn sm" disabled=${busy || !!why} onClick=${() => send({ action: 'goal', itemId: x.id })}>${t('이걸로 새 목표')}</button></div>`}
@@ -686,6 +689,63 @@ export function ForkCard({ m }) {
   </div></div>`;
 }
 
+// ── 스스로 이어 가기(결정 0045) ──
+const AUTO_GOALS = 3; // 서버와 같은 기본값·범위(server/mission.js)
+const AUTO_GOALS_MAX = 10;
+const AUTO_CALLS = 100;
+const AUTO_CALLS_MIN = 10;
+const AUTO_CALLS_MAX = 1000;
+const inRange = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+const FROM_WORD = () => ({ user: t('처음 목표(사용자 확인)'), left: t('못 채운 것에서(코드가 씀)'), find: t('진행자가 찾은 후보(에이전트가 씀)') });
+// 묶음에서 지금까지 쓴 호출: 끝난 목표들은 서버가 used 에 더했다. 살아 있는 목표는 그 목표가 쓴 것(처음 목표면 다음 목표 찾기 몫만)을 더해 보인다
+const chainUsed = (ch, m) => ch.used + (m?.chain?.id === ch.id && LIVE.includes(m.status) ? (m.chain.n > 0 ? m.calls?.used || 0 : m.autoFind?.calls || 0) : 0);
+// 진행 중 줄: "스스로 이어 가는 중 (n/max)"과 묶음 호출, "이어 가기 끄기" 단추. 끈 뒤·끝난 뒤에는 그 상태 한 줄
+export function ChainLine({ s, m }) {
+  const ch = s?.autoChain;
+  const [busy, setBusy] = useState(false);
+  if (!ch || !m?.chain || m.chain.id !== ch.id) return null;
+  const off = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await post(`/api/sessions/${s.id}/mission/auto-off`, { chainId: ch.id }); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const calls = t('묶음 호출 {used}/{cap}번', { used: chainUsed(ch, m), cap: ch.cap });
+  if (ch.status === 'on') {
+    return html`<div class="goal-sec goal-chain" role="status">
+      <div class="small"><span class="chip accent">🔁 ${t('스스로 이어 가는 중 ({n}/{max})', { n: ch.n, max: ch.max })}</span> <span class="muted">${calls}</span></div>
+      <div class="small muted">${t('이 목표가 통과·받아들임으로 끝나면 다음 목표를 확인 없이 시작해. 멈추려면 중지하거나 이어 가기를 꺼.')}</div>
+      <div class="hire-acts"><button type="button" class="btn sm" disabled=${busy} onClick=${off}>${t('이어 가기 끄기')}</button></div>
+    </div>`;
+  }
+  if (ch.status === 'off') return html`<div class="small muted goal-chain" role="status">🔁 ${t('이어 가기를 껐어. 지금 목표는 끝까지 가고, 그 뒤에는 이어 가지 않아.')} · ${calls}</div>`;
+  return html`<div class="small muted goal-chain" role="status">🔁 ${t('스스로 이어 가기 끝: {text}', { text: ch.stop?.text || '' })}
+    ${ch.reportMsgId && html` <button type="button" class="btn ghost sm" onClick=${() => jump(ch.reportMsgId)}>${t('묶음 보고 보기')}</button>`}</div>`;
+}
+// 묶음 보고 카드(kind 'chain'): 이어 간 목표 목록과 각 결과·호출, 멈춘 까닭(코드가 씀). "할 일 없음"의 까닭은 진행자가 쓴 글이라 따로 표시한다
+export function ChainCard({ m }) {
+  const s = state.sessionData[state.route.id];
+  const cardOf = (id) => (s?.messages || []).find((x) => x.role === 'proposal' && x.kind === 'goal' && x.missionId === id);
+  return html`<div class="msg proposal"><div class="hire goal-card chain-card" role="group" aria-label=${t('스스로 이어 가기 보고')}>
+    <div class="hire-head"><b>🔁 ${t('스스로 이어 가기 보고')}</b><span class="chip">${t('이어 간 목표 {n}/{max}개', { n: m.n, max: m.max })}</span>
+      <span class="small muted">${t('묶음 호출 {used}/{cap}번', { used: m.used, cap: m.cap })} · ${t('코드가 씀')}</span></div>
+    <ol class="chain-list" aria-label=${t('이어 간 목표')}>
+      ${(m.goals || []).map((g) => {
+        const [label, cls] = g.end ? missionChip(g.end) : [t('진행 중'), ' accent'];
+        const c = cardOf(g.missionId);
+        return html`<li class="research-q">
+          <div class="small"><b>${g.n === 0 ? t('처음 목표') : t('{n}번째 이어 간 목표', { n: g.n })}</b> · ${FROM_WORD()[g.from] || g.from} <span class=${`chip${cls}`}>${label}</span> <span class="muted">${t('호출 {n}번', { n: g.calls || 0 })}</span></div>
+          <div class="small">${g.goal}</div>
+          ${c && html`<button type="button" class="btn ghost sm" onClick=${() => jump(c.id)}>${t('그 목표 카드로 가기')}</button>`}
+        </li>`;
+      })}
+    </ol>
+    <div class="notice" role="status"><b>${t('멈춘 까닭')}</b> · ${m.stop?.text || ''}</div>
+    ${m.stop?.agentWhy && html`<div class="small muted">${t('진행자가 쓴 까닭(에이전트가 씀)')}: ${m.stop.agentWhy}</div>`}
+    <div class="small muted">${t('묶음 호출은 처음 목표 뒤에 쓴 호출(다음 목표 찾기와 이어 간 목표들)이야. 목표마다의 호출 상한·구독 한도 상한은 따로 그대로 물어.')}</div>
+  </div></div>`;
+}
+
 // ── 목표 카드 ──
 export function GoalCard({ m }) {
   const sid = state.route.id;
@@ -704,6 +764,7 @@ export function GoalCard({ m }) {
   const [forkSel, setForkSel] = useState(null); // 사용자가 고른 두 갈래 값(결정 0031. 없으면 카드의 기본값 = 팀 설정)
   const [crossShown, setCrossShown] = useState(null); // 교차 검수의 둘째 검수자가 어긋났을 때 서버가 준 지금 값(결정 0032)
   const [crossSel, setCrossSel] = useState(null); // 사용자가 고친 교차 검수 스위치(없으면 카드의 기본값: 팀 설정)
+  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS) }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
   const goalIn = useRef(null);
   const editBtn = useRef(null);
   const editing = !!edit;
@@ -718,8 +779,11 @@ export function GoalCard({ m }) {
     const [label, cls] = mission ? missionChip(mission.status) : [t('지난 목표'), ''];
     const left = mission ? (mission.criteria || []).filter((c) => c.status !== 'pass').length : 0;
     return html`<div class="msg proposal"><div class="hire goal-card" role="group" aria-label=${t('목표 카드')}>
-      <div class="hire-head"><b>🎯 ${t('목표 카드')}</b><span class="chip ok">${t('사용자 확인')}</span>${m.edited && html`<span class="chip">${t('고쳐서 확인')}</span>`}<span class=${`chip${cls}`}>${label}</span></div>
+      <div class="hire-head"><b>🎯 ${t('목표 카드')}</b>${m.autoStarted ? html`<span class="chip warn" title=${t('스스로 이어 가기가 사용자 확인 없이 시작한 목표야.')}>🔁 ${t('스스로 이어 감 {n}/{max} · 확인 없이 시작', { n: m.autoStarted.n, max: m.autoStarted.max })}</span>` : html`<span class="chip ok">${t('사용자 확인')}</span>`}${m.edited && html`<span class="chip">${t('고쳐서 확인')}</span>`}<span class=${`chip${cls}`}>${label}</span></div>
+      ${m.autoStarted && html`<div class="small muted">${m.autoOf?.src === 'find' ? t('진행자가 다음 목표 찾기에서 낸 후보야(에이전트가 씀). 범위 밖·사용자가 정할 것·바뀌면 안 되는 것은 처음 목표 카드에서 물려받았어.') : t('앞 목표의 못 채운 것으로 코드가 잡은 목표야(AI 호출 없음). 범위 밖·사용자가 정할 것·바뀌면 안 되는 것은 처음 목표 카드에서 물려받았어.')}</div>`}
       <${CardBody} v=${v} />
+      ${m.autoChosen && html`<div class="small muted">${t('스스로 이어 가기 켬: 최대 {n}개 · 묶음 전체 호출 상한 {c}번', { n: m.autoChosen.goals, c: m.autoChosen.calls })}</div>`}
+      ${mission && html`<${ChainLine} s=${s} m=${mission} />`}
       ${mission && 'reviewerId' in mission && mission.status !== 'unreviewed' && html`<div class="small muted">${mission.reviewerId ? t('검수: {name}이(가) 기준마다 판정해.', { name: agentById(mission.reviewerId)?.name || mission.reviewerId }) : t('검수할 다른 팀원이 없어서 판정 없이 끝나고 네게 물어.')}${mission.dropped?.length ? ` · ${t('기준 판정으로 대신해서 건너뛰는 단계: {labels}', { labels: mission.dropped.join(', ') })}` : ''}</div>`}
       ${m.prepChosen && html`<div class="small muted">${prepWords(m.prepChosen)}</div>`}
       ${m.workChosen && html`<div class="small muted">${m.workChosen === 'cards' ? t('일 카드로 나눠 해.') : t('팀 단계표대로 해.')}</div>`}
@@ -787,12 +851,17 @@ export function GoalCard({ m }) {
   const estPick = { work: work === 'cards' ? 'cards' : 'stages', research: !!prep?.research, meeting: !!prep?.meeting, kept, ...(fork ? { fork } : {}), cross: crossOn };
   const seen = est ? sumEstimate(est, estPick) : null;
   const estimate = seen ? { estimate: { min: seen.min, max: seen.max } } : {};
-  const start = () => send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate });
+  // 스스로 이어 가기(결정 0045): 켰을 때만 보낸다(꺼 두면 보내지 않아 지금과 같다). 값이 범위 밖이면 시작 단추를 막는다(서버도 400)
+  const autoGoals = Number(autoSel.goals);
+  const autoCalls = Number(autoSel.calls);
+  const autoBad = autoSel.on && (!inRange(autoGoals, 1, AUTO_GOALS_MAX) || !inRange(autoCalls, AUTO_CALLS_MIN, AUTO_CALLS_MAX));
+  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls } } : {};
+  const start = () => { if (!autoBad) send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate, ...auto }); };
   // 고친 값: 기준 줄과 같은 줄의 확인 방법을 짝지어 빈 기준은 그 확인 방법과 같이 뺀다
   const pairs = edit ? String(edit.criteria).split(/\r?\n/).map((c, i) => [c.trim(), (String(edit.checks || '').split(/\r?\n/)[i] || '').trim()]).filter(([c]) => c) : [];
   const edited = edit && { goal: edit.goal.trim(), criteria: pairs.map((x) => x[0]), checks: pairs.map((x) => x[1]), outOfScope: lines(edit.outOfScope), userDecides: lines(edit.userDecides), keep: lines(edit.keep) };
   const canEdited = !!edited && !!edited.goal && edited.criteria.length > 0;
-  const startEdited = () => { if (canEdited) send('confirm', { missionId: m.missionId, expected: v, edited, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate }); };
+  const startEdited = () => { if (canEdited && !autoBad) send('confirm', { missionId: m.missionId, expected: v, edited, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate, ...auto }); };
   const names = (who) => who.map((w) => agentById(w.id)?.name || w.name || w.id).join(', ');
   const prepLine = pp && html`<div class="goal-sec goal-prep">
     <div class="small muted"><b>${t('조사·회의 먼저')}</b></div>
@@ -849,6 +918,22 @@ export function GoalCard({ m }) {
   // 호출 어림(결정 0019): 조사·회의 체크, 일하는 방식, 남기기를 바꾸면 바로 다시 더한다(옛 카드는 이 칸이 없어 안 보인다). 구독 한도는 받은 기록이 있을 때만
   const estLine = est && html`<${EstimateLine} est=${est} pick=${estPick} ladder=${!!(state.teams || []).find((x) => x.id === s?.teamId)?.ladder} />`;
   const limLine = html`<${LimitLine} providers=${m.providers} ask=${s?.capAsk} />`;
+  // 스스로 이어 가기 줄(결정 0045): 스위치와 이어 갈 목표 수·묶음 전체 호출 상한. 켜면 시작 전 어림에 "최대 N개 × 목표당 상한" 줄
+  const perGoal = seen?.cap || 40;
+  const autoLine = html`<div class="goal-sec goal-auto">
+    <div class="small muted"><b>${t('스스로 이어 가기')}</b></div>
+    <div class="goal-keep small">
+      <${Toggle} checked=${autoSel.on} disabled=${busy} title=${t('스스로 이어 가기')} describedBy=${`auto-why-${m.id}`} onChange=${(on) => setAutoSel({ ...autoSel, on })} />
+      <span id=${`auto-why-${m.id}`}><b>${t('스스로 이어 가기')}</b> — ${t('이 목표가 통과·받아들임으로 끝나면 먼저 못 채운 것을, 없으면 진행자가 읽기 전용으로 한 번 찾은 다음 목표를 사용자 확인 없이 이어서 시작해. 꺼 두면 지금처럼 끝날 때마다 네가 골라.')}</span>
+    </div>
+    ${autoSel.on && html`<div class="row goal-auto-caps" style="gap:12px;flex-wrap:wrap">
+        <label class="small">${t('이어 갈 목표 수 (1~{n})', { n: AUTO_GOALS_MAX })} <input class="input" type="number" min="1" max=${AUTO_GOALS_MAX} step="1" style="width:80px" value=${autoSel.goals} disabled=${busy} onInput=${(e) => setAutoSel({ ...autoSel, goals: e.target.value })} /></label>
+        <label class="small">${t('묶음 전체 호출 상한 ({a}~{b})', { a: AUTO_CALLS_MIN, b: AUTO_CALLS_MAX })} <input class="input" type="number" min=${AUTO_CALLS_MIN} max=${AUTO_CALLS_MAX} step="10" style="width:90px" value=${autoSel.calls} disabled=${busy} onInput=${(e) => setAutoSel({ ...autoSel, calls: e.target.value })} /></label>
+      </div>
+      ${autoBad ? html`<div class="warnbox" role="alert">${t('이어 갈 목표 수는 1~{n}, 묶음 전체 호출 상한은 {a}~{b} 사이 정수로 적어 줘.', { n: AUTO_GOALS_MAX, a: AUTO_CALLS_MIN, b: AUTO_CALLS_MAX })}</div>`
+        : html`<div class="small">${t('이어 가기 최대 {n}개 × 목표당 상한 {cap}번 = 최대 {x}번. 그보다 먼저 묶음 전체 상한 {c}번에 닿으면 멈춰(이 목표의 어림과 따로).', { n: autoGoals, cap: perGoal, x: autoGoals * perGoal, c: autoCalls })}</div>`}
+      <div class="small muted">${t('이어 가는 목표가 시작할 때 대화와 진행 기록에 알려. 언제든 중지하거나 "이어 가기 끄기"로 멈출 수 있어. 멈춤·실패·중지로 끝나거나, 제안에 지시처럼 보이는 글(⚠)이 있거나, 진행자가 할 일이 없다고 하면 이어 가지 않고 보고해. 구독 한도 % 상한은 지금처럼 물어.')}</div>`}
+  </div>`;
   const openEdit = () => setEdit({ goal: v.goal, criteria: v.criteria.join('\n'), checks: checksOf(v).join('\n'), outOfScope: v.outOfScope.join('\n'), userDecides: v.userDecides.join('\n'), keep: (v.keep || []).join('\n') });
   const closeEdit = () => { setEdit(null); setTimeout(() => editBtn.current?.focus(), 0); };
   const cancel = () => send('cancel', { missionId: m.missionId });
@@ -862,7 +947,10 @@ export function GoalCard({ m }) {
     onInput=${(e) => setEdit({ ...edit, [key]: e.target.value })} onKeyDown=${(e) => onKey(e)}></textarea></label>`;
   return html`<div class="msg proposal"><div class="hire goal-card" role="group" aria-label=${t('목표 카드')}>
     <div class="hire-head"><b>🎯 ${t('목표 카드')}</b><span class="chip warn">${t('사용자 확인 전')}</span>
-      <span class="small muted">${m.from === 'next' ? t('다음 일 제안에서 코드가 채운 초안이야(AI 호출 없음). 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.') : t('{name}이(가) 쓴 초안이야. 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.', { name: lead?.name || t('진행자') })}</span></div>
+      <span class="small muted">${m.from === 'next' ? t('다음 일 제안에서 코드가 채운 초안이야(AI 호출 없음). 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.')
+        : m.from === 'auto' ? t('스스로 이어 가기가 잡았지만 시작하지 못한 초안이야. 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.')
+          : t('{name}이(가) 쓴 초안이야. 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.', { name: lead?.name || t('진행자') })}</span></div>
+    ${m.from === 'auto' && html`<div class="small muted">${m.autoOf?.src === 'find' ? t('진행자가 다음 목표 찾기에서 낸 후보야(에이전트가 씀). 읽고 고쳐서 시작해도 돼.') : t('앞 목표의 못 채운 것으로 코드가 잡은 목표야(AI 호출 없음).')}</div>`}
     ${m.from === 'next' && html`<div class="small muted">${t('지난 목표의 완주 보고에서 고른 제안이야. 목표·기준은 에이전트가 쓴 글에서 왔을 수 있으니 읽고 고쳐서 시작해도 돼.')}${!v.criteria.length ? ` ${t('이 제안에는 확인할 수 있는 기준이 없어서 비워 뒀어. "고쳐서 시작"으로 기준을 적어 줘.')}` : ''}</div>`}
     ${m.fallback && html`<div class="warnbox" role="note">${t('진행자 답에서 목표 카드를 읽지 못해서 요청 글로 만들었어. 기준을 직접 적어 줘.')}</div>`}
     ${m.warn && html`<div class="warnbox" role="note">⚠ ${m.from === 'next' ? t('제안 글에 걱정되는 부분이 있어. 확인하기 전에 잘 읽어 봐.') : t('진행자가 쓴 초안에 걱정되는 부분이 있어. 확인하기 전에 잘 읽어 봐.')} ${m.warn}</div>`}
@@ -883,14 +971,15 @@ export function GoalCard({ m }) {
         ${prepLine}
         ${forkLine}
         ${estLine}
+        ${autoLine}
         ${limLine}
         <div class="hire-acts">
-          <button class="btn primary sm" disabled=${busy || !canEdited} onClick=${startEdited}>${t('이 내용으로 시작')}</button>
+          <button class="btn primary sm" disabled=${busy || !canEdited || autoBad} onClick=${startEdited}>${t('이 내용으로 시작')}</button>
           <button class="btn sm" disabled=${busy} onClick=${closeEdit}>${t('고치기 취소')}</button>
         </div>
-      </div>` : html`<${CardBody} v=${v} />${workLine}${reviewLine}${prepLine}${forkLine}${estLine}${limLine}`}
+      </div>` : html`<${CardBody} v=${v} />${workLine}${reviewLine}${prepLine}${forkLine}${estLine}${autoLine}${limLine}`}
     ${!editing && html`<div class="hire-acts">
-      <button class="btn primary sm" disabled=${busy || stale || !v.goal || !v.criteria.length} onClick=${start}>${t('이대로 시작')}</button>
+      <button class="btn primary sm" disabled=${busy || stale || !v.goal || !v.criteria.length || autoBad} onClick=${start}>${t('이대로 시작')}</button>
       <button class="btn sm" ref=${editBtn} disabled=${busy || stale} aria-expanded=${editing ? 'true' : 'false'} onClick=${openEdit}>${t('고쳐서 시작')}</button>
       <span class="grow"></span>
       <button class="btn sm" disabled=${busy} onClick=${cancel}>${t('그만')}</button>
@@ -1171,7 +1260,8 @@ export function MissionLog({ s }) {
   return html`<div>
     <div class="card"><h4>🎯 ${t('목표')} <span class=${`chip${cls}`}>${label}</span></h4>
       <div>${m.goal || html`<span class="muted">${t('(아직 없음)')}</span>`}</div>
-      <div class="small muted" style="margin-top:4px">${m.confirmedAt ? `${t('사용자 확인')}${m.editedByUser ? ` · ${t('고쳐서 확인')}` : ''}` : t('에이전트가 씀 · 사용자 확인 전')}</div>
+      <div class="small muted" style="margin-top:4px">${m.confirmedAt ? (m.chain?.n > 0 ? t('스스로 이어 가기로 시작 · 사용자 확인 없음') : `${t('사용자 확인')}${m.editedByUser ? ` · ${t('고쳐서 확인')}` : ''}`) : t('에이전트가 씀 · 사용자 확인 전')}</div>
+      <${ChainLine} s=${s} m=${m} />
       ${m.confirmedAt > 0 && 'reviewerId' in m && html`<div class="small muted">${m.reviewerId ? t('검수: {name}이(가) 기준마다 판정해.', { name: agentById(m.reviewerId)?.name || m.reviewerId }) : t('검수할 다른 팀원이 없어서 판정 없이 끝나고 네게 물어.')}</div>`}
       ${m.confirmedAt > 0 && m.cross?.secondId && html`<div class="small muted">${t('교차 검수: {name}이(가) 레드팀으로 따로 판정해.', { name: agentById(m.cross.secondId)?.name || m.cross.secondId })}</div>`}
       ${m.confirmedAt > 0 && m.prep && html`<div class="small muted">${prepWords(m.prep)}</div>`}

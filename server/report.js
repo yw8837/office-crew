@@ -41,7 +41,7 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     // 이 목표의 실행에서 고른 답이라 표시 없는 답은 일 단계. 팀 초안·인수인계 메모는 목표 실행에 생기지 않는다(생겨도 일 단계로 센다)
     const k = answerKind(x, { goal: true });
     // 교차 검수의 둘째 검수(결정 0032)·갈래 요약·진행자 답(결정 0031)·진행자 정리(결정 0025 개정)는 있을 때만 칸을 만든다(옛 보고·그런 답이 없는 보고의 모양은 그대로)
-    const key = k in answers || k === 'cross' || k === 'fork' || k === 'lead' || k === 'sum' ? k : 'work';
+    const key = k in answers || k === 'cross' || k === 'fork' || k === 'lead' || k === 'sum' || k === 'find' ? k : 'work';
     answers[key] = (answers[key] || 0) + 1;
     if (x.status !== 'done') answerFails++;
   }

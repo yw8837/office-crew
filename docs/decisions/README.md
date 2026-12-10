@@ -19,7 +19,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0011](0011-meetings-pause-for-research.md) | A meeting turn can ask a question, and the team's researcher looks it up once | Accepted |
 | [0012](0012-claude-usage-counts-the-whole-tree.md) | Claude usage counts sub-agents and is not counted twice in a continued conversation | Accepted |
 | [0013](0013-agents-keep-role-notes.md) | Agents keep short role notes, and only what the user accepts goes into their work | Accepted (revised by 0023) |
-| [0014](0014-goal-mode-confirmed-goal-card.md) | Goal mode turns a request into a goal card the user confirms, and only the confirmed values become instructions | Accepted |
+| [0014](0014-goal-mode-confirmed-goal-card.md) | Goal mode turns a request into a goal card the user confirms, and only the confirmed values become instructions | Accepted (revised 2026-12-10 with 0045) |
 | [0015](0015-goal-mode-fresh-review.md) | Goal mode checks each confirmed criterion with a fresh reviewer, returns the work once, then asks | Replaced by 0032 |
 | [0016](0016-goal-mode-continue-a-cut-goal.md) | A goal cut off by closing the app continues from where it stopped, only when the user asks | Accepted (revised 2026-12-07) |
 | [0017](0017-goal-mode-research-and-meeting-first.md) | Goal mode researches and holds a meeting before the work, every turn in a new conversation | Accepted (revised by 0026; see also 0031: two options after a goal meeting) |
@@ -48,3 +48,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0040](0040-live-view-of-the-real-browser.md) | In the real browser mode the browser opens a local debugging port for the call, and the browser tab shows its screencast while someone watches (a setting, on by default; never for agents on Auto decide or Allow all; changes 0034 point 3) | Accepted |
 | [0041](0041-speed-bench-and-asset-caching.md) | Speed is measured with a synthetic bench (no AI); app files are cached by a version tag and preloaded, the session list redraws only changed rows, the running dot animates on the compositor, and large sessions save less often while streaming | Accepted |
 | [0042](0042-next-step-suggestions.md) | A finished goal suggests next steps in code from its own report (no AI call), and picking one only fills a goal card the user still confirms | Accepted |
+| [0045](0045-auto-continue-goals.md) | A goal card switch (off by default) lets the team start the next goal without confirmation, first from what was left unmet (in code), else from one read-only chair candidate, until a goal count or a chain call cap; any doubt stops it with a report (revises 0014) | Accepted |

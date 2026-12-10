@@ -231,7 +231,7 @@ export function reportText(r, { missionId = '', beforeSum = false } = {}) {
     `${tr('종류별 답 수')}: ${answerRows(tr, a).map(([k, name]) => `${name} ${a[k] || 0}`).join(' · ')}${r.answerFails ? ` ${tr('(오류·중지로 끝난 답 {n}개 포함)', { n: r.answerFails })}` : ''}`,
     ...(beforeSum ? [tr('(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)')] : []),
     `${tr('기준별 결과')}:`,
-    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
+    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${c.changed === 'added' ? ` (${tr('사용자가 더함')})` : c.changed === 'edited' ? ` (${tr('사용자가 고침')})` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
     ...(r.removed || []).map((c) => `- ${c.id} ${tr('사용자가 뺌')}: ${cut(c.text, 300)}`), // 도는 중에 사용자가 뺀 기준(결정 0014 개정)
   ];
   const u = unverifiedLines(tr, r);

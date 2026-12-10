@@ -3676,5 +3676,7 @@ export default {
   "바꾼 기준 순서를 이 차례부터 써.": "The changed order of the criteria applies from this turn.",
   "바꾼 합격 기준을 이 차례부터 써({what}). 고친 기준·더한 기준은 다시 판정해. 남은 호출 {left}/{cap}번.": "The changed acceptance criteria apply from this turn ({what}). Edited and added criteria will be checked again. Calls left: {left}/{cap}.",
   "바꾼 합격 기준을 이 차례부터 써({what}). 남은 호출 {left}/{cap}번.": "The changed acceptance criteria apply from this turn ({what}). Calls left: {left}/{cap}.",
+  "기준 {id} 빼기": "Remove criterion {id}",
+  "목표를 멈추는 중이라 기준을 바꿀 수 없어.": "The goal is stopping, so the criteria can't be changed.",
   "다음 차례가 오기 전에 목표가 끝나서 바꾼 기준은 반영하지 못했어({what}).": "The goal ended before the next turn, so the changed criteria weren't applied ({what}).",
 };

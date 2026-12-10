@@ -120,6 +120,9 @@ export function ResearchCard({ m }) {
   </div></div>`;
 }
 
+// 기준 줄의 번호: 기준 id 가 순서 번호(c1, c2, …)와 어긋나면(도중에 빼거나 더함, 결정 0014 개정) 판정·보고와 같은 id(c3)로, 아니면 지금처럼 1. 2.
+const critNo = (list, c, i) => (list.some((x, k) => x.id && x.id !== `c${k + 1}`) ? c.id : i + 1);
+
 // 기준 한 줄: 칩, 기준(사용자 확인), 근거(에이전트가 씀)
 // 교차 검수(결정 0032)의 표시: 한 명만 본 기준, 판정 카드에서 사용자가 정한 것(사유는 사용자 글)
 const PICK = () => ({ fix: t('불합격으로 고치기'), fold: t('합격으로 접기'), hold: t('보류') });
@@ -545,7 +548,7 @@ export function ReportCard({ m }) {
         <div class="small">${raisedWords(t, m.raised)}</div>
         <div class="small muted">${t('카드 기록에서 코드가 모았어(넘기기는 질문 창에서 고른 것).')}</div></div>`}
       <div class="goal-sec"><div class="small muted"><b>${t('기준별 최종 판정')}</b></div>
-        ${crit.length ? html`<div class="crit-table" role="list" aria-label=${t('기준별 최종 판정')}>${crit.map((c, i) => html`<${CritRow} c=${c} n=${i + 1} />`)}</div>` : html`<div class="small muted">${t('없음')}</div>`}
+        ${crit.length ? html`<div class="crit-table" role="list" aria-label=${t('기준별 최종 판정')}>${crit.map((c, i) => html`<${CritRow} c=${c} n=${critNo(crit, c, i)} />`)}</div>` : html`<div class="small muted">${t('없음')}</div>`}
         ${m.removed?.length > 0 && html`<div class="small muted" style="margin-top:4px"><b>${t('사용자가 뺀 기준')}</b> · ${t('판정에서 빠졌어')}</div>
           <ul class="small">${m.removed.map((c) => html`<li>${c.id} <span class="chip">${t('사용자가 뺌')}</span> ${c.text}</li>`)}</ul>`}</div>
       ${m.cards?.length > 0 && html`<div class="goal-sec"><div class="small muted"><b>${t('일 카드')}</b> · ${t('카드 {n}장', { n: m.cards.length })}</div>
@@ -1145,7 +1148,7 @@ function CritBox({ s, m }) {
   };
   const left = Math.max(0, (m.calls?.cap ?? 0) - (m.calls?.used ?? 0));
   return html`<div style="margin-top:6px">
-    ${pend && !rows && html`<div class="notice" role="status">
+    ${can && pend && !rows && html`<div class="notice" role="status">
       <div><b>${t('바꾼 기준 · 다음 차례부터 적용')}</b> <span class="small muted">${t('지금 차례는 그대로 끝나.')}</span></div>
       <ul class="small">${pend.list.map((c) => html`<li>${c.id}. ${c.text}${c.check ? html` <span class="muted">· ${t('확인 방법')}: ${c.check}</span>` : ''}</li>`)}</ul>
       ${pend.extra > 0 && html`<div class="small muted">${t('바꾼 기준을 다시 판정하려면 되돌림 한 번(약 {n}번 호출)이 더 들 수 있어. 남은 호출 {left}/{cap}번.', { n: pend.extra, left, cap: m.calls?.cap ?? 0 })}${left < pend.extra ? ` ${t('남은 호출이 모자라면 상한에서 다시 물어.')}` : ''}</div>`}
@@ -1160,7 +1163,7 @@ function CritBox({ s, m }) {
             <input class="input" value=${r.check} maxlength="200" disabled=${busy} aria-label=${t('확인 방법 ({id})', { id: r.id || t('새 기준') })} placeholder=${t('확인 방법 (없으면 비워 둬)')}
               onInput=${(e) => set(k, 'check', e.target.value)} onKeyDown=${onKey} />
           </div>
-          <button type="button" class="btn ghost sm" disabled=${busy} onClick=${() => setRows(rows.filter((_, j) => j !== k))}>${t('빼기')}</button>
+          <button type="button" class="btn ghost sm" disabled=${busy} aria-label=${t('기준 {id} 빼기', { id: r.id || t('새 기준') })} onClick=${() => setRows(rows.filter((_, j) => j !== k))}>${t('빼기')}</button>
         </div>`)}
         <div class="row" style="gap:6px"><button type="button" class="btn sm" disabled=${busy || rows.length >= CRIT_COUNT} onClick=${() => setRows([...rows, { id: '', text: '', check: '' }])}>${t('기준 더하기')}</button>
           <span class="small muted">${t('기준 {n}개', { n: filled.length })} · ${t('{n}개까지', { n: CRIT_COUNT })}</span></div>
@@ -1209,7 +1212,7 @@ export function MissionLog({ s }) {
       })()}
       ${m.calls && html`<div class="stat"><span>${t('호출')}</span><span>${m.calls.used} / ${m.calls.cap}</span></div>`}
       ${m.criteria?.length > 0 && html`<div style="margin-top:8px" class="crit-table" role="list" aria-label=${t('합격 기준')}>
-        ${m.criteria.map((c, i) => html`<${CritRow} c=${c} n=${i + 1} />`)}
+        ${m.criteria.map((c, i) => html`<${CritRow} c=${c} n=${critNo(m.criteria, c, i)} />`)}
       </div>`}
       ${m.confirmedAt > 0 && html`<${CritBox} s=${s} m=${m} />`}
       ${m.mustKeep?.length > 0 && html`<div class="small muted" style="margin-top:6px"><b>${t('바뀌면 안 되는 것')}</b> · ${t('사용자 확인')}<ul>${m.mustKeep.map((x) => html`<li>${x}</li>`)}</ul></div>`}

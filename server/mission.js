@@ -199,7 +199,7 @@ export function critWords(d) {
     .filter(Boolean).join(' · ') || tr('순서만 바꿈');
 }
 // 대기 중인 바꿈을 목표의 기준에 반영한다(다음 차례 경계에서). 그대로인 기준은 판정·근거를 그대로 두고, 고친 기준·더한 기준은 다시 판정 대상(open, 근거·표시 지움,
-// changed 'edited'|'added', 고치기 전 판정 was). 뺀 기준은 판정에서 빠지고 removed 에 남는다(완주 보고의 "사용자가 뺌"). 대기가 없으면 null, 있으면 차이(critDiff)
+// changed 'edited'|'added'). 뺀 기준은 판정에서 빠지고 removed 에 남는다(완주 보고의 "사용자가 뺌"). 대기가 없으면 null, 있으면 차이(critDiff)
 export function applyCritEdit(m, now = Date.now()) {
   const e = m?.critEdit;
   if (!e || !Array.isArray(e.list)) return null;
@@ -209,7 +209,7 @@ export function applyCritEdit(m, now = Date.now()) {
   m.criteria = e.list.map((c) => {
     const o = old.get(c.id);
     if (o && critKey(o) === critKey(c)) return o;
-    return { id: c.id, text: c.text, status: 'open', evidence: '', ...(c.check ? { check: c.check } : {}), changed: o ? 'edited' : 'added', ...(o && ['pass', 'fail', 'unknown'].includes(o.status) ? { was: o.status } : {}) };
+    return { id: c.id, text: c.text, status: 'open', evidence: '', ...(c.check ? { check: c.check } : {}), changed: o ? 'edited' : 'added' };
   });
   if (d.removed.length) m.removed = [...(m.removed || []), ...d.removed.map((c) => ({ id: c.id, text: c.text, status: old.get(c.id)?.status || 'open', at: now }))].slice(-REMOVED_MAX);
   const touched = new Set([...d.edited, ...d.removed].map((c) => c.id));
@@ -219,9 +219,11 @@ export function applyCritEdit(m, now = Date.now()) {
 // 다음 차례 프롬프트에 넣는 알림(바꾼 차례의 첫 단계만): 사용자가 바꾼 기준을 무작위 표식 안에(사용자가 바꿈 표시, < > 는 전각). 지금 기준은 위의 확정 블록
 export function critChangePrompt(d, mark = randomBytes(4).toString('hex')) {
   const w = (s) => String(s ?? '').replace(/</g, '＜').replace(/>/g, '＞');
+  const how = (c) => (c.check ? `
+  ${tr('확인 방법')}: ${w(c.check)}` : '');
   const rows = [
-    ...(d?.added || []).map((c) => `- ${tr('더함')} ${c.id}: ${w(c.text)}`),
-    ...(d?.edited || []).map((c) => `- ${tr('고침')} ${c.id}: ${w(c.text)}`),
+    ...(d?.added || []).map((c) => `- ${tr('더함')} ${c.id}: ${w(c.text)}${how(c)}`),
+    ...(d?.edited || []).map((c) => `- ${tr('고침')} ${c.id}: ${w(c.text)}${how(c)}`),
     ...(d?.removed || []).map((c) => `- ${tr('뺌')} ${c.id}: ${w(c.text)}`),
   ];
   return `${tr('[합격 기준이 바뀜 — 사용자가 바꿈]')}\n${tr('아래 "기준 {mark}" 표시 사이는 목표가 도는 중에 사용자가 바꾼 합격 기준이야. 위 확정 블록의 기준이 지금 기준이야: 고친 기준과 더한 기준은 다시 판정받고, 뺀 기준은 더 채우지 않아도 돼.', { mark })}\n--- ${tr('기준 {mark} 시작', { mark })} ---\n${rows.join('\n')}\n--- ${tr('기준 {mark} 끝', { mark })} ---`;

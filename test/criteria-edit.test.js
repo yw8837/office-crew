@@ -3,10 +3,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
 import { critView, cleanCritList, critIds, critDiff, applyCritEdit, critChangePrompt, critMerge, critWords, REMOVED_MAX, CRIT_COUNT } from '../server/mission.js';
 import { buildReport, reportText } from '../server/report.js';
-import { startTestApp, promptBody } from './helpers.js';
+import { startTestApp, promptBody, freePort } from './helpers.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 let t = null;
@@ -88,7 +90,7 @@ test('1. 순수 함수: 다듬기·번호·차이·반영(통과한 기준을 �
   const d = applyCritEdit(m, 1234);
   assert.ok(!('critEdit' in m));
   assert.equal(m.criteria[0], keep, '그대로인 기준은 판정·근거 그대로');
-  assert.deepEqual(m.criteria[1], { id: 'c2', text: '고친 것 <b>', status: 'open', evidence: '', changed: 'edited', was: 'pass' }, '통과한 기준을 고치면 다시 판정 대상');
+  assert.deepEqual(m.criteria[1], { id: 'c2', text: '고친 것 <b>', status: 'open', evidence: '', changed: 'edited' }, '통과한 기준을 고치면 다시 판정 대상');
   assert.deepEqual(m.criteria[2], { id: 'c4', text: '더한 것', status: 'open', evidence: '', check: '새 확인', changed: 'added' });
   assert.deepEqual(m.removed, [{ id: 'c3', text: '뺄 것', status: 'fail', at: 1234 }]);
   assert.deepEqual(m.repeatFail, ['c1'], '고치거나 뺀 기준은 연속 불합격에서 빠진다');
@@ -96,7 +98,7 @@ test('1. 순수 함수: 다듬기·번호·차이·반영(통과한 기준을 �
   // 알림 프롬프트: 머리·설명·표식 안의 바뀐 줄(< > 는 전각)
   const p = critChangePrompt(d, 'abcd1234');
   assert.ok(p.startsWith('[합격 기준이 바뀜 — 사용자가 바꿈]\n'), p);
-  assert.ok(p.includes('--- 기준 abcd1234 시작 ---\n- 더함 c4: 더한 것\n- 고침 c2: 고친 것 ＜b＞\n- 뺌 c3: 뺄 것\n--- 기준 abcd1234 끝 ---'), p);
+  assert.ok(p.includes('--- 기준 abcd1234 시작 ---\n- 더함 c4: 더한 것\n  확인 방법: 새 확인\n- 고침 c2: 고친 것 ＜b＞\n- 뺌 c3: 뺄 것\n--- 기준 abcd1234 끝 ---'), p);
   assert.ok(p.includes('고친 기준과 더한 기준은 다시 판정받고, 뺀 기준은 더 채우지 않아도 돼.'));
   // 알림 합치기: 같은 기준은 뒤 것만
   const a1 = { added: [{ id: 'c4', text: 'x' }], edited: [{ id: 'c2', text: 'y' }], removed: [] };
@@ -114,6 +116,7 @@ test('1. 순수 함수: 다듬기·번호·차이·반영(통과한 기준을 �
   assert.deepEqual(r.removed, [{ id: 'c3', text: '뺄 것' }]);
   assert.deepEqual(r.criteria.map((c) => c.changed || ''), ['', 'edited', 'added']);
   assert.ok(reportText(r).includes('- c3 사용자가 뺌: 뺄 것'), reportText(r));
+  assert.ok(/^- c2 [^:\n]+ \(사용자가 고침\): 고친 것 <b>$/m.test(reportText(r)) && /^- c4 [^:\n]+ \(사용자가 더함\): 더한 것$/m.test(reportText(r)), reportText(r));
   assert.ok(!('removed' in buildReport({ m: { id: 'g2', goal: '목표', status: 'done', criteria: [], calls: { used: 1, cap: 40 }, log: [] }, messages: [], runs: [], now: 10 })), '뺀 기준이 없으면 칸도 없다');
 });
 
@@ -161,19 +164,22 @@ test('2. 단계표: 판정 뒤 묻는 동안 통과한 기준을 고치고 더�
   assert.equal((await ctl(sid, 'more')).json.ok, true);
   await waitAsk(sid, 3);
   m = S(sid).mission;
-  assert.deepEqual(m.criteria.map((c) => [c.id, c.status, c.changed || '', c.was || '']), [['c1', 'fail', '', ''], ['c2', 'pass', 'edited', 'pass'], ['c3', 'pass', 'added', '']]);
+  assert.deepEqual(m.criteria.map((c) => [c.id, c.status, c.changed || '']), [['c1', 'fail', ''], ['c2', 'pass', 'edited'], ['c3', 'pass', 'added']]);
   assert.ok(m.log.some((x) => x.kind === 'criteria' && !x.by && x.text.startsWith('바꾼 합격 기준을 이 차례부터 써(더함 c3 · 고침 c2)')), JSON.stringify(m.log.map((x) => x.text)));
   const told = prompts(fromMore).filter((p) => p.includes('[합격 기준이 바뀜 — 사용자가 바꿈]'));
   assert.equal(told.length, 1, '바뀐 뒤 첫 단계에만 알린다');
   assert.ok(told[0].includes('- 더함 c3: 더한 기준 3') && told[0].includes('- 고침 c2: 고친 기준 2'), told[0]);
   assert.equal(outside(told[0], '- 더함 c3:'), 0, '바뀐 줄은 표식 안에');
   assert.ok(told[0].includes('[확정된 목표와 합격 기준'), '확정 블록도 새 기준');
+  assert.ok(told[0].includes('- 더함 c3: 더한 기준 3\n  확인 방법: 더한 확인'), '확인 방법도 표식 안에');
+  assert.ok(!('critNotice' in S(sid).mission), '알림은 처음 넣을 때 목표에서 지운다');
   const rv = reviews(from);
   assert.equal(rv.length, 3);
   assert.ok(!rv[1].includes('고친 기준 2') && !rv[1].includes('더한 기준 3'), '대기 중이던 2회차 검수는 옛 기준');
   assert.ok(/^- c2: 고친 기준 2$/m.test(rv[2]) && /^- c3: 더한 기준 3$/m.test(rv[2]), rv[2]);
   // 다시 묻는 동안 걸린 c1 을 빼고 받아들이기 → 받아들이기 전에 반영, 보고에 "사용자가 뺌"
-  assert.equal((await edit(sid, view(sid), view(sid).slice(1))).json.pending, true);
+  const drop = await edit(sid, view(sid), view(sid).slice(1));
+  assert.deepEqual([drop.json.pending, drop.json.extra], [true, 0], '빼기만 하면 다시 판정할 것이 없어 호출 어림 0');
   assert.equal((await ctl(sid, 'accept')).json.ok, true);
   await waitEnd(sid);
   m = S(sid).mission;
@@ -262,4 +268,139 @@ test('4. 일 카드 + 교차 검수: k2 가 도는 동안 바꾸면 k2 는 옛 �
   const rep = report(sid);
   assert.deepEqual(rep.removed, [{ id: 'c2', text: '가짜 기준 2' }]);
   assert.ok(reportText(rep).includes('- c2 사용자가 뺌: 가짜 기준 2'));
+});
+
+test('5. 같은 단계를 두 번 되돌려도 알림은 처음 한 번만. 묻는 동안 바꾸고 그만을 고르면 반영하지 않는다', async () => {
+  await app();
+  const a = await mk('두번정리', '정리');
+  const b = await mk('두번분석', '분석');
+  const tm = await mkTeam('두번바꿈팀', [{ label: '정리', agentIds: [a.id] }, { label: '분석', agentIds: [b.id] }]);
+  const sid = await goal(tm.id, 'REVIEWFAIL2');
+  await waitAsk(sid, 2);
+  assert.equal((await edit(sid, view(sid), [...view(sid), { text: '두 번 기준 3' }])).json.pending, true);
+  const from = mark();
+  assert.equal((await ctl(sid, 'more')).json.ok, true);
+  await waitAsk(sid, 3);
+  const mid = mark();
+  assert.equal((await ctl(sid, 'more')).json.ok, true);
+  await waitAsk(sid, 4);
+  const told = (f) => prompts(f).filter((p) => p.includes('[합격 기준이 바뀜 — 사용자가 바꿈]')).length;
+  assert.equal(told(from), 1, '첫 되돌림에만');
+  assert.equal(told(mid), 0, '같은 단계를 다시 돌 때는 안 넣는다');
+  assert.ok(prompts(mid).some((p) => p.includes('두 번 기준 3')), '확정 블록에는 새 기준이 그대로');
+  // 묻는 동안 c3 을 빼고 그만 → 반영하지 않고 한 줄 남긴다
+  assert.equal((await edit(sid, view(sid), view(sid).slice(0, 2))).json.pending, true);
+  assert.equal((await ctl(sid, 'stop')).json.ok, true);
+  await waitEnd(sid);
+  const m = S(sid).mission;
+  assert.equal(m.status, 'stopped');
+  assert.deepEqual(m.criteria.map((c) => c.id), ['c1', 'c2', 'c3']);
+  assert.ok(!m.removed && !m.critEdit && !m.critNotice);
+  assert.ok(m.log.some((x) => x.text === '다음 차례가 오기 전에 목표가 끝나서 바꾼 기준은 반영하지 못했어(뺌 c3).'), JSON.stringify(m.log.slice(-4).map((x) => x.text)));
+});
+
+// 같은 데이터 폴더로 앱을 따로 띄운다(끊김 흉내. goal-report 시험과 같은 방식)
+async function openApp(home) {
+  const a = createApp({ home, port: 0, detect: false });
+  a.store.settings.lang = 'ko';
+  a.store.settings.mockSpeed = 0.05;
+  const port = await a.listen(await freePort());
+  const api = async (method, p, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'Content-Type': 'application/json', 'X-Office-Token': a.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* 비JSON */ }
+    return { status: r.status, json };
+  };
+  const g = (id) => a.store.getSession(id);
+  return { app: a, api, S: g, idle: (id) => !a.orch.ctx.has(id), ctl: (sid, action) => api('POST', `/api/sessions/${sid}/control`, { action }), edit: (sid, base, criteria) => api('POST', `/api/sessions/${sid}/mission/criteria`, { missionId: g(sid).mission.id, base, criteria }) };
+}
+// same(디스크의 목표): 디스크에 그 상태가 닿을 때까지 기다린 뒤 끊고 같은 폴더로 다시 띄운다
+async function crash(h, sid, home, same) {
+  const file = path.join(h.app.store.dirs.sessions, `${sid}.json`);
+  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  await t.waitFor(() => { const m = read()?.mission; return !!m && same(m); }, 10000, '디스크에 끊긴 자리');
+  h.app.store.closed = true;
+  h.app.store.close = () => {};
+  await h.app.close();
+  const h2 = await openApp(home);
+  await t.waitFor(() => h2.S(sid)?.mission?.status === 'cut', 10000, '끊긴 목표');
+  return h2;
+}
+async function goalOn(h, teamId, signal) {
+  const s = (await h.api('POST', '/api/sessions', { teamId })).json;
+  await h.api('PATCH', `/api/sessions/${s.id}`, { goalMode: true });
+  await h.api('POST', `/api/sessions/${s.id}/messages`, { text: '정리해 줘' });
+  await t.waitFor(() => h.S(s.id).mission?.status === 'draft' && h.idle(s.id), 20000, '목표 카드');
+  const c = h.S(s.id).messages.findLast((m) => m.role === 'proposal' && m.kind === 'goal');
+  const review = { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) };
+  const r = await h.api('POST', `/api/sessions/${s.id}/mission/confirm`, { missionId: h.S(s.id).mission.id, expected: shown(c), review, edited: { ...shown(c), goal: `${signal} 목표` } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  return s.id;
+}
+
+test('6. 앱을 다시 켜도: 아직 전하지 않은 알림은 목표에 남아 이어서 할 때 넣고, 끊긴 되돌림 중에 바꾼 기준은 걸린 기준 목록을 만들기 전에 반영한다', async () => {
+  await app();
+  const home = path.join(t.root, 'home-crit');
+  let h = await openApp(home);
+  const hs = [h];
+  try {
+    const ag = async (name, role) => (await h.api('POST', '/api/agents', { name, role, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual' })).json;
+    const a = await ag('이어정리', '정리');
+    const b = await ag('이어분석', '분석');
+    const tm = (await h.api('POST', '/api/teams', { name: '이어팀', stages: [{ label: '정리', agentIds: [a.id] }, { label: '분석', agentIds: [b.id] }] })).json;
+    const ask = (hh, sid, round) => t.waitFor(() => hh.S(sid).runs.at(-1)?.hold?.reason === 'mission' && hh.S(sid).mission.round === round, 30000, `${round}회차 뒤 묻기`);
+    const paused = (hh, sid) => t.waitFor(() => hh.S(sid).runs.at(-1)?.hold?.reason === 'pause', 30000, '일시정지 대기');
+    const told = (f) => prompts(f).filter((p) => p.includes('[합격 기준이 바뀜 — 사용자가 바꿈]'));
+    // A. 묻는 동안 바꾸고 일시정지 + 한 번 더 → 반영(알림은 목표에 적힘) 뒤 되돌림 단계 앞에서 멈춤 → 끊김 → 이어서: 알림이 그 단계에 들어간다
+    const sa = await goalOn(h, tm.id, 'REVIEWFAIL2');
+    await ask(h, sa, 2);
+    const base = critView(h.S(sa).mission);
+    assert.equal((await h.edit(sa, base, [...base, { text: '이어서 더한 기준' }])).json.pending, true);
+    assert.equal((await h.ctl(sa, 'pause')).json.ok, true);
+    assert.equal((await h.ctl(sa, 'more')).json.ok, true);
+    await paused(h, sa);
+    assert.ok(h.S(sa).mission.critNotice?.d?.added?.length === 1, '알림은 목표에 적혀 있다');
+    h = await crash(h, sa, home, (m) => !!m.critNotice && m.at?.back === true);
+    hs.push(h);
+    assert.deepEqual(h.S(sa).mission.critNotice.d.added.map((c) => c.id), ['c3'], '다시 켠 뒤에도 남아 있다');
+    let from = mark();
+    assert.equal((await h.api('POST', `/api/sessions/${sa}/mission/resume`, { missionId: h.S(sa).mission.id })).status, 200);
+    await ask(h, sa, 3);
+    const ta = told(from);
+    assert.equal(ta.length, 1);
+    assert.ok(ta[0].includes('- 더함 c3: 이어서 더한 기준'));
+    assert.ok(!('critNotice' in h.S(sa).mission));
+    assert.equal((await h.ctl(sa, 'stop')).json.ok, true);
+    await t.waitFor(() => h.idle(sa) && h.S(sa).mission.status === 'stopped', 30000, 'A 멈춤');
+    // B. 일시정지 + 한 번 더 → 되돌림 단계 앞에서 멈춤 → 끊김 → 끊긴 목표에서 걸린 c1 을 빼고 c3 을 더함 → 이어서: 걸린 기준 목록에 c1 이 없다
+    const sb = await goalOn(h, tm.id, 'REVIEWFAIL2');
+    await ask(h, sb, 2);
+    assert.equal((await h.ctl(sb, 'pause')).json.ok, true);
+    assert.equal((await h.ctl(sb, 'more')).json.ok, true);
+    await paused(h, sb);
+    h = await crash(h, sb, home, (m) => m.at?.back === true);
+    hs.push(h);
+    const bb = critView(h.S(sb).mission);
+    const r = await h.edit(sb, bb, [bb[1], { text: '끊긴 뒤 더한 기준' }]);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.pending, r.json.extra], [true, 2], '끊긴 목표는 마지막 일 실행의 단계표로 셈(되돌릴 단계 1명 + 판정 1번)');
+    assert.ok(h.S(sb).mission.log.at(-1).text.includes('이어서 하면 첫 차례부터'));
+    from = mark();
+    assert.equal((await h.api('POST', `/api/sessions/${sb}/mission/resume`, { missionId: h.S(sb).mission.id })).status, 200);
+    await t.waitFor(() => h.idle(sb) && !['active', 'waiting'].includes(h.S(sb).mission.status), 60000, 'B 끝');
+    const mb = h.S(sb).mission;
+    assert.equal(mb.status, 'done', JSON.stringify(mb.log.slice(-5).map((x) => x.text)));
+    assert.deepEqual(mb.criteria.map((c) => [c.id, c.status]), [['c2', 'pass'], ['c3', 'pass']]);
+    const tb = told(from);
+    assert.equal(tb.length, 1);
+    assert.ok(tb[0].includes('- 뺌 c1: 가짜 기준 1') && tb[0].includes('- 더함 c3: 끊긴 뒤 더한 기준'));
+    // 걸린 기준 목록(되돌림 자료)은 반영 뒤에 만든다: 걸린 c1 을 뺐으니 그 블록이 없다(지난 대화의 판정 답은 대화 표식 안에 그대로 있다)
+    assert.ok(!tb[0].includes('[지난 검수에서 걸린 것 — 참고 자료]'), tb[0]);
+    assert.ok(/^c2\. 가짜 기준 2\nc3\. 끊긴 뒤 더한 기준$/m.test(tb[0]), '확정 블록은 순서 번호 대신 기준 id');
+    // 같은 흐름에서 바꾸지 않았다면 되돌림 자료가 있다(위 확인이 빈 확인이 아니라는 대조): A 의 첫 되돌림 프롬프트
+    assert.ok(ta[0].includes('[지난 검수에서 걸린 것 — 참고 자료]'));
+  } finally {
+    for (const x of hs) { try { await x.app.close(); } catch { /* 이미 닫힘·윈도우 파일 잠금 무시 */ } }
+  }
 });

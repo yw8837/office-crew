@@ -21,7 +21,7 @@ const REF_MAX = 300; // 바깥 자료 주소·파일 이름 최대 글자 수
 export const PROMPT_REF_MAX = 120; // 프롬프트에 찍는 출처 주소 최대 글자 수(넘으면 잘라 … 을 붙인다)
 export const KINDS = ['method', 'pitfall', 'criterion', 'tool'];
 const SOURCES = ['user', 'agent', 'web'];
-const ORIGINS = ['study', 'correction', 'review']; // 코드가 만든 초안이 어디서 왔는지(결정 0042)
+const ORIGINS = ['study', 'correction', 'review']; // 코드가 만든 초안이 어디서 왔는지(결정 0044)
 const STATUSES = ['draft', 'confirmed', 'archived'];
 // 상태를 바꿀 수 있는 길(PATCH). 에이전트·바깥 자료 항목: 초안 → 확정·보관, 확정 → 보관, 보관 → 초안(다시 받아야 들어간다). 사용자 항목: 확정 ↔ 보관.
 // 되돌리기(undo)는 이 표를 따르지 않고 전 값으로 돌린다
@@ -223,7 +223,7 @@ export class NoteStore {
     return n;
   }
 
-  // 항목 하나를 만든다(검사까지). origin·unsourced 는 코드가 만드는 초안만(결정 0042): 어디서 왔는지('study' 공부하기·'correction' 사용자가 고쳐 준 말·'review' 목표 검수 불합격),
+  // 항목 하나를 만든다(검사까지). origin·unsourced 는 코드가 만드는 초안만(결정 0044): 어디서 왔는지('study' 공부하기·'correction' 사용자가 고쳐 준 말·'review' 목표 검수 불합격),
   // 출처 주소를 못 댄 바깥 자료 항목인지. 사용자 항목에는 달지 않는다
   #make({ kind, text, source, localOnly, origin, unsourced }) {
     const src = cleanSource(source);
@@ -253,7 +253,7 @@ export class NoteStore {
     return n;
   }
 
-  // 코드가 만든 초안 여러 개를 한 번에(결정 0042). 하나씩 addItem 과 같은 검사를 거치고, 걸린 것은 건너뛰고 센다(skipped).
+  // 코드가 만든 초안 여러 개를 한 번에(결정 0044). 하나씩 addItem 과 같은 검사를 거치고, 걸린 것은 건너뛰고 센다(skipped).
   // 같은 글이 이미 있거나(상태와 상관없이) 같은 자리(chat:·goal: 출처)에서 이미 만든 초안이면 다시 넣지 않는다(dup). 변경 기록은 항목마다(하나씩 되돌린다)
   // → { notes, added: 넣은 항목, skipped, dup }
   addDrafts(agentId, list = []) {
@@ -275,7 +275,7 @@ export class NoteStore {
     return { notes: n, added, skipped, dup };
   }
 
-  // 받은 항목이 쓰인 일의 검수 결과를 센다(결정 0042): field 'helped'(통과)·'harmed'(불합격). 확정 항목만, 변경 기록에는 남기지 않는다
+  // 받은 항목이 쓰인 일의 검수 결과를 센다(결정 0044): field 'helped'(통과)·'harmed'(불합격). 확정 항목만, 변경 기록에는 남기지 않는다
   // (사용자가 바꾼 것이 아니다. notesKey 에도 들어가지 않아 이어 가는 대화에 노트를 다시 주지 않는다). 센 항목 수
   count(agentId, ids, field) {
     if (!['helped', 'harmed'].includes(field) || !ids?.length) return 0;
@@ -286,7 +286,7 @@ export class NoteStore {
     return k;
   }
 
-  // 공부하기(결정 0042)의 세션 id 와 마지막 결과: { sessionId, last: { at, ok, added, unsourced, skipped, dup, error, stopped } }. 변경 기록에는 남기지 않는다
+  // 공부하기(결정 0044)의 세션 id 와 마지막 결과: { sessionId, last: { at, ok, added, unsourced, skipped, dup, error, stopped } }. 변경 기록에는 남기지 않는다
   setStudy(agentId, study) {
     const n = this.#read(agentId);
     n.study = study && typeof study === 'object' ? study : null;

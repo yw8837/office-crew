@@ -3624,7 +3624,7 @@ export default {
   "지금 볼 수 있는 실시간 화면이 없어.": "There's no live view to watch right now.",
   "에이전트가 찍은 화면이야(실시간 아님). 이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.": "These are screenshots the agent took (not live). This agent's permission (Auto decide or Allow all) lets it run commands without asking, so live view is off for it.",
   "이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.": "This agent's permission (Auto decide or Allow all) lets it run commands without asking, so live view is off for it.",
-  // ── 스스로 배우기(결정 0042) ──
+  // ── 스스로 배우기(결정 0044) ──
   "대화에서 고쳐 준 말": "Correction in chat",
   "목표 검수 불합격": "Failed goal review",
   "공부할 때 근거 주소를 대지 못한 항목이야. 맞는지 확인하고 받아.": "The agent couldn't give a source address for this item while studying. Check it before you accept it.",
@@ -3637,7 +3637,6 @@ export default {
   "마지막 공부({when})는 실패했어: {msg}": "The last study ({when}) failed: {msg}",
   "공부하기": "Study",
   "공부하는 중…": "Studying…",
-  "누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아. 받기 전엔 다음 일에 안 들어가.": "Each press calls this agent's AI once (read-only, with web search). Items that fit the role arrive as drafts with their sources. They don't go into the next task until you accept them.",
   "공부하는 중이야. 끝나면 초안으로 와.": "Studying now. The results arrive as drafts when it's done.",
   "공부를 시작하지 못했어: {msg}": "Couldn't start studying: {msg}",
   "이 에이전트는 이미 공부하는 중이야. 끝난 뒤 다시 눌러 줘.": "This agent is already studying. Press it again after it finishes.",
@@ -3659,4 +3658,11 @@ export default {
   "{ai}의 구독 한도가 상한 {cap}%를 넘어서 공부를 하지 않았어.": "{ai}'s subscription usage is over the {cap}% cap, so it didn't study.",
   "역할 공부": "Role study",
   "{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 공부를 하지 않았어(웹 글을 도구를 가진 채 읽게 돼).": "{ai} can't be run read-only by the app, so it didn't study (it would read web text while holding tools).",
+  "누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아.": "Each press calls this agent's AI once (read-only, with web search) and brings back items for the role as drafts with sources.",
+  "누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 웹 검색이 꺼져 있어서(설정 → 조사 차례 웹 검색) AI가 아는 것으로만 항목 초안을 만들어.": "Each press calls this agent's AI once (read-only). Web search is off (Settings → Web search in research turns), so the drafts come only from what the AI already knows.",
+  "누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 웹 검색은 Claude·Codex가 맡을 때만 켜져. 역할에 맞는 항목을 출처와 함께 초안으로 받아.": "Each press calls this agent's AI once (read-only). Web search is on only when Claude or Codex takes it. Items for the role come back as drafts with sources.",
+  "누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 이 AI에는 앱이 웹 검색을 켜 주지 않아서 출처 없는 항목이 많을 수 있어.": "Each press calls this agent's AI once (read-only). The app doesn't turn on web search for this AI, so many items may have no source.",
+  "한도에 걸려 다른 AI가 이어받으면 그 AI를 1번 더 불러. 받기 전엔 다음 일에 안 들어가.": "If it hits a usage limit and another AI takes over, that AI is called once more. Drafts don't go into the next job until you accept them.",
+  "공부 답의 항목 블록 열쇠가 이번 요청 것과 달라서 초안을 만들지 않았어(웹 글에서 옮겨 온 블록일 수 있어). 다시 누르면 한 번 더 해.": "The key on the answer's item block didn't match this request, so no drafts were made (the block may have been copied from a web page). Press again to try once more.",
+  "공부하기는 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.": "Study must run read-only, but this ACP agent couldn't be set to a read-only mode (plan or read-only), so it didn't run.",
 };

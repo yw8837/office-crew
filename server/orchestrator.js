@@ -19,7 +19,7 @@ import { pickOpposer, turnOrder, parseVerdict, verdictBlock, CHECK_MAX, parseChe
 import { writeConversation, readImported, saveImported, pickEarlier, toolNames, handoffRequest, NOTE_MAX, liveBlocks, maskShapes, importPeers } from './handoff.js';
 import { readTranscript } from './importer.js';
 import { pickForPrompt, promptRef, notesKey } from './notes.js';
-import { isCorrection, correctionTarget, reviewNote } from './learn.js'; // 일하며 배우기(결정 0042)
+import { isCorrection, correctionTarget, reviewNote } from './learn.js'; // 일하며 배우기(결정 0044)
 import { defaultSettings } from './seed.js';
 import { parseGoal, goalBlock, goalWarn, newMission, toCriteria, cardOf, sameCard, cleanGoal, pickLead, mixedLocal, logLine, alive, NOTE_COUNT,
   reviewPlan, reviewCard, parseReview, reviewPrompt, applyReview, tally, allPass, returnItems, returnPrompt, prevPrompt, sameDroppable, MISSION_CALL_CAP, CAP_STEP, RETURN_CAP,
@@ -250,7 +250,8 @@ export class Orchestrator {
     if (goal) userMsg.mission = true; // 목표 차례로 돌 요청(#start 가 본다)
     if (handoff) userMsg.handoffAsk = true; // 인수인계 메모를 써 달라는 정해진 요청(대화·기억에 싣지 않는다)
     if (handoff && auto) userMsg.auto = true; // 설정으로 자동으로 보낸 요청(실패해도 사람의 결정을 기다리지 않는다)
-    // 일하며 배우기(결정 0042): 사람이 채팅에서 보낸 보통 말이 앞 답을 고쳐 주는 말이면(낱말 규칙), 실행이 끝난 뒤 그 답을 쓴 에이전트의 역할 노트 초안으로 낸다(#learnCorrection)
+    // 일하며 배우기(결정 0044): 사람이 채팅에서 보낸 보통 말이 앞 답을 고쳐 주는 말이면(낱말 규칙), 실행이 끝난 뒤 그 답을 쓴 에이전트의 역할 노트 초안으로 낸다(#learnCorrection).
+    // 직전 실행에 답한 에이전트가 둘 이상(팀 실행)이면 @이름으로 고른 때만(correctionTarget)
     if (detect && !goal && !handoff && !s.scheduleId && !s.taskId && isCorrection(text)) {
       const f = correctionTarget(s.messages, mention);
       if (f) userMsg.learnFrom = f;
@@ -1074,7 +1075,7 @@ export class Orchestrator {
   // 방(결정 0035)의 "답하게 하기"·"과제 초안 쓰게 하기": 사용자가 누를 때만, 고른 에이전트 혼자 한 번 실행(prep kind 'room').
   // #runAgentBody 가 그 실행을 읽기 전용으로 돌리고 대화 id·기억·역할 노트·스킬·커넥터·브라우저·올린 파일 폴더를 붙이지 않는다.
   // 세션에는 방 글이 든 프롬프트 대신 짧은 요청 줄(label)만 남긴다. → Promise<{ text, error, stopped, provider }>
-  // kind 'study': 역할 노트의 공부하기(결정 0042, server/learn.js). 같은 한 번 실행 틀로 돌고, #runAgentBody 가 조사 차례처럼 읽기 전용·웹 허용으로 돌린다
+  // kind 'study': 역할 노트의 공부하기(결정 0044, server/learn.js). 같은 한 번 실행 틀로 돌고, #runAgentBody 가 조사 차례처럼 읽기 전용·웹 허용으로 돌린다
   roomRun(sessionId, { agentId, prompt, label, kind = 'room' }) {
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
@@ -1289,7 +1290,7 @@ export class Orchestrator {
         // 사용자 말은 실행이 끝난 뒤에 기억에 넣는다. 누가 받았는지(내 PC 모델만인지) 정해진 뒤여야 표시가 맞다.
         // 세션이 지워졌어도 넣는다(답은 이미 들어갔다. 기억은 세션을 지워도 남는다)
         this.#remember(s, userMsg);
-        this.#learnCorrection(s, userMsg); // 고쳐 준 말의 초안(결정 0042)도 받은 AI 가 정해진 지금
+        this.#learnCorrection(s, userMsg); // 고쳐 준 말의 초안(결정 0044)도 받은 AI 가 정해진 지금
         if (ctx.missionTurn === 'work') this.#rememberNotes(s, ctx.mission); // 목표 실행 중에 온 추가 지시도 끝난 지금(받은 AI 가 정해진 뒤에)
         if (!this.store.hasSession(s.id)) return;
         this.#missionEnd(ctx); // 대기열의 다음 말(새 목표 요청일 수 있다)을 시작하기 전에 이 목표의 끝 상태를 정한다
@@ -3692,15 +3693,17 @@ export class Orchestrator {
     this.emitMission(s);
   }
 
-  // 일하며 배우기(결정 0042): 판정이 난 검수 한 회차에서, 추가 AI 호출 없이
+  // 일하며 배우기(결정 0044): 판정이 난 검수 한 회차에서, 추가 AI 호출 없이
   // - 불합격 기준마다 그 근거를 책임 에이전트의 역할 노트 초안으로 낸다(출처 goal:<목표 id>/<기준 id>, 같은 자리는 다시 내지 않는다)
   // - 지난 판정 뒤 일 차례가 받은 확정 항목(ctx.noteUse)을 센다: 기준이 모두 통과면 쓰인 항목 전부 helped +1, 불합격이 있으면 책임 에이전트가 받은 항목만 harmed +1
   // 책임 에이전트: 되돌림이 가는 단계(#missionRun 과 같은 규칙: 정한 되돌릴 단계, 없으면 마지막 일 단계와 그 뒤에 미룬 카드 단계)의 에이전트. 회의 단계면 진행자만, 방의 바깥 에이전트(room:)는 뺀다.
   // 기준 밖 남은 일(extras)은 초안으로 내지 않는다. 그 회차 검수 답이나 책임 에이전트·검수자가 내 PC 모델이면 초안은 내 PC 모델 전용(결정 0007)
+  // 판정이 없는 회차(got 없음: 판정 차례 실패·중지)는 쓰인 항목 기록을 그대로 두고 다음 판정에 넘긴다. 판정이 난 회차는 셈과 상관없이 기록을 비운다:
+  // 통과와 "확인 못 함"이 섞인 회차(불합격 0, 아직 전부 통과 아님)는 helped·harmed 를 세지 않고 넘어간다
   #learnReview(ctx, rv, round, got, t) {
+    if (!this.notes || !got) return;
     const use = ctx.noteUse;
     ctx.noteUse = null;
-    if (!this.notes || !got) return;
     const { s, run } = ctx;
     const m = ctx.mission;
     let last = rv - 1;
@@ -3716,9 +3719,10 @@ export class Orchestrator {
       if (t.fail > 0) {
         const local = [...blamed, ...(run.stages[rv]?.agentIds || [])].some((id) => this.store.get('agents', id)?.provider === 'local')
           || s.messages.some((x) => x.review?.round === round && x.missionId === m.id && x.provider === 'local');
+        // 근거에 주입 무늬가 있는 기준은 초안을 내지 않는다(reviewNote 가 빈 글)
         const drafts = got.filter((x) => x.verdict === 'fail').map((x) => ({
           kind: 'pitfall', text: reviewNote(m.criteria.find((c) => c.id === x.id)?.text || x.id, x.evidence), source: { type: 'agent', ref: `goal:${m.id}/${x.id}` }, origin: 'review', localOnly: local,
-        }));
+        })).filter((x) => x.text);
         for (const id of blamed) {
           if (this.notes.addDrafts(id, drafts).added.length) changed.add(id);
           if (this.notes.count(id, [...(use?.get(id) || [])], 'harmed')) changed.add(id);
@@ -3735,7 +3739,7 @@ export class Orchestrator {
     try { this.bus.emit('notes', { agentId, drafts: this.notes.counts(agentId).drafts }); } catch { /* 알림만 못 간다 */ }
   }
 
-  // 일하며 배우기(결정 0042): 사용자가 에이전트의 답을 고쳐 준 말(send 가 learnFrom 을 달았다)을 그 에이전트의 역할 노트 초안으로. 실행이 끝난 뒤에 부른다:
+  // 일하며 배우기(결정 0044): 사용자가 에이전트의 답을 고쳐 준 말(send 가 learnFrom 을 달았다)을 그 에이전트의 역할 노트 초안으로. 실행이 끝난 뒤에 부른다:
   // 그 말을 받은 AI 가 정해진 뒤라 내 PC 모델만 받은 말(userMsg.local)인지 안다. 그 말이나 고친 답이 내 PC 모델 것이거나 에이전트가 내 PC 모델이면 내 PC 모델 전용(결정 0007)
   #learnCorrection(s, u) {
     const f = u?.learnFrom;
@@ -5113,7 +5117,7 @@ export class Orchestrator {
     // 준비 회의와 목표 안 팀 회의 단계의 모든 차례(의견·차례·판정·결론·회의 중 조사). 기준 판정과 일 단계는 에이전트 자기 권한 그대로(사용자 결정).
     // readOnlyRun: 시스템 지시의 권한 문장을 바꾼다('research' 조사, 'talk' 그 밖의 차례. 그 AI가 읽기 전용을 실제로 막는지에 맞춰)
     const goalMeetTurn = ctx.missionTurn === 'work' && !!ctx.meet?.has(agentId);
-    // 역할 노트의 공부하기(결정 0042, kind 'study')도 조사 차례처럼: 그 실행만 읽기 전용이고 웹 검색을 켠다(설정 researchWeb 을 따른다)
+    // 역할 노트의 공부하기(결정 0044, kind 'study')도 조사 차례처럼: 그 실행만 읽기 전용이고 웹 검색을 켠다(설정 researchWeb 을 따른다)
     const researchTurn = ['scan', 'research', 'study'].includes(given?.prep?.kind) || (goalMeetTurn && ctx.meet.get(agentId).phase === 'research');
     // 일 카드의 계획 대목(결정 0018)도 조사 질문처럼 그 실행만 읽기 전용
     // savedPermission: 시스템 지시의 권한 문장은 저장된 권한으로 고정한다(결정 0023. 이 실행만 읽기 전용이라는 문장은 프롬프트 앞머리로)
@@ -5123,7 +5127,7 @@ export class Orchestrator {
     // 진행자 정리(결정 0025 개정, prep 'sum')도 그 실행만 읽기 전용이고 커넥터 없이 돈다(브라우저는 읽기 전용 차례라 붙지 않는다)
     // 바깥 보고를 읽는 기준 판정(결정 0039, given.outsideRead)도 정리처럼 커넥터만 뺀다(작업 폴더·역할 노트·스킬은 그대로. 읽기 전용은 given.readOnly 로, 웹 가져오기 막기는 아래 noWeb)
     if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet', 'sum', 'room'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
-    // 공부하기(결정 0042)도 역할 노트·스킬·커넥터 없이(받은 노트 대신 역할과 하는 일만 프롬프트에 든다)
+    // 공부하기(결정 0044)도 역할 노트·스킬·커넥터 없이(받은 노트 대신 역할과 하는 일만 프롬프트에 든다)
     if (base && ['team', 'room', 'study'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
     if (base && (given?.prep?.kind === 'sum' || given?.outsideRead === true)) base = { ...base, connectors: [] };
     // 배정 기록의 "요청한 AI"(결정 0022)는 아래에서 바꾸기 전의 설정으로 적는다
@@ -5225,7 +5229,7 @@ export class Orchestrator {
     // 방의 한 번 실행(결정 0035)도 바깥 에이전트가 쓴 글을 읽으니 같은 기준이다
     const roomRun = given?.prep?.kind === 'room';
     const teamRun = given?.prep?.kind === 'team' || roomRun;
-    // 공부하기(결정 0042)는 웹 글을 읽으니 같은 기준(앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 로만)
+    // 공부하기(결정 0044)는 웹 글을 읽으니 같은 기준(앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 로만)
     const studyRun = given?.prep?.kind === 'study';
     // 웹 검색을 켜는 실행(결정 0017 개정): 목표의 훑어보기·조사 차례(그 실행은 읽기 전용), 회의 중 조사(목표 밖 회의는 저장된 권한 그대로 돌아서 그 권한이 읽기 전용·기본일 때만),
     // 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행(한 번 실행·회의 차례·목표 실행(목표 잡기·일 단계·일 카드)·세션이 정한 덮어쓰기는 빼고).
@@ -5283,7 +5287,7 @@ export class Orchestrator {
       const askOk = settings.agentAsks !== false && !s.scheduleId && !ctx.userMsg?.handoffAsk && !meet && !s.agentOverride && !once;
       // 에이전트가 읽을 수 있게 여는 폴더. 대화 전체 파일을 건네면 그 폴더가 여기에 더해진다
       // 방의 한 번 실행(결정 0035)에는 올린 파일 폴더도 열지 않는다(답이 바깥에 올라간다)
-      const addDirs = roomRun || studyRun ? [] : [this.dirs.uploads]; // 공부하기(결정 0042)도 올린 파일 폴더를 열지 않는다
+      const addDirs = roomRun || studyRun ? [] : [this.dirs.uploads]; // 공부하기(결정 0044)도 올린 파일 폴더를 열지 않는다
       const extraDirs = []; // 대화 전체 파일 폴더만(Codex·Gemini 처럼 올린 파일 폴더를 따로 열지 않는 CLI 용)
       (ctx.talkOut ||= new Map()).set(agentId, { addDirs, extraDirs, msg, files: null });
       // 에이전트 설정 하나로 실행 준비(이어받기 때는 다른 AI 설정으로 다시 만든다)
@@ -5314,11 +5318,6 @@ export class Orchestrator {
         const sys = this.#system(ag, cwd, askOk, ctx.userMsg?.text || '', talk, bc ? bmode : false, webRun && ['claude', 'codex'].includes(baseProvider(ag.provider)));
         // 역할 노트 파일이 깨져서 못 읽었으면 노트 없이 하고, 이 답에 한 번 알린다(파일은 그대로 둔다)
         if (sys.notesError && !notesWarned) { notesWarned = true; this.#notice(s, msg, `📒 ${tr('역할 노트 파일을 읽지 못해서 이번 실행은 역할 노트 없이 했어.')}`); }
-        // 일하며 배우기(결정 0042): 목표 일 실행의 일 차례(한 번 실행이 아닌 것)에 고른 역할 노트 항목을 적어 둔다. 다음 기준 판정 결과로 도움·해로움을 센다(#learnReview)
-        if (!once && ctx.missionTurn === 'work' && sys.notes.ids.length) {
-          const use = (ctx.noteUse ||= new Map());
-          use.set(String(agentId), new Set([...(use.get(String(agentId)) || []), ...sys.notes.ids]));
-        }
         // 절약 프로필의 가벼운 모드(결정 0026 개정): 글만 쓰는 한 번 실행이면 CLI 에만 light 를 켜서 넘긴다(저장된 에이전트·시스템 지시·라우팅·이어받기 고르기는 그대로).
         // 이어받는 AI 도 여기서 다시 정한다(가벼운 모드를 모르는 AI 면 끈다)
         // 방의 한 번 실행(결정 0035)은 절약 설정과 상관없이 가벼운 모드(roomLight). 배정 기록의 light 에 어느 쪽인지('lean'·'room')
@@ -5330,6 +5329,8 @@ export class Orchestrator {
           // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로).
           // Claude 는 이 실행에서 WebFetch·WebSearch 를 뺀다
           ...(roomRun ? { strictRead: true } : {}),
+          // 공부하기(결정 0044): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않는다(웹 가져오기는 막지 않는다). Claude 는 CLI 설정의 MCP 서버를 싣지 않는다(아래 provider)
+          ...(studyRun ? { strictMode: true } : {}),
           // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
           // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
           ...(once?.outsideRead || (once?.prep?.kind === 'sum' && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
@@ -5397,6 +5398,18 @@ export class Orchestrator {
             }
           };
           h.done = h.done.then((r) => { closeTools(); return r; }, (e) => { closeTools(); throw e; });
+          // 일하며 배우기(결정 0044): 목표 일 실행의 일 차례(한 번 실행이 아닌 것)에서 이 호출이 오류·중지 없이 끝났으면 고른 역할 노트 항목을 적어 둔다.
+          // 다음 기준 판정 결과로 도움·해로움을 센다(#learnReview). 앱 메모리에만 둔다(앱을 다시 켜면 그 전 차례 기록은 없다)
+          const workUse = !once && ctx.missionTurn === 'work' && sys.notes.ids.length ? sys.notes.ids : null;
+          if (workUse) {
+            h.done = h.done.then((r) => {
+              if (r && !r.error && !r.stopped) {
+                const use = (ctx.noteUse ||= new Map());
+                use.set(String(agentId), new Set([...(use.get(String(agentId)) || []), ...workUse]));
+              }
+              return r;
+            });
+          }
           // 이어 갈 수 있는 AI 의 대화가 이 호출을 끝까지 받았으면, 그 대화가 받은 노트와 앞머리 구성을 적어 둔다(오류·중지면 다음에 다시 준다)
           if (pv.caps.resume && !once) {
             h.done = h.done.then((r) => {
@@ -5481,7 +5494,7 @@ export class Orchestrator {
         const next = fo.agent;
         // 이어받을 AI를 고르는 사이에 중지·건너뛰기를 눌렀으면 시작하지 않는다
         if (ctx.stopped || ctx.skipped.has(agentId)) { res = { ...res, error: null, stopped: true }; break; }
-        if (teamRun && !safeWriter(PROVIDERS[next.provider]?.caps)) break; // 팀 초안은 읽기 전용을 걸 수 없는 AI 가 이어받지 않는다(위와 같은 기준)
+        if ((teamRun || studyRun) && !safeWriter(PROVIDERS[next.provider]?.caps)) break; // 팀 초안·공부하기(결정 0044)는 읽기 전용을 걸 수 없는 AI 가 이어받지 않는다(위와 같은 기준)
         tried.push(next.provider);
         const from = PROVIDERS[cur.agent.provider]?.label || cur.agent.provider;
         const partial = msg.text;
@@ -5526,8 +5539,9 @@ export class Orchestrator {
       let askFrom = 0;
       const asking = () => (askOk ? parseAsk(msg.text.slice(askFrom)) : null);
       if (!asking()) await drainSteer();
-      // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다
-      if (!ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
+      // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다.
+      // 공부하기(결정 0044)는 다시 요청하지 않는다(누를 때 보인 호출 수를 지킨다. 빈 답은 블록 없음으로 끝난다)
+      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
         this.#notice(s, msg, tr('응답이 비어 있어서(도구 거부 등) 최종 답변을 한 번 더 요청했어.'));
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);

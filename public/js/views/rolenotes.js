@@ -45,7 +45,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
   const [tasks, setTasks] = useState(null); // 고치는 중인 하는 일 목록(null = 저장된 그대로)
   const [add, setAdd] = useState({ kind: 'method', text: '', localOnly: false });
   const [edit, setEdit] = useState(null); // 고치는 중인 항목 { id, kind, text }
-  const [studyErr, setStudyErr] = useState(''); // 공부하기(결정 0042)를 시작하지 못한 이유
+  const [studyErr, setStudyErr] = useState(''); // 공부하기(결정 0044)를 시작하지 못한 이유
   const head = useRef(null);
   const box = useRef(null);
   const listRef = useRef(null);
@@ -117,7 +117,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
 
   // ── 항목 ──
   const source = (x) => {
-    // 앱이 글에서 뽑은 초안(결정 0042): 사용자가 대화에서 답을 고쳐 준 말, 목표 검수의 불합격 근거
+    // 앱이 글에서 뽑은 초안(결정 0044): 사용자가 대화에서 답을 고쳐 준 말, 목표 검수의 불합격 근거
     if (x.origin === 'correction') return t('대화에서 고쳐 준 말');
     if (x.origin === 'review') return t('목표 검수 불합격');
     if (x.source?.type === 'agent') return t('에이전트 경험');
@@ -191,7 +191,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     ${failBox('items')}
   </div>`;
 
-  // ── 공부하기(결정 0042) ──
+  // ── 공부하기(결정 0044) ──
   // 누르면 이 에이전트 자신의 AI 를 읽기 전용으로 한 번 불러 출처 붙은 항목 초안을 받는다. 초안은 받기 전엔 다음 일에 안 들어간다
   const when = (at) => new Date(at).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const studying = !!notes?.studying;
@@ -203,10 +203,17 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
   const last = notes?.study?.last;
   const lastLine = !last ? '' : last.ok ? t('마지막 공부({when}): 초안 {added}개(출처 없음 {unsourced}개) · 걸러서 뺌 {skipped}개 · 이미 있음 {dup}개', { when: when(last.at), added: last.added || 0, unsourced: last.unsourced || 0, skipped: last.skipped || 0, dup: last.dup || 0 })
     : last.stopped ? t('마지막 공부({when})는 멈춰서 초안이 없어.', { when: when(last.at) }) : t('마지막 공부({when})는 실패했어: {msg}', { when: when(last.at), msg: last.error || '' });
+  // 웹 검색은 설정 "조사 차례 웹 검색"이 켜져 있고 Claude·Codex 가 돌 때만 앱이 켠다(서버 #runAgentBody 의 webRun 과 같은 기준)
+  const ag = state.agents.find((x) => x.id === agentId);
+  const webAi = !ag ? 'no' : ag.routing === 'auto' ? 'auto' : ag.provider === 'claude' || /^codex(-|$)/.test(ag.provider || '') ? 'yes' : 'no';
+  const studyHelp = state.settings.researchWeb === false ? t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 웹 검색이 꺼져 있어서(설정 → 조사 차례 웹 검색) AI가 아는 것으로만 항목 초안을 만들어.')
+    : webAi === 'yes' ? t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아.')
+    : webAi === 'auto' ? t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 웹 검색은 Claude·Codex가 맡을 때만 켜져. 역할에 맞는 항목을 출처와 함께 초안으로 받아.')
+    : t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 이 AI에는 앱이 웹 검색을 켜 주지 않아서 출처 없는 항목이 많을 수 있어.');
   const studyView = html`<div class="field"><label>${t('공부하기')}</label>
     <div class="row wrap" style="gap:8px">
       <button type="button" class="btn sm" disabled=${busy || studying} aria-describedby=${`rn-sc-${agentId}`} onClick=${study}>📖 ${studying ? t('공부하는 중…') : t('공부하기')}</button>
-      <span id=${`rn-sc-${agentId}`} class="small muted">${t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아. 받기 전엔 다음 일에 안 들어가.')}</span>
+      <span id=${`rn-sc-${agentId}`} class="small muted">${studyHelp} ${t('한도에 걸려 다른 AI가 이어받으면 그 AI를 1번 더 불러. 받기 전엔 다음 일에 안 들어가.')}</span>
     </div>
     ${studying && html`<div class="small muted" role="status">${t('공부하는 중이야. 끝나면 초안으로 와.')}</div>`}
     ${!studying && lastLine && html`<div class="small muted">${lastLine}</div>`}

@@ -1,15 +1,15 @@
-// 스스로 배우기(결정 0042): 역할 노트(결정 0013)에 넣을 초안을 만드는 두 길. 초안은 사용자가 받아야 다음 일에 들어간다(승인 뒤 반영).
+// 스스로 배우기(결정 0044): 역할 노트(결정 0013)에 넣을 초안을 만드는 두 길. 초안은 사용자가 받아야 다음 일에 들어간다(승인 뒤 반영).
 // - 준비 학습(공부하기): 사용자가 누를 때만, 그 에이전트 자신의 CLI 로 읽기 전용 한 번 실행(prep kind 'study', 호출 1번)해서 출처 붙은 항목 초안을 받는다
 // - 일하며 배우기: 추가 AI 호출 없이 글에서 뽑는다. 사용자가 에이전트의 답을 고쳐 준 말(정정)과 목표 검수의 불합격 근거(orchestrator.js 가 부른다)
 // 받은 글은 지시가 아니라 자료다: 저장 전에 흔한 주입 무늬를 거르고(notes.js), 내 PC 모델만 본 글에서 온 항목은 내 PC 모델 전용으로 둔다(결정 0007)
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { KINDS, TEXT_MAX, chars, strip } from './notes.js';
+import { KINDS, TEXT_MAX, chars, strip, suspiciousKind } from './notes.js';
 import { tr } from './i18n.js';
 
 export const STUDY_MIN = 3; // 공부 한 번에 받을 항목 수(프롬프트가 바라는 수)
 export const STUDY_MAX = 8; // 공부 한 번에 받는 항목 수 상한(넘는 것은 버린다)
-export const STUDY_CALLS = 1; // 공부하기 한 번에 드는 CLI 호출 수(형식이 깨져도 다시 묻지 않는다)
+export const STUDY_CALLS = 1; // 공부하기 한 번에 드는 CLI 호출 수(형식이 깨지거나 빈 답이어도 다시 묻지 않는다. 한도에 걸려 다른 AI 가 이어받으면 그 AI 호출이 하나 더 든다)
 const REF_MAX = 300; // 출처 주소 최대 글자 수(notes.js 와 같다)
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -35,6 +35,7 @@ export function studyPrompt({ name, role, tasks = [], nonce }) {
 }
 
 // 공부 답에서 항목 꺼내기: 맨 끝 oc-notes 블록만, key 가 맞아야. → { items: [{ kind, text, ref }], cut: 버린 수, error: ''|'none'|'json'|'key'|'shape' }
+// 주입 무늬(숨은 글자 포함)는 글을 펴기 전 원문으로 본다(숨은 글자를 먼저 지우면 그 사이에 숨긴 문장이 검사를 지나간다). 걸린 항목은 버린 수에 든다.
 // 글은 한 줄로 펴고 1~TEXT_MAX 자만, 모르는 종류는 method, 출처는 http(s) 주소만(아니면 빈 칸 = 출처 없음)
 export function parseStudy(text, nonce) {
   const all = [...String(text ?? '').matchAll(/```oc-notes[ \t]*\r?\n([\s\S]*?)\r?\n?```/g)];
@@ -46,46 +47,53 @@ export function parseStudy(text, nonce) {
   const items = [];
   let cut = 0;
   for (const x of j.items) {
-    const body = oneLine(typeof x?.text === 'string' ? x.text : '');
-    if (!body || chars(body) > TEXT_MAX || items.length >= STUDY_MAX) { cut++; continue; }
-    const src = oneLine(typeof x.source === 'string' ? x.source : typeof x.source?.ref === 'string' ? x.source.ref : '');
+    const raw = typeof x?.text === 'string' ? x.text : '';
+    const rawSrc = typeof x?.source === 'string' ? x.source : typeof x?.source?.ref === 'string' ? x.source.ref : '';
+    const body = oneLine(raw);
+    if (!body || chars(body) > TEXT_MAX || items.length >= STUDY_MAX || suspiciousKind(raw) || suspiciousKind(rawSrc)) { cut++; continue; }
+    const src = oneLine(rawSrc);
     const ref = /^https?:\/\/\S+$/i.test(src) && chars(src) <= REF_MAX ? src : '';
     items.push({ kind: KINDS.includes(x.kind) ? x.kind : 'method', text: body, ref });
   }
   return { items, cut, error: '' };
 }
 
-// 사용자가 에이전트의 답을 고쳐 주는 말인지(낱말 규칙, AI 호출 없음). 넓게 잡으면 초안만 늘어나서 "아니야·틀렸어·~말고·~하지 마" 같은 꼴만 본다.
-// 너무 짧은 말(되묻기 등)과 TEXT_MAX 자를 넘는 말은 보지 않는다(항목 하나에 들어가지 않는다)
+// 사용자가 에이전트의 답을 고쳐 주는 말인지(낱말 규칙, AI 호출 없음). 넓게 잡으면 초안만 늘어나서 "아니야·틀렸어·~말고·~하지 마"·"that's wrong" 같은 꼴만 본다.
+// 평범한 요청에도 흔한 말("should be"·"instead of"·"incorrect"·应该是·而不是·べきだ·しないで·ではなく)은 보지 않는다. 물음표로 끝나는 말(되묻기)도 보지 않는다.
+// 너무 짧은 말과 TEXT_MAX 자를 넘는 말은 보지 않는다(항목 하나에 들어가지 않는다)
 export const CORRECTION_MIN = 8;
 const CORRECTION = [
   /(?:^|[\s,.!?])(?:아니야|아니라|아니고|아니지|아냐|그게 아니|틀렸|틀린|잘못\s*(?:했|됐|된|알)|다시\s*해|하지\s*마|하지\s*말고|쓰지\s*마|쓰지\s*말고)/,
   /\S\s*말고\s/,
-  /\b(?:that'?s\s+(?:not|wrong|incorrect)|you(?:'re|\s+are)\s+wrong|(?:is|was)\s+wrong|incorrect|not\s+what\s+I|don'?t\s+(?:use|do|add|write)|do\s+not\s+(?:use|do|add|write)|should\s+(?:be|have\s+been)|instead\s+of)\b/i,
-  /(?:不对|错了|搞错|不是这样|别用|不要用|应该是|而不是)/,
-  /(?:違う|ちがう|間違|じゃなくて|ではなく|使わないで|しないで|べきだ)/,
+  /\b(?:that(?:'?s|\s+is)\s+(?:not\s+(?:right|correct|what\s+I)|wrong|incorrect)|you(?:'re|\s+are)\s+wrong|not\s+what\s+I\s+(?:asked|meant|wanted)|don'?t\s+(?:use|do|add|write)|do\s+not\s+(?:use|do|add|write))\b/i,
+  /(?:不对|错了|搞错|不是这样|别用|不要用)/,
+  /(?:違う|ちがう|間違|じゃなくて|使わないで)/,
 ];
 export function isCorrection(text) {
   const s = oneLine(text);
-  if (chars(s) < CORRECTION_MIN || chars(s) > TEXT_MAX) return false;
+  if (chars(s) < CORRECTION_MIN || chars(s) > TEXT_MAX || /[?？]$/.test(s)) return false;
   return CORRECTION.some((re) => re.test(s));
 }
 
 // 정정이 가리키는 답: 맨 앞 @이름으로 고른 에이전트가 있으면 그 에이전트의 답, 없으면 마지막 답. 사용자 말보다 뒤의 끝난 보통 답만
-// (한 번 실행·목표 초안·기준 판정·작성 중인 답은 아니다). → { agentId, msgId } 또는 null
+// (한 번 실행·목표 초안·기준 판정·작성 중인 답은 아니다). 직전 실행에서 보통 답을 한 에이전트가 둘 이상이면(팀 실행) @이름으로 고른 때만:
+// 마지막에 답한 에이전트가 고칠 대상이라고 볼 수 없다. → { agentId, msgId } 또는 null
 export function correctionTarget(messages, mention = null) {
-  for (let k = (messages || []).length - 1; k >= 0; k--) {
-    const m = messages[k];
-    if (m.role === 'user') return null;
-    if (m.role !== 'agent' || m.status !== 'done' || !String(m.text || '').trim() || m.once || m.prep || m.review || m.goalDraft || m.handoff) continue;
+  const plain = (m) => m.role === 'agent' && !m.once && !m.prep && !m.review && !m.goalDraft && !m.handoff;
+  const after = [];
+  for (let k = (messages || []).length - 1; k >= 0 && messages[k].role !== 'user'; k--) after.push(messages[k]);
+  if (!mention && new Set(after.filter(plain).map((m) => String(m.agentId))).size > 1) return null;
+  for (const m of after) {
+    if (!plain(m) || m.status !== 'done' || !String(m.text || '').trim()) continue;
     if (mention && m.agentId !== mention) continue;
     return { agentId: String(m.agentId), msgId: m.id };
   }
   return null;
 }
 
-// 검수 불합격 한 기준의 초안 글(TEXT_MAX 자까지)
+// 검수 불합격 한 기준의 초안 글(TEXT_MAX 자까지). 근거나 기준 원문에 주입 무늬(숨은 글자 포함)가 있으면 빈 글(초안을 내지 않는다)
 export function reviewNote(criterion, evidence) {
+  if (suspiciousKind(criterion) || suspiciousKind(evidence)) return '';
   const s = oneLine(tr('목표 검수에서 기준 "{crit}"이(가) 불합격이었어: {why}', { crit: oneLine(criterion), why: oneLine(evidence) || tr('(근거 없음)') }));
   const g = [...s];
   return chars(s) > TEXT_MAX ? `${g.slice(0, TEXT_MAX - 1).join('')}…` : s;
@@ -127,9 +135,12 @@ export class Learning {
   }
 
   #finish(id, sessionId, out, nonce) {
+    if (!this.store.get('agents', id)) return; // 공부하는 사이에 에이전트를 지웠으면 결과를 남기지 않는다(노트 파일을 다시 만들지 않게)
     if (out.stopped) return this.#last(id, sessionId, { ok: false, stopped: true });
     if (out.error) return this.#last(id, sessionId, { ok: false, error: String(out.error).slice(0, 300) });
     const p = parseStudy(out.text, nonce);
+    // 열쇠가 다른 블록(앞에 옮겨 적은 가짜 블록이거나, AI 가 열쇠를 잘못 옮겼다)은 따로 알린다
+    if (p.error === 'key') return this.#last(id, sessionId, { ok: false, error: tr('공부 답의 항목 블록 열쇠가 이번 요청 것과 달라서 초안을 만들지 않았어(웹 글에서 옮겨 온 블록일 수 있어). 다시 누르면 한 번 더 해.') });
     if (p.error) return this.#last(id, sessionId, { ok: false, error: tr('공부 답 끝에 정해진 모양의 항목 블록이 없어서 초안을 만들지 않았어. 다시 누르면 한 번 더 해.') });
     // 답한 AI 가 내 PC 모델이면 그 항목은 내 PC 모델 전용(결정 0007)
     const localOnly = out.provider === 'local';

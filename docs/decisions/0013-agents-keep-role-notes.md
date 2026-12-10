@@ -6,7 +6,7 @@
 
 ## Revision 2026-12-09: the app now makes drafts and counts helped/harmed
 
-- [0042](0042-agents-study-and-learn-from-work.md) adds a Study button (one read-only call that brings sourced `web` drafts), drafts from corrections in chat and failed goal reviews (no extra call), and counting `helped`/`harmed` from goal review results. Items can carry `origin` and `unsourced`, and the file can carry `study`. The "not covered yet" lines below about studying, learning while working and `helped`/`harmed` are answered there.
+- [0044](0044-agents-study-and-learn-from-work.md) adds a Study button (one read-only call that brings sourced `web` drafts), drafts from corrections in chat and failed goal reviews (no extra call), and counting `helped`/`harmed` from goal review results. Items can carry `origin` and `unsourced`, and the file can carry `study`. The "not covered yet" lines below about studying, learning while working and `helped`/`harmed` are answered there.
 
 ## Revision 2026-11-25: Claude gets changed notes too, and the reference block leaves the system instructions
 

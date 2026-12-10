@@ -51,7 +51,7 @@ export function answerKind(m, { goal = false } = {}) {
   if (pk === 'fork') return 'fork'; // 두 갈래의 한 장 요약(결정 0031)
   if (pk === 'lead') return 'lead'; // 카드 질문에 진행자가 한 답(결정 0031)
   if (pk === 'sum') return 'sum'; // 끝난 목표의 진행자 정리(결정 0025 개정)
-  if (pk === 'scan' || pk === 'questions' || pk === 'research' || pk === 'study' || m?.meeting?.phase === 'research') return 'research'; // 역할 노트의 공부하기(결정 0042)도 조사
+  if (pk === 'scan' || pk === 'questions' || pk === 'research' || pk === 'study' || m?.meeting?.phase === 'research') return 'research'; // 역할 노트의 공부하기(결정 0044)도 조사
   if (pk === 'team') return 'team';
   if (m?.meeting || pk === 'meeting' || pk === 'meet') return 'meeting'; // 작은 회의(결정 0031)도 회의
   if (m?.card) return 'cards';

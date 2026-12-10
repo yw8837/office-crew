@@ -1337,9 +1337,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (status === 500) console.error('[오류]', e);
       // extra 에서는 정해 둔 값만 싣는다(목표 카드 대조가 어긋났을 때의 지금 초안 draft, 검수 줄 대조가 어긋났을 때의 지금 검수 줄 review,
       // 조사·회의 먼저가 지금 팀으로 안 될 때의 지금 값 prep, 일 카드를 지금 팀으로 쓸 수 없을 때의 지금 값 work, 그때의 호출 어림 조각 estimate,
-      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032)). error 는 덮이지 않게 맨 뒤에
+      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032), 그 409 에 같이 싣는 두 갈래 줄 fork 와 구독 한도 줄 프로바이더 providers(결정 0046 개정)). error 는 덮이지 않게 맨 뒤에
       const pick = (k) => (e.extra?.[k] && typeof e.extra[k] === 'object' ? { [k]: e.extra[k] } : {});
-      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), error: e.message || String(e) });
+      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), ...pick('fork'), ...pick('providers'), error: e.message || String(e) });
       else try { res.end(); } catch { /* 이미 닫힘 */ }
     }
   });

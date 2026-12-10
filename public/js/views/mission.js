@@ -672,6 +672,8 @@ export function GoalCard({ m }) {
   const [forkSel, setForkSel] = useState(null); // 사용자가 고른 두 갈래 값(결정 0031. 없으면 카드의 기본값 = 팀 설정)
   const [crossShown, setCrossShown] = useState(null); // 교차 검수의 둘째 검수자가 어긋났을 때 서버가 준 지금 값(결정 0032)
   const [crossSel, setCrossSel] = useState(null); // 사용자가 고친 교차 검수 스위치(없으면 카드의 기본값: 팀 설정)
+  const [forkShown, setForkShown] = useState(null); // 확인이 어긋났을 때 서버가 준 지금 팀의 두 갈래 줄(결정 0031, 0046 개정)
+  const [provShown, setProvShown] = useState(null); // 같은 때의 구독 한도 줄 프로바이더(결정 0026)
   const goalIn = useRef(null);
   const editBtn = useRef(null);
   const editing = !!edit;
@@ -728,6 +730,9 @@ export function GoalCard({ m }) {
       if (e.data?.estimate) setEstShown(e.data.estimate);
       // 교차 검수의 둘째 검수자가 바뀌었으면 지금 값으로 다시 그린다(이제 못 하면 스위치를 끈다)
       if (e.data?.cross) { setCrossShown(e.data.cross); setCrossSel((o) => !!(o ?? e.data.cross.on) && !!e.data.cross.can); }
+      // 두 갈래 줄과 구독 한도 줄도 지금 팀으로 다시 그린다(두 갈래를 이제 못 하면 고른 값은 버린다)
+      if (e.data?.fork) { setForkShown(e.data.fork); if (!e.data.fork.can) setForkSel(null); }
+      if (Array.isArray(e.data?.providers)) setProvShown(e.data.providers);
       toast(e.message, 'error');
       setBusy(false);
       return false;
@@ -750,7 +755,8 @@ export function GoalCard({ m }) {
   const cross = cx ? { cross: { on: crossOn, secondId: cx.secondId || null } } : {};
   const est = estShown || m.estimate || null;
   // 두 갈래(결정 0031): 갈릴 수 있는 회의가 있는 카드만 고르게 하고 보낸다(옛 카드·못 갈리는 팀은 보내지 않는다: 서버가 팀 설정을 쓴다)
-  const fk = m.fork?.can ? m.fork : null;
+  const fkNow = forkShown || m.fork;
+  const fk = fkNow?.can ? fkNow : null;
   const fork = fk ? forkSel || fk.mode : undefined;
   const estPick = { work: work === 'cards' ? 'cards' : 'stages', research: !!prep?.research, meeting: !!prep?.meeting, kept, ...(fork ? { fork } : {}), cross: crossOn };
   const seen = est ? sumEstimate(est, estPick) : null;
@@ -816,12 +822,16 @@ export function GoalCard({ m }) {
   </div>`;
   // 호출 어림(결정 0019): 조사·회의 체크, 일하는 방식, 남기기를 바꾸면 바로 다시 더한다(옛 카드는 이 칸이 없어 안 보인다). 구독 한도는 받은 기록이 있을 때만
   const estLine = est && html`<${EstimateLine} est=${est} pick=${estPick} ladder=${!!(state.teams || []).find((x) => x.id === s?.teamId)?.ladder} />`;
-  const limLine = html`<${LimitLine} providers=${m.providers} ask=${s?.capAsk} />`;
+  const limLine = html`<${LimitLine} providers=${provShown || m.providers} ask=${s?.capAsk} />`;
   const openEdit = () => setEdit({ goal: v.goal, criteria: v.criteria.join('\n'), checks: checksOf(v).join('\n'), outOfScope: v.outOfScope.join('\n'), userDecides: v.userDecides.join('\n'), keep: (v.keep || []).join('\n') });
   const closeEdit = () => { setEdit(null); setTimeout(() => editBtn.current?.focus(), 0); };
   const cancel = () => send('cancel', { missionId: m.missionId });
   // 팀 편성 보기(결정 0046): 목표 글과 지금 팀을 보고 늘리기·줄이기 제안 카드를 받는다(쓰는 사람 1번 실행, 블록을 못 읽으면 1번 더). 카드의 만들기를 눌러야 반영된다
   const teamOpen = s.messages.some((x) => x.role === 'proposal' && x.kind === 'team' && x.source === 'goal' && x.missionId === m.missionId && x.status === 'open');
+  // 실행이 도는 동안(편성 제안을 쓰는 중 포함)은 누를 수 없다(서버도 409)
+  const lastRun = s.runs?.at(-1);
+  const runLive = !!lastRun && !lastRun.endedAt;
+  const writing = runLive && s.messages.findLast((x) => x.role === 'user')?.teamGoal?.missionId === m.missionId;
   const seeTeam = async () => {
     if (busy) return;
     setBusy(true);
@@ -867,8 +877,8 @@ export function GoalCard({ m }) {
     ${!editing && html`<div class="hire-acts">
       <button class="btn primary sm" disabled=${busy || stale || !v.goal || !v.criteria.length} onClick=${start}>${t('이대로 시작')}</button>
       <button class="btn sm" ref=${editBtn} disabled=${busy || stale} aria-expanded=${editing ? 'true' : 'false'} onClick=${openEdit}>${t('고쳐서 시작')}</button>
-      <button class="btn sm" disabled=${busy || stale || teamOpen} aria-describedby=${`goal-team-${m.id}`} onClick=${seeTeam}>${t('팀 편성 보기')}</button>
-      <span class="small muted" id=${`goal-team-${m.id}`}>${teamOpen ? t('팀 편성 카드가 열려 있어.') : t('호출 1번(블록을 못 읽으면 1번 더), 목표 호출과 따로 세')}</span>
+      <button class="btn sm" disabled=${busy || stale || teamOpen || runLive} aria-describedby=${`goal-team-${m.id}`} onClick=${seeTeam}>${t('팀 편성 보기')}</button>
+      <span class="small muted" id=${`goal-team-${m.id}`}>${writing ? t('팀 편성 제안을 쓰는 중이야.') : teamOpen ? t('팀 편성 카드가 열려 있어.') : t('호출 1번(블록을 못 읽으면 1번 더, 다른 AI가 이어받으면 그만큼 더), 목표 호출과 따로 세')}</span>
       <span class="grow"></span>
       <button class="btn sm" disabled=${busy} onClick=${cancel}>${t('그만')}</button>
     </div>`}

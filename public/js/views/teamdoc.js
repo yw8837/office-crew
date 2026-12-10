@@ -6,6 +6,7 @@ import { html, Icon, PERM_LABEL, EFFORT_LABEL } from '../ui.js';
 import { state, toast, teamById, go } from '../state.js';
 import { post } from '../api.js';
 import { t } from '../i18n/index.js';
+import { rolePreset, permRank } from '../role-presets.js';
 
 const PERMS = ['plan', 'default', 'edit', 'auto', 'full'];
 const PROFILE = () => ({ economy: t('경제'), balanced: t('균형'), best: t('최고') });
@@ -96,15 +97,22 @@ export function TeamCard({ m }) {
 
 // ── 목표 보고 팀 편성 제안 카드(결정 0046) ──
 // 늘릴 사람(초안 agents)과 이 팀에서 뺄 사람(drop)을 줄마다 고른다. 늘릴 사람은 이름·역할·층·AI·모델·세기를 고친 뒤 만들 수 있다(사용자 결정이라 서버가 그대로 쓰되 다듬는다).
-// 만들기를 눌러야 에이전트가 생기고 이 세션의 팀에 들어간다. 빼기는 에이전트를 지우지 않고 이 팀에서만 뺀다
+// 만들기를 눌러야 에이전트가 생기고 이 세션의 팀에 들어간다. 빼기는 에이전트를 지우지 않고 이 팀에서만 뺀다.
+// 서버가 초안을 다시 정리해 판(rev)이 바뀌면 고르던 값을 새 초안으로 다시 잡는다(옛 줄 값을 보내지 않게)
 export function GoalTeamCard({ m }) {
+  return html`<${GoalTeamBody} key=${`${m.id}:${m.rev || 0}`} m=${m} />`;
+}
+// 새 사람 권한의 처음 값: 역할 틀의 권한과 기본 중 낮은 것(결정 0043 과 같게 틀이 권한을 올려 주지 않는다)
+const startPerm = (role) => { const p = rolePreset(role)?.permission || 'default'; return permRank(p) < permRank('default') ? p : 'default'; };
+const rowOf = (a) => ({ name: a.name, role: a.role || '', layer: a.layer || '', provider: a.routing === 'auto' ? 'auto' : a.provider, model: a.model || '', effort: a.effort || '' });
+function GoalTeamBody({ m }) {
   const sid = state.route.id;
   const d = m.draft || { name: '', agents: [], stages: [] };
   const layers = state.settings.layers || [];
   const [add, setAdd] = useState(() => d.agents.map(() => true));
   const [drop, setDrop] = useState(() => (m.drop || []).map(() => false));
-  const [rows, setRows] = useState(() => d.agents.map((a) => ({ name: a.name, role: a.role || '', layer: a.layer || '', provider: a.routing === 'auto' ? 'auto' : a.provider, model: a.model || '', effort: a.effort || '' })));
-  const [all, setAll] = useState('default');
+  const [rows, setRows] = useState(() => d.agents.map(rowOf));
+  const [perm, setPerm] = useState({}); // 사람 번호 → 고른 권한(고르지 않았으면 그 역할의 처음 값)
   const [busy, setBusy] = useState(false);
   const tm = teamById(m.teamId);
   const act = async (action, body = {}) => {
@@ -134,8 +142,19 @@ export function GoalTeamCard({ m }) {
   };
   const known = (r) => r.provider === 'auto' || !r.model || (state.catalog?.models?.[r.provider] || []).some((x) => x.id === r.model);
   const picked = add.some(Boolean) || drop.some(Boolean);
-  const edits = Object.fromEntries(rows.map((r, i) => [i, r]).filter(([i]) => add[i]));
-  const cols = [t('만들기'), t('이름'), t('역할'), t('층'), t('AI · 모델 · 세기')];
+  const chosen = add.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+  // 고친 칸만 보낸다(고치지 않은 칸은 서버가 지금 초안의 값을 쓴다)
+  const edits = Object.fromEntries(chosen.map((i) => { const base = rowOf(d.agents[i]); return [i, Object.fromEntries(Object.entries(rows[i]).filter(([f, v]) => v !== base[f]))]; })
+    .filter(([, ed]) => Object.keys(ed).length));
+  const permOf = (i) => perm[i] || startPerm(rows[i].role);
+  const permissions = Object.fromEntries(chosen.map((i) => [i, permOf(i)]));
+  // 처음 값보다 올린 사람이 있으면 한 번 더 묻는다(에이전트 편집 화면에서 역할 틀이 권한을 올릴 때와 같게)
+  const apply = () => {
+    const up = chosen.filter((i) => permRank(permOf(i)) > permRank(startPerm(rows[i].role)));
+    if (up.length && !confirm(t('새 사람의 권한을 역할에 맞는 처음 값보다 올렸어. 이대로 반영할까?\n{list}', { list: up.map((i) => `${rows[i].name}: "${PERM_LABEL[startPerm(rows[i].role)][0]}" → "${PERM_LABEL[permOf(i)][0]}"`).join('\n') }))) return;
+    act('accept', { rev: m.rev || 0, add: chosen, drop: (m.drop || []).filter((_, i) => drop[i]).map((x) => x.id), edits, permissions });
+  };
+  const cols = [t('만들기'), t('이름'), t('역할'), t('층'), t('AI · 모델 · 세기'), t('권한')];
   return html`<div class="msg proposal"><div class="hire team-card goal-team" role="group" aria-label=${t('팀 편성 제안')}>
     <div class="hire-head"><b>👥 ${t('팀 편성 제안')}: ${tm?.name || ''}</b>
       <span class="chip">${t('늘리기 {a} · 줄이기 {b}', { a: d.agents.length, b: (m.drop || []).length })}</span>
@@ -159,19 +178,20 @@ export function GoalTeamCard({ m }) {
             <input class="input" value=${r.effort} maxlength="20" disabled=${busy || !add[i]} aria-label=${t('세기')} placeholder=${t('세기')} onInput=${(e) => set(i, { effort: e.target.value })} />
             ${!known(r) && html`<span class="chip warn">${t('목록에 없음')}</span>`}`}
           <div class="small muted">${t('제안')}: ${aiText(a)}</div></td>
-      </tr>${a.warn?.length ? html`<tr key=${`w${i}`} class="team-warn"><td colspan="5">⚠ ${a.warn.map((w) => WARN()[w] || w).join(' · ')}</td></tr>` : ''}`; })}</tbody>
+        <td data-label=${cols[5]}><${PermSelect} value=${permOf(i)} label=${t('{name}의 권한', { name: r.name || a.name })} onChange=${(v) => setPerm({ ...perm, [i]: v })} />
+          ${add[i] && wideBox(permOf(i))}</td>
+      </tr>${a.warn?.length ? html`<tr key=${`w${i}`} class="team-warn"><td colspan="6">⚠ ${a.warn.map((w) => WARN()[w] || w).join(' · ')}</td></tr>` : ''}`; })}</tbody>
     </table></div>
     <div class="small"><b>${t('들어갈 단계')}</b> ${d.stages.map((st) => `${st.label} (${st.agents.join(' · ')})`).join(' · ')}</div>
     <div class="small muted">${t('지금 팀에 같은 이름의 단계가 있으면 거기, 없으면 팀 끝에 새 단계로 넣어.')}</div>
-    <label class="hire-check team-all"><span>${t('새 사람 권한')}</span><${PermSelect} value=${all} label=${t('새 사람 권한')} onChange=${setAll} /></label>
-    ${wideBox(all)}`}
+    <div class="small muted">${t('권한의 처음 값은 역할에 맞춰 정했어(기본보다 높이지 않아). 올리면 반영할 때 한 번 더 물어.')}</div>`}
     ${(m.drop || []).length > 0 && html`<div class="small"><b>${t('이 팀에서 뺄 사람')}</b> <span class="muted">${t('에이전트는 지우지 않아.')}</span></div>
     ${(m.drop || []).map((x, i) => html`<label class="goal-keep small" key=${`d${i}`}>
       <input type="checkbox" checked=${drop[i]} disabled=${busy} onChange=${(e) => setDrop(drop.map((v, k) => (k === i ? e.target.checked : v)))} />
       <span><b>${x.name}</b> — ${x.why || '—'}${x.suspect ? html` <span class="chip warn">⚠ ${WARN().suspect}</span>` : ''}</span></label>`)}`}
     ${m.notes && html`<div class="small"><b>${t('제안하지 못한 것')}</b> ${m.notes}</div>`}
     <div class="hire-acts">
-      <button class="btn primary sm" disabled=${busy || !picked} onClick=${() => act('accept', { rev: m.rev || 0, add: add.map((v, i) => (v ? i : -1)).filter((i) => i >= 0), drop: (m.drop || []).filter((_, i) => drop[i]).map((x) => x.id), edits, permission: all })}><${Icon} name="plus" /> ${t('고른 것 반영')}</button>
+      <button class="btn primary sm" disabled=${busy || !picked} onClick=${apply}><${Icon} name="plus" /> ${t('고른 것 반영')}</button>
       <button class="btn sm" disabled=${busy} onClick=${() => act('dismiss')}>${t('그만')}</button>
     </div>
   </div></div>`;

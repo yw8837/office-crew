@@ -506,8 +506,16 @@ export class Orchestrator {
       crossOn = x.on === true;
       if (crossOn && (!cp.secondId || String(x.secondId ?? '') !== cp.secondId)) mark('cross', this.#crossCard(team, cp), tr('교차 검수의 둘째 검수자가 화면에 보이던 것과 달라(또는 지금 팀으로는 교차 검수를 못 해). 지금 값을 다시 보여 줄게.'));
     }
-    // 어긋난 조각이 하나면 그 조각의 말, 여럿이면 한꺼번에 다시 보여 준다는 말. 어느 쪽이든 호출 어림 조각도 함께 싣는다(결정 0019)
-    if (staleMsg.length) throw fail(409, staleMsg.length === 1 ? staleMsg[0] : tr('팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.'), { ...stale, estimate: estNow() });
+    // 어긋난 조각이 하나면 그 조각의 말, 여럿이면 한꺼번에 다시 보여 준다는 말. 어느 쪽이든 호출 어림 조각(결정 0019)과
+    // 지금 팀으로 다시 센 두 갈래 줄(결정 0031)·구독 한도 줄의 프로바이더(결정 0026)도 함께 싣는다(목표 카드를 만들 때와 같은 계산)
+    if (staleMsg.length) {
+      const est = estNow();
+      const seenPv = new Set();
+      const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
+        .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
+      throw fail(409, staleMsg.length === 1 ? staleMsg[0] : tr('팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.'),
+        { ...stale, estimate: est, fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS }, providers });
+    }
     const plan = this.#missionPlan(team, rp, { ...prep, lead: m.leadId }, work === 'cards' ? { lead: m.leadId, cards: null } : null, crossOn ? cp.secondId : null);
     const edited = !sameCard(final, draft);
     // 호출 어림(결정 0019): 확인 시점에 고른 값으로(카드가 보여 준 것과 같은 함수). 끝난 뒤 실제 호출 수 옆에 보인다
@@ -1051,7 +1059,7 @@ export class Orchestrator {
     if (m?.status !== 'draft' || (body.missionId && body.missionId !== m.id)) throw Object.assign(new Error(tr('목표 카드가 확인을 기다릴 때만 팀 편성을 볼 수 있어.')), { status: 409 });
     if (this.ctx.has(s.id)) throw Object.assign(new Error(tr('이 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.')), { status: 409 });
     if (s.messages.some((x) => x.role === 'proposal' && x.kind === 'team' && x.source === 'goal' && x.missionId === m.id && x.status === 'open')) throw Object.assign(new Error(tr('이 목표의 팀 편성 카드가 이미 열려 있어. 그 카드를 처리한 뒤 다시 눌러 줘.')), { status: 409 });
-    teamPlan(this.store, s, this.#loggedIn);
+    teamPlan(this.store, s, this.#loggedIn, { localOnly: this.#goalLocal(s) });
     const userMsg = { id: newId('m'), role: 'user', text: tr('목표로 팀 편성 보기'), mention: null, createdAt: Date.now(), status: 'done', teamDoc: true, teamGoal: { missionId: m.id } };
     s.messages.push(userMsg);
     this.store.saveSession(s, 50);
@@ -1061,13 +1069,23 @@ export class Orchestrator {
     return { started: true, messageId: userMsg.id };
   }
 
+  // 내 PC 모델로만 하는 목표인가(결정 0007): 목표 요청이 내 PC 모델 답만 받았거나(local 표시) 진행자가 직접 정한 내 PC 모델.
+  // 그 목표의 팀 편성 제안은 요청 원문과 목표 카드 초안을 읽으니 쓰는 사람도 내 PC 모델이어야 한다(결정 0046)
+  #goalLocal(s) {
+    const m = s.mission;
+    if (!m) return false;
+    const req = s.messages.find((x) => x.id === m.requestMsgId);
+    const lead = m.leadId ? this.store.get('agents', String(m.leadId)) : null;
+    return req?.local === true || (!!lead && lead.routing !== 'auto' && lead.provider === 'local');
+  }
+
   // 팀 초안 실행(결정 0024): 쓰는 사람의 한 번 실행(읽기 전용, 대화 id·기억·역할 노트 없음)으로 oc-team 블록을 받아 팀 제안 카드를 낸다(server/teamdoc.js)
   // 목표 보고 팀 편성 제안(결정 0046, userMsg.teamGoal)도 같은 실행이고 프롬프트만 목표 글·지금 팀·층 표로 쓴다
   async #teamDraft(ctx) {
     const { s, run } = ctx;
     const tg = ctx.userMsg.teamGoal;
     const mission = tg && s.mission?.id === tg.missionId ? s.mission : null;
-    const goal = tg ? { mission, card: mission ? s.messages.find((x) => x.id === mission.cardMsgId) || null : null, team: s.teamId ? this.store.get('teams', s.teamId) : null } : null;
+    const goal = tg ? { mission, card: mission ? s.messages.find((x) => x.id === mission.cardMsgId) || null : null, team: s.teamId ? this.store.get('teams', s.teamId) : null, local: !!mission && this.#goalLocal(s) } : null;
     const st = run.stages[0];
     const id = st.agentIds[0];
     st.status = 'running';
@@ -1242,7 +1260,7 @@ export class Orchestrator {
         const id = String(userMsg.roomRun.agentId || '');
         if (!this.store.get('agents', id)) throw new Error(tr('에이전트가 삭제됐어.'));
         plan = { teamId: null, stages: [{ label: tr('방 실행'), agentIds: [id], approve: false, instruction: '' }] };
-      } else plan = userMsg.teamDoc ? teamPlan(this.store, s, this.#loggedIn) : this.#plan(s, userMsg.mention); // 팀 초안(결정 0024)은 쓰는 사람 혼자
+      } else plan = userMsg.teamDoc ? teamPlan(this.store, s, this.#loggedIn, { localOnly: !!userMsg.teamGoal && this.#goalLocal(s) }) : this.#plan(s, userMsg.mention); // 팀 초안(결정 0024)은 쓰는 사람 혼자
     } catch (e) {
       this.#systemNote(s, e.message);
       this.#remember(s, userMsg);

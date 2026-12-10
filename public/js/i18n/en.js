@@ -3673,6 +3673,7 @@ export default {
   "에이전트가 찍은 화면이야(실시간 아님). 이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.": "These are screenshots the agent took (not live). This agent's permission (Auto decide or Allow all) lets it run commands without asking, so live view is off for it.",
   "이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.": "This agent's permission (Auto decide or Allow all) lets it run commands without asking, so live view is off for it.",
   // ── 스스로 이어 가기 (결정 0045) ──
+  "사용자가 받아들임(다시 하지 말 것)": "accepted by the user (don't redo)",
   "목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.": "Stopped during the goal's wrap-up or the next-goal search, so the team didn't continue.",
   "다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같아서(진전 없음) 멈췄어.": "Stopped: the next goal's pass criteria are the same as a goal already done in this chain (no progress).",
   "묶음 전체 호출 상한({n}번)에 닿았어(남은 호출로는 다음 목표를 시작하기에 모자라). 목표 카드는 확인 기다림으로 남겨 뒀어.": "Reached the chain's total call cap ({n}) (the calls left aren't enough to start the next goal). The goal card is left waiting for your confirmation.",

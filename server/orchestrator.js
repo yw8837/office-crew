@@ -37,7 +37,7 @@ import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
 import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
-import { cleanAuto, autoDraft, autoWarn, findPrompt, parseFind, autoStopText, critKey } from './mission.js'; // 스스로 이어 가기(결정 0045)
+import { cleanAuto, autoDraft, autoItems, autoWarn, findPrompt, parseFind, autoStopText, critKey } from './mission.js'; // 스스로 이어 가기(결정 0045)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
@@ -1758,7 +1758,7 @@ export class Orchestrator {
       // 스스로 이어 가기(결정 0045): 켜져 있고 못 채운 것(다음 일 제안 재료)이 없으면 진행자가 읽기 전용으로 한 번 다음 목표 후보를 낸다(같은 정리 자리, 이 목표의 호출로 센다).
       // 끊겼다가 이어서 하면 이미 찾았을 때(m.autoFind) 다시 부르지 않는다
       const ch = this.#chainLive(s, m);
-      if (!ctx.stopped && !m.autoFind && ch?.status === 'on' && !nextSteps(m).length) {
+      if (!ctx.stopped && !m.autoFind && ch?.status === 'on' && !autoItems(m, ctx.sumEnd).length) {
         try { await this.#findRun(ctx, at, ch); } catch { if (!this.closing) m.autoFind = { status: 'fail' }; }
       }
     }
@@ -1839,7 +1839,7 @@ export class Orchestrator {
       logLine(m, 'auto', lim.why === 'cap' ? tr('남은 호출이 없어서(호출 상한) 다음 목표를 찾지 않았어.') : tr('진행자의 AI({ais})가 구독 한도 상한을 넘어서 다음 목표를 찾지 않았어.', { ais: lim.ais }));
       return done(lim.why === 'cap' ? 'cap' : 'limit', lim.ais ? { ais: lim.ais } : {});
     }
-    const facts = reportText(buildReport({ m: { ...m, status: ctx.sumEnd }, messages: s.messages, runs: s.runs, nameOf }), { missionId: m.id });
+    const facts = reportText(buildReport({ m: { ...m, status: ctx.sumEnd }, messages: s.messages, runs: s.runs, nameOf }), { missionId: m.id, accepted: ctx.sumEnd === 'accepted' });
     const nonce = randomBytes(8).toString('hex');
     const before = m.calls.used;
     if (m.chain.n === 0 && !Number.isFinite(m.chain.findFrom)) m.chain.findFrom = before; // 처음 목표의 찾기 몫을 셀 기준(#chainSpent)
@@ -1873,6 +1873,9 @@ export class Orchestrator {
     if (g) Object.assign(g, { end: m.status, calls: m.calls.used });
     ch.used += this.#chainSpent(m);
     const f = m.autoFind;
+    // 받아들임으로 끝난 목표면 사용자가 받아들인 기준은 다시 잡지 않는다(autoItems). 다음 일 제안 카드의 항목 id 는 같은 종류·글로 맞춘다(카드를 "가져감"으로 닫을 때)
+    const own = m.status === 'accepted' ? autoItems(m, 'accepted') : items;
+    const ids = own === items ? items.map((x) => x.id) : items.filter((x) => own.some((o) => o.kind === x.kind && o.text === x.text)).map((x) => x.id);
     let stop = '';
     let draft = null;
     let from = '';
@@ -1882,9 +1885,9 @@ export class Orchestrator {
     else if ((m.notes || []).some((x) => !x.used)) stop = 'user';
     else if (ch.n >= ch.max) stop = 'goals';
     else if (ch.cap - ch.used < 1) stop = 'calls';
-    else if (items.length) {
-      if (autoWarn(m, items)) stop = 'warn';
-      else { draft = autoDraft(m, items, ch.inherit); from = 'left'; }
+    else if (own.length) {
+      if (autoWarn(m, own)) stop = 'warn';
+      else { draft = autoDraft(m, own, ch.inherit); from = 'left'; }
     } else if (f?.status === 'ok') {
       draft = cleanGoal({ ...f.draft, outOfScope: ch.inherit.outOfScope, userDecides: ch.inherit.userDecides, keep: ch.inherit.keep });
       from = 'find';
@@ -1894,7 +1897,7 @@ export class Orchestrator {
     if (stop) { this.#chainStop(s, ch, stop, f?.ais || ''); return; }
     // 앞 목표가 내 PC 모델만 받은 목표였으면(완주 보고와 같은 판단, 결정 0007) 다음 목표도 내 PC 모델만으로 짠 팀에서만 시작한다
     const local = !!reportLocal({ m, messages: s.messages, runs: s.runs });
-    ctx.autoNext = { chainId: ch.id, draft, from, items: from === 'left' ? items.map((x) => x.id) : [], prevId: m.id, local };
+    ctx.autoNext = { chainId: ch.id, draft, from, items: from === 'left' ? ids : [], count: from === 'left' ? own.length : 0, prevId: m.id, local };
   }
 
   // 다음 목표를 사용자 확인 없이 시작한다(결정 0045): 코드가 쓴 요청 말(autoOf) 하나와 목표 카드(from 'auto'), 그리고 처음 목표 카드에서 물려받은 값으로 확인 몸통(#confirm)을 부른다.
@@ -1929,7 +1932,7 @@ export class Orchestrator {
       m.chain = { id: ch.id, n, root: inh.goal }; // root: 처음 목표 글(이 목표의 프롬프트 머리에 한 줄로 싣는다)
       m.calls.cap = Math.min(MISSION_CALL_CAP, ch.cap - ch.used);
       s.mission = m;
-      logLine(m, 'auto', a.from === 'left' ? tr('스스로 이어 가기 {n}/{max}: 앞 목표의 못 채운 것 {k}개로 코드가 목표를 잡았어(AI 호출 없음).', { n, max: ch.max, k: a.items.length })
+      logLine(m, 'auto', a.from === 'left' ? tr('스스로 이어 가기 {n}/{max}: 앞 목표의 못 채운 것 {k}개로 코드가 목표를 잡았어(AI 호출 없음).', { n, max: ch.max, k: a.count ?? a.items.length })
         : tr('스스로 이어 가기 {n}/{max}: 진행자가 낸 다음 목표 후보로 잡았어.', { n, max: ch.max }), userMsg.id);
       const card = this.#goalCardMsg(s, m, lead, a.draft, { from: 'auto', autoOf: { chainId: ch.id, n, src: a.from, missionId: a.prevId } });
       this.bus.emit('message', { sessionId: s.id, message: userMsg });

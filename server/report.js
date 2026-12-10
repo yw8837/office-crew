@@ -215,7 +215,8 @@ const endWord = (s) => ({ done: tr('통과로 끝'), accepted: tr('받아들여 
 // 코드가 모은 사실과 기준별 결과만 넣고, 에이전트가 쓴 글(기준의 근거, 일 카드의 제목·남은 것·막힌 까닭)은 "에이전트가 씀" 표시와 함께. 회의 결론·조사 노트는 넣지 않는다(저장소 주인 결정).
 // REPORT_TEXT_MAX 에서 자르므로 "확인 못 한 것"은 기준별 결과 바로 뒤에 둔다(카드·사용자 줄이 길어도 밀려나지 않게).
 // beforeSum: 진행자 정리(결정 0025 개정)의 입력으로 쓸 때. 호출 수·답 수에 그 정리 호출이 아직 없다고 한 줄 붙인다
-export function reportText(r, { missionId = '', beforeSum = false } = {}) {
+// accepted: 받아들임으로 끝난 목표의 못 채운 기준에 "사용자가 받아들임(다시 하지 말 것)"을 붙인다(스스로 이어 가기의 다음 목표 찾기 입력, 결정 0045)
+export function reportText(r, { missionId = '', beforeSum = false, accepted = false } = {}) {
   const d = new Date(r.to || Date.now());
   const p = (x) => String(x).padStart(2, '0');
   const time = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -228,7 +229,7 @@ export function reportText(r, { missionId = '', beforeSum = false } = {}) {
     `${tr('종류별 답 수')}: ${answerRows(tr, a).map(([k, name]) => `${name} ${a[k] || 0}`).join(' · ')}${r.answerFails ? ` ${tr('(오류·중지로 끝난 답 {n}개 포함)', { n: r.answerFails })}` : ''}`,
     ...(beforeSum ? [tr('(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)')] : []),
     `${tr('기준별 결과')}:`,
-    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
+    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${accepted && c.status !== 'pass' ? ` · ${tr('사용자가 받아들임(다시 하지 말 것)')}` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
   ];
   const u = unverifiedLines(tr, r);
   if (u.length) lines.push(`${tr('확인 못 한 것')}:`, ...u.map((x) => `- ${x}`));

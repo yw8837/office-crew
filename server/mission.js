@@ -1547,6 +1547,11 @@ export function autoDraft(m, items, inherit = {}) {
   });
   return cleanGoal({ goal: `${tr('못 채운 것 채우기')}: ${inherit.goal || m?.goal || ''}`, criteria: crit, outOfScope: inherit.outOfScope || [], userDecides: inherit.userDecides || [], keep: inherit.keep || [] });
 }
+// 스스로 이어 가기가 다음 목표 재료로 보는 못 채운 것: 사용자가 "받아들이기"로 끝낸 목표(end 'accepted')면 못 채운 기준은 사용자가 받아들인 것이라 빼고
+// 나머지 재료(막힌·구멍 카드, 검수가 본 지킬 것 어김·남은 일, 카드의 남은 것)만 본다(사용자의 결정을 존중하고 같은 일을 되풀이하는 호출을 막는다). 다음 일 제안 카드(결정 0042)는 그대로
+export function autoItems(m, end = m?.status) {
+  return end === 'accepted' ? nextSteps({ ...m, criteria: [] }) : nextSteps(m);
+}
 // 못 채운 것으로 스스로 고를 때의 경고(⚠ 면 고르지 않는다): 제안 항목에 걸린 것이 있거나, 막힌 카드의 끝 기준(진행자가 쓴 done) 원문에 주입 무늬가 있으면.
 // done 은 제안 항목에 없고 autoDraft 가 기준으로 옮기는 글이라 여기서 다듬기 전 원문으로 따로 본다(보이지 않는 글자는 다듬으면 지워지니)
 export function autoWarn(m, items) {

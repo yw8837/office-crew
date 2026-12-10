@@ -26,6 +26,7 @@ server/orchestrator.js      실행(run) 엔진: 단계 진행, 병렬, 승인 �
 server/ask.js               에이전트가 사용자에게 묻기: 답 끝의 oc-ask 블록 읽기, 답을 돌려주는 글(결정 0009)
 server/meeting.js           회의 차례: 반대편 고르기, 차례 순서, 진행자 답 끝의 oc-verdict 판정 블록 읽기(결정 0010), 차례 답 끝의 oc-check 질문 블록 읽기와 조사 담당 고르기(결정 0011)
 server/notes.js             역할 노트: 에이전트마다 하는 일·항목·변경 기록 파일, 바깥에서 온 항목의 주입 무늬 거르기, 되돌리기, 시스템 지시에 넣을 항목 고르기(결정 0013)
+server/learn.js             스스로 배우기(결정 0042): 공부하기 프롬프트·답의 oc-notes 블록 읽기(studyPrompt·parseStudy), 공부 실행기(Learning: 에이전트마다 공부 세션 하나, orch.roomRun 의 kind 'study'), 고쳐 주는 말 낱말 규칙(isCorrection·correctionTarget), 검수 불합격 초안 글(reviewNote). 정정·검수 초안과 도움·해로움 세기는 orchestrator.js(#learnCorrection·#learnReview)
 server/mission.js           목표 모드: oc-goal 목표 카드 블록 읽기·다듬기, 본 카드와 저장된 초안 대조, 진행자 고르기, 내 PC 모델 섞임 검사, 진행 기록, 끊김 표시(결정 0014). 끊긴 목표 이어서의 단계표 대조·끊긴 자리 읽기·앞 단계 결과 다시 모으기(결정 0016). 일하기 전 조사와 회의의 조사 담당·참석자 고르기, 회의 호출 수 식, oc-research 조사 질문 블록, 훑어보기·질문·조사 프롬프트, 조사 노트·회의 결론 블록(결정 0017). 일 카드의 oc-cards 계획 블록 읽기·다듬기, 담당 대조, 단계(물결) 나누기, 계획·카드 프롬프트, 끝의 세 칸·oc-blocked 막힘 블록(결정 0018). 호출 어림 조각(estimateParts·estimateCalls), 한도 대기의 끊긴 자리 읽기(결정 0019). 사다리 팀의 카드 시작 상한(ladderOf·cardCap), 윗등급 후보 고르기(raiseTargets: 바로 윗 등급의 같은 프로바이더 하나·다른 프로바이더 하나, 로그인된 사람만), 넘겨받은 카드 블록(raisedPrompt), 미룬 카드 단계(waveStages: 미룬 순서, 이름 "일 n/m ↑카드"), tier·사다리 값 정리(cleanTier·cleanLadder)(결정 0027).
                             새 눈 검수: 검수자와 기준 판정으로 대신할 단계 고르기(reviewPlan), 검수 프롬프트, oc-review 판정 블록 읽기, 판정 적기, 되돌림 블록(결정 0015, 지금은 0032)
                             교차 검수(결정 0032): 둘째 검수자(레드팀) 고르기(crossPlan), 확인할 수 있는 근거인지(hasEvidence), 두 판정 합치기(mergeReviews), 판정 카드 값 다듬기·적기(cleanPicks·applyPicks), 레드팀 검수 프롬프트(reviewPrompt 의 role 'red')
@@ -128,8 +129,10 @@ Notes    (notes/<agentId>.json, 지운 에이전트는 <agentId>.removed.json. �
            items:[{ id, kind:'method'|'pitfall'|'criterion'|'tool', text(1~400자, 글자 단위), source:{ type:'user'|'agent'|'web', ref(agent·web: 주소나 파일, user: 채팅에서 고른 글이면 chat:<세션 id>/<메시지 id>, 아니면 '') },
                     status:'draft'|'confirmed'|'archived'(user 는 만들 때 confirmed, agent·web 은 늘 draft. 삭제 없음.
                       바꿀 수 있는 길: agent·web 은 draft→confirmed·archived, confirmed→archived, archived→draft. user 는 confirmed↔archived. 되돌리기는 전 값으로),
-                    helped, harmed, localOnly(채팅에서 고른 글은 서버가 그 메시지를 보고 정한다), createdAt, updatedAt }],
-           log:[{ id, at, op:'add'|'edit'|'status'|'acceptAll'|'role'|'undo', itemId, before, after, undoOf? }](최근 200개) }
+                    helped, harmed(목표 검수 결과로 센다. 기록에 안 남는다, 결정 0042), localOnly(채팅에서 고른 글은 서버가 그 메시지를 보고 정한다), createdAt, updatedAt,
+                    origin?:'study'|'correction'|'review'(앱이 만든 초안이 어디서 왔는지, 결정 0042), unsourced?(공부하기가 출처 주소를 못 댄 항목) }],
+           log:[{ id, at, op:'add'|'edit'|'status'|'acceptAll'|'role'|'undo', itemId, before, after, undoOf? }](최근 200개),
+           study?:{ sessionId(공부 세션), last:{ at, ok, added, unsourced, skipped, dup, error?, stopped? } }(결정 0042, 기록에 안 남는다) }
          시스템 지시에는 확정 항목만(내 PC 전용은 내 PC 모델에게만). 크기는 항목 글 + 찍는 출처 주소(바깥 자료만, 120자까지)로 센다.
          합이 2,000자 안이면 전부 최근 순, 넘을 때만 요청과 낱말이 겹치는 순 → helped − harmed → 최근 순으로 채운다.
          user 항목은 "사용자가 정한 것" 아래, agent·web 항목은 무작위 표식 안에 참고로. 항목 글·주소·하는 일의 < > 는 전각(＜ ＞)으로 바꿔 넣는다

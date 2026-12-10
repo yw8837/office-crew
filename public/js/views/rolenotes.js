@@ -45,6 +45,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
   const [tasks, setTasks] = useState(null); // 고치는 중인 하는 일 목록(null = 저장된 그대로)
   const [add, setAdd] = useState({ kind: 'method', text: '', localOnly: false });
   const [edit, setEdit] = useState(null); // 고치는 중인 항목 { id, kind, text }
+  const [studyErr, setStudyErr] = useState(''); // 공부하기(결정 0042)를 시작하지 못한 이유
   const head = useRef(null);
   const box = useRef(null);
   const listRef = useRef(null);
@@ -116,6 +117,9 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
 
   // ── 항목 ──
   const source = (x) => {
+    // 앱이 글에서 뽑은 초안(결정 0042): 사용자가 대화에서 답을 고쳐 준 말, 목표 검수의 불합격 근거
+    if (x.origin === 'correction') return t('대화에서 고쳐 준 말');
+    if (x.origin === 'review') return t('목표 검수 불합격');
     if (x.source?.type === 'agent') return t('에이전트 경험');
     if (x.source?.type === 'web') return x.source.ref ? t('바깥 자료: {ref}', { ref: short(x.source.ref, 40) }) : t('바깥 자료');
     return String(x.source?.ref || '').startsWith('chat:') ? t('채팅에서 고름') : t('내가 씀');
@@ -156,6 +160,8 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
         <span class="chip">${KIND_LABEL()[x.kind] || KIND_LABEL().method}</span>
         <span class=${`chip${x.source?.type === 'user' ? '' : ' info'}`} title=${x.source?.ref || ''}>${source(x)}</span>
         ${x.localOnly && html`<span class="chip" title=${t('클라우드 AI에게는 주지 않고 내 PC 모델에게만 줘.')}>${t('내 PC 모델만')}</span>`}
+        ${x.unsourced && html`<span class="chip warn" title=${t('공부할 때 근거 주소를 대지 못한 항목이야. 맞는지 확인하고 받아.')}>${t('출처 없음')}</span>`}
+        ${(x.harmed || 0) > (x.helped || 0) && html`<span class="chip warn" title=${t('이 항목이 쓰인 일이 검수에서 통과보다 불합격이 많았어. 고치거나 보관할지 봐 줘.')}>${t('다시 볼 항목')}</span>`}
         <span class="small muted">${t('도움 {helped} · 해로움 {harmed}', { helped: x.helped || 0, harmed: x.harmed || 0 })}</span>
       </div>
       <div class="note-text">${x.text}</div>`}
@@ -183,6 +189,28 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     </div>
     <div class="list" role="group" aria-label=${LIST_NAME[tab]} tabindex="-1" ref=${listRef}>${shown.length ? shown.map(row) : html`<div class="li-row muted small">${EMPTY[tab]}</div>`}</div>
     ${failBox('items')}
+  </div>`;
+
+  // ── 공부하기(결정 0042) ──
+  // 누르면 이 에이전트 자신의 AI 를 읽기 전용으로 한 번 불러 출처 붙은 항목 초안을 받는다. 초안은 받기 전엔 다음 일에 안 들어간다
+  const when = (at) => new Date(at).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const studying = !!notes?.studying;
+  const study = async () => {
+    setBusy(true);
+    setStudyErr('');
+    try { await post(`${base}/study`); toast(t('공부를 시작했어. 끝나면 초안으로 와.'), 'ok'); load(); } catch (e) { setStudyErr(e.message); } finally { setBusy(false); }
+  };
+  const last = notes?.study?.last;
+  const lastLine = !last ? '' : last.ok ? t('마지막 공부({when}): 초안 {added}개(출처 없음 {unsourced}개) · 걸러서 뺌 {skipped}개 · 이미 있음 {dup}개', { when: when(last.at), added: last.added || 0, unsourced: last.unsourced || 0, skipped: last.skipped || 0, dup: last.dup || 0 })
+    : last.stopped ? t('마지막 공부({when})는 멈춰서 초안이 없어.', { when: when(last.at) }) : t('마지막 공부({when})는 실패했어: {msg}', { when: when(last.at), msg: last.error || '' });
+  const studyView = html`<div class="field"><label>${t('공부하기')}</label>
+    <div class="row wrap" style="gap:8px">
+      <button type="button" class="btn sm" disabled=${busy || studying} aria-describedby=${`rn-sc-${agentId}`} onClick=${study}>📖 ${studying ? t('공부하는 중…') : t('공부하기')}</button>
+      <span id=${`rn-sc-${agentId}`} class="small muted">${t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아. 받기 전엔 다음 일에 안 들어가.')}</span>
+    </div>
+    ${studying && html`<div class="small muted" role="status">${t('공부하는 중이야. 끝나면 초안으로 와.')}</div>`}
+    ${!studying && lastLine && html`<div class="small muted">${lastLine}</div>`}
+    ${studyErr && html`<div class="msg-err" role="alert">${t('공부를 시작하지 못했어: {msg}', { msg: studyErr })}</div>`}
   </div>`;
 
   // ── 항목 더하기 ──
@@ -224,7 +252,6 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     return t('되돌림: {what}', { what: e.itemId ? w : e.after?.tasks ? t('이 역할이 하는 일') : t('항목 {n}개', { n: e.after?.ids?.length || 0 }) });
   };
   const undoable = (e) => { const i = log.indexOf(e); const k = touched(e); return !log.slice(i + 1).some((x) => touched(x).some((y) => k.includes(y))); };
-  const when = (at) => new Date(at).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const logView = html`<div class="field"><label>${t('최근 변경')}</label>
     <div class="list" role="group" aria-label=${t('최근 변경 목록')}>${log.length ? log.slice(-10).reverse().map((e) => {
       const ok = undoable(e);
@@ -246,6 +273,6 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     <div class="small muted" style="margin-bottom:10px">${t('여기 적힌 것 가운데 받은 것만 이 에이전트의 다음 일에 들어가. 지금은 {n}자 / 2,000자.', { n: used.toLocaleString(locale()) })}</div>
     ${notes === null && !loadErr && html`<div class="small muted" role="status">${t('불러오는 중…')}</div>`}
     ${loadErr && html`<div class="msg-err" role="alert">${t('역할 노트를 불러오지 못했어: {msg}', { msg: loadErr })} <button type="button" class="btn sm" onClick=${load}>${t('다시 시도')}</button></div>`}
-    ${notes && html`${roleView}${itemsView}${addView}${logView}`}
+    ${notes && html`${roleView}${studyView}${itemsView}${addView}${logView}`}
   </section>`;
 }

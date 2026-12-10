@@ -4,6 +4,10 @@
 - Date: 2026-11-19
 - Related: [0007](0007-local-only-user-messages.md) (what only a local model saw stays away from cloud AIs), [0004](0004-project-memory-on-disk.md) (project memory, a separate store), [0023](0023-prompt-assembly-for-cache-and-fresh-meeting-turns.md) (the revision below), `server/notes.js` (`NoteStore`, `suspicious`, `pickForPrompt`, `notesKey`, `promptRef`, `chars`), `server/orchestrator.js` (`#system`, `#roleNotes`, `#notesFor`, `noteHashes`, `convSent`), `server/index.js` (the `/api/agents/:id/notes` routes, `bootstrap`, deleting an agent or a plugin), `public/js/views/rolenotes.js`, `public/js/views/manage.js` (`AgentEditor`), `public/js/contextmenu.js`, `test/role-notes.test.js`, `test/prompt-assembly.test.js`
 
+## Revision 2026-12-09: the app now makes drafts and counts helped/harmed
+
+- [0042](0042-agents-study-and-learn-from-work.md) adds a Study button (one read-only call that brings sourced `web` drafts), drafts from corrections in chat and failed goal reviews (no extra call), and counting `helped`/`harmed` from goal review results. Items can carry `origin` and `unsourced`, and the file can carry `study`. The "not covered yet" lines below about studying, learning while working and `helped`/`harmed` are answered there.
+
 ## Revision 2026-11-25: Claude gets changed notes too, and the reference block leaves the system instructions
 
 - The line "Claude gets the instructions on every call" below was wrong. Claude Code builds the system prompt on a conversation's first request and, until the conversation is compacted, every later request uses that recorded prompt, also with `--resume` ([CLI reference, "System prompt flags in resumed conversations"](https://code.claude.com/docs/en/cli-reference#system-prompt-flags-in-resumed-conversations)). Notes changed after a Claude conversation started never reached it.

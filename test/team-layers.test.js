@@ -10,6 +10,7 @@ import { cleanLayers, suggestLayers, layerFor, layerShift, layerTier, layerPick,
 import { resolveRoute } from '../server/routing.js';
 import { goalTeamPrompt, cleanDrops, cleanTeamDraft, parseTeam } from '../server/teamdoc.js';
 import { PROVIDERS } from '../server/providers/index.js';
+import { sumEstimate } from '../public/js/mission-numbers.js';
 import en from '../public/js/i18n/en.js';
 import zh from '../public/js/i18n/zh.js';
 import ja from '../public/js/i18n/ja.js';
@@ -397,4 +398,48 @@ test('편성 제안을 못 하는 경우: 목표 카드가 확인 대기가 아�
     t.app.providers.detected.codex = { installed: true, loggedIn: true };
     t.app.store.settings.defaultAgentId = keep;
   }
+});
+
+// 화면이 "이대로 시작"에 보내는 본문을 똑같이 만든다(views/mission.js 의 start): 카드 값 위에 409 가 준 지금 값(shown)을 덮고, 체크는 카드의 기본값
+function screenBody(sid, shown = {}) {
+  const g = S(sid).messages.findLast((m) => m.role === 'proposal' && m.kind === 'goal');
+  const rv = shown.review || g.review || null;
+  const review = rv ? { reviewerId: rv.reviewerId || null, droppable: rv.droppable || [], drop: (rv.droppable || []).map((d) => d.index) } : undefined;
+  const pp = shown.prep || g.prep || null;
+  const prep = pp ? { research: !!pp.research.on && pp.research.can, meeting: !!pp.meeting.on && pp.meeting.can, ...(pp.lead ? { lead: pp.lead.id } : {}), researchers: pp.research.who.map((w) => w.id), attendees: pp.meeting.who.map((w) => w.id) } : undefined;
+  const wk = shown.work || g.work || null;
+  const work = wk ? wk.on : undefined;
+  const cx = shown.cross || g.cross || null;
+  const crossOn = !!cx?.can && !!cx.on;
+  const fork = g.fork?.can ? g.fork.mode : undefined;
+  const est = shown.estimate || g.estimate || null;
+  const seen = est ? sumEstimate(est, { work: work === 'cards' ? 'cards' : 'stages', research: !!prep?.research, meeting: !!prep?.meeting, kept: [], ...(fork ? { fork } : {}), cross: crossOn }) : null;
+  return {
+    missionId: S(sid).mission.id, expected: { goal: g.goal, criteria: g.criteria, outOfScope: g.outOfScope, userDecides: g.userDecides }, review, prep,
+    ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...(cx ? { cross: { on: crossOn, secondId: cx.secondId || null } } : {}), ...(seen ? { estimate: { min: seen.min, max: seen.max } } : {}),
+  };
+}
+
+test('팀을 바꾼 뒤 "이대로 시작": 어긋난 조각(검수 줄·조사·회의·어림)을 409 한 번에 모두 싣고, 그 값으로 한 번 더 누르면 시작한다', async () => {
+  const { sid, extra } = await goalSession();
+  await askTeam(sid);
+  await waitTeam(sid);
+  const c = teamCard(sid);
+  // 편성 제안대로 둘 다 만들고 빼기봇을 뺀다(목표 카드는 바꾸기 전 팀으로 계산한 값을 들고 있다)
+  const acc = await t.api('POST', `/api/sessions/${sid}/proposals/${c.id}`, { action: 'accept', rev: 0, add: [0, 1], drop: [extra.id], permission: 'plan' });
+  assert.equal(acc.status, 200, acc.text);
+  const confirm = (body) => t.api('POST', `/api/sessions/${sid}/mission/confirm`, body);
+  const first = await confirm(screenBody(sid));
+  assert.equal(first.status, 409, first.text);
+  const keys = ['review', 'prep', 'work', 'cross'].filter((k) => first.json[k]);
+  assert.ok(keys.includes('review') && keys.includes('prep'), `검수 줄과 조사·회의가 한 응답에: ${keys}`);
+  assert.ok(first.json.estimate, '호출 어림 조각도 같이');
+  assert.equal(first.json.error, '팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.');
+  assert.equal(S(sid).mission.status, 'draft', '409 는 아무것도 바꾸지 않는다');
+  // 화면은 409 에 실린 값으로 모두 다시 그린다 → 한 번 더 누르면 시작(세 번째가 아니라 두 번째)
+  const second = await confirm(screenBody(sid, first.json));
+  assert.equal(second.status, 200, second.text);
+  assert.notEqual(S(sid).mission.status, 'draft');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' });
+  await t.waitFor(() => idle(sid), 30000, '목표 실행 멈춤');
 });

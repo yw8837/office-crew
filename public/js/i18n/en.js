@@ -1841,6 +1841,7 @@ export default {
   "판정 근거": "Evidence",
   "검수자나 건너뛸 단계가 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.": "The reviewer or the stages to skip differ from what the screen showed. Showing the current values.",
   "팀이 바뀌어서 호출 어림이 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.": "The team changed, so the call estimate differs from what the screen showed. Showing the current estimate.",
+  "팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.": "The team changed, so several values differ from what the screen showed. Showing all the changes at once.",
   "기준 {n}개 중 {n}개 통과. 목표를 끝냈어.": "{n} of {n} criteria passed. The goal is done.",
   "받아들여서 끝냈어. 기준 {total}개 중 통과 {pass}개, 남은 {left}개는 판정 그대로 둬.": "Accepted and ended. {pass} of {total} criteria passed; the other {left} keep their verdicts.",
   "되돌림 {n}번째: \"{label}\" 단계가 걸린 기준 {k}개를 고쳐.": "Return {n}: stage \"{label}\" works on the {k} criteria that didn't pass.",

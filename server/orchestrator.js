@@ -460,13 +460,18 @@ export class Orchestrator {
     const nowCard = reviewCard(team, agents, now);
     // 아래 409 에는 지금 팀으로 다시 계산한 호출 어림 조각도 싣는다(화면이 어림 줄을 새 값으로 다시 그린다. 결정 0019)
     const estNow = () => estimateParts(team, agents, { lead: m.leadId, spent: Number.isFinite(m.calls?.used) ? m.calls.used : 0, cap: Number.isFinite(m.calls?.cap) ? m.calls.cap : MISSION_CALL_CAP });
+    // 어긋난 조각(검수 줄·조사·회의·일하는 방식·교차 검수)은 하나씩 409 를 던지지 않고 모아 두었다가 한 번에 돌려준다(결정 0046 개정):
+    // 팀을 바꾼 뒤 "이대로 시작"이 조각마다 409 를 하나씩 내지 않게, 화면이 한 번에 모두 다시 그리고 다음 누름에 시작한다
+    const stale = {};
+    const staleMsg = [];
+    const mark = (key, val, msg) => { stale[key] = val; staleMsg.push(msg); };
     let drop = [];
     if (body.review !== undefined && body.review !== null) {
       const r = typeof body.review === 'object' && !Array.isArray(body.review) ? body.review : {};
       const want = Array.isArray(r.drop) ? r.drop : null;
       const fits = !!want && want.every((x) => Number.isInteger(x) && now.droppable.includes(x));
-      if (!fits || !sameDroppable(r.droppable, nowCard.droppable) || String(r.reviewerId ?? '') !== String(now.reviewerId ?? '')) throw fail(409, tr('검수자나 건너뛸 단계가 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'), { review: nowCard, estimate: estNow() });
-      drop = [...new Set(want)];
+      if (!fits || !sameDroppable(r.droppable, nowCard.droppable) || String(r.reviewerId ?? '') !== String(now.reviewerId ?? '')) mark('review', nowCard, tr('검수자나 건너뛸 단계가 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'));
+      else drop = [...new Set(want)];
     }
     const final = body.edited ? cleanGoal(body.edited) : draft;
     if (!final.goal) throw fail(400, tr('목표가 비어 있어.'));
@@ -480,13 +485,13 @@ export class Orchestrator {
       const p = typeof body.prep === 'object' && !Array.isArray(body.prep) ? body.prep : {};
       const want = { research: p.research === true, meeting: p.meeting === true, lead: p.lead, researchers: p.researchers, attendees: p.attendees };
       const nowPrep = prepCard(team, agents, m.leadId, prep.direct);
-      if (!prepFits(want, nowPrep)) throw fail(409, tr('조사·회의를 지금 팀으로는 화면에 보이던 대로 할 수 없어. 지금 값을 다시 보여 줄게.'), { prep: nowPrep, estimate: estNow() });
-      Object.assign(prep, { research: want.research, meeting: want.meeting });
+      if (!prepFits(want, nowPrep)) mark('prep', nowPrep, tr('조사·회의를 지금 팀으로는 화면에 보이던 대로 할 수 없어. 지금 값을 다시 보여 줄게.'));
+      else Object.assign(prep, { research: want.research, meeting: want.meeting });
     }
     // 일하는 방식(결정 0018): 화면이 보여 주던 값('cards' 일 카드로 나눠 하기 / 'stages' 팀 단계표대로). 없는 요청(옛 화면)은 단계표.
     // 일 카드를 못 쓰는 팀(승인 관문·회의 단계가 있거나 검수 역할이 아닌 팀원이 한 명 이하)이면 409 와 지금 값
     const work = body.work === 'cards' ? 'cards' : 'stages';
-    if (work === 'cards' && cardsProblem(team, agents)) throw fail(409, tr('지금 팀으로는 일 카드로 나눠 할 수 없어. 지금 값을 다시 보여 줄게.'), { work: workCard(team, agents), estimate: estNow() });
+    if (work === 'cards' && cardsProblem(team, agents)) mark('work', workCard(team, agents), tr('지금 팀으로는 일 카드로 나눠 할 수 없어. 지금 값을 다시 보여 줄게.'));
     const userMsg = s.messages.find((x) => x.id === m.requestMsgId && x.role === 'user');
     if (!userMsg) throw fail(409, tr('요청 메시지를 찾지 못했어. 요청을 다시 보내 줘.'));
     // 일하기: 팀 단계표에서 사용자가 남기지 않은 검수 단계(승인 관문·회의가 아닌 것)를 빼고, 검수자가 있으면 맨 끝에 기준 판정 단계를 붙인다.
@@ -499,8 +504,10 @@ export class Orchestrator {
     if (body.cross !== undefined && body.cross !== null) {
       const x = typeof body.cross === 'object' && !Array.isArray(body.cross) ? body.cross : {};
       crossOn = x.on === true;
-      if (crossOn && (!cp.secondId || String(x.secondId ?? '') !== cp.secondId)) throw fail(409, tr('교차 검수의 둘째 검수자가 화면에 보이던 것과 달라(또는 지금 팀으로는 교차 검수를 못 해). 지금 값을 다시 보여 줄게.'), { cross: this.#crossCard(team, cp), estimate: estNow() });
+      if (crossOn && (!cp.secondId || String(x.secondId ?? '') !== cp.secondId)) mark('cross', this.#crossCard(team, cp), tr('교차 검수의 둘째 검수자가 화면에 보이던 것과 달라(또는 지금 팀으로는 교차 검수를 못 해). 지금 값을 다시 보여 줄게.'));
     }
+    // 어긋난 조각이 하나면 그 조각의 말, 여럿이면 한꺼번에 다시 보여 준다는 말. 어느 쪽이든 호출 어림 조각도 함께 싣는다(결정 0019)
+    if (staleMsg.length) throw fail(409, staleMsg.length === 1 ? staleMsg[0] : tr('팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.'), { ...stale, estimate: estNow() });
     const plan = this.#missionPlan(team, rp, { ...prep, lead: m.leadId }, work === 'cards' ? { lead: m.leadId, cards: null } : null, crossOn ? cp.secondId : null);
     const edited = !sameCard(final, draft);
     // 호출 어림(결정 0019): 확인 시점에 고른 값으로(카드가 보여 준 것과 같은 함수). 끝난 뒤 실제 호출 수 옆에 보인다

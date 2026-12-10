@@ -65,6 +65,7 @@ public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음)
 public/js/hidden-chars.js   보이지 않는 글자(폭 없는 글자·방향 제어·태그 글자 U+E0000~E007F·소프트 하이픈)를 ⟨U+XXXX⟩ 로 드러내고 센다(showHidden). 바깥 보고를 프롬프트(server/mission.js outsideLine)와 화면에 넣을 때 서버와 화면이 같이 쓴다(결정 0038)
 public/js/body-search.js    세션 본문 검색의 질의어 규칙(searchQuery: 2~200자·낱말 8개까지, 여러 낱말이면 60%(적어도 2개)가 든 메시지 needOf), 늦게 온 옛 응답 버리기(latestGate), 치기 멈춘 뒤 기다림(SEARCH_DELAY). 서버 server/search.js 와 화면이 같이 쓴다
 public/js/views/search.js   사이드바 검색 칸 아래 "본문에서 찾은 것"(BodySearch): POST /api/search {q} 결과, 찾는 중·없음·오류·너무 짧음 줄, 누르면 그 세션의 그 메시지로(views/mission.js 의 jump)
+public/js/role-presets.js   역할 틀(결정 0043): 역할 종류(roleKind, server/routing.js·views/skillpick.js 가 다시 내보냄)·조사 권한 좁은 판정(isResearchRole)·틀 표(ROLE_PRESETS: 기본 권한·붙는 스킬·웹 검색·목표 모드에서 맡는 카드 종류)·역할 → 틀(rolePreset: 틀 고르기 전용 좁은 판정 PRESET_WORDS, 영어는 낱말 머리에서만·개발은 낱말 전체만·영어 design 은 틀 없음, 마케팅 낱말은 조사·검수·개발 낱말이 없을 때만)·웹 검색 역할(roleWeb, 넓은 판정)과 화면에 보일 범위(webScope)·카드 배정 대조(cardFit: role·perm)·계획 카드 한 장의 경고(cardWarn: 지금 목표의 기다림·도는 중·막힘 카드만, 지금 담당으로)·틀 적용으로 바뀌는 것(presetChanges)·이름과 설명. 새 에이전트 화면은 역할을 고를 때 틀의 권한을 채우고 기본보다 올렸으면 만들기 전에 묻는다, 이미 있는 에이전트는 "틀 적용"에서만(올라가면 묻는다), 서버 API 는 조사 틀만 채운다, 문서로 짠 팀 초안은 틀이 파일 편집 허용인 역할에 편집 권한을 제안만, 계획 카드는 어긋난 배정에 경고만(FitWarn)
 public/js/report-lines.js   완주 보고의 글줄(확인 못 한 것·실패 종류·걸린 시간·종류 이름, 일 카드 한 줄 cardLines, 계획 카드의 담당 줄 ownerLine). 화면과 서버가 번역 함수만 바꿔 같이 쓴다(결정 0025, 0036, 0025 개정)
 public/js/usage-numbers.js  사용량 숫자(결정 0026): 환산(weighted = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 meetingSpend 도 이 함수), 나눠 보기(split), 캐시 적중률(cacheHit), 답의 종류(answerKind: 완주 보고 server/report.js 도 같은 함수로 센다. 보통 실행·목표 잡기·조사·회의·계획·일 단계·일 카드·검수·교차 검수(레드팀 답, 결정 0032)·팀 초안·인수인계 메모·끝난 뒤 진행자 정리(sum, 결정 0025 개정))와 종류별·에이전트별 묶기(usageBreakdown, "이 목표 것만"은 답의 missionId 로), 구독 한도 상한을 넘은 창(overCap, 초기화 시각을 모르는 창은 받은 뒤 30분까지 UNTIMED_MS). 화면의 한 숫자는 환산(오른쪽 아래 표시·사용량 화면·세션의 사용량·한도 탭·메시지 아래·진행 바·팀 현황 카드, 나눈 값과 1:1 합은 도움말), 사무실 이름표의 토큰 숫자만 1:1 합 그대로
 public/js/views/stage.js    흐름 무대(나눠 보기의 위쪽 그림, FlowStage)와 접은 한 줄 띠(StageStrip)(결정 0020)
@@ -78,6 +79,11 @@ public/css/*.css
 test/*.test.js              node:test
 test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023). memory-scale.js 는 프로젝트 기억 규모 실측(npm run bench:memory, 합성 대화를 server/memory.js 에 바로 넣고 찾는다. AI·CLI·앱 없음. 결정 0004)
 test/measure/speed*.js      속도 실측(npm run bench:speed, 테스트 목록 밖. 합성 데이터 10·100·500 세션, 가짜 CLI·가상 팀, 설치된 Chrome·Edge 를 임시 프로필로 띄워 CDP 로 잰다. 결정 0041)
+scripts/bench-goals.js      목표 측정(npm run bench:meeting: 준비 회의 있음/없음, npm run bench:models: 기획·실행 모델 큰/작은 네 조합. 테스트 목록 밖). 과제(scripts/bench-tasks.js: 미리 넣을 파일·요청·목표 카드·파일만 읽는 자동 확인)마다 조건별 팀으로 목표를 돌리고,
+                            확인할 때 과제의 카드로 고쳐 확정(조건마다 같은 기준), 대기는 판정 뒤 묻기만 받아들이고 나머지는 그만, 에이전트 질문은 넘김, 조건별 기준 통과·호출·토큰·시간·검수 지적·역할별 실제 모델을 마크다운·JSON 표로(목표마다 바로 씀).
+                            --blind: 끝난 작업 폴더를 무작위 이름으로 옮기고 섞어 읽기 전용 판정자가 폴더·기준·과제의 처음 파일(표식 안 참고 자료)만 보고 한 번씩(reviewPrompt·parseReview). 기본은 가짜 CLI(startTestApp, claude·codex·gemini 만),
+                            --real 은 시작 전 "과제 × 조건 × 되풀이 × 목표당 호출 어림(estimateCalls) = 총 호출"과 상한(목표 수 × MISSION_CALL_CAP + 가린 판정)을 찍고 --yes 없으면 멈춤. 누적 호출이 상한을 넘거나 멈춤이 안 먹히면 측정을 멈춤.
+                            둘 다 임시 데이터 폴더, 자동 이어받기 끔. 오류·Ctrl+C 에도 거기까지 결과를 쓰고 앱·남은 CLI(맥·리눅스는 프로세스 그룹)·임시 폴더를 정리. 시험: test/bench-goals.test.js(가짜 CLI 만)
 ```
 
 ## 데이터 모델

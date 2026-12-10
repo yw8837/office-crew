@@ -1,7 +1,7 @@
 // 목표 모드 화면(결정 0014): 채팅의 목표 카드(확인·고쳐서 확인·그만, 끊긴 목표 이어서·버리기)와 오른쪽 패널의 "진행 기록" 탭.
 // 카드는 서버가 저장한 초안을 그대로 보여 주고, 확인할 때 보여 주던 값 전체를 같이 보낸다(서버가 저장된 초안과 글자까지 대조한다)
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, ProviderChip, Toggle } from '../ui.js';
+import { html, ProviderChip, Toggle, PERM_LABEL } from '../ui.js';
 import { state, changed, toast, agentById, nameById } from '../state.js';
 import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
@@ -10,6 +10,7 @@ import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 
 import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
+import { cardWarn, rolePreset, presetName } from '../role-presets.js'; // 역할 틀(결정 0043): 카드 배정이 틀·권한과 어긋나면 경고만
 import { showHidden } from '../hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(서버 outsideLine 과 같은 함수, 결정 0038)
 
 const CRIT_COUNT = 7; // 서버와 같은 상한(server/mission.js)
@@ -432,6 +433,19 @@ function OwnerPicker({ s, c, from, localLead = false }) {
 // 계획 카드에서 담당을 바꿀 수 있어 보이는 카드: 도는 일 카드 목표의 기다리는 카드(미리 시작·되풀이 상한·윗등급 넘김·이미 과제를 보낸 카드는 아님). 물결 때는 서버가 본다
 const ownerEditable = (s, c) => !!c && s?.mission?.work === 'cards' && ['active', 'waiting'].includes(s.mission.status) && c.status === 'waiting' && !c.ahead && !c.limited && !c.raised?.length && !c.outside?.taskId;
 
+// 카드 배정이 지금 담당의 역할 틀·저장된 권한과 어긋나면 한 줄 경고(결정 0043). 막지 않는다(진행자가 정한 배정을 사용자가 보고 고른다).
+// 지금 목표의 기다림·도는 중·막힘 카드만, 윗등급에게 넘긴 카드는 넘겨받은 담당으로, 바깥 참가자가 맡은 카드는 보지 않는다(cardWarn)
+function FitWarn({ c, now }) {
+  const w = cardWarn(c, now, agentById);
+  if (!w) return null;
+  const { why, agent: a } = w;
+  const kind = KIND()[now.kind || c.kind] || c.kind;
+  const text = why === 'role'
+    ? t('역할 틀과 어긋나: {name}({preset} 틀)은 보통 "{kind}" 카드를 맡지 않아. 막지는 않아.', { name: a.name, preset: presetName(t, rolePreset(a.role)?.kind), kind })
+    : t('권한과 어긋나: {name}의 권한({perm})으로는 파일을 못 바꿔. "{kind}" 카드는 파일을 고쳐야 할 수 있어. 막지는 않아.', { name: a.name, perm: PERM_LABEL[a.permission]?.[0] || a.permission, kind });
+  return html`<div class="warnbox small" role="note">⚠ ${text}</div>`;
+}
+
 // 계획 카드: 진행자가 쓴 일 카드 목록(코드가 다듬고 번호·단계를 붙임). 사용자 확인 없이 이어 간다. 지금 목표의 카드면 상태 칩도
 export function PlanCard({ m }) {
   const s = state.sessionData[state.route.id];
@@ -456,6 +470,7 @@ export function PlanCard({ m }) {
       return html`<li>
         <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
         <div class="small">${now?.outside ? t('담당: 바깥 {name} · 원래 담당 {from}', { name: now.outside.name, from: agentById(now.outside.from)?.name || c.owner || '?' }) : ownerLine(t, agentById(c.ownerId)?.name || c.owner, c.why)}</div>
+        <${FitWarn} c=${c} now=${now} />
         <${OutsideInfo} s=${s} c=${now} />
         ${ownerEditable(s, now) && html`<${OwnerPicker} s=${s} c=${now} from=${agentById(now.outside?.from || c.ownerId)?.name || c.owner} localLead=${localLead} />`}
         ${c.needs?.length > 0 && html`<div class="small muted">${t('{ids}의 결과를 기다려', { ids: c.needs.join(', ') })}</div>`}

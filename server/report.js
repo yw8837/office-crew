@@ -174,6 +174,8 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
       outOfScope: [...(m.outOfScope || [])], userDecides: [...(m.userDecides || [])], mustKeep: [...(m.mustKeep || [])],
       lead: who(m.leadId), reviewer: who(m.reviewerId), reviewer2: who(m.cross?.secondId), dropped: [...(m.dropped || [])], prep: m.prep || null, // reviewer2: 교차 검수의 둘째 검수자(결정 0032)
       calls: m.calls || null, estimate: m.estimate || null, round: m.round || 0, returns: m.returns || 0, returnCap: m.returnCap ?? null,
+      // 스스로 이어 가기(결정 0045): 묶음 id 와 묶음 안 순번(0 은 사용자가 확인한 처음 목표), 확인 없이 시작한 목표인지
+      ...(m.chain ? { chain: { id: m.chain.id, n: m.chain.n || 0 }, ...(m.chain.n > 0 ? { autoStarted: true } : {}) } : {}),
       ...(body ? { request: m.request || '' } : {}),
     },
     research: m.research ? { questions: (m.research.questions || []).map((q) => ({ id: q.id, text: q.text, status: q.status, agent: who(q.agentId) })), ...(m.research.fallback ? { fallback: true } : {}) } : null,

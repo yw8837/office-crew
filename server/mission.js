@@ -1547,6 +1547,11 @@ export function autoDraft(m, items, inherit = {}) {
   });
   return cleanGoal({ goal: `${tr('못 채운 것 채우기')}: ${inherit.goal || m?.goal || ''}`, criteria: crit, outOfScope: inherit.outOfScope || [], userDecides: inherit.userDecides || [], keep: inherit.keep || [] });
 }
+// 못 채운 것으로 스스로 고를 때의 경고(⚠ 면 고르지 않는다): 제안 항목에 걸린 것이 있거나, 막힌 카드의 끝 기준(진행자가 쓴 done) 원문에 주입 무늬가 있으면.
+// done 은 제안 항목에 없고 autoDraft 가 기준으로 옮기는 글이라 여기서 다듬기 전 원문으로 따로 본다(보이지 않는 글자는 다듬으면 지워지니)
+export function autoWarn(m, items) {
+  return (items || []).some((x) => x.warn || (x.kind === 'card' && suspiciousKind(String((m?.cards || []).find((k) => k.id === x.ref)?.done ?? ''))));
+}
 // 다음 목표 찾기 블록(진행자가 답 맨 끝에 하나): 코드가 준 일회용 값(nonce), 목표 한 줄, 합격 기준 1~FIND_CRIT 개, 이유. 할 일이 없으면 none 과 까닭
 const FIND_OPEN = '```oc-next';
 const FIND_LAST = /^```oc-next[ \t]*\r?\n([\s\S]*?)```\s*$/;
@@ -1591,13 +1596,20 @@ export function parseFind(text, nonce) {
     || suspiciousKind([draft.goal, ...draft.criteria, ...(draft.checks || []), why].join('\n')) || '';
   return { draft: { goal: draft.goal, criteria: draft.criteria, ...(draft.checks ? { checks: draft.checks } : {}) }, why, warn };
 }
+// 합격 기준 목록의 비교 열쇠(스스로 이어 가기의 진전 없음 검사): 공백을 한 칸으로 줄이고 앞뒤를 자른 기준 글을 정렬해 잇는다(순서만 바뀐 같은 기준도 같다)
+export function critKey(list) {
+  return JSON.stringify((list || []).map((x) => String(x ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).sort());
+}
 // 멈춘 까닭 코드 → 보고 카드·대화에 쓰는 한 줄(코드가 씀). detail: 시작 실패의 오류 글, 한도 상한의 AI 이름. card: 시작 실패 때 목표 카드를 남겼는가
 export function autoStopText(why, { max = 0, cap = 0, detail = '', card = false } = {}) {
   return ({
     end: () => tr('목표가 통과·받아들임이 아닌 상태(멈춤·실패·중지)로 끝나서 이어 가지 않았어.'),
+    stopped: () => tr('목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.'),
+    same: () => tr('다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같아서(진전 없음) 멈췄어.'),
     off: () => tr('사용자가 스스로 이어 가기를 껐어.'),
     goals: () => tr('이어 간 목표 수 상한({n}개)에 닿았어.', { n: max }),
-    calls: () => tr('묶음 전체 호출 상한({n}번)에 닿았어(남은 호출로는 다음 목표를 시작하기에 모자라).', { n: cap }),
+    calls: () => (card ? tr('묶음 전체 호출 상한({n}번)에 닿았어(남은 호출로는 다음 목표를 시작하기에 모자라). 목표 카드는 확인 기다림으로 남겨 뒀어.', { n: cap })
+      : tr('묶음 전체 호출 상한({n}번)에 닿았어(남은 호출로는 다음 목표를 시작하기에 모자라).', { n: cap })),
     warn: () => tr('다음 일 제안에 지시처럼 보이는 글(⚠)이 있어서 스스로 고르지 않았어. 다음 일 제안 카드에서 직접 골라 줘.'),
     'find-none': () => tr('진행자가 이어서 할 일이 없다고 했어.'),
     'find-bad': () => tr('진행자의 다음 목표 답 형식이 틀려서 멈췄어.'),
@@ -1606,6 +1618,7 @@ export function autoStopText(why, { max = 0, cap = 0, detail = '', card = false 
     'find-limit': () => tr('진행자의 AI({ais})가 구독 한도 상한을 넘어서 다음 목표를 찾지 않았어.', { ais: detail }),
     'find-cap': () => tr('이 목표의 호출 상한에 닿아서 다음 목표를 찾지 않았어.'),
     'find-lead': () => tr('진행자가 없어서 다음 목표를 찾지 못했어.'),
+    'find-local': () => tr('내 PC 모델만 받은 목표인데 진행자가 클라우드 AI(또는 자동 라우팅)라서 다음 목표를 찾지 않았어.'),
     user: () => tr('사용자가 새 말을 보내서 이어 가지 않았어.'),
     start: () => (card ? tr('다음 목표를 시작하지 못했어: {msg} 목표 카드는 확인 기다림으로 남겨 뒀어.', { msg: detail }) : tr('다음 목표를 시작하지 못했어: {msg}', { msg: detail })),
     discard: () => tr('끊긴 목표를 버려서 스스로 이어 가기를 끝냈어.'),

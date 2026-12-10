@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
-import { cleanAuto, autoDraft, parseFind, findPrompt, autoStopText, AUTO_GOALS, AUTO_CALLS, nextSteps } from '../server/mission.js';
+import { cleanAuto, autoDraft, autoWarn, critKey, parseFind, findPrompt, autoStopText, AUTO_GOALS, AUTO_CALLS, nextSteps } from '../server/mission.js';
 import { sentTexts } from '../public/js/chat-tools.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
 
@@ -114,6 +114,20 @@ test('1. 순수 함수: 스위치 값 다듬기, 못 채운 것 → 목표 초�
   assert.equal(autoStopText('start', { detail: '팀이 바뀜.', card: true }), '다음 목표를 시작하지 못했어: 팀이 바뀜. 목표 카드는 확인 기다림으로 남겨 뒀어.');
   assert.equal(autoStopText('start', { detail: '팀이 바뀜.' }), '다음 목표를 시작하지 못했어: 팀이 바뀜.');
   assert.deepEqual(sentTexts([{ role: 'user', text: '내 말' }, { role: 'user', text: FIXED, autoOf: { chainId: 'x', n: 1 } }]), ['내 말'], '입력 기록에 넣지 않는다');
+  // 새 멈춘 까닭: 정리·찾기 중 중지, 진전 없음, 호출 상한에서 카드를 남김, 찾기 전 내 PC 모델 검사
+  assert.equal(autoStopText('stopped'), '목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.');
+  assert.equal(autoStopText('same'), '다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같아서(진전 없음) 멈췄어.');
+  assert.equal(autoStopText('calls', { cap: 10, card: true }), '묶음 전체 호출 상한(10번)에 닿았어(남은 호출로는 다음 목표를 시작하기에 모자라). 목표 카드는 확인 기다림으로 남겨 뒀어.');
+  assert.match(autoStopText('find-local'), /^내 PC 모델만 받은 목표인데 진행자가/);
+  // 진전 없음 열쇠: 순서·공백만 다른 같은 기준은 같다
+  assert.equal(critKey(['b  기준', ' a ']), critKey(['a', 'b 기준']));
+  assert.notEqual(critKey(['a']), critKey(['a', 'b']));
+  // 막힌 카드의 끝 기준(done)은 제안 항목에 없고 기준으로 옮겨지니 원문으로 따로 본다(보이지 않는 글자는 다듬으면 지워진다)
+  const mb = { criteria: [], cards: [{ id: 'k1', title: '막힌 카드', status: 'blocked', reason: '권한', done: '파일이​ 생긴다' }] };
+  const ib = nextSteps(mb);
+  assert.ok(!ib.some((x) => x.warn), '제안 항목만으로는 안 걸림');
+  assert.equal(autoWarn(mb, ib), true);
+  assert.equal(autoWarn({ ...mb, cards: [{ ...mb.cards[0], done: '파일이 생긴다' }] }, ib), false);
 });
 
 test('2. 스위치를 안 켜면 지금과 같다: 끝나도 묶음이 없고 다음 목표 찾기도 새 목표도 없다. 잘못된 상한은 400', async () => {
@@ -143,19 +157,24 @@ test('3. 못 채운 것 → 확인 없이 다음 목표 시작: 코드가 쓴 �
   await app();
   const { tm } = await team3('남은');
   const from = mark();
-  const sid = await goal(H(), tm.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 1, calls: 100 } });
-  const root = S(sid).mission;
-  const ch0 = S(sid).autoChain;
-  assert.deepEqual([ch0.status, ch0.max, ch0.cap, ch0.n, ch0.rootId, root.chain], ['on', 1, 100, 0, root.id, { id: ch0.id, n: 0 }]);
-  assert.deepEqual([ch0.inherit.outOfScope, ch0.inherit.userDecides, ch0.inherit.work, ch0.inherit.local], [['가짜 범위 밖'], ['가짜 사용자 결정'], 'stages', false]);
-  assert.ok(root.log.some((x) => x.by === 'user' && x.text.startsWith('스스로 이어 가기를 켰어: ')), '켠 것은 사용자가 고른 줄');
-  await chainEnded(H(), sid);
+  await t.api('PUT', '/api/settings', { memory: true }); // 기억을 켠 채로: 코드가 쓴 요청 말은 기억에 안 들어간다(사용자 말은 들어간다)
+  let sid;
+  let root;
+  try {
+    sid = await goal(H(), tm.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 1, calls: 100 } });
+    root = S(sid).mission;
+    const ch0 = S(sid).autoChain;
+    assert.deepEqual([ch0.status, ch0.max, ch0.cap, ch0.n, ch0.rootId, root.chain], ['on', 1, 100, 0, root.id, { id: ch0.id, n: 0 }]);
+    assert.deepEqual([ch0.inherit.outOfScope, ch0.inherit.userDecides, ch0.inherit.work, ch0.inherit.local], [['가짜 범위 밖'], ['가짜 사용자 결정'], 'stages', false]);
+    assert.ok(root.log.some((x) => x.by === 'user' && x.text.startsWith('스스로 이어 가기를 켰어: ')), '켠 것은 사용자가 고른 줄');
+    await chainEnded(H(), sid);
+  } finally { await t.api('PUT', '/api/settings', { memory: false }); }
   const s = S(sid);
   const ch = s.autoChain;
   // 처음 목표: 통과(남은 일 둘) → 두 번째 목표가 확인 없이 시작해서 끝남 → 목표 수 상한(1)에서 멈춤
   assert.deepEqual([ch.n, ch.goals.map((g) => [g.n, g.from, g.end]), ch.stop.why], [1, [[0, 'user', 'done'], [1, 'left', 'done']], 'goals']);
   const m2 = s.mission;
-  assert.deepEqual([m2.chain, m2.status], [{ id: ch.id, n: 1 }, 'done']);
+  assert.deepEqual([m2.chain, m2.status], [{ id: ch.id, n: 1, root: 'REVIEWEXTRA 목표' }, 'done']);
   assert.equal(m2.goal, '못 채운 것 채우기: REVIEWEXTRA 목표');
   assert.deepEqual(m2.criteria.map((c) => c.text), ['검수가 본 남은 일을 처리한다: 가짜 남은 일: 문서 오타', '검수가 본 남은 일을 처리한다: 가짜 남은 일: 로그가 길어']);
   assert.deepEqual([m2.outOfScope, m2.userDecides], [['가짜 범위 밖'], ['가짜 사용자 결정']], '처음 목표 카드의 범위 밖·사용자가 정할 것을 물려줌');
@@ -173,13 +192,22 @@ test('3. 못 채운 것 → 확인 없이 다음 목표 시작: 코드가 쓴 �
   // 일 단계 프롬프트: [사용자 요청]은 정해진 문구, 확정 블록에 물려준 범위 밖
   const texts = calls(from).flatMap((c) => c.texts);
   assert.ok(texts.some((p) => p.includes(`[사용자 요청]\n${FIXED}`) && p.includes('가짜 범위 밖') && p.includes('못 채운 것 채우기: REVIEWEXTRA 목표')));
+  // 확인 없이 시작한 목표의 확정 블록은 "사용자가 확인함"이라고 하지 않고, 사용자가 확인한 처음 목표를 한 줄 싣는다
+  const autoTexts = texts.filter((p) => p.includes(`[사용자 요청]\n${FIXED}`));
+  assert.ok(autoTexts.length && autoTexts.every((p) => p.includes('[스스로 이어 가기로 잡은 목표와 합격 기준 (사용자 확인 없음 · 처음 목표 범위 안에서만. 바꾸지 마)]\n처음 목표(사용자가 확인함): REVIEWEXTRA 목표\n목표: 못 채운 것 채우기: REVIEWEXTRA 목표\n')
+    && !p.includes('[확정된 목표와 합격 기준')), '확인 없이 시작한 목표의 머리');
+  assert.ok(texts.some((p) => p.includes('[확정된 목표와 합격 기준 (사용자가 확인함. 바꾸지 마)]\n목표: REVIEWEXTRA 목표\n')), '사용자가 확인한 처음 목표는 그대로');
   assert.equal(finds(from).length, 0, '못 채운 것이 있으면 다음 목표 찾기를 부르지 않는다(마지막은 목표 수 상한이라 안 부름)');
   // 묶음 보고 카드: 목표 목록과 결과, 멈춘 까닭
   const rep = chainCard(s);
   assert.deepEqual([rep.chainId, rep.goals.length, rep.stop.why, rep.stop.text, rep.n, rep.max], [ch.id, 2, 'goals', '이어 간 목표 수 상한(1개)에 닿았어.', 1, 1]);
   assert.equal(ch.used, m2.calls.used, '묶음 호출은 처음 목표 뒤에 쓴 것(두 번째 목표)');
-  // 요청 말은 기억·넘기는 대화에 안 들어간다
+  // 요청 말은 기억·넘기는 대화에 안 들어간다(같은 세션의 사용자 요청은 기억에 들어갔다: 기억이 켜져 있었다)
+  assert.equal(s.messages.find((x) => x.id === root.requestMsgId).remembered, true, '사용자 요청은 기억에 넣었다');
   assert.equal(u.remembered, undefined);
+  // 내보내기: 묶음 id·순번과 확인 없이 시작한 목표인지
+  const ex = (await t.api('GET', `/api/sessions/${sid}/mission/${m2.id}/export`)).json;
+  assert.deepEqual([ex.goal.chain, ex.goal.autoStarted], [{ id: ch.id, n: 1 }, true]);
 });
 
 test('4. 못 채운 것이 없으면 진행자 읽기 전용 한 번으로 새 목표: 표식 안 자료·범위, 이 호출도 묶음에 셈. 할 일 없음·형식 틀림이면 멈춤', async () => {
@@ -207,7 +235,9 @@ test('4. 못 채운 것이 없으면 진행자 읽기 전용 한 번으로 새 �
   const mm = s.mission;
   assert.equal(mm.id, m2);
   assert.match(mm.goal, /^찾은 다음 목표 p\d+$/);
-  assert.deepEqual(mm.criteria.map((c) => [c.text, c.check || '']), [['찾은 기준 1', ''], ['찾은 기준 2', '가짜 확인: npm test']]);
+  assert.equal(mm.criteria.length, 2);
+  assert.match(mm.criteria[0].text, /^찾은 기준 1 p\d+$/);
+  assert.deepEqual([mm.criteria[0].check || '', mm.criteria[1].text, mm.criteria[1].check], ['', '찾은 기준 2', '가짜 확인: npm test']);
   assert.deepEqual(mm.outOfScope, ['가짜 범위 밖'], '범위 밖 물려줌');
   assert.equal(ch.used, 1 + mm.calls.used, '묶음 호출 = 찾기 1 + 두 번째 목표');
   assert.equal(goalCards(s).at(-1).autoOf.src, 'find');
@@ -240,14 +270,23 @@ test('5. ⚠ 지시처럼 보이는 제안이면 스스로 고르지 않고 멈�
 test('6. 묶음 전체 호출 상한에서 멈춤(넘지 않음), 이어 간 목표의 호출 상한은 남은 호출로 줄어듦', async () => {
   await app();
   const { tm } = await team3('호출');
-  const sid = await goal(H(), tm.id, { auto: { on: true, goals: 10, calls: 10 } });
-  await chainEnded(H(), sid, 120000);
+  // 묶음의 모든 목표(지난 목표는 세션에 안 남는다)의 진행 기록을 이벤트로 모은다: 호출 상한 질문(kind 'cap')이나 상한 늘림(사용자 줄)이 있었는지
+  const seen = new Map();
+  const off = t.app.bus.on((type, d) => { if (type === 'mission' && d.mission?.chain) for (const x of d.mission.log || []) seen.set(`${d.mission.id}:${x.at}:${x.kind}:${x.text}`, { ...x, sessionId: d.sessionId }); });
+  let sid;
+  try {
+    sid = await goal(H(), tm.id, { auto: { on: true, goals: 10, calls: 10 } });
+    await chainEnded(H(), sid, 120000);
+  } finally { off(); }
   const s = S(sid);
   const ch = s.autoChain;
   assert.equal(ch.stop.why, 'calls');
   assert.ok(ch.n >= 1 && ch.n < 10, `이어 간 목표 ${ch.n}개`);
   assert.ok(ch.used <= ch.cap, `묶음 호출 ${ch.used} ≤ ${ch.cap}`);
-  assert.ok(!s.runs.some((r) => r.hold?.reason === 'cap'), '목표 호출 상한 질문까지 가지 않았다');
+  const lines = [...seen.values()].filter((x) => x.sessionId === sid);
+  assert.ok(lines.length > 0 && lines.some((x) => x.kind === 'auto'), '진행 기록을 모았다');
+  assert.ok(!lines.some((x) => x.kind === 'cap'), '목표 호출 상한 질문까지 가지 않았다');
+  assert.ok(!lines.some((x) => x.by === 'user' && /상한/.test(x.text) && x.kind !== 'confirm'), '상한을 늘린 사용자 줄이 없다');
   for (const g of ch.goals.slice(1)) {
     const card = goalCards(s).find((c) => c.missionId === g.missionId);
     assert.ok(card.estimate.cap <= 10 - 1, '이어 간 목표의 상한은 남은 호출');
@@ -284,6 +323,41 @@ test('7. 멈춤·중지로 끝나면 안 이어 감, 이어 가기 끄기(지금
   await chainEnded(H(), s3);
   assert.deepEqual([S(s3).autoChain.stop.why, S(s3).autoChain.n, goalCards(S(s3)).length], ['user', 0, 1]);
   assert.ok(S(s3).messages.some((x) => x.role === 'agent' && String(x.agentId) === String(r.id) && x.status === 'done' && !x.prep && x.runId === S(s3).runs.at(-1).id), '줄 선 말은 그대로 돌았다');
+});
+
+// 다음 목표 찾기가 도는 중(FINDSLOW: 블록을 낸 뒤 3초 늦게 끝남)
+const findingNow = (h, sid) => t.waitFor(() => h.S(sid).messages.some((x) => x.prep?.kind === 'find' && x.status === 'streaming' && x.text.includes('oc-next')), 60000, '다음 목표 찾기 중');
+
+test('7b. 찾기 도중: 보통 말(늦은 추가 지시)은 묶음을 멈추고, 중지는 정리·찾기 중 중지로, 끄기는 돌던 찾기를 건너뛴다', async () => {
+  await app();
+  const { tm } = await team3('찾기중');
+  // 보통 말: 목표가 도는 중이라 추가 지시가 되지만, 이 목표의 어느 단계에도 쓰이지 않는다(late) → 이어 가지 않는다
+  const s1 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
+  await findingNow(H(), s1);
+  const note = await t.api('POST', `/api/sessions/${s1}/messages`, { text: '이것도 같이 봐 줘' });
+  assert.equal(note.status, 200, JSON.stringify(note.json));
+  assert.deepEqual([note.json.noted, note.json.late], [true, true], JSON.stringify(note.json));
+  await chainEnded(H(), s1);
+  assert.deepEqual([S(s1).mission.status, S(s1).autoChain.stop.why, S(s1).autoChain.n, goalCards(S(s1)).length], ['done', 'user', 0, 1]);
+  assert.equal(chainCard(S(s1)).stop.text, '사용자가 새 말을 보내서 이어 가지 않았어.');
+  // 중지: 목표는 정리 앞에 정한 끝 상태(통과)로 끝나고, 까닭은 "정리·찾기 도중 중지"
+  const s2 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
+  await findingNow(H(), s2);
+  assert.equal((await t.api('POST', `/api/sessions/${s2}/control`, { action: 'stop' })).status, 200);
+  await chainEnded(H(), s2);
+  assert.deepEqual([S(s2).mission.status, S(s2).autoChain.stop.why, S(s2).autoChain.n], ['done', 'stopped', 0]);
+  assert.equal(chainCard(S(s2)).stop.text, '목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.');
+  // 끄기: 돌던 찾기를 건너뛰고(그 답은 쓰이지 않음) 목표는 통과로 끝, 까닭은 끄기
+  const s3 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
+  await findingNow(H(), s3);
+  const at = Date.now();
+  assert.equal((await t.api('POST', `/api/sessions/${s3}/mission/auto-off`, {})).status, 200);
+  await chainEnded(H(), s3);
+  assert.ok(Date.now() - at < 2500, '3초 늦게 끝나는 찾기를 기다리지 않았다');
+  const m3 = S(s3).mission;
+  assert.deepEqual([m3.status, S(s3).autoChain.stop.why, m3.autoFind.status], ['done', 'off', 'fail']);
+  assert.ok(m3.log.some((x) => x.kind === 'auto' && x.text.startsWith('돌던 다음 목표 찾기를 건너뛰었어')));
+  assert.notEqual(S(s3).messages.find((x) => x.prep?.kind === 'find').status, 'done');
 });
 
 // 같은 데이터 폴더로 앱을 새로 켠다(mission-resume 시험과 같은 방식)
@@ -326,6 +400,36 @@ test('8. 앱을 껐다 켜도 묶음 상태(몇 번째·상한·쓴 호출)가 �
   await h2.app.close();
 });
 
+test('8b. 다음 목표 찾기 도중 앱이 꺼졌다 켜져도 그 찾기 호출을 묶음 호출에 센다', async () => {
+  await app();
+  const { tm } = await team3('찾기재시작');
+  const h1 = await reopen();
+  const sid = await goal(h1, tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 1, calls: 100 } });
+  await findingNow(h1, sid);
+  const before = h1.S(sid).mission.chain.findFrom;
+  assert.ok(Number.isFinite(before), '찾기 직전 호출 수를 적었다');
+  h1.app.orch.stopAll();
+  await t.waitFor(() => !h1.app.orch.ctx.has(sid), 20000, '실행 정리');
+  const file = path.join(h1.app.store.dirs.sessions, `${sid}.json`);
+  const disk = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  await t.waitFor(() => disk()?.mission?.status === 'active' && disk()?.mission?.chain?.findFrom === before, 5000, '디스크에 찾기 기준');
+  await h1.app.close();
+  const h2 = await reopen();
+  assert.deepEqual([h2.S(sid).mission.status, h2.S(sid).mission.autoFind, h2.S(sid).mission.chain.findFrom], ['cut', undefined, before]);
+  assert.equal((await h2.api('POST', `/api/sessions/${sid}/mission/resume`, { missionId: h2.S(sid).mission.id })).status, 200);
+  await chainEnded(h2, sid);
+  const s = h2.S(sid);
+  const ch = s.autoChain;
+  assert.deepEqual([ch.n, ch.stop.why], [1, 'goals']);
+  const findMsgs = s.messages.filter((x) => x.prep?.kind === 'find');
+  assert.equal(findMsgs.length, 2, '끊긴 찾기와 다시 한 찾기');
+  // 처음 목표가 묶음에 센 몫 = 찾기 직전부터 쓴 호출(끊긴 찾기 + 이어서 다시 한 정리·찾기). 다시 한 찾기 한 번만 세지 않는다
+  const rootSpent = ch.used - s.mission.calls.used;
+  assert.ok(rootSpent >= 2, `처음 목표의 찾기 몫 ${rootSpent}`);
+  assert.equal(ch.goals[0].calls - before, rootSpent);
+  await h2.app.close();
+});
+
 test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 못 하면(팀이 내 PC 모델 전용이 아니게 됨 등) 카드는 확인 기다림으로 남기고 멈춤', async () => {
   await app();
   const { tm } = await team3('버림');
@@ -343,16 +447,26 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   assert.deepEqual([ch.status, ch.stop.why, ch.goals[0].end], ['ended', 'discard', 'cancelled']);
   assert.ok(chainCard(h2.S(sid)));
   await h2.app.close();
-  // 시작 실패: 처음 목표가 내 PC 모델만 받은 묶음인데(물려받은 값) 지금 팀은 클라우드 → 카드만 남기고 멈춤
-  const { tm: tm2 } = await team3('시작');
-  const s2 = await goal(H(), tm2.id, { auto: { on: true, goals: 2, calls: 100 } });
-  S(s2).autoChain.inherit.local = true;
+  // 시작 실패: 앞 목표가 내 PC 모델의 답을 받은 목표인데(완주 보고와 같은 판단 reportLocal) 지금 팀은 클라우드 → 새 목표를 만들지 않고 멈춤.
+  // 목표 모드는 섞인 팀을 막고 가짜 내 PC 모델은 목표 카드를 못 써서, 처음 목표의 실행 기록에 내 PC 모델 답 한 줄을 넣어 그 판단 경로를 탄다(물려받은 값은 건드리지 않는다)
+  const { r: r2, tm: tm2 } = await team3('시작');
+  const localAnswer = (sid) => { const s = S(sid); s.messages.push({ id: `m-local-${sid}`, role: 'agent', agentId: r2.id, runId: s.runs.at(-1).id, provider: 'local', text: '내 PC 모델의 답이야.', status: 'done', createdAt: Date.now() }); };
+  const s2 = await goal(H(), tm2.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 2, calls: 100 } });
+  assert.equal(S(s2).autoChain.inherit.local, false, '처음 팀은 클라우드');
+  localAnswer(s2);
   await chainEnded(H(), s2);
   const c2 = S(s2).autoChain;
   assert.equal(c2.stop.why, 'start');
-  assert.match(c2.stop.text, /내 PC 모델만 받은 목표인데/);
   assert.equal(S(s2).mission.status, 'done', '시작 전에 거절돼서 새 목표를 만들지 않았다');
   assert.equal(c2.stop.text, '다음 목표를 시작하지 못했어: 앞 목표가 내 PC 모델만 받은 목표인데 지금 팀에 클라우드 AI(또는 자동 라우팅)가 있어.');
+  // 못 채운 것이 없으면 찾기 직전에 같은 판단으로 멈춘다(진행자가 클라우드라 찾기 입력을 보내지 않는다. 찾기 호출 없음)
+  const fromL = mark();
+  const s2b = await goal(H(), tm2.id, { auto: { on: true, goals: 2, calls: 100 } });
+  localAnswer(s2b);
+  await chainEnded(H(), s2b);
+  assert.deepEqual([S(s2b).autoChain.stop.why, S(s2b).mission.autoFind.status, S(s2b).autoChain.used], ['find-local', 'local', 0]);
+  assert.equal(finds(fromL).length, 0, '찾기 호출 없음');
+  assert.ok(!S(s2b).messages.some((x) => x.prep?.kind === 'find'));
   // 확인이 거절(409: 지금 팀으로는 일 카드를 못 씀)되면 새 목표 카드는 확인 기다림으로 남고, 사용자가 직접 시작할 수 있다(보통 호출 상한)
   const b = await mk('둘빌드', '빌드');
   const v = await mk('둘검수', '검수');
@@ -362,13 +476,58 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   await chainEnded(H(), s3);
   const c3 = S(s3).autoChain;
   assert.equal(c3.stop.why, 'start');
-  assert.equal(c3.stop.text, '다음 목표를 시작하지 못했어: 지금 팀으로는 일 카드로 나눠 할 수 없어. 지금 값을 다시 보여 줄게. 목표 카드는 확인 기다림으로 남겨 뒀어.');
+  // 확인 몸통의 409 문구(화면 카드용 "다시 보여 줄게")가 아니라 짧은 까닭
+  assert.equal(c3.stop.text, '다음 목표를 시작하지 못했어: 목표 카드 확인이 거절됐어(팀이나 고른 값이 처음 목표 때와 달라). 목표 카드는 확인 기다림으로 남겨 뒀어.');
   const m3 = S(s3).mission;
   const card3 = goalCards(S(s3)).at(-1);
   assert.deepEqual([m3.status, m3.calls.cap, m3.chain.n, card3.status, card3.from, c3.n], ['draft', 40, 1, 'open', 'auto', 0]);
+  assert.equal(card3.estimate.cap, 40, '남긴 카드의 어림 상한도 실제 상한(보통 상한)');
   const ok = await t.api('POST', `/api/sessions/${s3}/mission/confirm`, { missionId: m3.id, expected: shown(card3), review: { reviewerId: card3.review.reviewerId, droppable: card3.review.droppable, drop: [] } });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
   await t.waitFor(() => idleOf(H())(s3) && S(s3).mission.status === 'done', 60000, '사용자가 시작한 목표 끝');
   assert.equal(S(s3).autoChain.status, 'ended', '끝난 묶음은 다시 이어 가지 않는다');
   assert.equal(goalCards(S(s3)).length, 2);
+  // 뺄 수 있는 검수 단계 목록(번호·이름·담당·지시)이 처음 확인 때와 다르면 번호로 물려준 고른 값을 쓰지 않고 카드를 남기고 멈춘다
+  const { tm: tm4 } = await team3('검수바뀜');
+  const s4 = await goal(H(), tm4.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 2, calls: 100 } });
+  assert.equal(S(s4).autoChain.inherit.reviewSeen.length, 1);
+  t.app.store.get('teams', tm4.id).stages[2].instruction = '바뀐 검수 지시';
+  await chainEnded(H(), s4);
+  const c4 = S(s4).autoChain;
+  assert.deepEqual([c4.stop.why, c4.n, S(s4).mission.status], ['start', 0, 'draft']);
+  assert.equal(c4.stop.text, '다음 목표를 시작하지 못했어: 팀의 검수 단계가 처음 목표 때와 달라졌어. 목표 카드는 확인 기다림으로 남겨 뒀어.');
+});
+
+test('10. 진전 없음: 다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같으면 멈춘다(못 채운 것·진행자 후보 둘 다)', async () => {
+  await app();
+  const { tm } = await team3('제자리');
+  // 못 채운 것: 두 번째 목표도 같은 남은 일을 남긴다(가짜 검수) → 세 번째 초안의 기준이 두 번째와 같음
+  const s1 = await goal(H(), tm.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 3, calls: 100 } });
+  await chainEnded(H(), s1);
+  assert.deepEqual([S(s1).autoChain.n, S(s1).autoChain.stop.why, goalCards(S(s1)).length], [1, 'same', 2]);
+  assert.equal(chainCard(S(s1)).stop.text, '다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같아서(진전 없음) 멈췄어.');
+  // 진행자 후보: 늘 같은 기준을 낸다
+  const s2 = await goal(H(), tm.id, { signal: 'FINDSAME', auto: { on: true, goals: 3, calls: 100 } });
+  await chainEnded(H(), s2);
+  assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, S(s2).autoChain.goals.map((g) => g.from)], [1, 'same', ['user', 'find']]);
+});
+
+test('11. 다음 목표 찾기는 앱이 읽기 전용으로 돌릴 수 없는 AI 로 돌지 않는다(찾기 실패로 멈춤)', async () => {
+  await app();
+  const { r, tm } = await team3('안전');
+  const from = mark();
+  const sid = await goal(H(), tm.id, { signal: 'SLOW', auto: { on: true, goals: 3, calls: 100 } });
+  // 진행자(조사)의 일 단계가 끝난 뒤 진행자의 AI 를 읽기 전용을 걸 수 없는 AI 로 바꾼다(가짜 CLI 폴더 밖이라 정리도 띄우지 못하고 오류로 끝난다)
+  await t.waitFor(() => S(sid).messages.some((x) => x.role === 'agent' && String(x.agentId) !== String(r.id) && x.status === 'streaming'), 30000, '진행자 다음 단계');
+  const lead = t.app.store.get('agents', r.id);
+  const was = lead.provider;
+  lead.provider = 'hermes';
+  try {
+    await chainEnded(H(), sid);
+  } finally { lead.provider = was; }
+  const s = S(sid);
+  assert.deepEqual([s.mission.status, s.autoChain.stop.why, s.autoChain.n], ['done', 'find-fail', 0]);
+  const fm = s.messages.find((x) => x.prep?.kind === 'find');
+  assert.deepEqual([fm.status, fm.error], ['error', 'Hermes는 앱이 읽기 전용으로 돌릴 수 없어서 다음 목표를 찾지 않았어(목표 결과를 도구를 가진 채 읽게 돼).']);
+  assert.equal(finds(from).length, 0, '찾기 프로세스를 띄우지 않았다');
 });

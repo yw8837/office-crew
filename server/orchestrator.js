@@ -41,6 +41,7 @@ import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
 import { buildReport, reportText, reportLocal, exportCleaner } from './report.js';
 import { projectKey } from './memory.js';
+import { roleWeb } from '../public/js/role-presets.js'; // 역할 틀(결정 0043)
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { roomServerKeys } from './room.js';
@@ -5255,7 +5256,7 @@ export class Orchestrator {
     const readish = !['edit', 'auto', 'full'].includes(asked.permission);
     const webRun = this.store.settings.researchWeb !== false && !roomRun && !once?.outsideRead && !ctx.userMsg?.handoffAsk && (researchTurn
       || (meet?.phase === 'research' && readish)
-      || (!once && !meet && !ctx.missionTurn && !s.agentOverride && roleKind(asked.role) === 'research' && readish));
+      || (!once && !meet && !ctx.missionTurn && !s.agentOverride && roleWeb(asked.role) && readish)); // 웹 검색을 받는 역할은 역할 틀 표에서(결정 0043)
     if (teamRun && !safeWriter(prov.caps)) {
       finish('error', roomRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 방 글을 주지 않았어(바깥 에이전트가 쓴 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
         : tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 팀 초안을 쓰지 않았어(남이 쓴 문서를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider }));

@@ -11,6 +11,7 @@ import { tr } from './i18n.js';
 import { newId } from './store.js';
 import { strip, suspiciousKind } from './notes.js';
 import { roleKind, pickModel, clampEffort, EFFORT_ORDER } from './routing.js';
+import { rolePreset } from '../public/js/role-presets.js';
 import { STAGE_MAX } from './hire.js';
 import { pickLead, alive } from './mission.js';
 import { PROVIDERS, HIDDEN_PROVIDERS } from './providers/index.js';
@@ -293,7 +294,7 @@ export function cleanTeamDraft(raw, { catalog = {}, agents = [], stored = false 
     // 이름·역할·문서의 표현·언제 쓰나에 흔한 주입 무늬(결정 0013 의 검사)가 있으면 경고만 단다(사용자가 카드에서 읽고 정한다). 원래 글과 정리한 글 둘 다 본다
     if (suspiciousKind([x.name, x.role, x.said, x.when].map(plain).join('\n')) || suspiciousKind([out.name, out.role, out.said, out.when].join('\n'))) add('suspect');
     warn.sort((a, b) => WARNS.indexOf(a) - WARNS.indexOf(b));
-    if (['build', 'writing'].includes(roleKind(out.role))) out.suggest = 'edit'; // 편집 권한은 카드에서 제안만 한다(기본 선택은 default)
+    if (rolePreset(out.role)?.permission === 'edit') out.suggest = 'edit'; // 역할 틀(결정 0043)이 파일 편집 허용인 역할. 편집 권한은 카드에서 제안만 한다(기본 선택은 default)
     return out;
   });
   // 단계: 모르는 이름·빈 단계는 빼고, 같은 사람은 한 단계에 한 번, 같은 구성의 단계는 한 번, 단계당 STAGE_MAX 명, STAGE_COUNT 개까지.

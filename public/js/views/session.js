@@ -12,7 +12,7 @@ import { DraftChip } from './rolenotes.js';
 import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
 import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
-import { TeamCard } from './teamdoc.js';
+import { TeamCard, GoalTeamCard } from './teamdoc.js';
 import { researcherOf, meetingView, boardCards } from '../office/meeting.js';
 import { meetLabel, goalWait, subAgentCounts } from '../stage-model.js';
 import { FlowStage, StageStrip } from './stage.js';
@@ -436,7 +436,7 @@ class Message extends Component {
           </span></div>
       </div></div>`;
     }
-    if (m.role === 'proposal') return m.kind === 'goal' ? html`<${GoalCard} m=${m} />` : m.kind === 'research' ? html`<${ResearchCard} m=${m} />` : m.kind === 'plan' ? html`<${PlanCard} m=${m} />` : m.kind === 'team' ? html`<${TeamCard} m=${m} />` : m.kind === 'report' ? html`<${ReportCard} m=${m} />` : m.kind === 'fork' ? html`<${ForkCard} m=${m} />` : html`<${HireCard} m=${m} />`;
+    if (m.role === 'proposal') return m.kind === 'goal' ? html`<${GoalCard} m=${m} />` : m.kind === 'research' ? html`<${ResearchCard} m=${m} />` : m.kind === 'plan' ? html`<${PlanCard} m=${m} />` : m.kind === 'team' ? (m.source === 'goal' ? html`<${GoalTeamCard} m=${m} />` : html`<${TeamCard} m=${m} />`) : m.kind === 'report' ? html`<${ReportCard} m=${m} />` : m.kind === 'fork' ? html`<${ForkCard} m=${m} />` : html`<${HireCard} m=${m} />`;
     if (m.role === 'system') return html`<div class="msg system"><span>${m.text}</span></div>`;
     const a = agentById(m.agentId) || { name: t('삭제된 에이전트'), emoji: '❔' };
     const streaming = m.status === 'streaming';

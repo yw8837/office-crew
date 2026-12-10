@@ -448,7 +448,7 @@ export class Orchestrator {
     const at = s.messages.findLastIndex((x) => x.role === 'proposal' && x.kind === 'goal');
     const card = s.messages[at];
     if (!card || card.id !== m.cardMsgId || card.status !== 'open') throw fail(409, tr('이 카드는 마지막 목표 카드가 아니야.'));
-    if (s.messages.slice(at + 1).some((x) => x.role === 'user')) throw fail(409, tr('카드 뒤에 새 말이 있어서 이 카드로는 시작할 수 없어. 요청을 다시 보내 줘.'));
+    if (s.messages.slice(at + 1).some((x) => x.role === 'user' && !x.teamGoal)) throw fail(409, tr('카드 뒤에 새 말이 있어서 이 카드로는 시작할 수 없어. 요청을 다시 보내 줘.')); // 팀 편성 보기(결정 0046)의 요청 줄은 새 말이 아니다
     const draft = cardOf(m);
     if (!sameCard(body.expected, draft)) throw fail(409, tr('화면에 보이던 카드와 저장된 초안이 달라. 지금 초안을 다시 보여 줄게.'), { draft: { missionId: m.id, ...draft } });
     // 검수 줄 대조(결정 0015): 화면이 보여 주던 검수자, 뺄 수 있는 단계 목록(droppable: 번호·이름·담당·지시), 건너뛸 단계(drop)가 지금 팀으로 다시 계산한 값과 맞아야 한다.
@@ -1035,9 +1035,32 @@ export class Orchestrator {
     return { started: true, teamDoc: true, messageId: userMsg.id };
   }
 
+  // 목표 보고 팀 편성 제안(결정 0046): 목표 카드가 확인을 기다릴 때(draft), 도는 실행이 없을 때만. 쓰는 사람은 문서 팀 초안과 같은 규칙(teamPlan: 진행자 → 세션 에이전트 → 기본 에이전트,
+  // 앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 만. 없으면 400). 요청 줄은 teamDoc·teamGoal 표시를 달아 대화·기억과 목표 카드의 "뒤에 새 말" 판정에서 뺀다
+  goalTeam(sessionId, body = {}) {
+    const s = this.store.getSession(sessionId);
+    if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
+    const m = s.mission;
+    if (m?.status !== 'draft' || (body.missionId && body.missionId !== m.id)) throw Object.assign(new Error(tr('목표 카드가 확인을 기다릴 때만 팀 편성을 볼 수 있어.')), { status: 409 });
+    if (this.ctx.has(s.id)) throw Object.assign(new Error(tr('이 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.')), { status: 409 });
+    if (s.messages.some((x) => x.role === 'proposal' && x.kind === 'team' && x.source === 'goal' && x.missionId === m.id && x.status === 'open')) throw Object.assign(new Error(tr('이 목표의 팀 편성 카드가 이미 열려 있어. 그 카드를 처리한 뒤 다시 눌러 줘.')), { status: 409 });
+    teamPlan(this.store, s, this.#loggedIn);
+    const userMsg = { id: newId('m'), role: 'user', text: tr('목표로 팀 편성 보기'), mention: null, createdAt: Date.now(), status: 'done', teamDoc: true, teamGoal: { missionId: m.id } };
+    s.messages.push(userMsg);
+    this.store.saveSession(s, 50);
+    this.bus.emit('message', { sessionId: s.id, message: userMsg });
+    this.bus.emit('session', this.store.sessionMeta(s));
+    this.#start(s, userMsg);
+    return { started: true, messageId: userMsg.id };
+  }
+
   // 팀 초안 실행(결정 0024): 쓰는 사람의 한 번 실행(읽기 전용, 대화 id·기억·역할 노트 없음)으로 oc-team 블록을 받아 팀 제안 카드를 낸다(server/teamdoc.js)
+  // 목표 보고 팀 편성 제안(결정 0046, userMsg.teamGoal)도 같은 실행이고 프롬프트만 목표 글·지금 팀·층 표로 쓴다
   async #teamDraft(ctx) {
     const { s, run } = ctx;
+    const tg = ctx.userMsg.teamGoal;
+    const mission = tg && s.mission?.id === tg.missionId ? s.mission : null;
+    const goal = tg ? { mission, card: mission ? s.messages.find((x) => x.id === mission.cardMsgId) || null : null, team: s.teamId ? this.store.get('teams', s.teamId) : null } : null;
     const st = run.stages[0];
     const id = st.agentIds[0];
     st.status = 'running';
@@ -1050,17 +1073,20 @@ export class Orchestrator {
       notice: (msg, text) => this.#notice(s, msg, text),
       emit: (message) => this.bus.emit('message', { sessionId: s.id, message }),
       note: (text) => this.#systemNote(s, text),
+      goal,
     });
     st.status = end;
     run.status = end;
-    if (end === 'done') this.#state(s.id, id, 'done', tr('팀 초안 씀'));
+    if (end === 'done') this.#state(s.id, id, 'done', tg ? tr('팀 편성 제안 씀') : tr('팀 초안 씀'));
     // 멈춰서 카드가 없으면 그 말은 갈 데가 없다("그냥 보내기"도 카드에 있다): 표시를 풀어 보통 대화로 되돌리고 한 줄 남긴다(실행이 끝날 때 기억에도 들어간다)
     if (end === 'stopped') this.#releaseTeamDoc(s, ctx.userMsg, tr('팀 초안을 쓰다가 멈춰서 팀 제안은 만들지 않았어. 그 말은 보통 메시지로 남겼어. 팀을 짜려면 다시 보내 줘.'));
   }
 
   // 문서로 팀 짜기의 말(teamDoc)을 보통 대화로 되돌린다: 초안 실행이 멈추거나 앱이 꺼져서 카드 없이 끝났을 때(결정 0024)
+  // 목표 보고 팀 편성 제안(결정 0046)의 요청 줄은 사용자가 쓴 말이 아니라 단추라 대화로 되돌리지 않고 한 줄만 남긴다
   #releaseTeamDoc(s, userMsg, text) {
     if (!userMsg?.teamDoc) return;
+    if (userMsg.teamGoal) { this.#systemNote(s, tr('팀 편성 제안을 쓰다가 멈춰서(또는 앱이 꺼져서) 카드는 만들지 않았어. 목표 카드에서 다시 누를 수 있어.')); return; }
     delete userMsg.teamDoc;
     this.bus.emit('message', { sessionId: s.id, message: userMsg });
     this.#systemNote(s, text);

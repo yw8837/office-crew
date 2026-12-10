@@ -709,7 +709,7 @@ export function GoalCard({ m }) {
   const v = shown || viewOf(m);
   // 카드 뒤에 사용자의 새 말이 있으면 이 카드로는 시작할 수 없다(서버도 409)
   const at = s.messages.findIndex((x) => x.id === m.id);
-  const stale = at >= 0 && s.messages.slice(at + 1).some((x) => x.role === 'user');
+  const stale = at >= 0 && s.messages.slice(at + 1).some((x) => x.role === 'user' && !x.teamGoal); // 팀 편성 보기(결정 0046)의 요청 줄은 새 말이 아니다
   // 검수 줄(결정 0015): 카드를 만들 때 서버가 계산한 검수자와 기준 판정으로 대신할 수 있는 단계. 옛 카드(이 칸 없음)는 보내지 않는다(아무것도 안 뺀다)
   const rv = rvShown || m.review || null;
   const send = async (path, body) => {
@@ -820,6 +820,14 @@ export function GoalCard({ m }) {
   const openEdit = () => setEdit({ goal: v.goal, criteria: v.criteria.join('\n'), checks: checksOf(v).join('\n'), outOfScope: v.outOfScope.join('\n'), userDecides: v.userDecides.join('\n'), keep: (v.keep || []).join('\n') });
   const closeEdit = () => { setEdit(null); setTimeout(() => editBtn.current?.focus(), 0); };
   const cancel = () => send('cancel', { missionId: m.missionId });
+  // 팀 편성 보기(결정 0046): 목표 글과 지금 팀을 보고 늘리기·줄이기 제안 카드를 받는다(쓰는 사람 1번 실행, 블록을 못 읽으면 1번 더). 카드의 만들기를 눌러야 반영된다
+  const teamOpen = s.messages.some((x) => x.role === 'proposal' && x.kind === 'team' && x.source === 'goal' && x.missionId === m.missionId && x.status === 'open');
+  const seeTeam = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await post(`/api/sessions/${sid}/mission/team`, { missionId: m.missionId }); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
   // 고치는 칸: Esc 는 고치기 취소, Ctrl+Enter 만 이 내용으로 시작(목표 한 줄 칸도 Enter 만으로는 시작하지 않는다)
   const onKey = (e) => {
     if (e.isComposing) return;
@@ -859,6 +867,8 @@ export function GoalCard({ m }) {
     ${!editing && html`<div class="hire-acts">
       <button class="btn primary sm" disabled=${busy || stale || !v.goal || !v.criteria.length} onClick=${start}>${t('이대로 시작')}</button>
       <button class="btn sm" ref=${editBtn} disabled=${busy || stale} aria-expanded=${editing ? 'true' : 'false'} onClick=${openEdit}>${t('고쳐서 시작')}</button>
+      <button class="btn sm" disabled=${busy || stale || teamOpen} aria-describedby=${`goal-team-${m.id}`} onClick=${seeTeam}>${t('팀 편성 보기')}</button>
+      <span class="small muted" id=${`goal-team-${m.id}`}>${teamOpen ? t('팀 편성 카드가 열려 있어.') : t('호출 1번(블록을 못 읽으면 1번 더), 목표 호출과 따로 세')}</span>
       <span class="grow"></span>
       <button class="btn sm" disabled=${busy} onClick=${cancel}>${t('그만')}</button>
     </div>`}

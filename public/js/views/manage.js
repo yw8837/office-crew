@@ -10,6 +10,14 @@ import { t, locale } from '../i18n/index.js';
 import { RoleNotes, DraftChip } from './rolenotes.js';
 import { BrowserSwitch } from './browser.js';
 import { rolePreset, presetChanges, presetName, presetDesc, cardKindName, permRank, webScope, webScopeName, ROLE_LIST } from '../role-presets.js';
+import { agentLayer } from '../layers.js';
+import { LayersCard } from './layers.js';
+
+// 층 칩(결정 0046): 고른 층은 그대로, 고르지 않았으면 역할·모델로 추정한 층(추정 표시)
+function LayerChip({ a }) {
+  const x = agentLayer(a, state.settings.layers);
+  return x ? html`<span class="chip" title=${x.guess ? t('층을 고르지 않아서 역할·모델로 추정했어') : ''}>${t('{name} 층', { name: x.layer.name })}${x.guess ? ` (${t('추정')})` : ''}</span>` : '';
+}
 
 const SKIN_TONES = ['#f6d5bd', '#f2c9a6', '#e3b38f', '#d9a77f', '#c98f68', '#a8714f', '#7a4e33'];
 const HAIR = ['#1d1d24', '#3a2a1e', '#5a3825', '#8a5a3b', '#b04a2f', '#d8b26a', '#9aa3ad', '#e9e4dc', '#4f46e5', '#db2777'];
@@ -42,7 +50,7 @@ export function AgentsPage() {
     <div class="cards">
       ${state.agents.map((a) => html`<div class="gcard" role="button" tabindex="0" onClick=${() => setEdit(a)} onKeyDown=${onActivate(() => setEdit(a))}>
         <div class="hd"><${Avatar} agent=${a} size=${44} /><div style="min-width:0"><div class="nm">${a.emoji} ${a.name} <${DraftChip} agent=${a} /></div><div class="small muted">${a.role || t('역할 없음')}</div></div></div>
-        <div class="tags">${a.routing === 'auto' ? html`<span class="chip accent">${agentModelText(a)}</span>` : html`<${ProviderChip} id=${a.provider} /><span class="chip mono">${a.model || t('기본 모델')}</span>${a.effort && html`<span class="chip accent">${EFFORT_LABEL[a.effort] || a.effort}</span>`}`}<span class="chip">${PERM_LABEL[a.permission]?.[0] || a.permission}</span></div>
+        <div class="tags">${a.routing === 'auto' ? html`<span class="chip accent">${agentModelText(a)}</span>` : html`<${ProviderChip} id=${a.provider} /><span class="chip mono">${a.model || t('기본 모델')}</span>${a.effort && html`<span class="chip accent">${EFFORT_LABEL[a.effort] || a.effort}</span>`}`}<span class="chip">${PERM_LABEL[a.permission]?.[0] || a.permission}</span><${LayerChip} a=${a} /></div>
         <div class="desc">${a.systemPrompt || ''}</div>
         ${(a.skills?.length || a.connectors?.length) ? html`<div class="small muted">${t('스킬 {s} · 커넥터 {c}', { s: a.skills?.length || 0, c: a.connectors?.length || 0 })}</div>` : ''}
       </div>`)}
@@ -323,13 +331,26 @@ export function TeamsPage() {
         <div class="desc">${tm.description}</div>
         <div class="row wrap" style="gap:4px">${tm.stages.map((st, i) => html`${i > 0 && html`<span class="stage-arrow">→</span>`}<span class="stage">${st.label}${st.meeting ? ` · ${t('회의')}` : ''}${st.approve ? ' ✋' : ''}</span>`)}</div>
         <div class="row" style="gap:-6px">${[...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean).map((a) => html`<span title=${`${a.name} · ${agentModelText(a)}`}><${Avatar} agent=${a} size=${28} /></span>`)}</div>
+        ${layerCount(tm)}
       </div>`)}
       <div class="gcard add" role="button" tabindex="0" onClick=${newTeam} onKeyDown=${onActivate(newTeam)}><${Icon} name="plus" size=${22} />${t('새 팀')}</div>
     </div>
     <div class="section">📐 ${t('빠른 템플릿')}</div>
     <div class="row wrap">${TEMPLATES().map((tp) => html`<button class="btn" onClick=${() => setEdit(fromTemplate(tp))}>${tp.name}</button>`)}</div>
+    <${LayersCard} />
     ${edit && html`<${TeamEditor} team=${edit} onClose=${() => setEdit(null)} />`}
   </div></div>`;
+}
+
+// 팀 카드의 층별 인원(결정 0046): 층 표가 있을 때만. 층을 모르는 사람은 "층 없음"
+function layerCount(tm) {
+  if (!state.settings.layers?.length) return '';
+  const n = {};
+  for (const a of [...new Set(tm.stages.flatMap((s) => s.agentIds))].map((id) => agentById(id)).filter(Boolean)) {
+    const k = agentLayer(a, state.settings.layers)?.layer.name || t('층 없음');
+    n[k] = (n[k] || 0) + 1;
+  }
+  return Object.keys(n).length ? html`<div class="row wrap small" style="gap:4px">${Object.entries(n).map(([k, v]) => html`<span class="chip">${k} ${v}</span>`)}</div>` : '';
 }
 
 function fromTemplate(tp) {

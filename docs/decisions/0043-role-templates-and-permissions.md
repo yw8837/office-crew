@@ -4,6 +4,10 @@
 - Date: 2026-12-09
 - Related: 0013 (role notes), 0017 (research turns and web search, revised), 0018 (task cards), 0024 (team proposal from a document), 0027 (raising a card to a higher tier), 0029 (which permissions can change files), 0036 (plan roster)
 
+## Revision (2026-12-11, with [0046](0046-team-layers-and-goal-team-proposal.md))
+
+The role kinds of this table (plus `general` for roles with no template) are what a layer in the layer table covers. Auto routing now finds an agent's layer by its saved layer or by its role kind, and uses that layer's model before the old name-based guess. The templates themselves (permission, skills, cards) are unchanged, and a layer never changes a permission.
+
 ## Context
 
 People want "one agent, one permission": a researcher, a planner, a marketer, each with a clear set of what it may do. Before this, the pieces were scattered. The new-agent screen gave a research role the research skills and "Auto decide" (a narrow word check in `server/routing.js`), the server gave the same defaults to agents made through the API, the role kind used by routing lived in two copies (server and the skill picker, already drifting apart), and goal mode let the lead give any card to anyone with nothing to say when a read-only planner got a card that changes files.

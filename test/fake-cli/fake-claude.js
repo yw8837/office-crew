@@ -316,6 +316,8 @@ async function pump() {
     : goalLine.includes('K2BLOCK') && cardId === 'k2' ? [`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: k2 도 막힘')]
     : goalLine.includes('CARDBLOCK') && cardId === 'k1' ?[`CARDANSWER-${cardId} 해 보니 안 돼.\n\n`, blockedJson('가짜 막힘: 기준 1을 지킬 수 없어')]
       : tailRetry ? [goalLine.includes('CARDNOTAIL1') || goalLine.includes('LEFTMISS') || cardId !== 'k1' ? tailFor(cardId, !leftMiss).trim() : '여전히 안 적어.']
+        // K1LONG: k1 의 결과가 길다(1,500자 넘게. 첫 줄·가운데·끝 세 칸)
+        : goalLine.includes('K1LONG') && cardId === 'k1' ? [`CARDANSWER-k1 p${process.pid} LONGHEAD\n`, '가'.repeat(1600), '\nLONGMID\n', '나'.repeat(900), '\nLONGEND', tailFor('k1')]
         : (goalLine.includes('CARDNOTAIL') && cardId === 'k1') ? [`CARDANSWER-${cardId} 카드 일 했어.`]
           : [`CARDANSWER-${cardId} p${process.pid} 카드 일 했어.`, tailFor(cardId, !leftMiss)];
   // WORKBLOCK: 단계표 방식 목표의 일 단계(카드·판정·목표·조사가 아닌 [팀 작업] 차례)가 막힘 블록으로 끝난다

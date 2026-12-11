@@ -45,7 +45,7 @@ import { buildReport, reportText, reportLocal, exportCleaner } from './report.js
 import { projectKey } from './memory.js';
 import { roleWeb } from '../public/js/role-presets.js'; // 역할 틀(결정 0043)
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
-import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
+import { isLean, leanTurns, prevTail, prevNote, writeNote, writeCard, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { roomServerKeys } from './room.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 import { BrowserLive, writeLiveConfig, mayRunUnasked } from './browser-live.js';
@@ -5855,6 +5855,12 @@ ${lead.reply}`;
       const opened = msg.blocks.some((b) => b.kind === 'tool' && b.status !== 'error' && JSON.stringify(b.input ?? '').replace(/\\+/g, '/').toLowerCase().includes(file));
       this.#notice(s, msg, `📄 ${opened ? tr('조사 노트 파일을 열어 봤어.') : tr('조사 노트 파일은 열지 않았어. 프롬프트의 요약(질문마다 첫 줄)만 보고 답했어.')}`, true);
     }
+    // 절약 프로필의 앞 카드 결과 파일(결정 0026 개정)도 같은 방식으로
+    if (told?.cards?.size && !PROVIDERS[msg.provider]?.caps.quiet) {
+      const used = msg.blocks.filter((b) => b.kind === 'tool' && b.status !== 'error').map((b) => JSON.stringify(b.input ?? '').replace(/\\+/g, '/').toLowerCase());
+      const opened = [...told.cards].filter((f) => used.some((x) => x.includes(String(f).replace(/\\/g, '/').toLowerCase()))).length;
+      this.#notice(s, msg, `📄 ${tr('앞 카드 결과 파일 {n}개 가운데 {m}개를 열어 봤어.', { n: told.cards.size, m: opened })}`, true);
+    }
     finish('done');
     this.#atWorking(ctx, si(), agentId, false, (!once || once.meeting) && (!meet || meet.phase === 'conclude') ? msg.id : null); // 끝낸 일 단계 답(회의는 결론)
     this.#state(s.id, agentId, 'done', tr('완료'));
@@ -6760,7 +6766,7 @@ ${lead.reply}`;
     if (cardStage) {
       const m = ctx.mission;
       const card = (m?.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(agent.id));
-      if (card) parts.push(cardPrompt({ card, needs: card.needs.map((n) => this.#cardResult(ctx, n)) }));
+      if (card) parts.push(cardPrompt({ card, needs: this.#cardNeeds(ctx, agent, prov, card) }));
       // 넘겨받은 카드(결정 0027): 새 담당이 그 카드를 처음 맡는 차례에만 앞 담당의 마지막 답·막힌 이유(표식 안의 참고 자료)
       const r = card && !ctx.tailAsk?.has(String(agent.id)) ? this.#raisePending(ctx, card, agent.id) : null;
       if (r) parts.push(this.#raisedBlock(ctx, card, r));
@@ -6835,6 +6841,24 @@ ${lead.reply}`;
       out.note = w.file;
     }
     return noteSummary(qs, w.file, { work, mark: randomBytes(4).toString('hex') });
+  }
+
+  // 일 카드 프롬프트에 넣을 앞 카드 결과들. 절약 프로필이면 긴 결과는 파일로 두고 그 폴더만 이 실행에 열어 끝부분과 경로만 준다(결정 0026 개정 2026-12-11. 조건은 #notePart 와 같다).
+  // 지금처럼 프롬프트로 주는 것: 짧은 결과, 바깥 카드, 내 PC 모델이 답한 카드(그 글을 파일로 열어 주는 새 길을 만들지 않는다, 결정 0007), 파일 도구가 없는 AI, 이어 가는 Codex 대화, 파일을 못 쓸 때
+  #cardNeeds(ctx, agent, prov, card) {
+    const needs = card.needs.map((n) => this.#cardResult(ctx, n));
+    const out = ctx.talkOut?.get(agent.id);
+    if (!isLean(this.store.settings) || !prov.caps.tools || !out || (out.resumes && baseProvider(agent.provider) === 'codex')) return needs;
+    const mid = ctx.mission.id;
+    return needs.map((n) => {
+      if (!['done', 'hole'].includes(n.status) || n.outside) return n;
+      if (ctx.s.messages.some((x) => x.card?.missionId === mid && x.card.id === n.id && isLocalAnswer(x))) return n;
+      const w = writeCard(this.dirs.handoff, ctx.s.id, mid, n);
+      if (!w) return n;
+      for (const d of [out.addDirs, out.extraDirs]) if (!d.includes(w.dir)) d.push(w.dir);
+      (out.cards ||= new Set()).add(w.file);
+      return { ...n, file: w.file };
+    });
   }
 
   // 회의에서 사용자가 정한 것(결정 0028): 목표 실행이면 mission.decided 전부, 아니면 이 실행의 0~i 단계 회의가 정한 것.

@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { startTestApp } from './helpers.js';
@@ -508,6 +509,61 @@ test('내 PC 모델 목표의 편성 보기: 내 PC 모델이 연결 안 됐으�
     assert.equal(t.fakeLog().slice(from).filter((l) => l.args).length, 0, 'AI 를 부르지 않는다');
     assert.ok(!sess.messages.some((m) => m.teamGoal), '요청 줄도 남기지 않는다');
   } finally { delete sess.mission; }
+});
+
+test('요청은 내 PC 모델 전용인데 진행자·세션 담당을 클라우드로 바꿔도: 편성 제안은 내 PC 모델인 기본 에이전트가 쓰고, 클라우드 호출은 0번이고 목표 글이 클라우드로 안 간다', async () => {
+  seq++;
+  // 가짜 내 PC 모델 서버(OpenAI 호환): 받은 글만 적어 둔다
+  const got = [];
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.url.endsWith('/models')) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ data: [{ id: 'tiny' }] })); }
+      got.push(body);
+      res.setHeader('content-type', 'text/event-stream');
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: '내 PC 모델의 답이야.' } }] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  const baseUrl = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${srv.address().port}/v1`)));
+  const st = t.app.store.settings;
+  const keep = { servers: st.localServers, def: st.defaultAgentId };
+  st.localServers = [{ name: '가짜 로컬', baseUrl }];
+  t.app.providers.detected.local = { installed: true, loggedIn: true };
+  try {
+    const pc = { provider: 'local', model: 'custom0::tiny' };
+    const lead = await mk(`로컬진행${seq}`, '분석', pc);
+    const base = await mk(`로컬기본${seq}`, '', pc);
+    const cloud = await mk(`구름담당${seq}`, '');
+    const team = (await t.api('POST', '/api/teams', { name: `전용 팀 ${seq}`, stages: [{ label: '기획', agentIds: [lead.id] }] })).json;
+    const s = (await t.api('POST', '/api/sessions', { teamId: team.id })).json;
+    assert.equal((await t.api('PATCH', `/api/sessions/${s.id}`, { goalMode: true })).status, 200);
+    const from = t.fakeLog().length;
+    const SECRET = `은행나무 길 비밀 계획 ${seq}`;
+    assert.equal((await t.api('POST', `/api/sessions/${s.id}/messages`, { text: `${SECRET} 정리해 줘` })).status, 200);
+    await t.waitFor(() => S(s.id).mission?.status === 'draft' && idle(s.id), 20000, '내 PC 모델이 쓴 목표 카드');
+    const req = S(s.id).messages.find((m) => m.id === S(s.id).mission.requestMsgId);
+    assert.equal(req.local, true, '요청은 내 PC 모델 전용');
+    // 진행자와 세션 담당을 클라우드로 바꾸고, 기본 에이전트만 내 PC 모델로 둔다
+    assert.equal((await t.api('PUT', `/api/agents/${lead.id}`, { provider: 'claude', model: 'claude-sonnet-5-5' })).status, 200);
+    S(s.id).agentId = cloud.id;
+    st.defaultAgentId = base.id;
+    assert.equal(teamWriter(t.app.store, S(s.id), (id) => !!t.app.providers.detected[id]?.loggedIn)?.id, lead.id, '조건이 없으면 클라우드 진행자가 쓰게 되는 상태');
+    const before = got.length;
+    const r = await askTeam(s.id);
+    assert.equal(r.status, 200, r.text);
+    await waitTeam(s.id);
+    const cloudLines = t.fakeLog().slice(from);
+    assert.equal(cloudLines.filter((l) => l.args).length, 0, '클라우드 호출 0번');
+    assert.ok(!JSON.stringify(cloudLines).includes(SECRET), '목표 글이 클라우드로 안 간다');
+    assert.deepEqual(S(s.id).runs.at(-1).stages[0].agentIds, [base.id], '쓴 사람은 내 PC 모델인 기본 에이전트');
+    assert.ok(got.slice(before).some((b) => b.includes(SECRET)), '목표 글은 내 PC 모델만 받았다');
+  } finally {
+    Object.assign(st, { localServers: keep.servers, defaultAgentId: keep.def });
+    delete t.app.providers.detected.local;
+    srv.closeAllConnections?.();
+    await new Promise((r) => srv.close(() => r()));
+  }
 });
 
 test('편성 반영: 그 목표 카드가 확인을 기다릴 때만(끊긴·끝난·다른 목표면 409), 섞인 팀이 되면 400, 권한은 역할 틀과 기본 중 낮은 값(기획은 읽기 전용)', async () => {

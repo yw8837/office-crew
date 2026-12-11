@@ -152,7 +152,7 @@ const OFF_SYSTEM = (name, role) => `너는 로컬 앱 "오피스 크루"에서 �
 const MOVED = (l, i, all) => l.startsWith('작업 폴더에 CLAUDE.md') || i >= all.findIndex((x) => x.startsWith('사용자에게 묻기:'));
 // 작업 폴더 줄은 시스템 지시의 맨 뒤로(결정 0023 개정 2026-12-11)
 const CWD_LINE = (l) => l.startsWith('작업 폴더: ');
-const OFF_SYSTEM_NOW = (name, role) => { const all = OFF_SYSTEM(name, role).split('\n').filter((l, i, x) => !MOVED(l, i, x)); return [...all.filter((l) => !CWD_LINE(l)), '', ...all.filter(CWD_LINE)].join('\n'); };
+const OFF_SYSTEM_NOW = (name, role) => { const all = OFF_SYSTEM(name, role).split('\n').filter((l, i, x) => !MOVED(l, i, x)); return [...all.filter((l) => !CWD_LINE(l)), '', '## 작업 폴더', ...all.filter(CWD_LINE)].join('\n'); };
 const OFF_HEAD = OFF_SYSTEM('', '').split('\n').filter(MOVED).join('\n');
 const OFF_PROMPTS_NOW = OFF_PROMPTS.map((p) => `${OFF_HEAD}\n\n${p}`);
 

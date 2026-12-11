@@ -8,7 +8,7 @@ import { startTestApp } from './helpers.js';
 
 bindLang(() => 'ko');
 let t = null;
-let keepRun = null;
+const keepRun = {};
 const sent = [];
 let hook = null; // (이 호출의 기록, 진행자 답 순번) => emit 을 바꿔 끼울 함수 | undefined
 const LEAD = /^\[진행자에게 온 질문 — 카드 (k\d+)\]$/m;
@@ -16,20 +16,23 @@ const REPLY = /^\[진행자의 답 — 카드 k\d+/m;
 const app = async () => {
   if (t) return t;
   t = await startTestApp();
-  const p = PROVIDERS.claude;
-  keepRun = p.run;
-  p.run = (opts, emit) => {
-    const prompt = String(opts.prompt || '');
-    const rec = { id: opts.agent?.id, model: opts.agent?.model, resumeId: opts.resumeId || null, prompt, lead: LEAD.test(prompt), reply: REPLY.test(prompt) };
-    sent.push(rec);
-    const n = sent.filter((x) => x.lead).length;
-    const wrap = hook?.(rec, n);
-    return keepRun.call(p, opts, wrap ? wrap(emit) : emit);
-  };
+  for (const provider of ['claude', 'codex']) {
+    const p = PROVIDERS[provider];
+    keepRun[provider] = p.run;
+    p.run = (opts, emit) => {
+      const prompt = String(opts.prompt || '');
+      const rec = { provider, id: opts.agent?.id, model: opts.agent?.model, resumeId: opts.resumeId || null, prompt, lead: LEAD.test(prompt), reply: REPLY.test(prompt) };
+      sent.push(rec);
+      const n = sent.filter((x) => x.lead).length;
+      const wrap = hook?.(rec, n);
+      if (wrap?.done) return wrap; // CLI 를 안 띄우고 이 결과로 끝낸다
+      return keepRun[provider].call(p, opts, wrap ? wrap(emit) : emit);
+    };
+  }
   return t;
 };
 after(async () => {
-  if (keepRun) PROVIDERS.claude.run = keepRun;
+  for (const id of Object.keys(keepRun)) PROVIDERS[id].run = keepRun[id];
   if (t) { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } }
 });
 
@@ -99,12 +102,20 @@ test('1. 같은 조건이면 둘째 답은 첫 답의 대화를 이어 간다. �
   assert.deepEqual([sent[0].id, sent[0].resumeId], [g.l.id, saved.own[0]]);
 });
 
-test('2. 사이에 모델·노력·저장된 권한과 지시가 바뀌면 새 대화', async () => {
+// 참고 항목(에이전트가 적고 사용자가 확인)은 시스템 지시가 아니라 첫 프롬프트에 들어가서, 노트 해시로만 바뀐 줄 안다
+function changeNote(sid, id) {
+  t.app.notes.addItem(id, { text: 'LC-REF 문서부터 본다', source: { type: 'agent' } });
+  t.app.notes.editItem(id, t.app.notes.get(id).items.find((x) => x.text.startsWith('LC-REF')).id, { status: 'confirmed' });
+}
+function changeGoal(sid) { const c = t.app.orch.ctx.get(sid); c.goalCard = { ...c.goalCard, goal: `${c.goalCard.goal} 바뀐 목표` }; }
+
+test('2. 사이에 모델·노력·저장된 권한과 지시·역할 노트·확정 목표가 바뀌면 새 대화', async () => {
   await app();
-  for (const change of [{ model: 'claude-opus-5-5' }, { effort: 'high' }, { permission: 'default', systemPrompt: '바뀐 지시' }]) {
+  for (const change of [{ model: 'claude-opus-5-5' }, { effort: 'high' }, { permission: 'default', systemPrompt: '바뀐 지시' }, changeNote, changeGoal]) {
     let done = false;
-    const g = await goal('', { onRun: ({ rec, l }) => { if (rec.reply && !done) { done = true; Object.assign(t.app.store.get('agents', l.id), change); } } });
-    assert.deepEqual(g.leads.map((x) => x.resumeId), [null, null], JSON.stringify(change));
+    const g = await goal('', { onRun: ({ rec, sid, l }) => { if (rec.reply && !done) { done = true; if (typeof change === 'function') change(sid, l.id); else Object.assign(t.app.store.get('agents', l.id), change); } } });
+    assert.ok(done);
+    assert.deepEqual(g.leads.map((x) => x.resumeId), [null, null], String(change.name || JSON.stringify(change)));
   }
 });
 
@@ -128,4 +139,42 @@ test('5. 앞 차례에 진행자가 사용자에게 물어 받은 답은 이어 
   assert.ok(g.leads[1].resumeId);
   assert.ok(!g.leads[0].prompt.includes('LEADASK 어느 쪽으로 할까?'));
   assert.ok(g.leads[1].prompt.includes('LEADASK 어느 쪽으로 할까?') && g.leads[1].prompt.includes('가 (추천)'), g.leads[1].prompt.slice(0, 1500));
+});
+
+test('6. 다른 AI 가 이어받아 끝낸 답의 대화는 남기지 않는다', async () => {
+  await app();
+  const st = t.app.store.settings;
+  const reg = t.app.providers;
+  const keep = { det: reg.detected, models: reg.modelCache, failover: st.failover, wait: st.waitForResetMin };
+  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+  reg.modelCache = { codex: { at: Date.now(), version: '', list: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', tier: 'balanced', efforts: ['low', 'medium', 'high'] }] } };
+  Object.assign(st, { failover: true, waitForResetMin: 0 });
+  const rest = () => { t.app.orch.cooldown.map.clear(); t.app.store.usage.limits = {}; };
+  let after = null; // 첫 진행자 답이 끝난 뒤의 기록
+  let cut = false;
+  try {
+    const g = await goal('', { onRun: ({ rec, sid }) => {
+      if (rec.reply && !after) after = structuredClone(S(sid).mission.leadChat);
+      if (rec.provider === 'codex') rest(); // 이어받은 뒤의 차례는 다시 Claude 로
+      if (!rec.lead || rec.provider !== 'claude' || cut) return undefined;
+      cut = true;
+      return { done: Promise.resolve({ error: 'Claude AI usage limit reached', text: '' }), stop() {}, steer: () => false };
+    } });
+    assert.deepEqual(g.leads.slice(0, 2).map((x) => x.provider), ['claude', 'codex'], '첫 답은 Codex 가 이어받았다');
+    assert.equal(g.msgs[0].provider, 'codex');
+    assert.ok(after && !after.id && !after.key, JSON.stringify(after));
+  } finally {
+    Object.assign(reg, { detected: keep.det, modelCache: keep.models });
+    Object.assign(st, { failover: keep.failover, waitForResetMin: keep.wait });
+    rest();
+  }
+});
+
+test('7. 끊긴 목표를 버리면 진행자 답의 대화 기록도 지운다', async () => {
+  const g = await goal('');
+  const m = S(g.sid).mission;
+  Object.assign(m, { status: 'cut', leadChat: { id: 'c-1', key: 'k', bases: {} } });
+  const r = await t.api('POST', `/api/sessions/${g.sid}/mission/discard`, { missionId: m.id });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([m.status, 'leadChat' in m], ['cancelled', false]);
 });

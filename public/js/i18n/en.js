@@ -423,6 +423,7 @@ export default {
   '채팅만': 'Chat only',
   '사무실 크게': 'Large office',
   '대화를 마크다운(.md)으로 내보내기': 'Export chat as Markdown (.md)',
+  '작업 폴더': 'Work folder',
   '작업 폴더: {path}': 'Work folder: {path}',
   '이 세션의 작업 폴더 (에이전트가 파일을 읽고 만드는 곳)': "This session's work folder (where agents read and create files)",
   '비우면 기본 폴더': 'Leave empty for the default folder',

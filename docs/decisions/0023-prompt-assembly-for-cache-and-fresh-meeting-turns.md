@@ -6,7 +6,7 @@
 
 ## Revision (2026-12-11): the work folder goes last, and a test holds the fixed start
 
-Prompt caching reuses a request only as far as it is the same from its first character. The system instructions named the work folder in their third line, so the same agent in another session, whose folder is usually another one, shared only the first lines. The work folder line is now the last line of the system instructions, after the role notes and the skill bodies, with one blank line before it. The words are the same; only the place changed.
+Prompt caching reuses a request only as far as it is the same from its first character. The system instructions named the work folder in their third line, so the same agent in another session, whose folder is usually another one, shared only the first lines. The work folder line is now the last line of the system instructions, after the role notes and the skill bodies, under a short heading of its own ("## Work folder"), so it doesn't read as part of the skill above it. The line's words are the same.
 
 `test/prompt-prefix.test.js` calls the same agent (Claude and Codex, test CLIs) in two sessions with different work folders, different requests and a clock moved by more than a day, and fails when the system instructions before the work folder line, or the first prompt of the new conversation before the role notes' reference block (its random marker), don't start with the same characters.
 

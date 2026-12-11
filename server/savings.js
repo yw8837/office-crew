@@ -87,9 +87,9 @@ export function writeNote(root, sessionId, missionId, questions, { work = false 
 
 // 앞 카드의 긴 결과 파일(결정 0026 개정 2026-12-11): 카드마다 폴더를 따로 둬서 뒤 카드의 CLI 에는 그 카드가 기다린 앞 카드의 폴더만 연다. 지우는 건 조사 노트와 같다(dropNotes·세션 삭제).
 // 파일 안에서도 글은 표식 사이에 있고 참고 자료라고 적는다. 표식은 글에서 만들어, 글이 같으면 다시 쓰지 않고 글쓴이가 미리 알 수 없다
-// need: 앞 카드 하나 { id, title, text }. → { dir(CLI 에 열어 줄 폴더), file } 또는 null(짧아서 파일로 둘 것이 없음·쓸 수 없음)
+// need: 앞 카드 하나 { id, title, text }. → { dir(CLI 에 열어 줄 폴더), file } 또는 null(짧아서 파일로 둘 것이 없음·바깥 카드의 보고라 확인 안 됨·쓸 수 없음)
 export function writeCard(root, sessionId, missionId, need) {
-  if (!root || [sessionId, missionId, need?.id].some((x) => !SAFE.test(String(x)))) return null;
+  if (!root || need?.outside || [sessionId, missionId, need?.id].some((x) => !SAFE.test(String(x)))) return null;
   const text = String(need.text || '');
   if (cps(text).length <= CARD_SHOW) return null;
   const dir = path.join(noteRoot(root, sessionId, missionId), 'cards', String(need.id));

@@ -6,7 +6,7 @@
 
 ## Revision (2026-12-11): the lead's answers in a goal share one conversation
 
-Each lead answer used to start a new CLI conversation, so every question paid for the CLI's own opening text again (measured for Claude Code in [0026](0026-usage-breakdown-limit-cap-and-lean-profile.md): about 46,000 tokens written to the cache per new conversation, about 5,000 when one continues). Now the second and later answers in a goal continue the first one's conversation.
+Each lead answer used to start a new CLI conversation, so every question paid for the CLI's own opening text again (measured for Claude Code in [0026](0026-usage-breakdown-limit-cap-and-lean-profile.md): about 46,000 tokens written to the cache per new conversation, about 5,000 when one continues). Now the second and later answers in a goal continue the first one's conversation, so that text is still read each time but can come from the cache.
 
 - The conversation belongs to the goal: `mission.leadChat` = `{ id, key, bases }`. The lead's own session conversation and its records (`providerSessions`, `usageBase`, `noteHashes`, `convSent`) are neither read nor written, as before. `bases` holds the usage totals of this conversation, so an answer counts only its own share ([0012](0012-claude-usage-counts-the-whole-tree.md)).
 - `key` is a hash of what has to be the same: the lead, the AI that runs, its model and effort, permission, light mode, the system instructions (the work folder and the saved permission are in them), the role notes, the connectors and the confirmed goal block. If any differs, the answer starts a new conversation. An AI that can't continue one always does.

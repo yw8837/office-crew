@@ -72,6 +72,7 @@ test('1. 순수 함수: 긴 글만 파일로(표식 안, 같은 글이면 다시
   const need = { id: 'k1', status: 'done', title: '자료', text: `HEAD ${'가'.repeat(2000)} END`, tail: '바꾼 파일: 없음' };
   assert.equal(writeCard(tmp, 's1', 'm1', { ...need, text: '가'.repeat(CARD_SHOW) }), null, '짧으면 파일로 두지 않는다');
   for (const bad of [['../s', 'm1', 'k1'], ['s1', 'm/1', 'k1'], ['s1', 'm1', '../k1']]) assert.equal(writeCard(tmp, bad[0], bad[1], { ...need, id: bad[2] }), null);
+  assert.equal(writeCard(tmp, 's1', 'm1', { ...need, outside: { name: '바깥', ok: true, text: 'x' } }), null, '바깥 카드의 글은 파일로 두지 않는다');
   const w = writeCard(tmp, 's1', 'm1', need);
   assert.equal(w.dir, path.join(tmp, 's1', 'research', 'm1', 'cards', 'k1'));
   const text = fs.readFileSync(w.file, 'utf8');

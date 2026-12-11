@@ -6017,7 +6017,8 @@ ${lead.reply}`;
       }
     }
     // 세션마다 다른 작업 폴더는 맨 뒤에: 같은 에이전트의 시스템 지시가 앞에서부터 같은 글자라야 캐시를 나눠 쓴다(결정 0023 개정 2026-12-11, test/prompt-prefix.test.js)
-    parts.push(`\n${tr('작업 폴더: {path}', { path: cwd })}`);
+    // 제목 줄은 앞 스킬 본문의 일부로 읽히지 않게
+    parts.push(`\n## ${tr('작업 폴더')}\n${tr('작업 폴더: {path}', { path: cwd })}`);
     // 앞머리 가운데 이어 가는 대화에 따로 다시 붙일 수 있는 줄(#runAgent 가 대화마다 받은 것을 적어 둔다, 결정 0023)
     const headParts = {
       // 읽기 전용 실행은 작업 폴더의 설정을 읽지 않으니(훅 차단) 프로젝트 규칙은 직접 읽게 한다
@@ -6867,7 +6868,7 @@ ${lead.reply}`;
     if (!isLean(this.store.settings) || !prov.caps.tools || !out || (out.resumes && baseProvider(agent.provider) === 'codex')) return needs;
     const mid = ctx.mission.id;
     return needs.map((n) => {
-      if (!['done', 'hole'].includes(n.status) || n.outside) return n;
+      if (!['done', 'hole'].includes(n.status)) return n;
       if (ctx.s.messages.some((x) => x.card?.missionId === mid && x.card.id === n.id && isLocalAnswer(x))) return n;
       const w = writeCard(this.dirs.handoff, ctx.s.id, mid, n);
       if (!w) return n;

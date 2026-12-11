@@ -86,6 +86,7 @@ for (const provider of ['claude', 'codex']) {
     const fixed = one.system.slice(0, same);
     for (const x of [`에이전트 "앞부분 ${provider}"`, 'PX-INSTRUCTIONS', '권한: 읽기 전용이야', '검수 규칙:', '## 이 역할이 하는 일', '- 꼼꼼히 확인']) assert.ok(fixed.includes(x), `고정 부분에 "${x}" 가 있다:\n${fixed.slice(-200)}`);
     assert.ok(one.system.trimEnd().endsWith(one.dir) && two.system.trimEnd().endsWith(two.dir), '작업 폴더는 맨 뒤');
+    assert.ok(one.system.trimEnd().endsWith(`\n\n## 작업 폴더\n작업 폴더: ${one.dir}`), '스킬 본문과 제목 줄로 나뉜다');
     // 노트 묶음이 같으면 작업 폴더 줄만 다르다(노트를 짧게 줄인 뒤 다시)
     for (const it of t.app.notes.get(a.id).items.filter((x) => !x.text.startsWith('PX-REF') && !x.text.startsWith('사과'))) t.app.notes.editItem(a.id, it.id, { status: 'archived' });
     const three = await call(a.id, `${provider}-다`, '사과');

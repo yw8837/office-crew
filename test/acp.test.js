@@ -405,6 +405,20 @@ test('바깥 보고를 읽는 기준 판정(opts.noWeb, 결정 0039): 읽기 전
   assert.match(room.error || '', /읽기 전용 모드\(plan·read-only\)로 맞추지 못해서 실행하지 않았어/, '방 실행(strictRead)만 모드를 못 맞추면 거절');
 });
 
+test('공부하기(opts.strictMode, 결정 0044): 읽기 전용 모드를 못 맞추면 실행하지 않고, 맞추면 웹 가져오기는 막지 않는다', async () => {
+  await useFake();
+  const call = (env, extra) => withEnv({ FAKE_ACP_KINDS: 'fetch,read', ...env }, () => acpProvider.run({ agent: { permission: 'plan', model: 'fake' }, prompt: '공부', cwd: work, settings: t.app.store.settings, ...extra }, () => {}).done);
+  const none = await call({}, { strictMode: true });
+  assert.match(none.error || '', /공부하기는 읽기 전용이어야 하는데 .*읽기 전용 모드\(plan·read-only\)로 맞추지 못해서 실행하지 않았어/, '모드를 알려 주지 않으면 거절');
+  const noPlan = await call({ FAKE_ACP_MODES: MODES('default', ['default', 'auto']) }, { strictMode: true });
+  assert.match(noPlan.error || '', /공부하기는 읽기 전용이어야/, '읽기 전용 모드가 목록에 없으면 거절');
+  const ok = await call({ FAKE_ACP_MODES: MODES('default') }, { strictMode: true });
+  assert.ok(!ok.error, ok.error);
+  assert.deepEqual(answersOf(ok), { fetch: 'a1', read: 'a1' }, 'plan 으로 맞추면 웹 가져오기·읽기는 허락');
+  const edit = await withEnv({ FAKE_ACP_KINDS: 'read' }, () => acpProvider.run({ agent: { permission: 'edit', model: 'fake' }, prompt: '공부', cwd: work, settings: t.app.store.settings, strictMode: true }, () => {}).done);
+  assert.ok(!edit.error, '읽기 전용이 아닌 권한에는 걸지 않는다(앱은 공부 실행을 늘 읽기 전용으로 부른다)');
+});
+
 // ── 읽기 전용 안티그래비티 실행의 작업 폴더 파일 목록(결정 0033 개정, 2026-12-08) ──
 // 가짜 ACP 를 안티그래비티처럼(initialize 의 _meta.antigravity, plan 이 든 모드 목록) 띄우고 받은 프롬프트 전체를 기록한다
 const AGY = { FAKE_ACP_META_AGY: '1', FAKE_ACP_MODES: MODES('default'), FAKE_ACP_FULL: '1' };

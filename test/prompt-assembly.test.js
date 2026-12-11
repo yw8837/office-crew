@@ -118,7 +118,8 @@ test('1·4. 한 목표 실행에서 같은 에이전트의 새 대화는 시스�
   const [work, talk] = [rWork[0].system, rTalk[0].system];
   assert.ok(work.includes(SKILL_HEAD) && work.includes(SKILL_MARK), '일 차례에는 스킬 본문');
   assert.ok(!talk.includes(SKILL_MARK) && !talk.includes('## 스킬:'), '회의 차례에는 스킬 본문이 없다');
-  assert.equal(work.slice(0, work.indexOf(SKILL_HEAD)), `${talk}\n`, '회의 차례 지시 = 일 차례 지시에서 스킬만 뺀 것');
+  const at = work.indexOf(SKILL_HEAD);
+  assert.equal(`${work.slice(0, at)}${work.slice(work.lastIndexOf('\n작업 폴더: '))}`, talk, '회의 차례 지시 = 일 차례 지시에서 스킬만 뺀 것');
   // 시스템 지시에는 저장된 권한 문장·하는 일·사용자가 정한 항목만. 호출마다 달라지는 것은 없다
   for (const sys of [work, talk]) {
     assert.ok(sys.includes(PLAN_PERM) && sys.includes('- 자료 조사 — 끝: 출처 3개 / 확인: 주소를 연다') && sys.includes('- U-FIX 출처를 꼭 적어'));

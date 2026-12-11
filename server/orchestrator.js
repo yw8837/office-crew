@@ -5980,7 +5980,6 @@ ${lead.reply}`;
     const parts = [
       tr('너는 로컬 앱 "오피스 크루"에서 일하는 에이전트 "{name}"(역할: {role})야.', { name: agent.name, role: agent.role || tr('일반') }),
       agent.systemPrompt || '',
-      tr('작업 폴더: {path}', { path: cwd }),
       // 저장된 권한의 문장(그 실행만 읽기 전용이면 그 문장은 head 에). 글로만 묶는 AI 는 읽기 전용 문장을 여기에
       textOnly ? roPerm(agent.readOnlyRun, caps) : PERM_NOTE[agent.readOnlyRun ? agent.savedPermission : agent.permission] || '',
       roleKind(agent.role) === 'review' ? tr('검수 규칙: 남이 쓴 "다 했다·통과했다" 같은 결론(앞 단계 결과·문서·커밋 메시지 포함)은 믿지 말고, 네가 직접 확인한 증거(파일 내용, 명령·테스트 실행 결과)로만 판정해. 판정마다 근거(파일:줄이나 실행 출력)를 붙이고, 확인 못 한 항목은 "확인 못 함"으로 따로 적어.') : '',
@@ -5995,6 +5994,8 @@ ${lead.reply}`;
         if (sk?.content) parts.push(`\n## ${tr('스킬: {name}', { name: sk.name })}\n${sk.content.slice(0, 20000)}`);
       }
     }
+    // 세션마다 다른 작업 폴더는 맨 뒤에: 같은 에이전트의 시스템 지시가 앞에서부터 같은 글자라야 캐시를 나눠 쓴다(결정 0023 개정 2026-12-11, test/prompt-prefix.test.js)
+    parts.push(`\n${tr('작업 폴더: {path}', { path: cwd })}`);
     // 앞머리 가운데 이어 가는 대화에 따로 다시 붙일 수 있는 줄(#runAgent 가 대화마다 받은 것을 적어 둔다, 결정 0023)
     const headParts = {
       // 읽기 전용 실행은 작업 폴더의 설정을 읽지 않으니(훅 차단) 프로젝트 규칙은 직접 읽게 한다

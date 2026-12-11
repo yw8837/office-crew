@@ -150,7 +150,9 @@ const OFF_SYSTEM = (name, role) => `너는 로컬 앱 "오피스 크루"에서 �
 // 결정 0023: 시스템 지시는 에이전트마다 고정하고, 호출마다 달라지는 줄(읽기 전용 에이전트의 규칙 파일 읽기, 묻기 안내)은 새 대화의 첫 프롬프트 맨 앞으로 글자 그대로 옮겼다.
 // 위 원문에서 그 줄만 옮긴 모양과 글자까지 같아야 한다(모델이 받는 글은 같고 자리만 바뀐다)
 const MOVED = (l, i, all) => l.startsWith('작업 폴더에 CLAUDE.md') || i >= all.findIndex((x) => x.startsWith('사용자에게 묻기:'));
-const OFF_SYSTEM_NOW = (name, role) => OFF_SYSTEM(name, role).split('\n').filter((l, i, all) => !MOVED(l, i, all)).join('\n');
+// 작업 폴더 줄은 시스템 지시의 맨 뒤로(결정 0023 개정 2026-12-11)
+const CWD_LINE = (l) => l.startsWith('작업 폴더: ');
+const OFF_SYSTEM_NOW = (name, role) => { const all = OFF_SYSTEM(name, role).split('\n').filter((l, i, x) => !MOVED(l, i, x)); return [...all.filter((l) => !CWD_LINE(l)), '', ...all.filter(CWD_LINE)].join('\n'); };
 const OFF_HEAD = OFF_SYSTEM('', '').split('\n').filter(MOVED).join('\n');
 const OFF_PROMPTS_NOW = OFF_PROMPTS.map((p) => `${OFF_HEAD}\n\n${p}`);
 

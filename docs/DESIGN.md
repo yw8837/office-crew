@@ -59,7 +59,7 @@ server/providers/util.js    셸 없이 CLI 실행(.cmd 래퍼 해석), 줄 단�
 server/providers/feeder.js  stdin 스트림 JSON 다중 턴(작업 중 지시 주입)
 public/index.html           앱 셸(import map)
 public/js/*.js              UI(Preact+htm)
-public/js/mission-numbers.js 목표 카드의 숫자: 호출 어림 더하기(sumEstimate, 서버 estimateCalls 도 이 함수를 부른다), 받은 한도 기록에서 보일 창 고르기(limitRows), 기록 나이 단위(recordAge)(결정 0019)
+public/js/mission-numbers.js 목표 카드의 숫자: 호출 어림 더하기(sumEstimate, 서버 estimateCalls 도 이 함수를 부른다), 받은 한도 기록에서 보일 창 고르기(limitRows), 기록 나이 단위(recordAge)(결정 0019), 진행 기록 탭의 호출 줄 아래 담당 AI 의 지금 사용률(goalAis·rateRows)과 끝난 목표의 호출당 평균 환산 토큰(goalAverage)(결정 0026 개정 2026-12-11)
 public/js/stage-model.js    흐름 무대의 모델(DOM 없음): 마지막 실행·실시간 상태·목표·질문·팀 → 역·사람·내 차례·문 자리·끝 깃발. 회의 차례 이름(meetLabel)·목표 대기 표시(goalWait)·끝 깃발 이름(goalEndWord, 완주 보고 카드도 쓴다)도 여기(결정 0020). 지금 도는 서브에이전트 수(subAgentCounts: 쓰는 중인 답의 sub 도구 블록을 띄운 Task·Agent 호출별로 센다. 무대와 마을 이름표가 같이 쓴다). 미리 시작해 도는 카드가 있는 뒤 물결 역은 하는 중·"미리 시작" 표·담당은 일을 쥔 사람, 접은 줄에 "미리 시작 n"(결정 0037)
 public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음): 세션 목록 값(attention·preview·previewRole·updatedAt)과 도는 세션 → 위에 고정할 줄(나를 기다리는 것: 질문·한도 대기·막힘·일시정지, 그리고 일하는 중)과 최근 일(끝남·오류로 멈춤). 화면은 public/js/views/feed.js(사이드바 메뉴의 "세션 피드")
 public/js/hidden-chars.js   보이지 않는 글자(폭 없는 글자·방향 제어·태그 글자 U+E0000~E007F·소프트 하이픈)를 ⟨U+XXXX⟩ 로 드러내고 센다(showHidden). 바깥 보고를 프롬프트(server/mission.js outsideLine)와 화면에 넣을 때 서버와 화면이 같이 쓴다(결정 0038)

@@ -1,11 +1,11 @@
 // 목표 모드 화면(결정 0014): 채팅의 목표 카드(확인·고쳐서 확인·그만, 끊긴 목표 이어서·버리기)와 오른쪽 패널의 "진행 기록" 탭.
 // 카드는 서버가 저장한 초안을 그대로 보여 주고, 확인할 때 보여 주던 값 전체를 같이 보낸다(서버가 저장된 초안과 글자까지 대조한다)
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, ProviderChip, Toggle, PERM_LABEL } from '../ui.js';
-import { state, changed, toast, agentById, nameById } from '../state.js';
+import { html, ProviderChip, Toggle, PERM_LABEL, fmtTok } from '../ui.js';
+import { state, changed, toast, agentById, nameById, teamById } from '../state.js';
 import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
-import { sumEstimate, limitRows, recordAge } from '../mission-numbers.js';
+import { sumEstimate, limitRows, recordAge, goalAis, rateRows, goalAverage } from '../mission-numbers.js';
 import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 계정 한도와 같은 이름)
 import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords, verdictWord } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
@@ -1243,6 +1243,17 @@ function CritBox({ s, m }) {
   </div>`;
 }
 
+// "호출 n / 상한" 줄(결정 0026 개정 2026-12-11): 안 끝난 목표면 담당 AI 별 지금 사용률(앱이 이미 받은 기록. 모르거나 지난 값은 비움), 그리고 마지막으로 끝난 목표의 호출당 평균
+function CallLine({ s, m }) {
+  const now = useNow();
+  const rows = ['done', 'unreviewed', 'accepted', 'stopped', 'cancelled'].includes(m.status) ? []
+    : rateRows(state.usage?.limits, goalAis(m, teamById(s.teamId), state.agents, s.messages), now);
+  const last = goalAverage(s.messages, s.runs);
+  return html`<div class="stat"><span>${t('호출')}</span><span>${m.calls.used} / ${m.calls.cap}</span></div>
+    ${rows.length > 0 && html`<div class="small" role="group" aria-label=${t('담당 AI의 지금 사용률')} title=${t('앱이 이미 받은 기록이야. 모르는 값과 초기화 시각이 지난 값은 비워 둬.')}>${rows.map((r) => html`<div><${ProviderChip} id=${r.provider} /> ${r.windows.map((w) => `${WIN_LABEL[w.key] || w.key} ${w.pct}%${w.resetsAt ? ` (${t('{time} 초기화', { time: when(w.resetsAt * 1000) })})` : ''}`).join(' · ')}${r.windows.length > 0 && r.ago !== null && html`<span class="muted"> · ${ageWords(r.ago)}</span>`}</div>`)}</div>`}
+    ${last && html`<div class="small muted" title=${t('환산 토큰(캐시에서 다시 읽은 글은 10분의 1)의 합을 호출 수로 나눴어. 사용량을 알려 주지 않은 답은 0으로 들어가.')}>${last.missionId === m.id ? t('이 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) }) : t('지난 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) })}</div>`}`;
+}
+
 // ── 오른쪽 패널의 진행 기록 탭 ──
 export function MissionLog({ s }) {
   const m = s.mission;
@@ -1273,7 +1284,7 @@ export function MissionLog({ s }) {
         return m.research.noteMsgId ? html`<button type="button" class="btn ghost sm" style="align-self:flex-start;margin-top:4px" title=${t('그 메시지로 가기')} onClick=${() => jump(m.research.noteMsgId)}>🔎 ${words}</button>`
           : html`<div class="small muted">🔎 ${words}</div>`;
       })()}
-      ${m.calls && html`<div class="stat"><span>${t('호출')}</span><span>${m.calls.used} / ${m.calls.cap}</span></div>`}
+      ${m.calls && html`<${CallLine} s=${s} m=${m} />`}
       ${m.criteria?.length > 0 && html`<div style="margin-top:8px" class="crit-table" role="list" aria-label=${t('합격 기준')}>
         ${m.criteria.map((c, i) => html`<${CritRow} c=${c} n=${critNo(m.criteria, c, i)} />`)}
       </div>`}

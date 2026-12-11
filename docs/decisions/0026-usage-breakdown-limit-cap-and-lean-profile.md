@@ -18,6 +18,11 @@ Tests: `test/card-files.test.js`.
 
 Also changed on the same day, in [0031](0031-two-options-and-asking-the-lead.md): the lead's answers to task cards continue one conversation per goal. Light mode still doesn't change inside a conversation, because it is one of the things that has to be the same.
 
+And on the goal's progress tab, whatever the profile, two things under "Calls n / cap" (`CallLine`; tests in `test/mission-estimate.test.js`). Both only show; the call cap and the limit cap below are unchanged.
+
+- While the goal isn't over, the current usage of its AIs (`goalAis`: the AIs set on the team's agents, leaving out automatic routing, and the AIs that answered in this goal): the limit windows the app has already received (usually 5 hours and weekly), each with its reset time, and how old the record is. Nothing is fetched. A window past its reset time, or one with no reset time whose record is over 30 minutes old, isn't shown. An AI with no known value has an empty line, and with none known there is no line.
+- The average weighted tokens per call of the last goal that ended in this session: the weighted usage on that goal's answers divided by the calls in its report. Answers that report no usage count as 0, so with such an AI the real figure is higher. Goals of other sessions aren't looked at.
+
 ## Revision (2026-11-28): lean also runs one-off writing turns in the CLI's light mode
 
 Measured with the real CLIs on 2026-11-27 and 2026-11-28, each asked for a one-word answer:

@@ -9,7 +9,7 @@ import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
 import { estimateParts, estimateCalls, reviewPlan, resumePoint, quotaDelay, MISSION_CALL_CAP, RETURN_CAP, CARD_COUNT, QUOTA_AUTO, QUOTA_SLACK } from '../server/mission.js';
 import { limitResetAt } from '../server/failover.js';
-import { sumEstimate, limitRows, recordAge } from '../public/js/mission-numbers.js';
+import { sumEstimate, limitRows, recordAge, goalAis, rateRows, goalAverage } from '../public/js/mission-numbers.js';
 import { attentionOf } from '../server/store.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
 
@@ -124,6 +124,36 @@ test('2. 구독 한도 % 줄: 받은 기록 중 유효한 창만(지난 창·사
   assert.deepEqual(limitRows(limits, ['codex'], now), [], '지난 창뿐이면 줄이 없다');
   assert.deepEqual(limitRows({}, ['claude'], now), [], '기록이 없으면 줄이 없다');
   assert.deepEqual(limitRows(undefined, undefined, now), []);
+});
+
+test('2-2. 호출 줄의 사용률: 담당 AI, 지난 값은 빼고 모르는 AI 는 빈 줄, 끝난 목표의 호출당 평균', () => {
+  const now = Date.UTC(2026, 10, 25, 3, 0);
+  const sec = Math.floor(now / 1000);
+  // 담당 AI: 팀원이 정한 AI(자동 라우팅·가상 AI·팀 밖은 빼고) + 이 목표에서 실제로 답한 AI
+  const team = { stages: [{ agentIds: ['a', 'b'] }, { agentIds: ['c', 'm'] }] };
+  const agents = [{ id: 'a', provider: 'claude' }, { id: 'b', provider: 'codex', routing: 'auto' }, { id: 'c', provider: 'hermes' }, { id: 'm', provider: 'mock' }, { id: 'x', provider: 'grok' }];
+  const said = [{ role: 'agent', missionId: 'M1', provider: 'gemini' }, { role: 'agent', missionId: 'M0', provider: 'codex' }, { role: 'agent', card: { missionId: 'M1' }, provider: 'claude' }];
+  assert.deepEqual(goalAis({ id: 'M1' }, team, agents, said), ['claude', 'hermes', 'gemini']);
+  assert.deepEqual(goalAis({ id: 'M1' }, null, agents, []), []);
+  const limits = {
+    claude: { windows: { seven_day: { pct: 50, resetsAt: sec + 86400 }, five_hour: { pct: 90, resetsAt: sec - 1 } }, observedAt: now - 12 * 60000 }, // 5시간 창은 지났다
+    gemini: { windows: { primary: { pct: 10 } }, observedAt: now - 31 * 60000 }, // 초기화 시각을 모르고 받은 지 30분이 넘었다
+  };
+  assert.deepEqual(rateRows(limits, ['claude', 'hermes', 'gemini'], now), [
+    { provider: 'claude', windows: [{ key: 'seven_day', pct: 50, resetsAt: sec + 86400 }], ago: 12 },
+    { provider: 'hermes', windows: [], ago: null },
+    { provider: 'gemini', windows: [], ago: 31 },
+  ]);
+  assert.deepEqual(rateRows(limits, ['claude'], now + 86400e3 + 1), [], '주간 창까지 지나면 줄이 없다');
+  assert.deepEqual(rateRows(undefined, ['claude'], now), []);
+  // 마지막으로 끝난 목표(보고가 있는)만: M2 는 아직 안 끝났고, 다른 목표·보통 말의 사용량은 안 섞는다. 캐시 읽기는 10분의 1, 호출 4번
+  const use = (missionId, usage, more = {}) => ({ role: 'agent', missionId, usage, ...more });
+  const msgs = [use('M0', { input: 9e6 }), { kind: 'report', missionId: 'M0', calls: { used: 1 } },
+    use('M1', { input: 1000, output: 500, cacheRead: 20000, cacheWrite: 500 }), use(undefined, { input: 100 }, { runId: 'r1' }), use(undefined, { input: 7e6 }), { kind: 'report', missionId: 'M1', calls: { used: 4 } }, use('M2', { input: 8e6 })];
+  assert.deepEqual(goalAverage(msgs, [{ id: 'r1', missionId: 'M1' }]), { missionId: 'M1', avg: 1025 });
+  assert.equal(goalAverage(msgs.slice(0, 1), []), null, '끝난 목표가 없으면');
+  assert.equal(goalAverage([{ kind: 'report', missionId: 'M1', calls: { used: 3 } }], []), null, '사용량 기록이 없으면');
+  assert.equal(goalAverage([use('M1', { input: 5 }), { kind: 'report', missionId: 'M1', calls: { used: 0 } }], []), null);
 });
 
 test('3. 서버·화면 값 일치: 카드의 어림 조각을 화면처럼 더한 값 = 서버의 estimateCalls(모든 조합), 확인한 값이 mission.estimate, 끝난 뒤 실제 호출 수가 어림 안', async () => {

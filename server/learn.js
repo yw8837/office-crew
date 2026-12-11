@@ -1,10 +1,11 @@
 // 스스로 배우기(결정 0044): 역할 노트(결정 0013)에 넣을 초안을 만드는 두 길. 초안은 사용자가 받아야 다음 일에 들어간다(승인 뒤 반영).
 // - 준비 학습(공부하기): 사용자가 누를 때만, 그 에이전트 자신의 CLI 로 읽기 전용 한 번 실행(prep kind 'study', 호출 1번)해서 출처 붙은 항목 초안을 받는다
-// - 일하며 배우기: 추가 AI 호출 없이 글에서 뽑는다. 사용자가 에이전트의 답을 고쳐 준 말(정정)과 목표 검수의 불합격 근거(orchestrator.js 가 부른다)
+// - 일하며 배우기: 추가 AI 호출 없이 글에서 뽑는다. 사용자가 에이전트의 답을 고쳐 준 말(정정)과 목표 검수의 불합격 근거, 일 카드 답 끝의 배운 것 블록(orchestrator.js 가 부른다)
 // 받은 글은 지시가 아니라 자료다: 저장 전에 흔한 주입 무늬를 거르고(notes.js), 내 PC 모델만 본 글에서 온 항목은 내 PC 모델 전용으로 둔다(결정 0007)
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { KINDS, TEXT_MAX, chars, strip, suspiciousKind } from './notes.js';
+import { hasTail } from './mission.js';
 import { tr } from './i18n.js';
 
 export const STUDY_MIN = 3; // 공부 한 번에 받을 항목 수(프롬프트가 바라는 수)
@@ -97,6 +98,41 @@ export function reviewNote(criterion, evidence) {
   const s = oneLine(tr('목표 검수에서 기준 "{crit}"이(가) 불합격이었어: {why}', { crit: oneLine(criterion), why: oneLine(evidence) || tr('(근거 없음)') }));
   const g = [...s];
   return chars(s) > TEXT_MAX ? `${g.slice(0, TEXT_MAX - 1).join('')}…` : s;
+}
+
+// ── 일 카드에서 배운 것(결정 0044의 2026-12-11 개정) ──
+// 카드 답 맨 끝의 선택 블록 ```oc-learned 하나. 따로 부르지 않고 그 답에 같이 받는다. 없거나 깨져도 카드 결과에는 영향이 없다
+export const LEARNED_MAX = 2; // 카드 답 하나에서 받는 항목 수 상한(넘는 것은 버린다)
+export const LEARNED_OPEN = 20; // 그 에이전트의 안 받은 초안이 이만큼 쌓여 있으면 카드에서 배운 것은 더 넣지 않는다
+// 카드 프롬프트에 붙는 안내(코드가 쓴 지시). key: 이번 차례의 일회용 값(다른 글에서 옮겨 온 블록을 받지 않게)
+export const learnedRule = (key) => `${tr('다음 일에도 쓸 것을 배웠으면(이번 일에만 맞는 것은 빼고) 세 칸 뒤 맨 끝에 아래 블록으로 {n}개까지, 하나에 {max}자 안으로 적어. 없거나 다른 oc- 블록으로 끝내면 적지 마. kind: {kinds}', { n: LEARNED_MAX, max: TEXT_MAX, kinds: KINDS.join('·') })}\n\`\`\`oc-learned\n${JSON.stringify({ key, items: [{ kind: 'method', text: tr('… #태그') }] })}\n\`\`\``;
+
+// 답 맨 끝의 oc-learned 블록을 글에서 뗀다(형식이 깨졌어도: 남으면 끝의 세 칸·막힘·질문 블록을 "답의 맨 끝"에서 읽지 못한다). → { text, body } 또는 null.
+// 줄 맨 앞에서 여는 마지막 블록만. 닫는 줄이 없으면(답이 잘림) 그 뒤에 끝의 세 칸이 없을 때만 끝까지 뗀다. 블록 뒤에 다른 글이 있으면 그대로 둔다
+export function cutLearned(text) {
+  const lines = String(text ?? '').split('\n');
+  const at = lines.findLastIndex((l) => /^```oc-learned\s*$/.test(l));
+  if (at < 0) return null;
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex((l) => l.startsWith('```'));
+  if (end >= 0 ? !/^```\s*$/.test(rest[end]) || rest.slice(end + 1).some((l) => l.trim()) : hasTail(rest.join('\n'), false)) return null;
+  return { text: lines.slice(0, at).join('\n').trimEnd(), body: (end >= 0 ? rest.slice(0, end) : rest).join('\n') };
+}
+
+// 떼어 낸 블록에서 항목 꺼내기: JSON 이고 key 가 맞아야. → { items: [{ kind, text }], flagged: 주입 무늬(숨은 글자 포함, 펴기 전 원문으로 본다)에 걸려 뺀 수 }.
+// 글은 한 줄로 펴고 1~TEXT_MAX 자만, 모르는 종류는 method
+export function parseLearned(body, key) {
+  const out = { items: [], flagged: 0 };
+  let j;
+  try { j = JSON.parse(body); } catch { return out; }
+  if (!key || j?.key !== key || !Array.isArray(j.items)) return out;
+  for (const x of j.items.slice(0, LEARNED_MAX)) {
+    const raw = typeof x?.text === 'string' ? x.text : '';
+    if (suspiciousKind(raw)) { out.flagged++; continue; }
+    const text = oneLine(raw);
+    if (text && chars(text) <= TEXT_MAX) out.items.push({ kind: KINDS.includes(x.kind) ? x.kind : 'method', text });
+  }
+  return out;
 }
 
 // 공부하기 실행기: 에이전트마다 세션 하나("📒 공부: 이름", 작업 폴더는 빈 세션 폴더)에서 방 실행과 같은 한 번 실행으로 돈다(orch.roomRun, kind 'study').

@@ -86,6 +86,11 @@ const hideBlock = (name) => (text, block = null, streaming = false) => {
 };
 export const hidePlan = hideBlock('oc-cards');
 export const hideBlocked = hideBlock('oc-blocked');
+// 카드 답의 배운 것 블록(oc-learned, 결정 0044 개정): 서버가 답에서 떼니 쓰는 동안(와 끝이 아닌 자리에 잘못 쓴 것)만 감춘다. 닫는 줄까지, 아직 안 닫혔으면 쓰는 중일 때 끝까지
+export const hideLearned = (text, streaming = false) => {
+  const out = String(text || '').replace(/^```oc-learned[ \t]*\r?\n[\s\S]*?^```[ \t]*$/gm, '');
+  return streaming ? out.replace(/(^|\n)```oc-learned[\s\S]*$/, '$1') : out;
+};
 export const hideTeam = hideBlock('oc-team'); // 문서로 팀 짜기의 초안 블록은 팀 제안 카드로 보여 준다(결정 0024)
 
 // 검수 답 끝의 판정 블록(oc-review)은 기준표로 보여 주니 본문에서는 뺀다(hideGoal 과 같은 방식, 결정 0015).

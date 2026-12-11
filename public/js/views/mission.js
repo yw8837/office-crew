@@ -542,6 +542,10 @@ export function ReportCard({ m }) {
     <div class="hire-head"><b>📊 ${t('완주 보고')}</b><span class=${`chip${m.end === 'stopped' ? ' warn' : ' ok'}`}>${goalEndWord(m.end) || m.end}</span>
       <span class="small muted">${m.summary?.text ? t('코드가 모은 기록 · 맨 아래 정리만 에이전트가 씀') : t('코드가 모은 기록 · AI 호출 없음')}</span></div>
     <div class="small">${t('확인부터 끝까지 {t}', { t: durationWords(t, (m.to || 0) - (m.from || 0)) })} · ${calls} · ${t('기준 {pass}/{total} 통과', { pass, total: crit.length })}</div>
+    ${m.learned?.length > 0 && html`<div class="row small" style="gap:6px;flex-wrap:wrap"><span>📒 ${t('배운 것 초안 {n}개', { n: m.learned.reduce((k, x) => k + x.n, 0) })}</span>
+      ${m.learned.map((x) => (agentById(x.id)
+        ? html`<button type="button" class="chip btnish" title=${t('{name}의 역할 노트 열기', { name: x.name })} aria-label=${`${x.name} ${x.n} — ${t('{name}의 역할 노트 열기', { name: x.name })}`} onClick=${() => { state.ui.editAgent = x.id; state.ui.editAgentNotes = true; changed(); }}>${x.name} ${x.n}</button>`
+        : html`<span class="chip">${x.name} ${x.n}</span>`))}</div>`}
     <div class="hire-acts">
       <button type="button" class="btn ghost sm" aria-expanded=${open ? 'true' : 'false'} aria-controls=${bodyId} onClick=${() => setOpen(!open)}>${open ? t('보고 접기') : t('보고 펼치기')}</button>
       <span class="grow"></span>

@@ -20,6 +20,7 @@ import { writeConversation, readImported, saveImported, pickEarlier, toolNames, 
 import { readTranscript } from './importer.js';
 import { pickForPrompt, promptRef, notesKey } from './notes.js';
 import { isCorrection, correctionTarget, reviewNote } from './learn.js'; // 일하며 배우기(결정 0044)
+import { LEARNED_OPEN, learnedRule, cutLearned, parseLearned } from './learn.js'; // 일 카드에서 배운 것(결정 0044 개정)
 import { defaultSettings } from './seed.js';
 import { parseGoal, goalBlock, goalWarn, newMission, toCriteria, cardOf, sameCard, cleanGoal, pickLead, mixedLocal, logLine, alive, NOTE_COUNT,
   reviewPlan, reviewCard, parseReview, reviewPrompt, applyReview, tally, allPass, returnItems, returnPrompt, prevPrompt, sameDroppable, MISSION_CALL_CAP, CAP_STEP, RETURN_CAP,
@@ -3006,7 +3007,7 @@ export class Orchestrator {
       const b = parseBlocked(r.text);
       if (b) { c.status = 'blocked'; c.reason = b.reason; dropTail(c); count.blocked++; continue; }
       delete c.reason;
-      if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; } else need.push({ c, r });
+      if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; this.#learnCard(ctx, c, msg); } else need.push({ c, r });
     }
     // 바깥 보고를 기다려 받은 물결이면 끝 세 칸 다시 요청(앱 호출) 앞에서 이어가기를 기다린다(결정 0038)
     if (need.length && !ctx.stopped) await this.#outsideAsk(ctx, i);
@@ -3036,6 +3037,7 @@ export class Orchestrator {
           c.tail = cardTail(a.text, three);
           setLeft(c, a.text);
           count.done++;
+          this.#learnCard(ctx, c, findMsg(c.msgId));
         } else {
           c.status = 'hole';
           dropTail(c);
@@ -3909,6 +3911,44 @@ export class Orchestrator {
       }
     } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 회차는 배우지 않는다(목표 실행은 그대로) */ }
     for (const id of changed) this.#notesEvent(id);
+  }
+
+  // 일 카드에서 배운 것(결정 0044 개정) 1: 이 카드 차례가 배운 것 블록을 적을 수 있으면 일회용 값을 정한다(프롬프트가 이 값을 보고 안내를 붙인다). 받지 않는 차례:
+  // 끝의 세 칸 다시 쓰기, 프로젝트 기억을 끈 때, 방의 바깥 에이전트의 보고 글을 읽는 카드(결정 0038. 바깥 글이 초안의 글을 정할 수 있다)
+  #learnKey(ctx, card, msg) {
+    const open = this.notes && this.store.settings.memory && !msg.cardTail
+      && !card.needs.some((id) => { const o = this.#cardResult(ctx, id).outside; return o && !o.held; });
+    ctx.learnKeys ||= new Map();
+    if (open) ctx.learnKeys.set(String(msg.agentId), randomBytes(4).toString('hex')); else ctx.learnKeys.delete(String(msg.agentId));
+  }
+
+  // 일 카드에서 배운 것 2: CLI 호출이 끝날 때마다 카드 답 맨 끝의 블록을 글에서 떼고, 값이 맞으면 답 메시지에 잠시 둔다(카드가 끝으로 판정되면 #learnCard 가 초안으로)
+  #takeLearned(ctx, msg) {
+    const got = cutLearned(msg.text);
+    if (!got) return;
+    msg.text = got.text;
+    const p = parseLearned(got.body, ctx.learnKeys?.get(String(msg.agentId)));
+    if (p.items.length || p.flagged) msg.learned = p; else delete msg.learned;
+  }
+
+  // 일 카드에서 배운 것 3: 카드가 끝(done)으로 판정됐을 때만 담당의 역할 노트 초안으로(막힘·구멍·건너뜀·오류·중지는 넣지 않는다). 만든 수는 목표에 적어 완주 보고에 싣는다
+  #learnCard(ctx, c, msg) {
+    const p = msg?.learned;
+    if (!p) return;
+    delete msg.learned;
+    const m = ctx.mission;
+    const id = String(msg.agentId);
+    const agent = this.store.get('agents', id);
+    if (msg.status !== 'done' || !agent || !this.store.settings.memory) return;
+    if (p.flagged) logLine(m, 'card', tr('⚠ {id}: 배운 것 {n}개는 지시처럼 보이는 글이라 역할 노트 초안에 넣지 않았어.', { id: c.id, n: p.flagged }), msg.id);
+    try {
+      const room = Math.max(0, LEARNED_OPEN - this.notes.counts(id).drafts);
+      const local = isLocalAnswer(msg) || agent.provider === 'local'; // 내 PC 모델이 쓴 것은 내 PC 모델 전용(결정 0007)
+      const r = this.notes.addDrafts(id, p.items.slice(0, room).map((x, k) => ({ ...x, source: { type: 'agent', ref: `goal:${m.id}/${c.id}/${msg.id}-${k + 1}` }, origin: 'work', localOnly: local })));
+      if (!r.added.length) return;
+      (m.learned ||= {})[id] = (m.learned[id] || 0) + r.added.length;
+      this.#notesEvent(id);
+    } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 카드는 배우지 않는다(카드 결과는 그대로) */ }
   }
 
   // 역할 노트가 바뀌었다고 화면에 알린다(server/index.js 의 노트 라우트와 같은 이벤트)
@@ -5382,6 +5422,7 @@ export class Orchestrator {
     if (myCard) msg.card = { missionId: ctx.mission.id, id: myCard.id };
     // 끝의 세 칸 다시 쓰기 답은 만들 때 바로 표시한다(그 사이에 끊겨도 이어서 할 때 이 답을 카드 결과로 고르지 않게)
     if (myCard && !ahead && ctx.tailAsk?.has(String(agentId))) msg.cardTail = true;
+    if (myCard) this.#learnKey(ctx, myCard, msg); // 이 차례가 배운 것을 적을 수 있는가(결정 0044 개정)
     if (conv) msg.cardConv = true; // 넘겨받은 카드를 카드 전용 대화로 한 답(결정 0027): 이 에이전트의 세션 대화에 없다(놓친 대화로 받는다)
     // 미리 시작한 카드(결정 0037): 그 답 메시지를 카드에 바로 적어 둔다(끊겼다 이어서 할 때 그 메시지의 상태로 다시 쓸지 정한다)
     if (ahead && myCard?.ahead) { myCard.ahead.msgId = msg.id; this.store.saveSessionNow(s); }
@@ -5637,7 +5678,7 @@ export class Orchestrator {
           this.browserLive.block({ key: msg.id, sid: s.id, agentId, reason: 'unasked' });
           if (!liveWarned) { liveWarned = true; this.#notice(s, msg, `🎥 ${tr('이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.')}`, true); }
         }
-        try { return await cur.start(p, rid).done; } finally { if (live || off) this.browserLive.end(msg.id); release(); }
+        try { return await cur.start(p, rid).done; } finally { if (live || off) this.browserLive.end(msg.id); release(); if (myCard) this.#takeLearned(ctx, msg); }
       };
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
@@ -5816,7 +5857,8 @@ ${lead.reply}`;
     remember(res.providerSessionId);
     if (!msg.text && res.text) {
       msg.text = res.text;
-      this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: res.text });
+      if (myCard) this.#takeLearned(ctx, msg);
+      this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: msg.text });
     }
     const skipped = ctx.skipped.has(agentId);
     if (skipped) ctx.skipped.delete(agentId);
@@ -6809,6 +6851,9 @@ ${lead.reply}`;
       const left = c ? LEAD_MAX - (c.leadAsks || 0) : 0;
       if (c && left > 0 && this.#leadFor(ctx, agent.id)) parts.push(leadRule(left));
     }
+    // 일하면서 배운 것(결정 0044 개정): 받을 수 있는 카드 차례에만 짧은 안내(#learnKey)
+    const learnKey = cardStage ? ctx.learnKeys?.get(String(agent.id)) : null;
+    if (learnKey) parts.push(learnedRule(learnKey));
     // 묻고 할 일(결정 0022): 밖으로 나가는 일과 작업 폴더 밖 지우기는 하기 전에 질문 블록으로 묻게(물을 수 없는 실행이면 하지 말게). 자기 권한으로 도는 일 차례에만(읽기 전용 대목·회의 차례에는 안 붙인다).
     // 회의 단계의 되돌림은 진행자 혼자 회의 없이 자기 권한으로 고치니 붙인다. 막힘 출구는 회의 단계에서 읽지 않으니(#blockedOf) 거기엔 안 붙인다
     if (ctx.missionTurn === 'work' && ctx.goalCard && workStage && !meet) {

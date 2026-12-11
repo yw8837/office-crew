@@ -120,6 +120,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     // 앱이 글에서 뽑은 초안(결정 0044): 사용자가 대화에서 답을 고쳐 준 말, 목표 검수의 불합격 근거
     if (x.origin === 'correction') return t('대화에서 고쳐 준 말');
     if (x.origin === 'review') return t('목표 검수 불합격');
+    if (x.origin === 'work') return t('목표 일에서 배움');
     if (x.source?.type === 'agent') return t('에이전트 경험');
     if (x.source?.type === 'web') return x.source.ref ? t('바깥 자료: {ref}', { ref: short(x.source.ref, 40) }) : t('바깥 자료');
     return String(x.source?.ref || '').startsWith('chat:') ? t('채팅에서 고름') : t('내가 씀');

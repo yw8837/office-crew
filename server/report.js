@@ -95,6 +95,8 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     // 윗등급에게 넘긴 카드(결정 0027): 카드 기록(raised)에서 카드마다 처음 담당 → 넘겨받은 담당들(이름)
     raised: (m.cards || []).filter((c) => c.raised?.length).map((c) => ({ id: c.id, chain: [c.raised[0].from, ...c.raised.map((r) => r.to)].map((id) => String(nameOf(id) || id)) })),
     cross,
+    // 일 카드에서 배운 것(결정 0044 개정): 에이전트마다 역할 노트에 넣은 초안 수. 있을 때만
+    ...(m.learned ? { learned: Object.entries(m.learned).map(([id, n]) => ({ id, name: String(nameOf(id) || id), n })) } : {}),
     logCut: log[0]?.kind === 'skip' ? Number(log[0].n) || 0 : 0,
     meetings: [...meet.values()].map((x) => ({ ...(x.prep ? { prep: true } : { stageIndex: x.stageIndex, label: String(lastWork?.stages?.[x.stageIndex]?.label || '') }), msgId: x.msgId, decision: x.decision || '', dissent: [...(x.dissent || [])] })),
     // 두 갈래(결정 0031): 회의마다 사용자가 고른 안과 버린 안(입장 글은 에이전트가 쓴 것), 팀에 맡긴 것. 있을 때만

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
-import { cleanAuto, autoDraft, autoItems, autoWarn, chainKey, critView, droppedCrit, hitsDropped, parseFind, findPrompt, autoStopText, AUTO_GOALS, AUTO_CALLS, nextSteps } from '../server/mission.js';
+import { applyCritEdit, cleanAuto, autoDraft, autoItems, autoSkipped, autoWarn, chainKey, critView, droppedCrit, hitsDropped, parseFind, findPrompt, autoStopText, AUTO_GOALS, AUTO_CALLS, nextSteps } from '../server/mission.js';
 import { buildReport, reportText } from '../server/report.js';
 import { sentTexts } from '../public/js/chat-tools.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
@@ -570,12 +570,12 @@ test('12. 받아들이기로 끝낸 목표: 사용자가 받아들인 기준은 
 });
 
 // ── 합격 기준 도중에 바꾸기(결정 0014 개정 2026-12-09)와 만나는 자리 ──
-const ctl = (sid, action) => t.api('POST', `/api/sessions/${sid}/control`, { action, runId: S(sid).runs.at(-1).id });
-const askAt = (sid, id, round) => t.waitFor(() => S(sid).mission.id === id && S(sid).mission.round === round && S(sid).runs.at(-1)?.hold?.reason === 'mission', 60000, `${round}회차 판정 뒤 묻기`);
+const ctl = (sid, action, h = H()) => h.api('POST', `/api/sessions/${sid}/control`, { action, runId: h.S(sid).runs.at(-1).id });
+const askAt = (sid, id, round, h = H()) => t.waitFor(() => h.S(sid).mission.id === id && h.S(sid).mission.round === round && h.S(sid).runs.at(-1)?.hold?.reason === 'mission', 60000, `${round}회차 판정 뒤 묻기`);
 // 화면이 하는 것처럼: 지금 보이는 목록(base)과 새 목록을 보낸다
-async function editCrit(sid, change) {
-  const base = critView(S(sid).mission);
-  const r = await t.api('POST', `/api/sessions/${sid}/mission/criteria`, { missionId: S(sid).mission.id, base, criteria: change(base) });
+async function editCrit(sid, change, h = H()) {
+  const base = critView(h.S(sid).mission);
+  const r = await h.api('POST', `/api/sessions/${sid}/mission/criteria`, { missionId: h.S(sid).mission.id, base, criteria: change(base) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   return r.json;
 }
@@ -589,10 +589,36 @@ test('13. 순수 함수: 사용자가 도중에 뺀 기준은 다음 목표 재�
   assert.deepEqual(droppedCrit(m), ['문서  오타']);
   assert.deepEqual(nextSteps(m).map((x) => x.text), ['카드', '다른 카드', '남은 일: 문서 오타', '로그가 길어'], '다음 일 제안 카드의 재료는 그대로');
   assert.deepEqual(autoItems(m).map((x) => x.text), ['다른 카드', '로그가 길어'], '뺀 기준의 글이 든 남은 일과, 끝 기준이 뺀 기준인 막힌 카드는 뺀다');
-  // 이 묶음의 앞 목표에서 뺀 것도 기억한다. 지금 기준에 다시 더했으면 뺀 것이 아니다
+  // 이 묶음의 앞 목표에서 뺀 것도 기억한다. 사용자가 지금 기준에 다시 더하거나 고쳐 넣었을 때만 뺀 것이 아니다(코드·진행자가 잡은 기준에 같은 글이 있는 건 아니다)
+  assert.deepEqual(droppedCrit({ criteria: [{ text: '앞에서 뺀 것' }] }, ['앞에서 뺀 것']), ['앞에서 뺀 것']);
+  assert.deepEqual(droppedCrit({ criteria: [{ text: '앞에서 뺀 것', changed: 'edited' }] }, ['앞에서 뺀 것']), []);
   assert.deepEqual(droppedCrit({ criteria: [] }, ['앞에서 뺀 것']), ['앞에서 뺀 것']);
-  assert.deepEqual(droppedCrit({ criteria: [{ text: '앞에서 뺀 것' }], removed: [{ text: '앞에서 뺀 것' }] }, ['앞에서 뺀 것']), []);
+  assert.deepEqual(droppedCrit({ criteria: [{ text: '앞에서 뺀 것', changed: 'added' }], removed: [{ text: '앞에서 뺀 것' }] }, ['앞에서 뺀 것']), []);
   assert.ok(hitsDropped('다시: 문서 오타 고치기', ['문서  오타']) && !hitsDropped('다른 일', ['문서 오타']) && !hitsDropped('다른 일'));
+  // 이어 간 목표에서 뺀 기준에는 앱이 붙인 머리말이 있다: 머리말 없는 재료와도, 초안이 다시 만들 글과도 견준다
+  const headed = { status: 'accepted', criteria: [], removed: [{ text: '검수가 본 남은 일을 처리한다: 로그가 길어' }, { text: '바뀌면 안 되는 것을 되돌린다: 공개 API 이름이 바뀜' }], extras: ['로그가 길어', '다른 일'], keepBroken: ['공개 API 이름이 바뀜', '공개 API 이름이 바뀜 (src/app.js:3)'] };
+  assert.deepEqual(autoItems(headed).map((x) => x.text), ['공개 API 이름이 바뀜 (src/app.js:3)', '다른 일'], '지킬 것 어김은 다시 만들 기준이 뺀 기준과 통째로 같을 때만 뺀다');
+  assert.equal(autoSkipped(headed), 2);
+  assert.ok(hitsDropped('로그가 길어', ['검수가 본 남은 일을 처리한다: 로그가 길어']), '진행자 후보가 머리말 없이 내도 알아본다');
+  // 짧은 기준(5자 미만)은 통째로 같을 때만. 지킬 것 어김과 막힌 까닭은 들어 있어도 빼지 않는다
+  const short = { status: 'done', criteria: [], removed: [{ text: '문서' }, { text: '설정 파일이 있다' }], extras: ['문서 정리가 덜 됨', '문서.'], keepBroken: ['설정 파일이 있다는 약속을 어김'], cards: [{ id: 'k1', title: '배포', status: 'blocked', reason: '설정 파일이 있다고 하는데 못 찾음', done: '배포된다' }] };
+  assert.deepEqual(autoItems(short).map((x) => x.text), ['배포', '설정 파일이 있다는 약속을 어김', '문서 정리가 덜 됨']);
+  // 끝 문장부호·전각만 다른 글은 같은 글이다
+  assert.ok(hitsDropped('표에 <b> 태그를 쓴다', ['표에 ＜b＞ 태그를 쓴다.']) && hitsDropped('남은 일: 표에 ＜b＞ 태그를 쓴다!', ['표에 <b> 태그를 쓴다。']));
+  assert.ok(!hitsDropped('아무 글', ['...']), '문장부호뿐인 글은 아무것에도 안 걸린다');
+  // 사용자가 고친 기준의 옛 글이 막힌 카드의 끝 기준에 남아 있으면 그 카드는 뺀다(고친 글은 이미 통과했거나 받아들인 것). 되돌려 고쳤으면 그대로
+  const ed = { status: 'done', criteria: [{ id: 'c1', text: '옛 기준 글', status: 'pass' }], cards: [{ id: 'k1', title: '카드', status: 'blocked', reason: '권한', done: '옛 기준 글.' }, { id: 'k2', title: '다른 카드', status: 'blocked', reason: '권한', done: '빌드가 된다' }] };
+  ed.critEdit = { list: [{ id: 'c1', text: '새 기준 글', check: '' }] };
+  applyCritEdit(ed);
+  assert.deepEqual(ed.reworded, [{ id: 'c1', text: '옛 기준 글' }]);
+  assert.deepEqual(autoItems({ ...ed, criteria: [{ ...ed.criteria[0], status: 'pass' }] }).map((x) => x.text), ['다른 카드']);
+  ed.critEdit = { list: [{ id: 'c1', text: '옛 기준 글', check: '' }] };
+  applyCritEdit(ed);
+  assert.deepEqual(autoItems({ ...ed, criteria: [{ ...ed.criteria[0], status: 'pass' }] }).map((x) => x.text), ['카드', '다른 카드']);
+  // 여섯 개로 자르는 건 거른 다음이다
+  const many = { status: 'done', criteria: [], removed: [1, 2, 3].map((k) => ({ text: `뺀 기준 글 ${k}` })), extras: [...[1, 2, 3].map((k) => `뺀 기준 글 ${k}`), ...'ABCDEFG'.split('').map((k) => `남은 일 ${k}`)] };
+  assert.deepEqual(autoItems(many).map((x) => x.text), 'ABCDEF'.split('').map((k) => `남은 일 ${k}`));
+  assert.equal(autoSkipped(many), 3);
   // 찾기 입력: 사실 표의 뺀 기준에 "다시 하지 말 것", 앞 목표에서 뺀 것은 표식 안의 목록으로, 다시 내지 말라는 말은 지시 쪽
   const r = buildReport({ m: { id: 'g1', goal: '목표', status: 'done', criteria: m.criteria, removed: m.removed, calls: { used: 3, cap: 40 }, log: [] }, messages: [], runs: [], now: 10 });
   assert.ok(reportText(r, { forNext: true }).includes('- c2 사용자가 뺌(다시 하지 말 것): 문서 오타'));
@@ -673,5 +699,95 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
     assert.deepEqual([S(s3).mission.status, S(s3).mission.critEdit, S(s3).autoChain.n, S(s3).autoChain.stop.why], ['accepted', undefined, 0, 'edit']);
     assert.equal(chainCard(S(s3)).stop.text, '사용자가 바꾼 합격 기준을 이 목표가 반영하지 못하고 끝나서 이어 가지 않았어.');
     assert.equal(finds(from3).length, 0);
+    // 순서만 바꾼 건 놓친 바꿈이 아니다: 찾기도 부르고 이어 간다
+    const s4 = await goal(H(), tm.id, { signal: 'REVIEWQUOTA', auto: { on: true, goals: 1, calls: 100 } });
+    await t.waitFor(() => S(s4).runs.at(-1)?.hold?.reason === 'quota', 60000, '한도 대기');
+    await editCrit(s4, (b) => [...b].reverse());
+    assert.equal((await ctl(s4, 'accept')).json.ok, true);
+    await chainEnded(H(), s4);
+    assert.deepEqual([S(s4).autoChain.goals.map((g) => g.from), S(s4).autoChain.stop.why], [['user', 'find'], 'goals']);
   } finally { t.app.store.settings.failover = true; }
+  // 사용자가 고친 뒤의 기준(끝날 때의 기준)과 같은 후보도 진전 없음이다
+  const s5 = await goal(H(), tm.id, { edited: { goal: 'REVIEWFAIL2 FINDSAME 목표', criteria: ['고치기 전 기준', '찾은 기준 2'] }, auto: { on: true, goals: 3, calls: 100 } });
+  await askAt(s5, S(s5).mission.id, 2);
+  await editCrit(s5, (b) => [{ ...b[0], text: '찾은 기준 1' }, b[1]]);
+  assert.equal((await ctl(s5, 'accept')).json.ok, true);
+  await chainEnded(H(), s5);
+  assert.deepEqual([S(s5).autoChain.n, S(s5).autoChain.stop.why], [0, 'same']);
+});
+
+test('16. 이어 간 목표(기준에 앱이 붙인 머리말이 있다)에서 뺀 기준은, 검수자가 그 일만 다시 적어도 다음 목표로 되살아나지 않는다', async () => {
+  await app();
+  const { tm } = await team3('되살림');
+  const from = mark();
+  const sid = await goal(H(), tm.id, { signal: 'REVIEWFAIL2 EXTRALAST', auto: { on: true, goals: 2, calls: 100 } });
+  const root = S(sid).mission.id;
+  await askAt(sid, root, 2);
+  assert.equal((await ctl(sid, 'accept')).json.ok, true);
+  await t.waitFor(() => S(sid).mission.id !== root && S(sid).mission.status === 'active', 60000, '두 번째 목표 시작');
+  const m2 = S(sid).mission;
+  const [A, B] = ['검수가 본 남은 일을 처리한다: 가짜 남은 일: 문서 오타', '검수가 본 남은 일을 처리한다: 가짜 남은 일: 로그가 길어'];
+  assert.deepEqual(m2.criteria.map((c) => c.text), [A, B]);
+  // B 만 뺀다(더하거나 고친 건 없다) → 되돌림 프롬프트의 머리가 "사용자가 도중에 바꿈"
+  await askAt(sid, m2.id, 2);
+  const from2 = mark();
+  await editCrit(sid, (b) => b.slice(0, 1));
+  assert.equal((await ctl(sid, 'more')).json.ok, true);
+  await askAt(sid, m2.id, 3);
+  const heads = calls(from2).flatMap((c) => c.texts).filter((p) => p.includes('[스스로 이어 가기로 잡은 목표와 합격 기준 ('));
+  assert.ok(heads.length && heads.every((p) => p.includes('합격 기준은 사용자가 도중에 바꿈')), heads[0]);
+  // 받아들임 → 검수자가 적은 남은 일은 B 뿐 → 못 채운 것으로 잡지 않고 새 할 일을 찾는다
+  assert.deepEqual(m2.extras, ['가짜 남은 일: 로그가 길어']);
+  assert.equal((await ctl(sid, 'accept')).json.ok, true);
+  await t.waitFor(() => S(sid).mission.id !== m2.id && S(sid).mission.criteria.length, 60000, '세 번째 목표 시작');
+  assert.deepEqual(S(sid).mission.criteria.map((c) => c.text).filter((x) => x.includes('로그가 길어')), [], '뺀 기준이 되살아났다');
+  await chainEnded(H(), sid);
+  const ch = S(sid).autoChain;
+  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why], [['user', 'left', 'find'], 'goals']);
+  assert.deepEqual(ch.removed, [B], '묶음의 기억에서 지워지지 않는다');
+  assert.ok(m2.log.some((x) => x.kind === 'auto' && x.text === '사용자가 빼거나 고친 기준과 같은 남은 일 1개는 다음 목표로 잡지 않아.'), JSON.stringify(m2.log.map((x) => x.text)));
+  assert.equal(m2.log.at(-1).kind, 'done', '끝 줄이 마지막 줄');
+  assert.equal(finds(from).length, 1);
+});
+
+test('17. 남은 일이 모두 사용자가 뺀 기준이면 새 할 일을 찾고, 그 다음 목표의 찾기에도 앞 목표에서 뺀 기준을 알린다', async () => {
+  await app();
+  const { tm } = await team3('다뺌');
+  const from = mark();
+  const gone = ['가짜 남은 일: 문서 오타', '가짜 남은 일: 로그가 길어'];
+  const sid = await goal(H(), tm.id, { edited: { goal: 'REVIEWFAIL2 REVIEWEXTRA 목표', criteria: [...gone, '남길 기준'] }, auto: { on: true, goals: 2, calls: 100 } });
+  const m1 = S(sid).mission;
+  await askAt(sid, m1.id, 2);
+  await editCrit(sid, (b) => b.slice(2));
+  assert.equal((await ctl(sid, 'accept')).json.ok, true);
+  await chainEnded(H(), sid);
+  const ch = S(sid).autoChain;
+  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why, ch.removed], [['user', 'find', 'find'], 'goals', gone]);
+  const fp = finds(from).map((c) => c.texts.find((p) => FIND_HEAD.test(p)));
+  assert.equal(fp.length, 2);
+  const LIST = `[이 묶음의 앞 목표에서 사용자가 뺌(다시 하지 말 것)]\n${gone.map((x) => `- ${x}`).join('\n')}\n`;
+  assert.ok(!fp[0].includes('[이 묶음의 앞 목표에서'), '방금 끝난 목표에서 뺀 것은 사실 표에 있다');
+  assert.ok(fp[1].includes(LIST), fp[1]);
+});
+
+test('18. 앱을 껐다 켜도 묶음이 기억하는 뺀 기준(autoChain.removed)이 남는다', async () => {
+  await app();
+  const { tm } = await team3('뺀재시작');
+  const h1 = await reopen();
+  const sid = await goal(h1, tm.id, { edited: { goal: 'SLOW REVIEWFAIL2 REVIEWEXTRA 목표', criteria: ['문서 오타', '가짜 기준 2'] }, auto: { on: true, goals: 2, calls: 100 } });
+  const root = h1.S(sid).mission.id;
+  await askAt(sid, root, 2, h1);
+  await editCrit(sid, (b) => b.slice(1), h1);
+  assert.equal((await ctl(sid, 'accept', h1)).json.ok, true);
+  await t.waitFor(() => h1.S(sid).mission.id !== root && h1.S(sid).messages.at(-1)?.status === 'streaming', 60000, '두 번째 목표의 일 단계');
+  h1.app.orch.stopAll();
+  await t.waitFor(() => !h1.app.orch.ctx.has(sid), 20000, '실행 정리');
+  const file = path.join(h1.app.store.dirs.sessions, `${sid}.json`);
+  const disk = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  await t.waitFor(() => disk()?.autoChain?.n === 1 && disk()?.mission?.status === 'active', 5000, '디스크에 묶음');
+  await h1.app.close();
+  const h2 = await reopen();
+  assert.deepEqual([h2.S(sid).mission.status, h2.S(sid).autoChain.status, h2.S(sid).autoChain.removed], ['cut', 'on', ['문서 오타']]);
+  assert.equal((await h2.api('POST', `/api/sessions/${sid}/mission/discard`, { missionId: h2.S(sid).mission.id })).status, 200);
+  await h2.app.close();
 });

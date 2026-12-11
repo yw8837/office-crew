@@ -199,7 +199,8 @@ export function critWords(d) {
     .filter(Boolean).join(' · ') || tr('순서만 바꿈');
 }
 // 대기 중인 바꿈을 목표의 기준에 반영한다(다음 차례 경계에서). 그대로인 기준은 판정·근거를 그대로 두고, 고친 기준·더한 기준은 다시 판정 대상(open, 근거·표시 지움,
-// changed 'edited'|'added'). 뺀 기준은 판정에서 빠지고 removed 에 남는다(완주 보고의 "사용자가 뺌"). 대기가 없으면 null, 있으면 차이(critDiff)
+// changed 'edited'|'added'). 뺀 기준은 판정에서 빠지고 removed 에 남는다(완주 보고의 "사용자가 뺌"). 고친 기준의 고치기 전 글은 reworded 에 남는다
+// (진행자가 카드의 끝 기준에 옮겨 적은 옛 글을 스스로 이어 가기가 알아보게, 결정 0045). 대기가 없으면 null, 있으면 차이(critDiff)
 export function applyCritEdit(m, now = Date.now()) {
   const e = m?.critEdit;
   if (!e || !Array.isArray(e.list)) return null;
@@ -212,6 +213,8 @@ export function applyCritEdit(m, now = Date.now()) {
     return { id: c.id, text: c.text, status: 'open', evidence: '', ...(c.check ? { check: c.check } : {}), changed: o ? 'edited' : 'added' };
   });
   if (d.removed.length) m.removed = [...(m.removed || []), ...d.removed.map((c) => ({ id: c.id, text: c.text, status: old.get(c.id)?.status || 'open', at: now }))].slice(-REMOVED_MAX);
+  const was = d.edited.filter((c) => old.get(c.id).text !== c.text).map((c) => ({ id: c.id, text: old.get(c.id).text }));
+  if (was.length) m.reworded = [...(m.reworded || []), ...was].slice(-REMOVED_MAX);
   const touched = new Set([...d.edited, ...d.removed].map((c) => c.id));
   if (m.repeatFail?.length) m.repeatFail = m.repeatFail.filter((id) => !touched.has(id)); // 고치거나 뺀 기준은 "연속 불합격"이 아니다
   return d;
@@ -1557,13 +1560,13 @@ export const tailFiles = (text) => tailClaims(text).files;
 // 같은 글(공백·대소문자 무시)은 한 번, NEXT_COUNT 개까지. 글은 한 줄로 펴고 보이지 않는 글자를 뺀다. 주입 무늬(결정 0013)가 보이면 warn(빼지 않고 사용자에게 보인다).
 // → [{ id:'n1', kind:'criterion'|'card'|'keep'|'extra'|'left', ref?(기준·카드 id), status?(기준 판정·카드 상태), text, why?(막힌 까닭), by:'user'|'agent', warn? }]
 export const NEXT_COUNT = 6;
-export function nextSteps(m) {
+export function nextSteps(m, max = NEXT_COUNT) {
   const out = [];
   const seen = new Set();
   // raw: 다듬기 전 원문. 보이지 않는 글자·제어 문자는 다듬으면 지워지므로 경고는 원문과 다듬은 글 둘 다로 본다(warn 은 걸린 종류)
   const add = (x, raw = []) => {
     const key = x.text.replace(/\s+/g, ' ').toLowerCase();
-    if (!x.text || seen.has(key) || out.length >= NEXT_COUNT) return;
+    if (!x.text || seen.has(key) || out.length >= max) return;
     seen.add(key);
     const warn = suspiciousKind(raw.map(pick).join('\n')) || suspiciousKind([x.text, x.why || ''].join('\n'));
     out.push({ id: `n${out.length + 1}`, ...x, ...(warn ? { warn } : {}) });
@@ -1624,8 +1627,9 @@ export function cleanAuto(raw) {
 // 못 채운 것(다음 일 제안 항목들) → 다음 목표 초안 하나(코드가 씀, AI 호출 없음). 목표: 고정 머리말 + 처음 목표(사용자가 확인한 글).
 // 기준: 항목마다 하나(못 채운 기준은 그 글과 확인 방법 그대로, 막힌 카드는 그 카드의 끝 기준이 있으면 그것, 그 밖은 종류별 고정 머리말 + 제안 글).
 // 범위 밖·사용자가 정할 것·바뀌면 안 되는 것은 처음 목표 카드에서 사용자가 확인한 값을 그대로 물려준다(inherit)
+const autoHead = () => ({ card: tr('막힌 카드를 끝낸다'), keep: tr('바뀌면 안 되는 것을 되돌린다'), extra: tr('검수가 본 남은 일을 처리한다'), left: tr('남은 것을 마무리한다') });
 export function autoDraft(m, items, inherit = {}) {
-  const head = { criterion: '', card: tr('막힌 카드를 끝낸다'), keep: tr('바뀌면 안 되는 것을 되돌린다'), extra: tr('검수가 본 남은 일을 처리한다'), left: tr('남은 것을 마무리한다') };
+  const head = autoHead();
   const crit = (items || []).map((x) => {
     if (x.kind === 'criterion') return { text: x.text, check: (m?.criteria || []).find((c) => c.id === x.ref)?.check || '' };
     if (x.kind === 'card') { const c = (m?.cards || []).find((k) => k.id === x.ref); return { text: c?.done ? `${head.card}: ${c.done}` : `${head.card}: ${x.text}`, check: '' }; }
@@ -1633,25 +1637,48 @@ export function autoDraft(m, items, inherit = {}) {
   });
   return cleanGoal({ goal: `${tr('못 채운 것 채우기')}: ${inherit.goal || m?.goal || ''}`, criteria: crit, outOfScope: inherit.outOfScope || [], userDecides: inherit.userDecides || [], keep: inherit.keep || [] });
 }
-// 사용자가 목표 도중에 뺀 기준(결정 0014 개정)의 글: 이 묶음의 앞 목표들에서 뺀 것(before)과 이 목표에서 뺀 것(m.removed). 지금 기준에 같은 글이 있으면(다시 더했다) 뺀 것이 아니다
-const flat = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+// 사용자가 목표 도중에 뺀 기준(결정 0014 개정)의 글: 이 묶음의 앞 목표들에서 뺀 것(before)과 이 목표에서 뺀 것(m.removed). 사용자가 같은 글을 지금 기준에
+// 다시 더했거나 고쳐 넣었으면(changed) 뺀 것이 아니다. 코드·진행자가 잡은 기준에 같은 글이 있는 건 사용자가 다시 더한 게 아니다
+// flat: 견줄 때는 공백·대소문자·끝 문장부호·전각 ＜＞ 의 차이를 무시한다
+const flat = (x) => String(x ?? '').replace(/＜/g, '<').replace(/＞/g, '>').replace(/\s+/g, ' ').replace(/[\s.,!?;:…。！？、，；：]+$/, '').trim().toLowerCase();
 export function droppedCrit(m, before = []) {
-  const now = new Set((m?.criteria || []).map((c) => flat(c.text)));
+  const back = new Set((m?.criteria || []).filter((c) => c.changed).map((c) => flat(c.text)));
   const out = new Map();
-  for (const x of [...before, ...(m?.removed || []).map((c) => c.text)]) if (flat(x) && !now.has(flat(x))) out.set(flat(x), String(x));
+  for (const x of [...before, ...(m?.removed || []).map((c) => c.text)]) if (flat(x) && !back.has(flat(x))) out.set(flat(x), String(x));
   return [...out.values()].slice(-DROPPED_MAX);
 }
 export const DROPPED_MAX = 40; // 묶음 하나가 기억하는 뺀 기준 수(넘으면 오래된 것부터 버린다)
-// 그 글이 뺀 기준과 같은 일인가: 뺀 기준의 글이 통째로 들어 있으면(공백·대소문자 무시). 말을 바꿔 쓴 것은 코드로 알아보지 못한다
-export const hitsDropped = (text, dropped = []) => dropped.some((d) => flat(text).includes(flat(d)));
-// 스스로 이어 가기가 다음 목표 재료로 보는 못 채운 것: 사용자가 "받아들이기"로 끝낸 목표(end 'accepted')면 못 채운 기준은 사용자가 받아들인 것이라 빼고
-// 나머지 재료(막힌·구멍 카드, 검수가 본 지킬 것 어김·남은 일, 카드의 남은 것)만 본다(사용자의 결정을 존중하고 같은 일을 되풀이하는 호출을 막는다). 다음 일 제안 카드(결정 0042)는 그대로.
-// 같은 까닭으로 사용자가 도중에 뺀 기준(dropped)의 글이 든 재료도 뺀다(막힌 카드는 제목·막힌 까닭·끝 기준까지 본다)
-export function autoItems(m, end = m?.status, dropped = droppedCrit(m)) {
-  const items = end === 'accepted' ? nextSteps({ ...m, criteria: [] }) : nextSteps(m);
-  if (!dropped.length) return items;
-  return items.filter((x) => x.kind === 'criterion' || ![x.text, x.why, x.kind === 'card' ? (m.cards || []).find((c) => c.id === x.ref)?.done : ''].some((v) => hitsDropped(v, dropped)));
+const DROPPED_MIN = 5; // 이보다 짧은 뺀 기준("문서" 같은)은 들어 있는지가 아니라 통째로 같은지 본다(상관없는 일이 걸리지 않게)
+// 그 글이 뺀 기준과 같은 일인가: 뺀 기준의 글이 통째로 들어 있으면(짧으면 통째로 같으면). 이어 간 목표의 기준에는 앱이 붙인 머리말(autoHead)이 있으니 뗀 글로도 본다.
+// 말을 바꿔 쓴 것은 코드로 알아보지 못한다
+const sameWork = (text, d) => { const [a, b] = [flat(text), flat(d)]; return !!b && (b.length < DROPPED_MIN ? a === b : a.includes(b)); };
+export function hitsDropped(text, dropped = []) {
+  const heads = Object.values(autoHead());
+  const bare = (d) => { const h = heads.find((x) => d.startsWith(`${x}: `)); return h ? d.slice(h.length + 2) : ''; };
+  return dropped.some((d) => sameWork(text, d) || sameWork(text, bare(String(d))));
 }
+// 스스로 이어 가기가 다음 목표 재료로 보는 못 채운 것(autoItems)과, 사용자가 빼거나 고친 기준과 같아서 거른 개수(autoSkipped). 사용자가 "받아들이기"로 끝낸 목표(end 'accepted')면
+// 못 채운 기준은 사용자가 받아들인 것이라 빼고 나머지 재료(막힌·구멍 카드, 검수가 본 지킬 것 어김·남은 일, 카드의 남은 것)만 본다(사용자의 결정을 존중하고 같은 일을 되풀이하는 호출을 막는다).
+// 다음 일 제안 카드(결정 0042)는 그대로. 같은 까닭으로 사용자가 도중에 뺀 기준(dropped)과 같은 재료도 뺀다: 항목 글, 막힌 카드의 끝 기준, 그 항목으로 만들 기준 글(autoDraft)을 견준다.
+// 지킬 것 어김은 만들 기준 글이 뺀 기준과 통째로 같을 때만 뺀다(되돌려야 하는 일이 조용히 빠지지 않게). 막힌 까닭은 일이 아니라 사정이라 보지 않는다.
+// 사용자가 고치기 전의 글(m.reworded)이 끝 기준에 남은 막힌 카드도 뺀다(고친 글은 이미 통과했거나 받아들였다). 그 끝 기준이 지금 기준의 글까지 담고 있으면 옛 글이 아니다. 거른 다음에 NEXT_COUNT 개로 자른다
+function autoPick(m, end, dropped) {
+  const items = nextSteps(end === 'accepted' ? { ...m, criteria: [] } : m, Infinity);
+  const now = (m?.criteria || []).map((c) => flat(c.text)).filter(Boolean);
+  const stale = (done) => (m?.reworded || []).some((o) => sameWork(done, o.text) && !now.some((t) => t.includes(flat(o.text)) && flat(done).includes(t)));
+  const gone = (x) => {
+    if (x.kind === 'criterion') return false;
+    const crit = autoDraft(m, [x])?.criteria[0] || '';
+    if (dropped.some((d) => flat(d) === flat(crit))) return true;
+    if (x.kind === 'keep') return false;
+    const done = x.kind === 'card' ? (m.cards || []).find((c) => c.id === x.ref)?.done || '' : '';
+    return hitsDropped(x.text, dropped) || hitsDropped(done, dropped) || stale(done);
+  };
+  const left = items.filter((x) => !gone(x));
+  return { items: left.slice(0, NEXT_COUNT), skipped: items.length - left.length };
+}
+export const autoItems = (m, end = m?.status, dropped = droppedCrit(m)) => autoPick(m, end, dropped).items;
+export const autoSkipped = (m, end = m?.status, dropped = droppedCrit(m)) => autoPick(m, end, dropped).skipped;
 // 못 채운 것으로 스스로 고를 때의 경고(⚠ 면 고르지 않는다): 제안 항목에 걸린 것이 있거나, 막힌 카드의 끝 기준(진행자가 쓴 done) 원문에 주입 무늬가 있으면.
 // done 은 제안 항목에 없고 autoDraft 가 기준으로 옮기는 글이라 여기서 다듬기 전 원문으로 따로 본다(보이지 않는 글자는 다듬으면 지워지니)
 export function autoWarn(m, items) {

@@ -39,7 +39,7 @@ import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
 import { CRIT_COUNT, critView, cleanCritList, critIds, critDiff, critWords, applyCritEdit, critChangePrompt, critMerge } from './mission.js'; // 합격 기준 도중에 바꾸기(결정 0014 개정)
 import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
-import { cleanAuto, autoDraft, autoItems, autoWarn, findPrompt, parseFind, autoStopText, chainKey, droppedCrit, hitsDropped } from './mission.js'; // 스스로 이어 가기(결정 0045)
+import { cleanAuto, autoDraft, autoItems, autoSkipped, autoWarn, findPrompt, parseFind, autoStopText, chainKey, droppedCrit, hitsDropped } from './mission.js'; // 스스로 이어 가기(결정 0045)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
@@ -1094,6 +1094,10 @@ export class Orchestrator {
       // 진행 기록 줄은 끝 줄 앞에 둔다(끝 줄이 늘 마지막 줄로 남게). 제안이 없으면 카드 없이 그 줄만
       const next = m.reportMsgId ? null : nextSteps(m);
       if (next) logLine(m, 'next', next.length ? tr('다음 일 제안 {n}개를 모았어(완주 보고 재료에서, AI 호출 없음).', { n: next.length }) : tr('다음 일 제안이 없어: 못 채운 기준·막힌 카드·검수가 본 남은 일·카드의 남은 것이 없어.'));
+      // 스스로 이어 가기(결정 0045): 사용자가 빼거나 고친 기준과 같아서 다음 목표로 잡지 않는 개수(이것도 끝 줄 앞에)
+      const ch = this.#chainLive(s, m);
+      const skipped = ch?.status === 'on' && ['done', 'accepted'].includes(end) ? autoSkipped(m, end, droppedCrit(m, ch.removed)) : 0;
+      if (skipped) logLine(m, 'auto', tr('사용자가 빼거나 고친 기준과 같은 남은 일 {n}개는 다음 목표로 잡지 않아.', { n: skipped }));
       if (end === 'done') {
         m.status = 'done';
         logLine(m, 'done', tr('기준 {n}개 중 {n}개 통과. 목표를 끝냈어.', { n: t.total }));
@@ -1108,9 +1112,10 @@ export class Orchestrator {
       if (left) logLine(m, 'note', tr('반영하지 못한 추가 지시가 {n}개 있어.', { n: left }));
       // 다음 차례 경계가 오기 전에 끝났으면(그만·오류·진행자 정리 중) 바꾼 기준은 반영하지 않는다(판정한 기준 그대로 보고에 남는다. 결정 0014 개정)
       if (m.critEdit) {
-        logLine(m, 'criteria', tr('다음 차례가 오기 전에 목표가 끝나서 바꾼 기준은 반영하지 못했어({what}).', { what: critWords(critDiff(m.criteria || [], m.critEdit.list || [])) }));
+        const d = critDiff(m.criteria || [], m.critEdit.list || []);
+        logLine(m, 'criteria', tr('다음 차례가 오기 전에 목표가 끝나서 바꾼 기준은 반영하지 못했어({what}).', { what: critWords(d) }));
         delete m.critEdit;
-        ctx.critLost = true; // 스스로 이어 가기(결정 0045)는 사용자가 바꾼 것을 놓친 채 이어 가지 않는다
+        if (!d.same) ctx.critLost = true; // 스스로 이어 가기(결정 0045)는 사용자가 바꾼 것을 놓친 채 이어 가지 않는다(순서만 바꾼 건 놓칠 것이 없다)
       }
       delete m.critNotice; // 끝난 목표에는 전할 다음 차례가 없다
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
@@ -1858,9 +1863,9 @@ export class Orchestrator {
       this.#missionAt(ctx, { stageIndex: at, phase: 'sum', end: ctx.sumEnd });
       try { await this.#summaryRun(ctx, at); } catch { if (!this.closing) ctx.summary = { why: 'error', note: tr('진행자 정리가 오류로 끝나서 정리 없이 완주 보고만 남겼어.') }; }
       // 스스로 이어 가기(결정 0045): 켜져 있고 못 채운 것(다음 일 제안 재료)이 없으면 진행자가 읽기 전용으로 한 번 다음 목표 후보를 낸다(같은 정리 자리, 이 목표의 호출로 센다).
-      // 끊겼다가 이어서 하면 이미 찾았을 때(m.autoFind) 다시 부르지 않는다. 반영하지 못한 기준 바꿈(critEdit)이 있으면 어차피 이어 가지 않으니 부르지 않는다
+      // 끊겼다가 이어서 하면 이미 찾았을 때(m.autoFind) 다시 부르지 않는다. 반영하지 못한 기준 바꿈(critEdit. 순서만 바꾼 건 빼고)이 있으면 어차피 이어 가지 않으니 부르지 않는다
       const ch = this.#chainLive(s, m);
-      if (!ctx.stopped && !m.autoFind && !m.critEdit && ch?.status === 'on' && !autoItems(m, ctx.sumEnd, droppedCrit(m, ch.removed)).length) {
+      if (!ctx.stopped && !m.autoFind && (!m.critEdit || critDiff(m.criteria || [], m.critEdit.list || []).same) && ch?.status === 'on' && !autoItems(m, ctx.sumEnd, droppedCrit(m, ch.removed)).length) {
         try { await this.#findRun(ctx, at, ch); } catch { if (!this.closing) m.autoFind = { status: 'fail' }; }
       }
     }
@@ -1976,7 +1981,7 @@ export class Orchestrator {
     if (g) Object.assign(g, { end: m.status, calls: m.calls.used, endKey: chainKey((m.criteria || []).map((c) => c.text)) });
     ch.used += this.#chainSpent(m);
     const f = m.autoFind;
-    // 사용자가 도중에 뺀 기준은 묶음이 기억해서 뒤 목표에서도 다시 잡지 않는다(다시 더하면 빠진다)
+    // 사용자가 도중에 뺀 기준은 묶음이 기억해서 뒤 목표에서도 다시 잡지 않는다(사용자가 다시 더하면 빠진다)
     const dropped = droppedCrit(m, ch.removed);
     if (dropped.length) ch.removed = dropped; else delete ch.removed;
     // 사용자가 받아들인 기준과 뺀 기준은 다시 잡지 않는다(autoItems). 다음 일 제안 카드의 항목 id 는 같은 종류·글로 맞춘다(카드를 "가져감"으로 닫을 때)

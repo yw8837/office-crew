@@ -3856,6 +3856,12 @@ export default {
   // ── 스스로 배우기(결정 0044) ──
   "대화에서 고쳐 준 말": "Correction in chat",
   "목표 검수 불합격": "Failed goal review",
+  "목표 일에서 배움": "Learned from goal work",
+  "배운 것 초안 {n}개": "Drafts from what agents learned: {n}",
+  "{name}의 역할 노트 열기": "Open {name}'s role notes",
+  "… #태그": "… #tag",
+  "다음 일에도 쓸 것을 배웠으면(이번 일에만 맞는 것은 빼고) 세 칸 뒤 맨 끝에 아래 블록으로 {n}개까지, 하나에 {max}자 안으로 적어. 없거나 다른 oc- 블록으로 끝내면 적지 마. kind: {kinds}": "If you learned something useful for later tasks (not just this one), add up to {n} items of at most {max} characters each in the block below, at the very end after the three lines. Leave it out if there's nothing or you end with another oc- block. kind: {kinds}",
+  "⚠ {id}: 배운 것 {n}개는 지시처럼 보이는 글이라 역할 노트 초안에 넣지 않았어.": "⚠ {id}: {n} learned item(s) looked like instructions, so they were not added to the role note drafts.",
   "공부할 때 근거 주소를 대지 못한 항목이야. 맞는지 확인하고 받아.": "The agent couldn't give a source address for this item while studying. Check it before you accept it.",
   "출처 없음": "No source",
   "다시 볼 항목": "Needs another look",

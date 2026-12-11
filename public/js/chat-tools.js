@@ -86,6 +86,53 @@ const hideBlock = (name) => (text, block = null, streaming = false) => {
 };
 export const hidePlan = hideBlock('oc-cards');
 export const hideBlocked = hideBlock('oc-blocked');
+// 카드 답의 배운 것 블록(oc-learned, 결정 0044 개정)을 자리와 상관없이 전부 뗀다(서버의 cutLearned 와 같이 쓴다). → { text, bodies: 블록 속 글들, at: 마지막 블록이 있던 자리 }
+// 들여쓴 것, 백틱 네 개 이상, 여는 줄에 이어 쓴 JSON 도. 블록의 끝은 JSON 이 다 읽히는 줄이나 백틱 줄. 안 닫혔으면(다른 블록이 시작해도) JSON 처럼 생긴 줄까지만
+// 떼서 뒤에 온 글을 잃지 않는다(쓰는 중이면 글 끝까지)
+export function cutLearnedBlocks(text, streaming = false) {
+  const lines = String(text || '').split('\n');
+  const out = [];
+  const bodies = [];
+  let at = 0;
+  const ok = (s) => { try { JSON.parse(s); return true; } catch { return false; } };
+  for (let i = 0; i < lines.length; i++) {
+    const open = lines[i].match(/^[ \t]*`{3,}[ \t]*oc-learned(?![\w-])\s*(.*?)\s*$/);
+    if (!open) { out.push(lines[i]); continue; }
+    at = out.join('\n').length;
+    let body = '';
+    let next = 0; // 블록 다음 줄(0: 아직 안 닫힘)
+    for (let k = i; k < lines.length && !next; k++) {
+      const seg = k > i ? lines[k] : open[1];
+      if (k > i && /^\s*`{3,}[\w-]/.test(seg)) break; // 다른 블록이 시작했다
+      const close = k > i ? seg.match(/^\s*`{3,}(.*?)\s*$/) : null;
+      const last = close || seg.match(/^(.*?)`{3,}\s*$/);
+      if (last) {
+        next = k + 1;
+        if (close) lines[k] = close[1].trim(); else body += last[1];
+        if (close?.[1].trim()) next = k; // 닫는 줄에 이어 쓴 글은 남긴다
+        break;
+      }
+      body += `${seg}\n`;
+      if (/[}\]]\s*$/.test(seg) && ok(body)) {
+        next = k + 1;
+        let n = next;
+        while (n < lines.length && !lines[n].trim()) n++;
+        const fence = (lines[n] ?? '').match(/^\s*`{3,}(?![`\w-])\s*(.*)$/);
+        if (fence) { lines[n] = fence[1]; next = fence[1].trim() ? n : n + 1; } // 닫는 줄에 이어 쓴 글은 남긴다
+      }
+    }
+    if (!next) {
+      next = i + 1;
+      while (next < lines.length && (streaming || /^\s*[{}[\]",]/.test(lines[next]))) next++;
+      body = [open[1], ...lines.slice(i + 1, next)].join('\n');
+    }
+    bodies.push(body.trim());
+    i = next - 1;
+  }
+  return { text: out.join('\n'), bodies, at };
+}
+// 서버가 답에서 떼기 전(쓰는 동안)에 화면에서 감춘다
+export const hideLearned = (text, streaming = false) => cutLearnedBlocks(text, streaming).text;
 export const hideTeam = hideBlock('oc-team'); // 문서로 팀 짜기의 초안 블록은 팀 제안 카드로 보여 준다(결정 0024)
 
 // 검수 답 끝의 판정 블록(oc-review)은 기준표로 보여 주니 본문에서는 뺀다(hideGoal 과 같은 방식, 결정 0015).

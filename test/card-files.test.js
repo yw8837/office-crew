@@ -163,3 +163,18 @@ test('6. 세션을 지우면 카드 결과 파일도 지워진다', async () => 
   assert.equal((await t.api('DELETE', `/api/sessions/${s.id}`)).status, 200);
   await t.waitFor(() => !fs.existsSync(w.file), 5000, '파일 지움');
 });
+
+test('7. 앞 카드 답에 배운 것 블록(결정 0044 개정)이 있어도 파일과 뒤 카드 프롬프트에는 블록이 없다(초안은 들어간다)', async () => {
+  await app();
+  // LEARN: 블록이 맨 끝, LEARNTICKS: 백틱 네 개·여러 줄이고 블록 뒤에 한마디가 더 붙는다
+  for (const word of ['LEARN', 'LEARNTICKS']) {
+    const tm = await team();
+    const g = await goal(tm, `PLANDEP K1LONG ${word}:파일조사${seq}@k1 ${word}:파일빌드${seq}@k1`, 'lean');
+    assert.deepEqual([g.m.status, Object.values(g.m.learned || {})], ['done', [2]], word);
+    assert.equal(g.k2.length, 1);
+    const [file, text] = Object.entries(g.k2[0].files).find(([f]) => f.endsWith(path.join('k1', 'result.md')));
+    assert.ok(g.k2[0].prompt.includes(`\n${file}\n--- 앞 카드 `) && ['LONGHEAD', 'LONGEND', 'k1 꼬리 메모'].every((x) => text.includes(x)), word);
+    assert.ok(!text.includes('oc-learned') && !text.includes('LEARNED '), `${word}: ${text.slice(-400)}`);
+    assert.ok(!g.k2[0].prompt.includes('LEARNED '), word);
+  }
+});

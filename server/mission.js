@@ -341,7 +341,7 @@ export const BLOCK_ACCEPTS = Object.freeze({
   meeting: ['oc-verdict', 'oc-check'], // 회의 차례(준비 회의·목표의 팀 회의 단계): 진행자 판정, 차례 발언 끝의 조사 질문
   plan: ['oc-cards'], // 일 카드의 계획
   work: ['oc-blocked', 'oc-ask'], // 팀 단계표의 일 단계: 막힘 출구, 사용자에게 묻기
-  cards: ['oc-blocked', 'oc-ask', 'oc-lead'], // 일 카드: 막힘 출구, 사용자에게 묻기, 진행자에게 묻기(결정 0031)
+  cards: ['oc-blocked', 'oc-ask', 'oc-lead', 'oc-learned'], // 일 카드: 막힘 출구, 사용자에게 묻기, 진행자에게 묻기(결정 0031), 일하면서 배운 것(결정 0044 개정)
   review: ['oc-review'], // 기준 판정
   fork: [], // 두 갈래의 한 장 요약(결정 0031): 블록을 받지 않는다(한 번 실행, 묻지 못한다)
   lead: ['oc-ask', 'oc-meet'], // 진행자 답(결정 0031): 사람이 정할 일이면 사용자에게 묻기(코드가 질문 창으로), 작은 회의 청하기

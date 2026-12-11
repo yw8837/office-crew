@@ -21,7 +21,7 @@ const REF_MAX = 300; // 바깥 자료 주소·파일 이름 최대 글자 수
 export const PROMPT_REF_MAX = 120; // 프롬프트에 찍는 출처 주소 최대 글자 수(넘으면 잘라 … 을 붙인다)
 export const KINDS = ['method', 'pitfall', 'criterion', 'tool'];
 const SOURCES = ['user', 'agent', 'web'];
-const ORIGINS = ['study', 'correction', 'review']; // 코드가 만든 초안이 어디서 왔는지(결정 0044)
+const ORIGINS = ['study', 'correction', 'review', 'work']; // 코드가 만든 초안이 어디서 왔는지(결정 0044)
 const STATUSES = ['draft', 'confirmed', 'archived'];
 // 상태를 바꿀 수 있는 길(PATCH). 에이전트·바깥 자료 항목: 초안 → 확정·보관, 확정 → 보관, 보관 → 초안(다시 받아야 들어간다). 사용자 항목: 확정 ↔ 보관.
 // 되돌리기(undo)는 이 표를 따르지 않고 전 값으로 돌린다

@@ -6,7 +6,7 @@ export const verdictWord = (t, s) => ({ pass: t('통과'), fail: t('불합격'),
 export const failName = (t, k) => ({ review: t('검수에서 걸림'), outside: t('바깥 장애'), blocked: t('막힘'), hole: t('구멍'), keep: t('지킬 것 어김'), input: t('넘겨받음'), unknown: t('원인 모름'), transient: t('일시 장애') }[k] || k);
 export const answerNames = (t) => ({ goal: t('목표 잡기'), research: t('조사'), meeting: t('회의'), plan: t('계획'), cards: t('일 카드'), work: t('일 단계'), review: t('검수') });
 // 있을 때만 싣는 종류: 교차 검수의 둘째 검수(결정 0032), 갈래 요약·진행자 답(결정 0031). 옛 보고와 그런 답이 없는 보고는 줄이 그대로다
-export const answerExtra = (t) => ({ cross: t('교차 검수(레드팀)'), fork: t('갈래 요약'), lead: t('진행자 답'), sum: t('진행자 정리') }); // sum: 끝난 뒤 진행자 정리(결정 0025 개정)
+export const answerExtra = (t) => ({ cross: t('교차 검수(레드팀)'), fork: t('갈래 요약'), lead: t('진행자 답'), sum: t('진행자 정리'), find: t('다음 목표 찾기') }); // sum: 끝난 뒤 진행자 정리(결정 0025 개정)
 // 종류별 답 수 줄의 항목: 늘 싣는 종류 + 그 보고에 수가 있는 추가 종류. → [[키, 이름]]
 export const answerRows = (t, answers = {}) => [...Object.entries(answerNames(t)), ...Object.entries(answerExtra(t)).filter(([k]) => (answers?.[k] || 0) > 0)];
 

@@ -366,3 +366,25 @@ test('9. 계획 보고 시작은 앱이 꺼졌다 켜진 뒤 이어서 할 때 �
   assert.ok(cardMsgs(h2, sid, 'k1').every((m) => m.agentId === x.B2.id));
   assert.equal(h2.S(sid).mission.log.filter((l) => l.text.includes('담당을 봐 달라고')).length, 3, '처음 한 번과 이어서 한 두 번뿐');
 });
+
+test('10. 스스로 이어 가기(결정 0045)로 시작한 목표는 계획 보고 시작을 물려받지 않는다: 처음 목표에서만 묻고 이어 간 목표는 첫 카드부터 바로 한다', async () => {
+  await app();
+  const h = main();
+  const x = await team('이어');
+  const sid = await goal(h, x.tm.id, 'PLANCHAIN REVIEWEXTRA', { planReview: true, auto: { on: true, goals: 1, calls: 200 } });
+  await waitRoles(h, sid);
+  const root = h.S(sid).mission;
+  const chain = h.S(sid).autoChain;
+  assert.deepEqual([root.planReview, chain.status, chain.inherit.work, 'planReview' in chain.inherit], [true, 'on', 'cards', false]);
+  assert.equal((await ctl(h, sid, 'more')).status, 200);
+  // 물려받았으면 이어 간 목표가 첫 카드 앞에서 멈춘다(묶음이 끝나지 않는다)
+  await t.waitFor(() => (h.S(sid).mission.id !== root.id && holdOf(h, sid)?.kind === 'roles') || (h.S(sid).autoChain.status === 'ended' && h.idle(sid)), 90000, '묶음 끝');
+  const m = h.S(sid).mission;
+  assert.notEqual(m.id, root.id, '다음 목표로 이어 갔다');
+  assert.deepEqual([holdOf(h, sid)?.kind, m.chain.n, h.S(sid).autoChain.stop?.why], [undefined, 1, 'goals']);
+  assert.deepEqual([m.work, 'planReview' in m, 'planOk' in m], ['cards', false, false]);
+  assert.ok(m.cards.length && cardMsgs(h, sid, 'k1').length === 2, '이어 간 목표도 계획한 카드를 했다');
+  assert.ok(!m.log.some((l) => l.text.includes('담당을 봐 달라고') || l.text.includes('계획 보고 시작')), '이어 간 목표에서는 묻지 않는다');
+  const card = h.S(sid).messages.find((c) => c.id === m.cardMsgId);
+  assert.deepEqual([card.autoStarted, card.planReviewChosen], [{ n: 1, max: 1 }, undefined]);
+});

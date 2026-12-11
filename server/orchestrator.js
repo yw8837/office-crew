@@ -579,15 +579,18 @@ export class Orchestrator {
       crossOn = x.on === true;
       if (crossOn && (!cp.secondId || String(x.secondId ?? '') !== cp.secondId)) mark('cross', this.#crossCard(team, cp), tr('교차 검수의 둘째 검수자가 화면에 보이던 것과 달라(또는 지금 팀으로는 교차 검수를 못 해). 지금 값을 다시 보여 줄게.'));
     }
-    // 어긋난 조각이 하나면 그 조각의 말, 여럿이면 한꺼번에 다시 보여 준다는 말. 어느 쪽이든 호출 어림 조각(결정 0019)과
-    // 지금 팀으로 다시 센 두 갈래 줄(결정 0031)·구독 한도 줄의 프로바이더(결정 0026)도 함께 싣는다(목표 카드를 만들 때와 같은 계산)
-    if (staleMsg.length) {
+    // 어느 409 든(아래의 어림만 어긋난 409 도) 호출 어림 조각(결정 0019)과 지금 팀으로 다시 센 두 갈래 줄(결정 0031)·
+    // 구독 한도 줄의 프로바이더(결정 0026)를 함께 싣는다(목표 카드를 만들 때와 같은 계산)
+    const teamNow = () => {
       const est = estNow();
       const seenPv = new Set();
       const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
         .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
-      throw fail(409, staleMsg.length === 1 ? staleMsg[0] : tr('팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.'),
-        { ...stale, estimate: est, fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS }, providers });
+      return { estimate: est, fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS }, providers };
+    };
+    // 어긋난 조각이 하나면 그 조각의 말, 여럿이면 한꺼번에 다시 보여 준다는 말
+    if (staleMsg.length) {
+      throw fail(409, staleMsg.length === 1 ? staleMsg[0] : tr('팀이 바뀌어서 화면에 보이던 값 여러 개가 지금과 달라. 바뀐 것을 한꺼번에 다시 보여 줄게.'), { ...stale, ...teamNow() });
     }
     const plan = this.#missionPlan(team, rp, { ...prep, lead: m.leadId }, work === 'cards' ? { lead: m.leadId, cards: null } : null, crossOn ? cp.secondId : null);
     const edited = !sameCard(final, draft);
@@ -603,7 +606,7 @@ export class Orchestrator {
     if (body.estimate !== undefined && body.estimate !== null) {
       const seen = typeof body.estimate === 'object' && !Array.isArray(body.estimate) ? body.estimate : {};
       const noSum = !!card.estimate && typeof card.estimate === 'object' && !('sum' in card.estimate) ? estimate.sum : 0;
-      if (seen.min !== estimate.min - noSum || seen.max !== estimate.max - noSum) throw fail(409, tr('팀이 바뀌어서 호출 어림이 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'), { estimate: estNow() });
+      if (seen.min !== estimate.min - noSum || seen.max !== estimate.max - noSum) throw fail(409, tr('팀이 바뀌어서 호출 어림이 화면에 보이던 것과 달라. 지금 값을 다시 보여 줄게.'), teamNow());
     }
     const first = plan.stages[0];
     const phase0 = isPrep(first) || first.mission === 'plan' ? first.mission : 'work';

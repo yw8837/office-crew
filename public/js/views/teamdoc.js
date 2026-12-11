@@ -1,12 +1,13 @@
 // 팀 제안 카드(결정 0024): 붙인 문서를 AI 가 읽고 쓴 팀 초안. 만들기를 눌러야 에이전트와 팀이 생긴다.
 // 에이전트가 쓴 글(팀·에이전트 이름, 역할, 문서의 표현, 언제 쓰나, 옮기지 못한 것)은 글자로만 그린다(htm 이 이스케이프한다).
 // 권한은 사용자가 고른다(전원 한 번에 + 에이전트별, 기본은 default). 서버는 화면이 보낸 초안을 믿지 않고 권한 선택·팀 바꾸기 여부·본 판(rev)만 받는다
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, PERM_LABEL, EFFORT_LABEL } from '../ui.js';
 import { state, toast, teamById, go } from '../state.js';
 import { post } from '../api.js';
 import { t } from '../i18n/index.js';
 import { rolePreset, permRank } from '../role-presets.js';
+import { loadCatalog } from './routing.js';
 
 const PERMS = ['plan', 'default', 'edit', 'auto', 'full'];
 const PROFILE = () => ({ economy: t('경제'), balanced: t('균형'), best: t('최고') });
@@ -112,6 +113,7 @@ function GoalTeamBody({ m }) {
   const [add, setAdd] = useState(() => d.agents.map(() => true));
   const [drop, setDrop] = useState(() => (m.drop || []).map(() => false));
   const [rows, setRows] = useState(() => d.agents.map(rowOf));
+  useEffect(() => { if (m.status === 'open') loadCatalog().catch(() => {}); }, []); // "목록에 없음" 칩이 볼 모델 목록(세션 화면은 따로 안 불러온다)
   const [perm, setPerm] = useState({}); // 사람 번호 → 고른 권한(고르지 않았으면 그 역할의 처음 값)
   const [busy, setBusy] = useState(false);
   const tm = teamById(m.teamId);
@@ -140,7 +142,8 @@ function GoalTeamBody({ m }) {
     const p = pid && l.picks[pid];
     set(i, p ? { layer: id, provider: pid, model: p.model, effort: p.effort || '' } : { layer: id });
   };
-  const known = (r) => r.provider === 'auto' || !r.model || (state.catalog?.models?.[r.provider] || []).some((x) => x.id === r.model);
+  // 목록을 아직 못 받았거나 그 AI 의 목록이 비었으면 모르는 것이라 칩을 띄우지 않는다
+  const known = (r) => { const list = state.catalog?.models?.[r.provider] || []; return r.provider === 'auto' || !r.model || !list.length || list.some((x) => x.id === r.model); };
   const picked = add.some(Boolean) || drop.some(Boolean);
   const chosen = add.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
   // 고친 칸만 보낸다(고치지 않은 칸은 서버가 지금 초안의 값을 쓴다)

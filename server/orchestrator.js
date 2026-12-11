@@ -3914,20 +3914,20 @@ export class Orchestrator {
   }
 
   // 일 카드에서 배운 것(결정 0044 개정) 1: 이 카드 차례가 배운 것 블록을 적을 수 있으면 일회용 값을 정한다(프롬프트가 이 값을 보고 안내를 붙인다). 받지 않는 차례:
-  // 끝의 세 칸 다시 쓰기, 방의 바깥 에이전트의 보고 글을 읽는 카드(결정 0038. 바깥 글이 초안의 글을 정할 수 있다)
-  #learnKey(ctx, card, msg) {
-    const open = this.notes && !msg.cardTail
-      && !card.needs.some((id) => { const o = this.#cardResult(ctx, id).outside; return o && !o.held; });
+  // 끝의 세 칸 다시 쓰기와, 이 목표에서 방의 바깥 에이전트의 보고 글을 읽은 담당의 차례(결정 0038. 같은 대화를 이어 가니 다음 카드의 초안도 그 글이 정할 수 있다).
+  // 읽은 담당은 #prompt 가 m.outsideReaders 에 적는다(끊겼다 이어서 해도 남는다)
+  #learnKey(ctx, msg) {
+    const open = this.notes && !msg.cardTail && !ctx.mission.outsideReaders?.includes(String(msg.agentId));
     ctx.learnKeys ||= new Map();
     if (open) ctx.learnKeys.set(String(msg.agentId), randomBytes(4).toString('hex')); else ctx.learnKeys.delete(String(msg.agentId));
   }
 
-  // 일 카드에서 배운 것 2: CLI 호출이 끝날 때마다 카드 답 맨 끝의 블록을 글에서 떼고, 값이 맞으면 답 메시지에 잠시 둔다(카드가 끝으로 판정되면 #learnCard 가 초안으로)
+  // 일 카드에서 배운 것 2: CLI 호출이 끝날 때마다 카드 답의 블록을 글에서 떼고, 값이 맞으면 답 메시지에 잠시 둔다(카드가 끝으로 판정되면 #learnCard 가 초안으로)
   #takeLearned(ctx, msg) {
     const got = cutLearned(msg.text);
     if (!got) return;
     msg.text = got.text;
-    const p = parseLearned(got.body, ctx.learnKeys?.get(String(msg.agentId)));
+    const p = parseLearned(got.bodies, ctx.learnKeys?.get(String(msg.agentId)));
     if (p.items.length || p.flagged) msg.learned = p; else delete msg.learned;
   }
 
@@ -5422,7 +5422,7 @@ export class Orchestrator {
     if (myCard) msg.card = { missionId: ctx.mission.id, id: myCard.id };
     // 끝의 세 칸 다시 쓰기 답은 만들 때 바로 표시한다(그 사이에 끊겨도 이어서 할 때 이 답을 카드 결과로 고르지 않게)
     if (myCard && !ahead && ctx.tailAsk?.has(String(agentId))) msg.cardTail = true;
-    if (myCard) this.#learnKey(ctx, myCard, msg); // 이 차례가 배운 것을 적을 수 있는가(결정 0044 개정)
+    if (myCard) this.#learnKey(ctx, msg); // 이 차례가 배운 것을 적을 수 있는가(결정 0044 개정)
     if (conv) msg.cardConv = true; // 넘겨받은 카드를 카드 전용 대화로 한 답(결정 0027): 이 에이전트의 세션 대화에 없다(놓친 대화로 받는다)
     // 미리 시작한 카드(결정 0037): 그 답 메시지를 카드에 바로 적어 둔다(끊겼다 이어서 할 때 그 메시지의 상태로 다시 쓸지 정한다)
     if (ahead && myCard?.ahead) { myCard.ahead.msgId = msg.id; this.store.saveSessionNow(s); }
@@ -5759,7 +5759,8 @@ export class Orchestrator {
       if (!asking()) await drainSteer();
       // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다.
       // 공부하기(결정 0044)는 다시 요청하지 않는다(누를 때 보인 호출 수를 지킨다. 빈 답은 블록 없음으로 끝난다)
-      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
+      // 카드 답이 배운 것 블록뿐이라 떼고 나서 비었으면 다시 요청하지 않는다(결정 0044 개정: 호출을 늘리지 않는다)
+      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim() && !(myCard && cutLearned(res.text))) {
         this.#notice(s, msg, tr('응답이 비어 있어서(도구 거부 등) 최종 답변을 한 번 더 요청했어.'));
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);
@@ -6801,7 +6802,13 @@ ${lead.reply}`;
     if (cardStage) {
       const m = ctx.mission;
       const card = (m?.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(agent.id));
-      if (card) parts.push(cardPrompt({ card, needs: card.needs.map((n) => this.#cardResult(ctx, n)) }));
+      const needs = (card?.needs || []).map((n) => this.#cardResult(ctx, n));
+      if (card) parts.push(cardPrompt({ card, needs }));
+      // 바깥 보고 글을 읽은 담당은 이 목표 동안 배운 것을 받지 않는다(#learnKey, 결정 0044 개정)
+      if (needs.some((n) => n.outside && !n.outside.held)) {
+        if (!m.outsideReaders?.includes(String(agent.id))) (m.outsideReaders ||= []).push(String(agent.id));
+        ctx.learnKeys?.delete(String(agent.id));
+      }
       // 넘겨받은 카드(결정 0027): 새 담당이 그 카드를 처음 맡는 차례에만 앞 담당의 마지막 답·막힌 이유(표식 안의 참고 자료)
       const r = card && !ctx.tailAsk?.has(String(agent.id)) ? this.#raisePending(ctx, card, agent.id) : null;
       if (r) parts.push(this.#raisedBlock(ctx, card, r));

@@ -7,7 +7,7 @@ import { get, post, put } from '../api.js';
 import { t, locale } from '../i18n/index.js';
 import { sumEstimate, limitRows, recordAge } from '../mission-numbers.js';
 import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 계정 한도와 같은 이름)
-import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
+import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords, verdictWord } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
 import { cardWarn, rolePreset, presetName } from '../role-presets.js'; // 역할 틀(결정 0043): 카드 배정이 틀·권한과 어긋나면 경고만
@@ -600,6 +600,53 @@ export function ReportCard({ m }) {
   </div></div>`;
 }
 
+// ── 다음 일 제안(결정 0042) ──
+// 끝난 목표의 완주 보고 재료로 코드가 고른 다음 목표 후보(AI 호출 없음). "이걸로 새 목표"는 목표 카드 초안만 채운다(시작은 그 카드에서 사용자가 확인해야). "닫기"도
+const NEXT_KIND = () => ({ criterion: t('못 채운 기준'), card: t('막힌 카드'), keep: t('지킬 것 어김'), extra: t('검수가 본 남은 일'), left: t('카드의 남은 것') });
+const LIVE = ['drafting', 'draft', 'active', 'waiting', 'cut']; // 살아 있는 목표(서버 alive 와 같다)
+export function NextCard({ m }) {
+  const sid = state.route.id;
+  const s = state.sessionData[sid];
+  const [busy, setBusy] = useState(false);
+  const mission = s?.mission || null;
+  const items = m.items || [];
+  const send = async (body) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await post(`/api/sessions/${sid}/mission/next`, { msgId: m.id, ...body });
+      if (r?.cardMsgId) setTimeout(() => jump(r.cardMsgId), 60); // 채운 목표 카드로 내려 준다
+    } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  // 지금 고를 수 없는 까닭(서버도 같은 조건으로 409·400)
+  const why = m.status !== 'open' ? ''
+    : !mission || mission.id !== m.missionId ? t('이 제안을 낸 목표 뒤에 다른 목표가 있어서 새 목표로 고를 수 없어.')
+      : LIVE.includes(mission.status) ? t('살아 있는 목표가 있어서 지금은 고를 수 없어.')
+        : !s?.goalMode ? t('목표 모드가 꺼져 있어서 지금은 고를 수 없어. 켜면 고를 수 있어.') : '';
+  const chip = m.status === 'used' ? [t('골랐어'), ' ok'] : m.status === 'closed' ? [t('닫음'), ''] : [t('고르기 기다림'), ' warn'];
+  return html`<div class="msg proposal"><div class="hire goal-card next-card" role="group" aria-label=${t('다음 일 제안')}>
+    <div class="hire-head"><b>🧭 ${t('다음 일 제안')}</b><span class=${`chip${chip[1]}`}>${chip[0]}</span>
+      <span class="small muted">${t('완주 보고 재료에서 코드가 골랐어 · AI 호출 없음')}</span></div>
+    ${m.status === 'open' && html`<div class="small muted">${t('"이걸로 새 목표"를 누르면 목표 카드 초안만 채워(아무것도 시작하지 않아). 그 카드에서 확인해야 팀이 일해.')}</div>`}
+    ${m.local && html`<div class="small muted">${t('내 PC 모델만 받은 목표에서 나온 제안이야. 내 PC 모델만으로 짠 팀에서만 새 목표로 고를 수 있어.')}</div>`}
+    ${why && html`<div class="notice" role="status">${why}</div>`}
+    <ul class="next-list" aria-label=${t('다음 일 제안')}>
+      ${items.map((x) => html`<li class=${`research-q${m.used?.itemId === x.id ? ' picked' : ''}`}>
+        <div class="small"><b>${NEXT_KIND()[x.kind] || x.kind}${x.ref ? ` ${x.ref}` : ''}</b>${x.kind === 'criterion' ? ` · ${verdictWord(t, x.status)}` : x.kind === 'card' ? ` · ${x.status === 'blocked' ? t('막힘') : t('구멍')}` : ''}
+          ${x.by === 'agent' ? html` <span class="chip">${t('에이전트가 씀')}</span>` : html` <span class="chip ok">${t('사용자가 확인한 기준')}</span>`}
+          ${x.warn ? html` <span class="chip warn" title=${t('지시처럼 보이는 글이 있어. 고르기 전에 잘 읽어 봐.')}>⚠ ${t('지시처럼 보이는 글')}</span>` : ''}
+          ${m.used?.itemId === x.id ? html` <span class="chip ok">${t('고른 제안')}</span>` : ''}</div>
+        <div class="small">${x.text}</div>
+        ${x.why && html`<div class="small muted">${t('막힌 까닭(에이전트가 씀)')}: ${x.why}</div>`}
+        ${m.status === 'open' && html`<div class="hire-acts"><button type="button" class="btn sm" disabled=${busy || !!why} onClick=${() => send({ action: 'goal', itemId: x.id })}>${t('이걸로 새 목표')}</button></div>`}
+      </li>`)}
+    </ul>
+    ${m.status === 'used' && m.used?.cardMsgId && html`<div class="hire-acts"><button type="button" class="btn ghost sm" onClick=${() => jump(m.used.cardMsgId)}>${t('그 목표 카드로 가기')}</button></div>`}
+    ${m.status === 'open' && html`<div class="hire-acts"><span class="grow"></span><button type="button" class="btn sm" disabled=${busy} onClick=${() => send({ action: 'close' })}>${t('닫기')}</button></div>`}
+  </div></div>`;
+}
+
 // ── 두 갈래(결정 0031) ──
 const FORK_WORD = () => ({ ask: t('묻고 요약 받기'), auto: t('바로 요약 받기'), off: t('두 갈래 안 함') });
 // 화면이 보여 준 글로 해시를 만든다(서버 forkHash 와 같은 모듈 fork-hash.js 의 글: 안마다 [키, 입장, 요약]). 서버는 저장된 요약으로 다시 만든 값과 대조하고 다르면 반영하지 않는다.
@@ -835,9 +882,10 @@ export function GoalCard({ m }) {
     onInput=${(e) => setEdit({ ...edit, [key]: e.target.value })} onKeyDown=${(e) => onKey(e)}></textarea></label>`;
   return html`<div class="msg proposal"><div class="hire goal-card" role="group" aria-label=${t('목표 카드')}>
     <div class="hire-head"><b>🎯 ${t('목표 카드')}</b><span class="chip warn">${t('사용자 확인 전')}</span>
-      <span class="small muted">${t('{name}이(가) 쓴 초안이야. 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.', { name: lead?.name || t('진행자') })}</span></div>
+      <span class="small muted">${m.from === 'next' ? t('다음 일 제안에서 코드가 채운 초안이야(AI 호출 없음). 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.') : t('{name}이(가) 쓴 초안이야. 확인해야 팀이 일을 시작해. 아직 아무것도 시작하지 않았어.', { name: lead?.name || t('진행자') })}</span></div>
+    ${m.from === 'next' && html`<div class="small muted">${t('지난 목표의 완주 보고에서 고른 제안이야. 목표·기준은 에이전트가 쓴 글에서 왔을 수 있으니 읽고 고쳐서 시작해도 돼.')}${!v.criteria.length ? ` ${t('이 제안에는 확인할 수 있는 기준이 없어서 비워 뒀어. "고쳐서 시작"으로 기준을 적어 줘.')}` : ''}</div>`}
     ${m.fallback && html`<div class="warnbox" role="note">${t('진행자 답에서 목표 카드를 읽지 못해서 요청 글로 만들었어. 기준을 직접 적어 줘.')}</div>`}
-    ${m.warn && html`<div class="warnbox" role="note">⚠ ${t('진행자가 쓴 초안에 걱정되는 부분이 있어. 확인하기 전에 잘 읽어 봐.')} ${m.warn}</div>`}
+    ${m.warn && html`<div class="warnbox" role="note">⚠ ${m.from === 'next' ? t('제안 글에 걱정되는 부분이 있어. 확인하기 전에 잘 읽어 봐.') : t('진행자가 쓴 초안에 걱정되는 부분이 있어. 확인하기 전에 잘 읽어 봐.')} ${m.warn}</div>`}
     ${shown && !editing && html`<div class="notice" role="status">${t('저장된 초안으로 다시 그렸어. 다시 확인해 줘.')}</div>`}
     ${stale && html`<div class="warnbox" role="note">${t('카드 뒤에 새 말이 있어서 이 카드로는 시작할 수 없어. 요청을 다시 보내 줘.')}</div>`}
     ${editing ? html`<div class="goal-edit">

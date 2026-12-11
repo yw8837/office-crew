@@ -121,11 +121,11 @@ export function agentWrote(m, run) {
 }
 
 // 입력 기록(↑/↓, 셸처럼): 이 세션에서 내가 보낸 말을 최근 것부터 입력칸에 불러온다.
-// 보낸 말 목록(오래된 것 → 최근): 사용자 메시지의 글. 앱이 만든 방 실행 꼬리표(roomRun)·빈 글은 빼고, 바로 앞과 같은 글은 한 번만, 최근 max 개
+// 보낸 말 목록(오래된 것 → 최근): 사용자 메시지의 글. 앱이 만든 방 실행 꼬리표(roomRun)·다음 일 제안에서 고른 요청(nextOf, 결정 0042)·빈 글은 빼고, 바로 앞과 같은 글은 한 번만, 최근 max 개
 export function sentTexts(messages = [], max = 100) {
   const out = [];
   for (const m of messages || []) {
-    if (m?.role !== 'user' || m.roomRun) continue;
+    if (m?.role !== 'user' || m.roomRun || m.nextOf) continue;
     const v = String(m.text || '').trim();
     if (v && out.at(-1) !== v) out.push(v);
   }

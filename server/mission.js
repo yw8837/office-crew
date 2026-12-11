@@ -1550,6 +1550,56 @@ export function tailClaims(text) {
 // 적은 경로만(화면·기록용). 판단할지는 tailClaims 의 unsure 로
 export const tailFiles = (text) => tailClaims(text).files;
 
+// ── 다음 일 제안(결정 0042) ──
+// 끝난 목표의 완주 보고에 이미 있는 재료로만(AI 호출 없음) 다음 목표 후보를 고른다. 순서: 못 채운 기준(사용자가 확인한 글) → 막힌·구멍 카드(진행자가 쓴 제목과
+// 담당이 쓴 막힌 까닭) → 마지막 검수가 본 지킬 것 어김·기준 밖 남은 일(검수자가 씀) → 끝난 카드 끝 칸의 "남은 것"(담당이 씀, "없음"은 뺀다).
+// 같은 글(공백·대소문자 무시)은 한 번, NEXT_COUNT 개까지. 글은 한 줄로 펴고 보이지 않는 글자를 뺀다. 주입 무늬(결정 0013)가 보이면 warn(빼지 않고 사용자에게 보인다).
+// → [{ id:'n1', kind:'criterion'|'card'|'keep'|'extra'|'left', ref?(기준·카드 id), status?(기준 판정·카드 상태), text, why?(막힌 까닭), by:'user'|'agent', warn? }]
+export const NEXT_COUNT = 6;
+export function nextSteps(m) {
+  const out = [];
+  const seen = new Set();
+  // raw: 다듬기 전 원문. 보이지 않는 글자·제어 문자는 다듬으면 지워지므로 경고는 원문과 다듬은 글 둘 다로 본다(warn 은 걸린 종류)
+  const add = (x, raw = []) => {
+    const key = x.text.replace(/\s+/g, ' ').toLowerCase();
+    if (!x.text || seen.has(key) || out.length >= NEXT_COUNT) return;
+    seen.add(key);
+    const warn = suspiciousKind(raw.map(pick).join('\n')) || suspiciousKind([x.text, x.why || ''].join('\n'));
+    out.push({ id: `n${out.length + 1}`, ...x, ...(warn ? { warn } : {}) });
+  };
+  for (const c of m?.criteria || []) if (c.status !== 'pass') add({ kind: 'criterion', ref: c.id, status: c.status || 'open', text: one(c.text, CRIT_MAX), by: 'user' }, [c.text]);
+  for (const c of m?.cards || []) {
+    if (c.status !== 'blocked' && c.status !== 'hole') continue;
+    const why = one(c.reason, LEFT_MAX);
+    add({ kind: 'card', ref: c.id, status: c.status, text: one(c.title, 120), ...(why ? { why } : {}), by: 'agent' }, [c.title, c.reason]);
+  }
+  for (const x of m?.keepBroken || []) add({ kind: 'keep', text: one(x, ITEM_MAX), by: 'agent' }, [x]);
+  for (const x of m?.extras || []) add({ kind: 'extra', text: one(x, ITEM_MAX), by: 'agent' }, [x]);
+  for (const c of m?.cards || []) {
+    const left = c.status === 'done' && typeof c.left === 'string' ? one(c.left, LEFT_MAX) : '';
+    if (left && !NONE_ITEM.test(left)) add({ kind: 'left', ref: c.id, text: left, by: 'agent' }, [c.left]);
+  }
+  return out;
+}
+// 제안 하나 → 새 목표 카드 초안(cleanGoal 모양). 목표는 종류 머리말 + 제안 글. 기준: 못 채운 기준이면 그 기준(과 확인 방법) 그대로, 막힌 카드면 그 카드의 끝 기준(done),
+// 그 밖은 비운다(사용자가 "고쳐서 시작"으로 적는다). 바뀌면 안 되는 것은 끝난 목표에서 사용자가 확인한 것을 그대로 옮긴다. 범위 밖·사용자가 정할 것은 비운다
+// 제안 종류의 머리말(목표 초안의 앞머리, 진행 기록의 "골랐어" 줄)
+export const nextHead = (kind) => ({ criterion: tr('못 채운 기준 채우기'), card: tr('막힌 카드 다시 하기'), keep: tr('지킬 것 어긴 것 바로잡기'), extra: tr('검수가 본 남은 일 처리'), left: tr('남은 것 마무리') }[kind] || tr('다음 일'));
+// 제안으로 채운 목표 카드의 경고: 제안을 고를 때 원문에서 걸린 종류가 있으면 그 문구, 없으면 초안 글로 다시 본다
+export const nextWarn = (item, draft) => (item?.warn && WARN[item.warn]?.()) || goalWarn(draft);
+export function nextDraft(m, item) {
+  const head = nextHead(item?.kind);
+  const crit = [];
+  if (item?.kind === 'criterion') {
+    const c = (m?.criteria || []).find((x) => x.id === item.ref);
+    crit.push({ text: item.text, check: c?.check || '' });
+  } else if (item?.kind === 'card') {
+    const c = (m?.cards || []).find((x) => x.id === item.ref);
+    if (c?.done) crit.push({ text: c.done, check: '' });
+  }
+  return cleanGoal({ goal: `${head}: ${item?.text || ''}`, criteria: crit, keep: m?.mustKeep || [] });
+}
+
 // 막힘의 종류(결정 0022): 에이전트가 블록에 적는 선택 값. unclear 지시가 모호함 / input 넘겨받은 것이 틀림 / capability 권한·도구가 없음 / dependency 다른 일이 먼저 끝나야 함.
 // 모르는 값이나 없으면 unknown(코드가 지어내지 않는다)
 export const BLOCKED_KINDS = ['unclear', 'input', 'capability', 'dependency'];

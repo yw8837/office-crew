@@ -36,6 +36,7 @@ import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
 import { CRIT_COUNT, critView, cleanCritList, critIds, critDiff, critWords, applyCritEdit, critChangePrompt, critMerge } from './mission.js'; // 합격 기준 도중에 바꾸기(결정 0014 개정)
+import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
@@ -81,14 +82,16 @@ const noteLine = (s) => wide(String(s ?? '').replace(/\s+/g, ' ').trim());
 // 문서로 팀 짜기(결정 0024)의 사용자 말(teamDoc)도 싣지 않는다(영입 말과 같다. 초안 답은 prep 표시로 빠진다)
 // 방(결정 0035)의 "답하게 하기"·"과제 초안" 요청 줄(roomRun)도 싣지 않는다(답은 prep 표시로 빠진다)
 // 바깥 보고를 읽은 기준 판정 답(결정 0039, outsideRead)도 목표가 끝난 뒤까지 싣지 않는다(검수자가 보고 글을 옮겨 적었을 수 있다. 화면·검색·내보내기에는 그대로 보인다)
-const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042)도 싣지 않는다(사용자가 쓴 말이 아니라 코드가 쓴 정해진 문구다. 목표·기준은 확정한 목표 카드로 간다)
+const notTalk = (m, s = null) => !!m.nextOf || !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
 // 그 에이전트의 세션 CLI 대화에 없는 답: 한 번 실행(once)과 넘겨받은 카드를 카드 전용 대화로 한 답(cardConv, 결정 0027).
 // 놓친 대화·인수인계 메모 자격·기억에서 뺄 것을 셀 때 "그 대화가 모르는 답"으로 본다(목표가 끝난 뒤 다음 말이 놓친 대화로 받는다)
 const offConv = (m) => !!m.once || !!m.cardConv;
 // 프로젝트 기억에 넣지 않는 메시지(#remember 와 지난 대화 넣기가 같이 쓴다): 글이 없는 것, 정해진 요청 문구(인수인계 메모 요청), 목표 카드 초안(사용자가 확인하기 전의 글),
 // 목표의 기준 판정 답(결정 0015), 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의, 결정 0017), 문서로 팀을 짜 달라던 말(결정 0024. "그냥 보내기"로 표시가 지워지면 그 실행이 끝날 때 넣는다),
 // 방의 한 번 실행 요청 줄(결정 0035. 답은 prep 표시로 빠진다)
-const unmemorable = (m) => !m?.text?.trim() || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042. 코드가 쓴 정해진 문구)
+const unmemorable = (m) => !m?.text?.trim() || !!m.nextOf || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
 // 배정 기록(결정 0022): 에이전트 설정 하나의 AI·모델·노력, 진행 기록에 쓰는 한 줄, 이유 코드의 이름. 이유 코드는 코드가 한 일만 적는다
 const aiOf = (a) => ({ provider: String(a?.provider || ''), model: String(a?.model || ''), effort: String(a?.effort || '') });
 const sameAi = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
@@ -393,35 +396,7 @@ export class Orchestrator {
         got.msg.goalBlock = { from: got.p.from, to: got.p.to }; // 화면이 그 자리를 감추고 카드로 보여 준다
         this.bus.emit('message', { sessionId: s.id, message: got.msg });
       }
-      // 검수 줄(결정 0015): 누가 기준마다 판정하는지, 기준 판정으로 대신해서 건너뛸 수 있는 단계. 사용자가 확인하기 전에 보여 준다.
-      // 조사·회의 먼저 줄(결정 0017): 할 수 있는 대목, 담당·참석자, 어림값. 진행자가 블록에 "direct": true 를 적었으면 기본이 꺼짐
-      const team = this.store.get('teams', s.teamId);
-      const agents = this.store.all('agents');
-      // 일하는 방식 줄(결정 0018): 일 카드로 나눠 할 수 있는 팀인지(못 쓰면 이유). 검수자 권한 줄(결정 0015 개정): 안내일 뿐 확인 대조에는 안 넣는다
-      const rpNow = reviewPlan(team, agents, lead);
-      // 호출 어림 조각(결정 0019): 화면이 고른 값으로 바로 더한다. 목표 잡기에 이미 쓴 호출을 같이 싣는다.
-      // 구독 한도 줄에 보일 프로바이더: 팀원이 직접 정한 AI(자동 라우팅은 어디로 갈지 몰라서 뺀다). 한도 기록은 화면이 이미 받은 것만 본다
-      const seenPv = new Set();
-      const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
-        .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
-      const est = estimateParts(team, agents, { lead, spent: m.calls.used, cap: m.calls.cap });
-      const card = {
-        id: newId('m'), role: 'proposal', kind: 'goal', status: 'open', text: '', missionId: m.id, leadId: lead, draftMsgId: got?.msg.id || null,
-        goal: draft.goal, criteria: draft.criteria, outOfScope: draft.outOfScope, userDecides: draft.userDecides,
-        ...(draft.checks ? { checks: draft.checks } : {}), ...(draft.keep ? { keep: draft.keep } : {}),
-        review: reviewCard(team, agents, rpNow),
-        reviewerReadOnly: !!rpNow.reviewerId && this.store.get('agents', rpNow.reviewerId)?.permission === 'plan',
-        // 교차 검수 줄(결정 0032): 둘째 검수자(레드팀)와 못 하는 까닭. 기본값은 팀 설정(crossReview)
-        cross: this.#crossCard(team, crossPlan(team, agents, { leadId: lead, reviewerId: rpNow.reviewerId, usable: (a) => this.#usable(a) })),
-        prep: prepCard(team, agents, lead, got?.p.raw?.direct === true),
-        work: workCard(team, agents),
-        // 두 갈래 줄(결정 0031): 기본값은 팀 설정, 갈릴 수 있는 회의가 있는지(진행자·반대편 빼고 참석자 둘 이상), 한 번에 드는 추가 호출
-        fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS },
-        estimate: est, providers,
-        ...(warn ? { warn } : {}), ...(got ? {} : { fallback: true }), createdAt: Date.now(),
-      };
-      s.messages.push(card);
-      Object.assign(m, { status: 'draft', goal: draft.goal, criteria: toCriteria(draft.criteria, draft.checks), outOfScope: draft.outOfScope, userDecides: draft.userDecides, mustKeep: draft.keep || [], cardMsgId: card.id });
+      const card = this.#goalCardMsg(s, m, lead, draft, { draftMsgId: got?.msg.id || null, direct: got?.p.raw?.direct === true, warn, ...(got ? {} : { fallback: true }) });
       logLine(m, 'goal', got ? tr('목표 카드 초안이 나왔어. 확인해 줘.') : tr('진행자 답에서 목표 카드를 읽지 못해서 요청 글로 카드를 만들었어. 기준을 직접 적어 줘.'), card.id);
       this.bus.emit('message', { sessionId: s.id, message: card });
       this.emitMission(s);
@@ -434,6 +409,97 @@ export class Orchestrator {
         else if (s[k]) delete s[k][lead];
       }
     }
+  }
+
+  // 목표 카드 메시지 하나를 만들어 대화에 넣고 목표를 카드 대기(draft)로 둔다. 진행자가 쓴 초안(#goalTurn)과 다음 일 제안에서 코드가 채운 초안(nextStep, 결정 0042)이 같이 쓴다.
+  // extra: { draftMsgId, direct(진행자가 바로 실행을 권함), warn, fallback?, from? }
+  #goalCardMsg(s, m, lead, draft, { draftMsgId = null, direct = false, warn = '', ...more } = {}) {
+    // 검수 줄(결정 0015): 누가 기준마다 판정하는지, 기준 판정으로 대신해서 건너뛸 수 있는 단계. 사용자가 확인하기 전에 보여 준다.
+    // 조사·회의 먼저 줄(결정 0017): 할 수 있는 대목, 담당·참석자, 어림값. 진행자가 블록에 "direct": true 를 적었으면 기본이 꺼짐
+    const team = this.store.get('teams', s.teamId);
+    const agents = this.store.all('agents');
+    // 일하는 방식 줄(결정 0018): 일 카드로 나눠 할 수 있는 팀인지(못 쓰면 이유). 검수자 권한 줄(결정 0015 개정): 안내일 뿐 확인 대조에는 안 넣는다
+    const rpNow = reviewPlan(team, agents, lead);
+    // 호출 어림 조각(결정 0019): 화면이 고른 값으로 바로 더한다. 목표 잡기에 이미 쓴 호출을 같이 싣는다.
+    // 구독 한도 줄에 보일 프로바이더: 팀원이 직접 정한 AI(자동 라우팅은 어디로 갈지 몰라서 뺀다). 한도 기록은 화면이 이미 받은 것만 본다
+    const seenPv = new Set();
+    const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
+      .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
+    const est = estimateParts(team, agents, { lead, spent: m.calls.used, cap: m.calls.cap });
+    const card = {
+      id: newId('m'), role: 'proposal', kind: 'goal', status: 'open', text: '', missionId: m.id, leadId: lead, draftMsgId,
+      goal: draft.goal, criteria: draft.criteria, outOfScope: draft.outOfScope, userDecides: draft.userDecides,
+      ...(draft.checks ? { checks: draft.checks } : {}), ...(draft.keep ? { keep: draft.keep } : {}),
+      review: reviewCard(team, agents, rpNow),
+      reviewerReadOnly: !!rpNow.reviewerId && this.store.get('agents', rpNow.reviewerId)?.permission === 'plan',
+      // 교차 검수 줄(결정 0032): 둘째 검수자(레드팀)와 못 하는 까닭. 기본값은 팀 설정(crossReview)
+      cross: this.#crossCard(team, crossPlan(team, agents, { leadId: lead, reviewerId: rpNow.reviewerId, usable: (a) => this.#usable(a) })),
+      prep: prepCard(team, agents, lead, direct),
+      work: workCard(team, agents),
+      // 두 갈래 줄(결정 0031): 기본값은 팀 설정, 갈릴 수 있는 회의가 있는지(진행자·반대편 빼고 참석자 둘 이상), 한 번에 드는 추가 호출
+      fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS },
+      estimate: est, providers,
+      ...(warn ? { warn } : {}), ...more, createdAt: Date.now(),
+    };
+    s.messages.push(card);
+    Object.assign(m, { status: 'draft', goal: draft.goal, criteria: toCriteria(draft.criteria, draft.checks), outOfScope: draft.outOfScope, userDecides: draft.userDecides, mustKeep: draft.keep || [], cardMsgId: card.id });
+    return card;
+  }
+
+  // 다음 일 제안 카드(결정 0042)의 단추. action 'close': 카드를 닫는다(목표는 그대로). action 'goal': 고른 제안으로 새 목표 카드 초안을 코드가 채운다(AI 호출 없음).
+  // 시작은 하지 않는다: 사용자가 그 목표 카드에서 확인해야 일한다(결정 0014). 사용자 말 하나(제안 글로 만든 요청, nextOf 표시)를 남기고 그 뒤에 카드를 둔다.
+  // 그 제안을 낸 목표가 세션의 지금 목표(끝난 상태)일 때만. 내 PC 모델만 받은 목표에서 나온 제안은 지금 팀이 내 PC 모델만일 때만(결정 0007)
+  nextStep(sessionId, body = {}) {
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const card = s.messages.find((x) => x.id === String(body.msgId || '') && x.role === 'proposal' && x.kind === 'next');
+    if (!card) throw fail(404, tr('다음 일 제안 카드를 찾을 수 없어.'));
+    if (card.status !== 'open') throw fail(409, tr('이미 처리한 제안 카드야.'));
+    if (body.action === 'close') {
+      Object.assign(card, { status: 'closed', resolvedAt: Date.now() });
+      this.bus.emit('message', { sessionId: s.id, message: card });
+      this.store.saveSession(s, 50);
+      return { ok: true };
+    }
+    if (body.action !== 'goal') throw fail(400, tr('모르는 동작이야.'));
+    const item = (card.items || []).find((x) => x.id === String(body.itemId || ''));
+    if (!item) throw fail(400, tr('그 제안을 찾을 수 없어.'));
+    const old = s.mission;
+    if (!old || old.id !== card.missionId) throw fail(409, tr('이 제안을 낸 목표 뒤에 다른 목표가 있어. 새 요청으로 보내 줘.'));
+    if (alive(old)) throw fail(409, tr('살아 있는 목표가 있어서 새 목표 카드를 만들 수 없어.'));
+    if (this.ctx.has(s.id)) throw fail(409, tr('다른 작업이 도는 중이야. 끝난 뒤에 다시 눌러 줘.'));
+    if (!s.goalMode) throw fail(409, tr('목표 모드가 꺼져 있어. 켠 뒤에 다시 눌러 줘.'));
+    const why = this.missionProblem(s);
+    if (why) throw fail(400, why);
+    const team = this.store.get('teams', s.teamId);
+    const agents = this.store.all('agents');
+    const lead = pickLead(team, agents);
+    if (card.local) {
+      const ids = (team?.stages || []).flatMap((st) => st.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id))).filter(Boolean);
+      if (!ids.length || ids.some((a) => a.routing === 'auto' || a.provider !== 'local')) throw fail(409, tr('이 제안은 내 PC 모델만 받은 목표에서 나왔어. 지금 팀에 클라우드 AI(또는 자동 라우팅)가 있어서 그 글을 넘기지 않아. 내 PC 모델만으로 짠 팀에서 눌러 줘.'));
+    }
+    const draft = nextDraft(old, item);
+    const now = Date.now();
+    // 요청 말: 코드가 쓴 정해진 문구(제안 글은 에이전트가 쓴 글이라 [사용자 요청] 칸에 넣지 않는다). 목표·기준은 사용자가 확인한 목표 카드 값으로만 일 단계에 간다.
+    // 넘기는 대화·기억에서도 뺀다(notTalk·unmemorable). 화면은 "다음 일 제안에서 고름" 칩, 다시 보내기·고쳐 쓰기 없음
+    const userMsg = { id: newId('m'), role: 'user', text: tr('다음 일 제안에서 고른 목표야. 확인한 목표 카드의 목표와 합격 기준대로 해 줘.'), mention: null, createdAt: now, status: 'done', attachments: [], mission: true, nextOf: { msgId: card.id, itemId: item.id } };
+    s.messages.push(userMsg);
+    this.#premark(s, userMsg);
+    if (card.local) userMsg.local = true;
+    const m = newMission({ request: userMsg.text, requestMsgId: userMsg.id, leadId: lead }, now);
+    s.mission = m;
+    // 사용자가 고른 것 줄(완주 보고의 "사용자가 고른 것"에 들어간다): 제안 글(에이전트 글)은 빼고 종류와 출처 id 만
+    userLine(m, 'goal', tr('다음 일 제안에서 골랐어: {head}{ref}', { head: nextHead(item.kind), ref: item.ref ? ` (${item.ref})` : '' }), userMsg.id);
+    const goalCard = this.#goalCardMsg(s, m, lead, draft, { warn: nextWarn(item, draft), from: 'next', nextOf: { msgId: card.id, itemId: item.id, missionId: old.id } });
+    logLine(m, 'goal', draft.criteria.length ? tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 확인해 줘.') : tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 기준을 직접 적어 줘.'), goalCard.id);
+    Object.assign(card, { status: 'used', used: { itemId: item.id, missionId: m.id, cardMsgId: goalCard.id }, resolvedAt: now });
+    this.bus.emit('message', { sessionId: s.id, message: userMsg });
+    this.bus.emit('message', { sessionId: s.id, message: goalCard });
+    this.bus.emit('message', { sessionId: s.id, message: card });
+    this.bus.emit('session', this.store.sessionMeta(s));
+    this.emitMission(s, true);
+    return { ok: true, missionId: m.id, cardMsgId: goalCard.id };
   }
 
   // 목표 카드 확인(본 것과 저장된 것이 같아야 확정한다). 확정하면 팀 단계표로 실행 하나를 시작한다.
@@ -984,6 +1050,10 @@ export class Orchestrator {
       // 진행자 정리(결정 0025 개정)를 돌기 전에 정한 끝 상태(ctx.sumEnd)는 정리 도중 중지해도 그대로
       const end = ctx.sumEnd || (!ctx.stopped && run.status === 'done' ? ctx.missionEnd : null);
       const t = tally(m);
+      // 다음 일 제안(결정 0042): 완주 보고와 같은 재료(기준 판정·카드 상태와 끝 칸·마지막 검수의 남은 일)로 코드가 고른다(AI 호출 없음).
+      // 진행 기록 줄은 끝 줄 앞에 둔다(끝 줄이 늘 마지막 줄로 남게). 제안이 없으면 카드 없이 그 줄만
+      const next = m.reportMsgId ? null : nextSteps(m);
+      if (next) logLine(m, 'next', next.length ? tr('다음 일 제안 {n}개를 모았어(완주 보고 재료에서, AI 호출 없음).', { n: next.length }) : tr('다음 일 제안이 없어: 못 채운 기준·막힌 카드·검수가 본 남은 일·카드의 남은 것이 없어.'));
       if (end === 'done') {
         m.status = 'done';
         logLine(m, 'done', tr('기준 {n}개 중 {n}개 통과. 목표를 끝냈어.', { n: t.total }));
@@ -1007,6 +1077,9 @@ export class Orchestrator {
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
       // 완주 보고(결정 0025): 끝 상태가 정해진 뒤에 코드만으로. 실행의 끝 처리 안이라 던져도 세션 저장·대기열의 다음 말이 건너뛰어지지 않게 감싸고 대화에 한 줄
       try { this.#report(ctx); } catch { this.#systemNote(s, tr('완주 보고를 만들지 못했어. 목표는 끝난 그대로야.')); }
+      if (next?.length) {
+        try { this.#nextCard(s, m, next); } catch { this.#systemNote(s, tr('다음 일 제안 카드를 만들지 못했어. 목표는 끝난 그대로야.')); }
+      }
       dropNotes(this.dirs.handoff, s.id, m.id); // 절약 프로필의 조사 노트 파일(결정 0026): 끝난 목표는 더 쓰지 않는다
     }
     this.emitMission(s);
@@ -1051,6 +1124,16 @@ export class Orchestrator {
       this.bus.emit('message', { sessionId: s.id, message: msg });
       this.store.saveSession(s, 50);
     }).catch(() => { if (msg.filesState === 'pending') msg.filesState = 'none'; }); // 채우다 실패해도 카드에 "물어보는 중"이 남지 않게
+  }
+
+  // 다음 일 제안 카드(결정 0042): 완주 보고 바로 뒤에 하나. 넘기는 대화·기억에 싣지 않는다(proposal, 글 없음). 내 PC 모델만 받은 목표면 local
+  #nextCard(s, m, items) {
+    const msg = {
+      id: newId('m'), role: 'proposal', kind: 'next', status: 'open', text: '', missionId: m.id, reportMsgId: m.reportMsgId || null, end: m.status, items,
+      ...(reportLocal({ m, messages: s.messages, runs: s.runs }) ? { local: true } : {}), createdAt: Date.now(),
+    };
+    s.messages.push(msg);
+    this.bus.emit('message', { sessionId: s.id, message: msg });
   }
 
   // 완주 보고를 프로젝트 기억에 넣기·빼기(결정 0025). 사용자가 보고 카드에서 눌러야 들어간다(목표가 끝났다고 저절로 넣지 않는다).

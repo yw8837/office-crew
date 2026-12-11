@@ -41,7 +41,7 @@ const idle = (sid) => !t.app.orch.ctx.has(sid);
 const mk = async (name, role) => (await t.api('POST', '/api/agents', { name, role, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'edit', routing: 'manual', skills: [] })).json;
 let seq = 0;
 // 진행자 L(k1), 작업 P(k2, 바로 묻는다)·Q(k3, 늦게 묻는다), 검수 R. 목표를 끝까지 돌리고 질문 창은 첫 보기로 답한다
-async function goal(signal, { morePass = false, onRun = null } = {}) {
+async function goal(signal, { morePass = false, onRun = null, auto = null } = {}) {
   await app();
   const tag = `대화${++seq}`;
   const l = await mk(`${tag}진행`, '분석'), p = await mk(`${tag}피`, '정리'), q = await mk(`${tag}큐`, '정리'), r = await mk(`${tag}검수`, '검수');
@@ -57,12 +57,12 @@ async function goal(signal, { morePass = false, onRun = null } = {}) {
   try {
     const text = `PLAN3 LEADQ${morePass ? 'MORE' : ''}:${p.name} LEADQ:${q.name} SLOWBY:${q.name} ${signal} 목표`;
     const ok = await t.api('POST', `/api/sessions/${s.id}/mission/confirm`, { missionId: S(s.id).mission.id, expected: shown, edited: { ...shown, goal: text },
-      review: { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) }, prep: { research: false, meeting: false }, work: 'cards' });
+      review: { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) }, prep: { research: false, meeting: false }, work: 'cards', ...(auto ? { auto } : {}) });
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     for (;;) {
       const got = await t.waitFor(() => {
         for (const m of S(s.id).messages) for (const a of m.asks || []) if (a.status === 'open') return a;
-        if (idle(s.id) && !['active', 'waiting'].includes(S(s.id).mission.status)) return 'end';
+        if (idle(s.id) && !['active', 'waiting'].includes(S(s.id).mission.status) && (!auto || S(s.id).autoChain?.status === 'ended')) return 'end';
         return S(s.id).runs.at(-1)?.hold?.reason === 'cap' ? 'cap' : null;
       }, 60000, '질문·끝');
       if (got === 'end') break;
@@ -177,4 +177,15 @@ test('7. 끊긴 목표를 버리면 진행자 답의 대화 기록도 지운다'
   const r = await t.api('POST', `/api/sessions/${g.sid}/mission/discard`, { missionId: m.id });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([m.status, 'leadChat' in m], ['cancelled', false]);
+});
+
+test('8. 스스로 이어 간 다음 목표(결정 0045)는 앞 목표의 진행자 대화를 잇지 않고 새로 시작한다', async () => {
+  const g = await goal('', { auto: { on: true, goals: 1, calls: 100 } });
+  const s = S(g.sid);
+  assert.deepEqual([s.autoChain.n, g.m.chain?.n], [1, 1], '다음 목표 하나를 이어 갔다');
+  const ids = [...new Set(g.msgs.map((x) => x.missionId))];
+  assert.equal(ids.length, 2, '두 목표에서 진행자가 답했다');
+  assert.deepEqual(g.leads.map((x) => !!x.resumeId), [false, true, false, true], JSON.stringify(g.leads.map((x) => x.resumeId)));
+  assert.notEqual(g.leads[3].resumeId, g.leads[1].resumeId, '둘째 목표는 자기 대화를 잇는다');
+  assert.equal(g.m.leadChat, undefined);
 });

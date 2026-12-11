@@ -16,6 +16,7 @@ import { resolveTeamProposal } from './teamdoc.js';
 import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accountProviderId, codexAccountHome } from './providers/index.js';
 import { defaultCodexHome } from './providers/codex.js';
 import { resolveRoute, isResearchRole, routeCandidates } from './routing.js';
+import { cleanLayers, suggestLayers } from '../public/js/layers.js';
 import { rolePreset } from '../public/js/role-presets.js'; // 역할 틀(결정 0043): 화면과 같은 표
 import { storageReport, cleanup } from './storage.js';
 import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, IMAGES_TOTAL } from './importer.js';
@@ -121,6 +122,8 @@ function cleanAgent(a, prev = {}) {
     ...(x.pluginId ? { pluginId: x.pluginId } : {}),
     // 사다리 등급 1~4(결정 0024·0027). 범위 밖은 가까운 끝으로, 비우거나 숫자가 아니면 없음(저장할 때 합쳐도 지워지게 undefined). 보내지 않으면 저장된 값(prev) 그대로
     tier: cleanTier(x.tier) ?? undefined,
+    // 층(결정 0046): 층 표의 층 id. 비우면 없음(undefined). 보내지 않으면 저장된 값 그대로. 지운 층을 가리켜도 저장은 된다(화면·라우팅은 없는 층으로 보고 역할로 고른다)
+    layer: typeof x.layer === 'string' && /^[\w-]{1,40}$/.test(x.layer) ? x.layer : undefined,
   };
 }
 
@@ -801,10 +804,14 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 본문을 먼저 다 읽은 뒤에는 기다리는 곳이 없어서, 같은 카드를 두 번 눌러도 한 번만 처리된다
   route('POST', '/api/sessions/([\\w-]+)/mission/confirm', async (req, url, [id]) => { const b = await readJson(req); return orch.confirmMission(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/cancel', async (req, url, [id]) => { const b = await readJson(req); return orch.cancelMission(id, b); });
+  // 목표 카드(확인 전)의 "팀 편성 보기"(결정 0046): 쓰는 사람의 한 번 실행(읽기 전용)으로 늘리기·줄이기 제안 카드를 낸다. 만들기를 눌러야 반영된다
+  route('POST', '/api/sessions/([\\w-]+)/mission/team', async (req, url, [id]) => { const b = await readJson(req); return orch.goalTeam(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/discard', async (req, url, [id]) => { const b = await readJson(req); return orch.discardMission(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/resume', async (req, url, [id]) => { const b = await readJson(req); return orch.resumeMission(id, b); });
   // 다음 일 제안 카드(결정 0042): { msgId, action: 'goal', itemId } 고른 제안으로 목표 카드 초안 채우기(시작은 안 함) · { msgId, action: 'close' } 닫기
   route('POST', '/api/sessions/([\\w-]+)/mission/next', async (req, url, [id]) => { const b = await readJson(req); return orch.nextStep(id, b); });
+  // 스스로 이어 가기 끄기(결정 0045): { chainId? } 지금 목표는 끝까지 가고 그 뒤에는 이어 가지 않는다
+  route('POST', '/api/sessions/([\\w-]+)/mission/auto-off', async (req, url, [id]) => { const b = await readJson(req); return orch.autoOff(id, b); });
   // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기, 바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). 화면의 사용자 요청으로만
   route('POST', '/api/sessions/([\\w-]+)/mission/card-owner', async (req, url, [id]) => { const b = await readJson(req); return orch.cardOwner(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });
@@ -1060,6 +1067,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
+    // 층 표(결정 0046): null·빈 목록이면 지운다(자동 라우팅이 지금까지의 추정으로 돌아간다). 층마다 이름이 있어야 한다
+    if ('layers' in b) {
+      b.layers = cleanLayers(b.layers, () => newId('ly'));
+      if (b.layers.some((l) => !l.name)) throw new HttpError(400, tr('층마다 이름이 있어야 해.'));
+      if (!b.layers.length) b.layers = null;
+    }
     Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034), 실시간 보기(결정 0040). 잘못된 값은 400
     if ('desktopNotify' in b) b.desktopNotify = b.desktopNotify === true;
     if ('phoneNotify' in b) b.phoneNotify = b.phoneNotify === true;
@@ -1224,11 +1237,13 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // ── 라우팅 ──
   // 드롭다운용 카탈로그: 로그인된 AI 의 모델 목록(등급·지원 노력 포함)
   route('GET', '/api/routing/catalog', async (req, url) => providers.catalog({ force: !!url.searchParams.get('refresh') }));
+  // 층 표의 제안 값(결정 0046): 저장하지 않는다. 층 화면이 저장된 표가 없을 때 처음 채워 보여 준다(지금 모델 목록에서 고른다)
+  route('GET', '/api/layers/suggest', async () => ({ layers: suggestLayers(await providers.catalog(), tr) }));
   // 역할·프로필별 자동 라우팅 미리보기
   route('POST', '/api/routing/preview', async (req) => {
     const b = await readJson(req);
     const cat = await providers.catalog();
-    return (b.items || []).map((it) => ({ key: it.key, route: orch.previewRoute({ role: it.role, routingProfile: it.profile }, cat) }));
+    return (b.items || []).map((it) => ({ key: it.key, route: orch.previewRoute({ role: it.role, routingProfile: it.profile, layer: typeof it.layer === 'string' ? it.layer : '' }, cat) }));
   });
   // 한 번에 적용: mode 'auto' = 자동 라우팅으로 전환(+프로필), 'fill' = 지금 자동값을 직접 설정으로 고정
   route('POST', '/api/routing/apply', async (req) => {
@@ -1334,9 +1349,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (status === 500) console.error('[오류]', e);
       // extra 에서는 정해 둔 값만 싣는다(목표 카드 대조가 어긋났을 때의 지금 초안 draft, 검수 줄 대조가 어긋났을 때의 지금 검수 줄 review,
       // 조사·회의 먼저가 지금 팀으로 안 될 때의 지금 값 prep, 일 카드를 지금 팀으로 쓸 수 없을 때의 지금 값 work, 그때의 호출 어림 조각 estimate,
-      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032), 도는 목표의 기준을 바꿀 때 화면이 보던 목록이 어긋났을 때의 지금 목록 criteria(결정 0014 개정)). error 는 덮이지 않게 맨 뒤에
+      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032), 그 409 에 같이 싣는 두 갈래 줄 fork 와 구독 한도 줄 프로바이더 providers(결정 0046 개정), 도는 목표의 기준을 바꿀 때 화면이 보던 목록이 어긋났을 때의 지금 목록 criteria(결정 0014 개정)). error 는 덮이지 않게 맨 뒤에
       const pick = (k) => (e.extra?.[k] && typeof e.extra[k] === 'object' ? { [k]: e.extra[k] } : {});
-      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), ...pick('criteria'), error: e.message || String(e) });
+      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), ...pick('fork'), ...pick('providers'), ...pick('criteria'), error: e.message || String(e) });
       else try { res.end(); } catch { /* 이미 닫힘 */ }
     }
   });

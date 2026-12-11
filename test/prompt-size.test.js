@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { tr } from '../server/i18n.js';
 import en from '../public/js/i18n/en.js';
 import { blockedRule, outsideRule, resumeSent, tailRule, ASSUME, goalBlock, researchBlock, planBlock, reviewBlock, planPrompt, reviewPrompt, researchPrompt, questionsPrompt, scanPrompt, cardPrompt, failuresPrompt, transientSent } from '../server/mission.js';
-import { forkPrompt, leadRule, leadPrompt, leadReply, smallOpinionPrompt, smallConcludePrompt } from '../server/mission.js'; // 두 갈래·진행자에게 질문(결정 0031)
+import { rosterPrompt, forkPrompt, leadRule, leadPrompt, leadReply, smallOpinionPrompt, smallConcludePrompt } from '../server/mission.js'; // 두 갈래·진행자에게 질문(결정 0031)
 import { sumPrompt } from '../server/mission.js'; // 진행자 정리(결정 0025 개정)
 import { verdictBlock, checkBlock } from '../server/meeting.js';
 import { browserHead } from '../server/browser.js'; // 웹 브라우저 쓰기의 앞머리 한 줄(결정 0029)
@@ -30,6 +30,8 @@ const pure = () => ({
   blockedRule: blockedRule(), outsideAsk: outsideRule(true), outsideNoAsk: outsideRule(false), resumeSent: resumeSent(), tailRule: tailRule(), assume: ASSUME(),
   goalBlock: goalBlock(), researchBlock: researchBlock(), planBlock: planBlock(), reviewBlock: reviewBlock('0'.repeat(16)), verdictBlock: verdictBlock(), checkBlock: checkBlock(),
   planPrompt: planPrompt({ mark: M8 }), reviewPrompt: reviewPrompt({ nonce: '0'.repeat(16), mark: M8 }), researchPrompt: researchPrompt({ mark: M8 }),
+  // 계획 프롬프트의 팀 명단에 앱이 아는 사실이 하나라도 있을 때 앞뒤로 붙는 표식과 안내(결정 0047. 사람·사실은 값이라 비움)
+  planRoster: rosterPrompt([{ name: '', role: '', facts: [''] }], M8),
   // 교차 검수의 둘째 검수자(레드팀) 프롬프트(결정 0032): 검수자 문장 하나만 레드팀 문장으로 바뀐다. 교차 검수를 켠 목표에서 검수마다 한 번 더 간다
   reviewRedPrompt: reviewPrompt({ nonce: '0'.repeat(16), mark: M8, role: 'red' }),
   questionsPrompt: questionsPrompt({ mark: M8 }), scanPrompt: scanPrompt({}), cardPrompt: cardPrompt({ card: { id: 'k1', title: '', kind: 'build', files: [], done: '', not: '' }, mark: M8 }),

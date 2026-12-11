@@ -4,7 +4,7 @@
 // 실행이 나를 기다리는 종류(서버 attentionOf 의 kind) → 피드의 종류. 사이드바 "기다리는 일"과 같은 말로 묶고, 자세한 종류는 detail 로 남긴다:
 // 답·승인·판정·호출 상한·두 갈래는 "질문", 사용량 한도·구독 한도 상한은 "한도 대기", 오류로 서서 어떻게 할지 묻는 것('decide')은 "막힘",
 // 내가 멈춘 것('paused')은 "일시정지". 오류로 끝난 실행('failed')은 아래 최근 일에 "오류로 멈춤"으로 따로 보인다
-const WAIT_KIND = { ask: 'ask', approve: 'ask', verdict: 'ask', cap: 'ask', fork: 'ask', quota: 'quota', limitcap: 'quota', decide: 'blocked', paused: 'paused' };
+const WAIT_KIND = { ask: 'ask', approve: 'ask', verdict: 'ask', roles: 'ask', cap: 'ask', fork: 'ask', quota: 'quota', limitcap: 'quota', decide: 'blocked', paused: 'paused' };
 
 /**
  * sessions: 서버의 세션 목록 값 [{ id, title, updatedAt, preview, previewRole, attention: { kind, runId, since } | null }]

@@ -99,7 +99,8 @@ export class ProviderRegistry {
     const ready = providers.filter((p) => p.loggedIn);
     const models = {};
     await Promise.all(ready.map(async (p) => { models[p.id] = await this.models(p.id, { force }); }));
-    return { providers, models };
+    // 층 표(결정 0046): 자동 라우팅(resolveRoute)과 팀 초안 정리가 카탈로그와 같이 받아 먼저 본다. 저장하지 않았으면 null
+    return { providers, models, layers: Array.isArray(this.store.settings?.layers) && this.store.settings.layers.length ? this.store.settings.layers : null };
   }
 
   // 30분마다 설치·로그인·버전을 다시 확인(업데이트 자동 반영)

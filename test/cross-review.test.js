@@ -402,7 +402,8 @@ test('13. 둘째 검수자 없음: 카드에서 못 켬(까닭), 그래도 켜�
   const body = { missionId: S(sid).mission.id, expected: shown(c), review: { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) } };
   const bad = await confirm(sid, { ...body, cross: { on: true, secondId: dev.id } });
   assert.equal(bad.status, 409);
-  assert.deepEqual(Object.keys(bad.json).sort(), ['cross', 'error', 'estimate']);
+  // 어긋난 조각(교차 검수)과 함께 호출 어림·두 갈래 줄·구독 한도 줄 프로바이더를 싣는다(결정 0046 개정). 다른 조각(검수 줄 등)은 어긋나지 않아 없다
+  assert.deepEqual(Object.keys(bad.json).sort(), ['cross', 'error', 'estimate', 'fork', 'providers']);
   assert.equal(bad.json.cross.can, false);
   assert.equal((await confirm(sid, { ...body, cross: { on: false, secondId: null } })).status, 200);
   await waitEnd(sid);

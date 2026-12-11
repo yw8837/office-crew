@@ -787,6 +787,8 @@ test('19. 409 가 안 나는 팀 변경 뒤 확인: 화면이 보던 어림과 �
   const bad = await t.api('POST', `/api/sessions/${s1}/mission/confirm`, body(s1, c1, { estimate: { min: seen.min, max: seen.max } }));
   assert.equal(bad.status, 409, JSON.stringify(bad.json));
   assert.deepEqual(bad.json.estimate, estimateParts(t.app.store.get('teams', tm.id), t.app.store.all('agents'), { lead: c1.leadId, spent: c1.estimate.spent }), '409 에 지금 팀의 어림 조각');
+  assert.deepEqual(Object.keys(bad.json).sort(), ['error', 'estimate', 'fork', 'providers'], '어림만 바뀐 409 에도 두 갈래 줄과 구독 한도 줄의 프로바이더를 같이');
+  assert.deepEqual([typeof bad.json.fork.can, bad.json.providers], ['boolean', ['claude']]);
   assert.equal(S(s1).mission.status, 'draft', '확정하지 않았다');
   const now = sumEstimate(bad.json.estimate, pick);
   assert.notDeepEqual([now.min, now.max], [seen.min, seen.max]);

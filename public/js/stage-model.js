@@ -147,7 +147,7 @@ export function raiseChoices(hold) {
 }
 // 막힘·카드 되풀이 상한 질문 창의 번호 키(보기 순서 그대로): 1 받아들이기 · 2 한 번 더 · 3·4 윗등급에게 넘기기 보기. → [[동작, 덧붙일 값]] 또는 null(그 질문이 아님)
 export function gateKeys(hold) {
-  if (hold?.reason === 'mission' && hold.kind === 'outside') return [['more', {}]]; // 바깥 보고 뒤 이어가기(결정 0038): 1 이어가기
+  if (hold?.reason === 'mission' && (hold.kind === 'outside' || hold.kind === 'roles')) return [['more', {}]]; // 바깥 보고 뒤 이어가기(결정 0038): 1 이어가기 · 계획 보고 시작(결정 0047): 1 이대로 시작
   if (hold?.reason !== 'mission' || (hold.kind !== 'blocked' && hold.kind !== 'limit')) return null;
   return [['accept', {}], ['more', {}], ...raiseChoices(hold).map((o) => ['raise', { to: o.to }])];
 }
@@ -210,7 +210,7 @@ export function stageModel(input = {}) {
     const preIds = new Set(pre.map((c) => String(c.ownerId)));
     if (pre.length && state === 'todo') state = 'run';
     const hk = useRun ? holdKind(run, i) : '';
-    if (hk === 'mission' && (hold.kind !== 'limit' || limitInside)) state = 'wait'; // 카드 되풀이 상한은 보통 단계를 시작하기 전에 묻는다(그 단계는 아직 돌지 않았다)
+    if (hk === 'mission' && (!['limit', 'roles'].includes(hold.kind) || limitInside)) state = 'wait'; // 카드 되풀이 상한은 보통 단계를 시작하기 전에 묻는다(그 단계는 아직 돌지 않았다)
     if (hk === 'quota') state = quotaAuto ? 'limit' : 'wait';
     if (hk === 'cap' && capInside) state = 'wait';
     if (hk === 'limitcap' && limitcapInside) state = capAuto ? 'limit' : 'wait';
@@ -296,17 +296,18 @@ export function stageModel(input = {}) {
       const k = hold.kind;
       // split: 교차 검수의 판정 카드(결정 0032). 문 자리는 판정과 같이 검수 역 뒤
       // outside: 바깥 보고 뒤 이어가기, limit+outside: 바깥 카드 실패 보고 3번(결정 0038)
-      const title = k === 'notes' ? t('추가 지시 반영') : k === 'blocked' ? t('막힘') : k === 'limit' ? (hold.outside ? t('바깥 카드 실패 보고') : t('카드 되풀이 상한')) : k === 'split' ? t('판정 카드') : k === 'outside' ? t('바깥 보고가 왔어') : t('목표 판정');
+      const title = k === 'notes' ? t('추가 지시 반영') : k === 'blocked' ? t('막힘') : k === 'limit' ? (hold.outside ? t('바깥 카드 실패 보고') : t('카드 되풀이 상한')) : k === 'split' ? t('판정 카드') : k === 'outside' ? t('바깥 보고가 왔어') : k === 'roles' ? t('계획 보고 시작') : t('목표 판정');
       const base = k === 'notes' ? t('반영 안 한 추가 지시 {n}개', { n: Number(hold.notes) || 0 })
         : k === 'split' ? t('엇갈린 기준 {n}개', { n: (hold.items || []).filter((x) => x.split).length })
         : k === 'blocked' ? (hold.blocked || []).map((b) => b.name).filter(Boolean).join(', ')
+          : k === 'roles' ? t('담당을 보고 시작을 눌러 줘')
           : k === 'limit' || k === 'outside' ? (hold.cards || []).map((c) => c.id).join(', ')
             : t('남은 기준 {n}개', { n: (hold.left || []).length });
       // 사다리 팀의 되풀이 상한·막힘 질문에 윗등급에게 넘기기 보기가 있으면(결정 0027) 문 문구에 그 후보. 대기 종류는 그대로 limit·blocked
       const up = (k === 'limit' || k === 'blocked') && Array.isArray(hold.raise) ? [...new Set(hold.raise.map((r) => r.name || nameOf(r.to)).filter(Boolean))] : [];
       const short = up.length ? [base, t('윗등급 {names}에게 넘길 수 있어', { names: up.join(', ') })].filter(Boolean).join(' · ') : base;
-      // 판정·추가 지시는 판정 역 뒤, 막힘은 막힌 일 단계 뒤, 카드 되풀이 상한은 그 카드 단계를 시작하기 전(앞). 이미 돈 단계에서 묻는 되풀이 상한은 역 안(limitInside)
-      ask = { kind: k === 'limit' ? 'limit' : k === 'blocked' ? 'blocked' : k === 'notes' ? 'notes' : 'verdict', icon: k === 'limit' ? 'gauge' : 'target', cls: 'me', title, short, target: 'gate', ...(limitInside ? { station: i } : { gateAfter: k === 'limit' ? i - 1 : i }) };
+      // 판정·추가 지시는 판정 역 뒤, 막힘은 막힌 일 단계 뒤, 계획 보고 시작(결정 0047)과 카드 되풀이 상한은 그 카드 단계를 시작하기 전(앞). 이미 돈 단계에서 묻는 되풀이 상한은 역 안(limitInside)
+      ask = { kind: k === 'limit' ? 'limit' : k === 'blocked' ? 'blocked' : k === 'notes' ? 'notes' : 'verdict', icon: k === 'limit' ? 'gauge' : 'target', cls: 'me', title, short, target: 'gate', ...(limitInside ? { station: i } : { gateAfter: k === 'limit' || k === 'roles' ? i - 1 : i }) };
     } else if (hold.reason === 'cap') {
       // plan: 계획 뒤 어림이 남은 호출보다 많다(결정 0025. 상한을 다 쓴 게 아니다)
       const short = hold.kind === 'rate' ? t('한 시간에 카드 {used}장 시작함', { used: hold.used })

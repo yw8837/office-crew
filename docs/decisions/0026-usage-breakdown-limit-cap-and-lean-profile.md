@@ -16,6 +16,8 @@ This changes one part of the decision below: with lean, the result of an earlier
 
 Tests: `test/card-files.test.js`.
 
+Also changed on the same day, in [0031](0031-two-options-and-asking-the-lead.md): the lead's answers to task cards continue one conversation per goal. Light mode still doesn't change inside a conversation, because it is one of the things that has to be the same.
+
 ## Revision (2026-11-28): lean also runs one-off writing turns in the CLI's light mode
 
 Measured with the real CLIs on 2026-11-27 and 2026-11-28, each asked for a one-word answer:

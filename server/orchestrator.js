@@ -657,6 +657,7 @@ export class Orchestrator {
     if (fc && ['offer', 'writing', 'open'].includes(fc.status)) { fc.status = 'cancelled'; fc.resolvedAt = Date.now(); this.bus.emit('message', { sessionId: s.id, message: fc }); }
     delete m.forkAt;
     delete m.critEdit; delete m.critNotice; // 반영 전인 기준 바꿈과 아직 전하지 않은 알림도(버린 목표라 반영할 차례가 없다. 결정 0014 개정)
+    delete m.leadChat; // 진행자 답의 대화(결정 0031 개정)
     delete m.split; // 교차 검수의 판정 카드에서 끊겼으면(결정 0032) 그 카드 값도 지운다(흐름도·내보내기에 대기 중으로 남지 않게)
     this.#outsideCancel(m); // 방에 낸 열린 바깥 과제도 취소한다(결정 0038)
     dropNotes(this.dirs.handoff, s.id, m.id); // 조사 노트 파일(결정 0026)
@@ -1079,6 +1080,7 @@ export class Orchestrator {
         delete m.critEdit;
       }
       delete m.critNotice; // 끝난 목표에는 전할 다음 차례가 없다
+      delete m.leadChat; // 진행자 답의 대화도(결정 0031 개정)
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
       this.#outsideCancel(m); // 방에 낸 열린 바깥 과제는 취소한다(결정 0038. 앱을 끄는 중이면 위에서 돌아가서 취소하지 않는다)
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
@@ -1928,11 +1930,11 @@ export class Orchestrator {
 
   // 준비 대목의 한 번 실행 하나. 그 차례의 에이전트를 골라 보낸 지시는 바로 넣지 않고 목표의 추가 지시로 받는다(control steer).
   // → { r: 실행 결과, msg: 그 답 메시지(시작하기 전에 멈췄으면 null) }
-  async #prepOnce(ctx, i, id, prompt, prep) {
+  async #prepOnce(ctx, i, id, prompt, prep, chat = null) {
     const { s, run } = ctx;
     const mark = s.messages.length;
     ctx.onceAgents.add(id);
-    const r = await this.#runAgent(ctx, i, id, null, { once: { prompt, prep } })
+    const r = await this.#runAgent(ctx, i, id, null, { once: { prompt, prep, ...(chat ? { chat } : {}) } })
       .catch((e) => ({ agent: this.store.get('agents', id), error: tr('내부 오류: {msg}', { msg: e.message }) }))
       .finally(() => ctx.onceAgents.delete(id));
     // 미리 시작한 카드(결정 0037)의 진행자 답·작은 회의는 도는 사이에 #syncCards 가 단계 번호를 밀 수 있어 카드와 종류로도 찾는다
@@ -4921,9 +4923,14 @@ export class Orchestrator {
     const canAsk = this.store.settings.agentAsks !== false && !s.scheduleId && !s.agentOverride && !ctx.userMsg?.handoffAsk;
     const meetFull = (m.smallMeets || 0) >= SMALL_MEET_MAX;
     const canMeet = canAsk && !meetFull && roster.length >= 2;
-    const prompt = leadPrompt({ head: this.#goalCardPrompt(ctx.goalCard), id: c.id, owner: name(ownerId), card: c, question: lq.question, context: lq.context, roster: roster.map((a) => ({ name: a.name, role: a.role })), canAsk, canMeet });
+    // 진행자 답만 쓰는 대화(결정 0031 개정 2026-12-11): 한 목표 안에서는 앞 답의 CLI 대화를 이어 간다(조건은 #runAgentBody 의 chat). 이어 갈 때는 그 대화가 모르는
+    // 사용자의 답(앞 차례에 물은 것)도 준다
+    const about = this.#goalCardPrompt(ctx.goalCard);
+    const chat = (m.leadChat ||= {});
+    const prompt = leadPrompt({ head: chat.id && m.decided?.length ? `${about}
+${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, question: lq.question, context: lq.context, roster: roster.map((a) => ({ name: a.name, role: a.role })), canAsk, canMeet });
     entry.leadRun = leadId; // 건너뛰면 이 실행을 멈춘다(#leadTurn)
-    const { r, msg: lm } = await this.#prepOnce(ctx, i, leadId, prompt, { kind: 'lead', card: c.id });
+    const { r, msg: lm } = await this.#prepOnce(ctx, i, leadId, prompt, { kind: 'lead', card: c.id }, { rec: chat, about });
     entry.leadRun = null;
     entry.msgId = lm?.id || null;
     if (ctx.stopped || entry.dropped) return null;
@@ -5274,6 +5281,8 @@ export class Orchestrator {
   // once: { prompt, phase, round, retried, prep, notes } 한 번 실행(목표의 기준 판정 결정 0015, 일하기 전 조사·회의와 목표 실행의 회의 차례 결정 0017).
   // 이 세션의 CLI 대화를 이어 가지도 남기지도 않는다: 대화 번호 읽기·저장, 사용량 직전 누적(usageBase) 읽기·쓰기, 받은 역할 노트·앞머리 기록(noteHashes·convSent)을 하지 않고,
   // 프롬프트는 once.prompt 만 준다(앞 대화·놓친 대화·인수인계 메모·대화 전체 파일·프로젝트 기억·API 대화 배열 없음). 질문 창과 밀린 추가 지시 처리도 끈다.
+  // chat: { rec, about } 진행자 답(결정 0031 개정)만: 세션 대화 대신 목표 기록의 칸(rec: mission.leadChat = { id, key, bases })에 둔 대화를 이어 간다. 세션 쪽 기록은 그대로 읽지도 쓰지도 않는다.
+  // 요청한 AI·권한·지시·확정 목표(about)가 앞 답과 같을 때만이고(key), 깨끗하게 끝난 답만 다음에 이어 간다(중지·오류·이어받기 뒤에는 새 대화)
   // once.prompt 가 없으면(회의 차례) #prompt 가 앞 대화 없이 만든다(안건·조사 노트·지금까지의 발언). notes: 이 차례가 목표의 추가 지시를 받는가(팀의 회의 단계).
   // 기준 판정 답과 조사·회의 준비 답(msg.prep)은 기억에 넣지 않는다
   // ahead: 미리 시작한 카드 id(결정 0037). 그 카드의 물결 단계로 돌고, 도는 동안 윗등급 넘김으로 단계 번호가 밀리면(#syncCards) 끝난 뒤의 처리는 밀린 번호로(si)
@@ -5442,6 +5451,7 @@ export class Orchestrator {
     let notesWarned = false; // 역할 노트를 못 읽었다는 알림은 이어받는 AI 가 있어도 한 번만
     // 한 번 실행의 Claude 사용량 직전 누적: 세션의 칸(usageBase) 대신 이 차례 안에서만 쓴다(긴 세션 회의 차례가 추가 지시로 같은 대화를 이어 갈 때 앞 호출의 누적을 빼게)
     const onceBases = {};
+    const chat = once?.chat || null; // 진행자 답만 쓰는 대화(결정 0031 개정)
     const remember = (id) => {
       if (once) return; // 한 번 실행은 세션의 대화 번호를 건드리지 않는다(헛돌아서 끈 대화를 지우는 것도)
       if (conv) { // 카드 전용 대화(결정 0027): 그 카드 기록에만 적는다
@@ -5518,6 +5528,7 @@ export class Orchestrator {
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
           roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
         };
+        const chatKey = chat ? createHash('sha256').update(JSON.stringify([agentId, ag.provider, ag.model || '', ag.effort || '', ag.permission, light, sys.text, sys.headKeys, sys.notesHash, connectors.map((c) => c.key), chat.about])).digest('hex') : '';
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다
           if (ctx.mission?.calls) this.#countCall(ctx);
@@ -5526,7 +5537,7 @@ export class Orchestrator {
           const forkSession = !!rid && ag.provider === 'claude' && s.importedFrom?.source === 'claude' && rid === s.importedFrom.id;
           const watch = this.#watchStall(ctx, pv.caps.quiet, () => { fresh = true; });
           // 이 CLI 호출: 이어 간 대화 id, 지금 대화 id, 정산한 결과 수, 직전 결과의 누적, 앱이 껐는지(사용량 정산용), 한 번 실행인지(세션의 직전 누적을 안 쓴다)
-          const call = { rid, sid: rid, n: 0, base: null, killed: false, ...(once ? { once: true, bases: onceBases } : conv ? { bases: (conv.bases ||= {}) } : {}), ...(box ? { browser: box } : {}) };
+          const call = { rid, sid: rid, n: 0, base: null, killed: false, ...(once ? { once: true, bases: chat ? (chat.rec.bases ||= {}) : onceBases } : conv ? { bases: (conv.bases ||= {}) } : {}), ...(box ? { browser: box } : {}) };
           const tools = new Set(); // 이 호출이 낸 도구 블록 id(호출이 끝날 때 열린 채 남은 것을 닫는다)
           const emit = (ev) => { if (watch.saw(ev) === false) return; if (ev?.type === 'tool' && ev.id) tools.add(ev.id); this.#onEvent(ctx, msg, ag, ev, call); }; // 헛돌아서 끈 뒤에 밀려 나오는 출력은 버린다
           // 호출마다 달라지는 지시(head)는 새 대화의 첫 프롬프트 맨 앞에 붙인다(결정 0023). 이어 가는 대화(Claude 는 첫 요청의 시스템 지시를 그대로 쓰고, Codex 는 지시를 다시 받지 않는다)에는
@@ -5603,7 +5614,7 @@ export class Orchestrator {
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
+        return { agent: ag, prov: pv, start, chatKey, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
       };
       cur = prepare(agent);
       // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
@@ -5642,10 +5653,13 @@ export class Orchestrator {
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
       const saved = conv ? conv.id : s.providerSessions[agentId];
-      const resumeId = !once && prov.caps.resume && (!owner || owner === agent.provider) ? (saved || null) : null;
+      // 진행자 답의 대화: 지금 조건이 앞 답과 같을 때만 이어 간다. 도는 동안에는 칸에서 빼 두고, 깨끗하게 끝났을 때만 다시 적는다(아래 finish('done') 앞)
+      const chatId = chat && prov.caps.resume && chat.rec.key === cur.chatKey ? chat.rec.id || null : null;
+      if (chat) { delete chat.rec.id; if (!chatId) delete chat.rec.bases; }
+      const resumeId = chat ? chatId : !once && prov.caps.resume && (!owner || owner === agent.provider) ? (saved || null) : null;
       // 회의 2바퀴부터: 이 참석자가 이번 회의의 앞 차례를 자기 CLI 대화로 이어 갈 때만 앞 단계 결과를 다시 넣지 않는다.
       // 이어 가지 못하면(기억 못 하는 AI, 다른 AI가 이어받음, 이어하기 실패) full 을 써서 앞 단계 결과를 다시 준다
-      const lean = !!resumeId && !!ctx.meetSeen?.has(agentId);
+      const lean = !once && !!resumeId && !!ctx.meetSeen?.has(agentId);
       ctx.talkOut.get(agentId).resumes = !!resumeId; // 이어 가는 대화인지(그 CLI 가 폴더를 열 수 있는지 가른다. #notePart)
       const full = once ? onceText(agent, prov) : this.#prompt(ctx, si(), agent, feedback, prov, false);
       const prompt = lean ? this.#prompt(ctx, si(), agent, feedback, prov, true) : full;
@@ -5660,8 +5674,8 @@ export class Orchestrator {
       // (한도 오류는 이어하기 실패가 아니다: "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
       if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
-        if (conv) delete conv.id; else delete s.providerSessions[agentId];
-        res = await callCli(recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
+        if (conv) delete conv.id; else if (!chat) delete s.providerSessions[agentId];
+        res = await callCli(chat ? full : recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
       }
       // 사용량 한도로 멈추면 여유 있는 다른 AI가 지금까지 쓴 내용을 이어받아 끝낸다
       const tried = [agent.provider];
@@ -5861,6 +5875,8 @@ ${lead.reply}`;
       const opened = [...told.cards].filter((f) => used.some((x) => x.includes(String(f).replace(/\\/g, '/').toLowerCase()))).length;
       this.#notice(s, msg, `📄 ${tr('앞 카드 결과 파일 {n}개 가운데 {m}개를 열어 봤어.', { n: told.cards.size, m: opened })}`, true);
     }
+    // 진행자 답의 대화(결정 0031 개정): 처음 맡은 AI 가 깨끗하게 끝냈으면 다음 질문에 이어 간다
+    if (chat && !fresh && res.providerSessionId && cur.prov.caps.resume && worker.provider === agent.provider) Object.assign(chat.rec, { id: res.providerSessionId, key: cur.chatKey });
     finish('done');
     this.#atWorking(ctx, si(), agentId, false, (!once || once.meeting) && (!meet || meet.phase === 'conclude') ? msg.id : null); // 끝낸 일 단계 답(회의는 결론)
     this.#state(s.id, agentId, 'done', tr('완료'));

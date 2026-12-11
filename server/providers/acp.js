@@ -267,11 +267,13 @@ export default {
     // 지금 모드, 프롬프트를 보냈는지, 읽기 전용으로 맞춘 모드(지켜야 하는 모드), 앱이 정한 모드(이 모드로의 알림은 확인일 뿐)
     const readOnly = !['edit', 'auto', 'full'].includes(agent.permission);
     const unattended = agent.permission === 'full' || agent.permission === 'auto';
-    // 방의 한 번 실행(결정 0035): 읽기 전용 모드(plan·read-only)를 맞추지 못하면 실행하지 않는다(다른 실행은 알림만 남기고 계속하는 그대로)
-    const strict = readOnly && opts.strictRead === true;
-    // 웹 가져오기 막기는 방 실행과 바깥 보고를 읽는 기준 판정(결정 0039) 둘 다. 읽기 전용 모드를 못 맞추면 실행하지 않는 것(strict)은 방 실행만
-    const noFetch = strict || (readOnly && opts.noWeb === true);
-    const strictRefused = () => tr('방 실행은 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.');
+    // 방의 한 번 실행(결정 0035): 읽기 전용 모드(plan·read-only)를 맞추지 못하면 실행하지 않는다(다른 실행은 알림만 남기고 계속하는 그대로).
+    // 역할 노트의 공부하기(결정 0044, opts.strictMode)도 모드를 못 맞추면 실행하지 않는다. 웹을 읽는 실행이라 fetch 는 막지 않는다
+    const strict = readOnly && (opts.strictRead === true || opts.strictMode === true);
+    // 웹 가져오기 막기는 방 실행과 바깥 보고를 읽는 기준 판정(결정 0039) 둘 다. 읽기 전용 모드를 못 맞추면 실행하지 않는 것(strict)은 방 실행과 공부하기
+    const noFetch = (readOnly && opts.strictRead === true) || (readOnly && opts.noWeb === true);
+    const strictRefused = () => (opts.strictRead === true ? tr('방 실행은 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.')
+      : tr('공부하기는 읽기 전용이어야 하는데 이 ACP 에이전트를 읽기 전용 모드(plan·read-only)로 맞추지 못해서 실행하지 않았어.'));
     let agy = writesOutside(entry);
     let modeNow = null, prompting = false, readMode = null, settled = null, execHinted = false;
     const send = (o) => { try { if (child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`); } catch { /* 이미 닫힘 */ } };

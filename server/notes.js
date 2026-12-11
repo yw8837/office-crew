@@ -21,6 +21,7 @@ const REF_MAX = 300; // 바깥 자료 주소·파일 이름 최대 글자 수
 export const PROMPT_REF_MAX = 120; // 프롬프트에 찍는 출처 주소 최대 글자 수(넘으면 잘라 … 을 붙인다)
 export const KINDS = ['method', 'pitfall', 'criterion', 'tool'];
 const SOURCES = ['user', 'agent', 'web'];
+const ORIGINS = ['study', 'correction', 'review']; // 코드가 만든 초안이 어디서 왔는지(결정 0044)
 const STATUSES = ['draft', 'confirmed', 'archived'];
 // 상태를 바꿀 수 있는 길(PATCH). 에이전트·바깥 자료 항목: 초안 → 확정·보관, 확정 → 보관, 보관 → 초안(다시 받아야 들어간다). 사용자 항목: 확정 ↔ 보관.
 // 되돌리기(undo)는 이 표를 따르지 않고 전 값으로 돌린다
@@ -222,7 +223,9 @@ export class NoteStore {
     return n;
   }
 
-  addItem(agentId, { kind, text, source, localOnly } = {}) {
+  // 항목 하나를 만든다(검사까지). origin·unsourced 는 코드가 만드는 초안만(결정 0044): 어디서 왔는지('study' 공부하기·'correction' 사용자가 고쳐 준 말·'review' 목표 검수 불합격),
+  // 출처 주소를 못 댄 바깥 자료 항목인지. 사용자 항목에는 달지 않는다
+  #make({ kind, text, source, localOnly, origin, unsourced }) {
     const src = cleanSource(source);
     if (localOnly !== undefined && typeof localOnly !== 'boolean') throw fail(400, tr('localOnly 는 true 나 false 여야 해.'));
     // 채팅에서 고른 글(사용자 항목이지만 에이전트가 쓴 글)도 에이전트 항목처럼 거른다. 걸리면 직접 써 넣는 길을 알려 준다
@@ -233,13 +236,60 @@ export class NoteStore {
     }
     const body = checkText(cleanText(typeof text === 'string' ? text : ''));
     const now = Date.now();
-    const item = {
+    const other = src.type !== 'user';
+    return {
       id: newId('note'), kind: KINDS.includes(kind) ? kind : 'method', text: body, source: src,
-      status: src.type === 'user' ? 'confirmed' : 'draft', helped: 0, harmed: 0, localOnly: localOnly === true, createdAt: now, updatedAt: now,
+      status: other ? 'draft' : 'confirmed', helped: 0, harmed: 0, localOnly: localOnly === true, createdAt: now, updatedAt: now,
+      ...(other && ORIGINS.includes(origin) ? { origin } : {}), ...(other && unsourced === true ? { unsourced: true } : {}),
     };
+  }
+
+  addItem(agentId, item = {}) {
+    const it = this.#make(item);
     const n = this.#read(agentId);
-    n.items.push(item);
-    this.#log(n, { op: 'add', itemId: item.id, after: { ...item, source: { ...src } } });
+    n.items.push(it);
+    this.#log(n, { op: 'add', itemId: it.id, after: { ...it, source: { ...it.source } } });
+    this.#write(agentId, n);
+    return n;
+  }
+
+  // 코드가 만든 초안 여러 개를 한 번에(결정 0044). 하나씩 addItem 과 같은 검사를 거치고, 걸린 것은 건너뛰고 센다(skipped).
+  // 같은 글이 이미 있거나(상태와 상관없이) 같은 자리(chat:·goal: 출처)에서 이미 만든 초안이면 다시 넣지 않는다(dup). 변경 기록은 항목마다(하나씩 되돌린다)
+  // → { notes, added: 넣은 항목, skipped, dup }
+  addDrafts(agentId, list = []) {
+    const n = this.#read(agentId);
+    const added = [];
+    let skipped = 0;
+    let dup = 0;
+    for (const x of list) {
+      let it;
+      try { it = this.#make({ ...x, source: x?.source || { type: 'agent' } }); } catch { skipped++; continue; }
+      if (it.status !== 'draft') { skipped++; continue; } // 이 길로는 바로 확정되는 사용자 항목을 넣지 않는다
+      const spot = /^(?:chat|goal):/.test(it.source.ref) ? it.source.ref : '';
+      if (n.items.some((y) => y.text === it.text || (spot && y.source?.ref === spot))) { dup++; continue; }
+      n.items.push(it);
+      this.#log(n, { op: 'add', itemId: it.id, after: { ...it, source: { ...it.source } } });
+      added.push(it);
+    }
+    if (added.length) this.#write(agentId, n);
+    return { notes: n, added, skipped, dup };
+  }
+
+  // 받은 항목이 쓰인 일의 검수 결과를 센다(결정 0044): field 'helped'(통과)·'harmed'(불합격). 확정 항목만, 변경 기록에는 남기지 않는다
+  // (사용자가 바꾼 것이 아니다. notesKey 에도 들어가지 않아 이어 가는 대화에 노트를 다시 주지 않는다). 센 항목 수
+  count(agentId, ids, field) {
+    if (!['helped', 'harmed'].includes(field) || !ids?.length) return 0;
+    const n = this.#read(agentId);
+    let k = 0;
+    for (const it of n.items) if (ids.includes(it.id) && it.status === 'confirmed') { it[field] = (Number(it[field]) || 0) + 1; k++; }
+    if (k) this.#write(agentId, n);
+    return k;
+  }
+
+  // 공부하기(결정 0044)의 세션 id 와 마지막 결과: { sessionId, last: { at, ok, added, unsourced, skipped, dup, error, stopped } }. 변경 기록에는 남기지 않는다
+  setStudy(agentId, study) {
+    const n = this.#read(agentId);
+    n.study = study && typeof study === 'object' ? study : null;
     this.#write(agentId, n);
     return n;
   }

@@ -19,6 +19,7 @@ import { pickOpposer, turnOrder, parseVerdict, verdictBlock, CHECK_MAX, parseChe
 import { writeConversation, readImported, saveImported, pickEarlier, toolNames, handoffRequest, NOTE_MAX, liveBlocks, maskShapes, importPeers } from './handoff.js';
 import { readTranscript } from './importer.js';
 import { pickForPrompt, promptRef, notesKey } from './notes.js';
+import { isCorrection, correctionTarget, reviewNote } from './learn.js'; // 일하며 배우기(결정 0044)
 import { defaultSettings } from './seed.js';
 import { parseGoal, goalBlock, goalWarn, newMission, toCriteria, cardOf, sameCard, cleanGoal, pickLead, mixedLocal, logLine, alive, NOTE_COUNT,
   reviewPlan, reviewCard, parseReview, reviewPrompt, applyReview, tally, allPass, returnItems, returnPrompt, prevPrompt, sameDroppable, MISSION_CALL_CAP, CAP_STEP, RETURN_CAP,
@@ -35,6 +36,7 @@ import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_W
 import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
+import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
 import { gitState, gitDiffNames, changedSet, proofCheck, PROOF_KINDS, PROOF_TIMEOUT } from './proof.js';
@@ -80,14 +82,16 @@ const noteLine = (s) => wide(String(s ?? '').replace(/\s+/g, ' ').trim());
 // 문서로 팀 짜기(결정 0024)의 사용자 말(teamDoc)도 싣지 않는다(영입 말과 같다. 초안 답은 prep 표시로 빠진다)
 // 방(결정 0035)의 "답하게 하기"·"과제 초안" 요청 줄(roomRun)도 싣지 않는다(답은 prep 표시로 빠진다)
 // 바깥 보고를 읽은 기준 판정 답(결정 0039, outsideRead)도 목표가 끝난 뒤까지 싣지 않는다(검수자가 보고 글을 옮겨 적었을 수 있다. 화면·검색·내보내기에는 그대로 보인다)
-const notTalk = (m, s = null) => !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042)도 싣지 않는다(사용자가 쓴 말이 아니라 코드가 쓴 정해진 문구다. 목표·기준은 확정한 목표 카드로 간다)
+const notTalk = (m, s = null) => !!m.nextOf || !!m.prep || !!m.teamDoc || !!m.roomRun || !!m.outsideRead || (!!m.once && !!m.meeting && !m.freshMeet) || (!!m.card && !!s && alive(s.mission) && s.mission.id === m.card.missionId);
 // 그 에이전트의 세션 CLI 대화에 없는 답: 한 번 실행(once)과 넘겨받은 카드를 카드 전용 대화로 한 답(cardConv, 결정 0027).
 // 놓친 대화·인수인계 메모 자격·기억에서 뺄 것을 셀 때 "그 대화가 모르는 답"으로 본다(목표가 끝난 뒤 다음 말이 놓친 대화로 받는다)
 const offConv = (m) => !!m.once || !!m.cardConv;
 // 프로젝트 기억에 넣지 않는 메시지(#remember 와 지난 대화 넣기가 같이 쓴다): 글이 없는 것, 정해진 요청 문구(인수인계 메모 요청), 목표 카드 초안(사용자가 확인하기 전의 글),
 // 목표의 기준 판정 답(결정 0015), 일하기 전 조사·회의의 답(훑어보기·조사 질문·조사·준비 회의, 결정 0017), 문서로 팀을 짜 달라던 말(결정 0024. "그냥 보내기"로 표시가 지워지면 그 실행이 끝날 때 넣는다),
 // 방의 한 번 실행 요청 줄(결정 0035. 답은 prep 표시로 빠진다)
-const unmemorable = (m) => !m?.text?.trim() || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
+// 다음 일 제안에서 고른 요청 말(nextOf, 결정 0042. 코드가 쓴 정해진 문구)
+const unmemorable = (m) => !m?.text?.trim() || !!m.nextOf || !!m.handoffAsk || !!m.goalDraft || !!m.review || !!m.prep || !!m.teamDoc || !!m.roomRun;
 // 배정 기록(결정 0022): 에이전트 설정 하나의 AI·모델·노력, 진행 기록에 쓰는 한 줄, 이유 코드의 이름. 이유 코드는 코드가 한 일만 적는다
 const aiOf = (a) => ({ provider: String(a?.provider || ''), model: String(a?.model || ''), effort: String(a?.effort || '') });
 const sameAi = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
@@ -250,6 +254,12 @@ export class Orchestrator {
     if (goal) userMsg.mission = true; // 목표 차례로 돌 요청(#start 가 본다)
     if (handoff) userMsg.handoffAsk = true; // 인수인계 메모를 써 달라는 정해진 요청(대화·기억에 싣지 않는다)
     if (handoff && auto) userMsg.auto = true; // 설정으로 자동으로 보낸 요청(실패해도 사람의 결정을 기다리지 않는다)
+    // 일하며 배우기(결정 0044): 사람이 채팅에서 보낸 보통 말이 앞 답을 고쳐 주는 말이면(낱말 규칙), 실행이 끝난 뒤 그 답을 쓴 에이전트의 역할 노트 초안으로 낸다(#learnCorrection).
+    // 직전 실행에 답한 에이전트가 둘 이상(팀 실행)이면 @이름으로 고른 때만(correctionTarget)
+    if (detect && !goal && !handoff && !s.scheduleId && !s.taskId && isCorrection(text)) {
+      const f = correctionTarget(s.messages, mention);
+      if (f) userMsg.learnFrom = f;
+    }
     s.messages.push(userMsg);
     if (!handoff && (s.title === '새 세션' || s.title === tr('새 세션')) && text.trim()) { s.title = text.trim().replace(/\s+/g, ' ').slice(0, 40); s.titleFrom = userMsg.id; }
     if (titled && !s.titleFrom) s.titleFrom = userMsg.id;
@@ -392,35 +402,7 @@ export class Orchestrator {
         got.msg.goalBlock = { from: got.p.from, to: got.p.to }; // 화면이 그 자리를 감추고 카드로 보여 준다
         this.bus.emit('message', { sessionId: s.id, message: got.msg });
       }
-      // 검수 줄(결정 0015): 누가 기준마다 판정하는지, 기준 판정으로 대신해서 건너뛸 수 있는 단계. 사용자가 확인하기 전에 보여 준다.
-      // 조사·회의 먼저 줄(결정 0017): 할 수 있는 대목, 담당·참석자, 어림값. 진행자가 블록에 "direct": true 를 적었으면 기본이 꺼짐
-      const team = this.store.get('teams', s.teamId);
-      const agents = this.store.all('agents');
-      // 일하는 방식 줄(결정 0018): 일 카드로 나눠 할 수 있는 팀인지(못 쓰면 이유). 검수자 권한 줄(결정 0015 개정): 안내일 뿐 확인 대조에는 안 넣는다
-      const rpNow = reviewPlan(team, agents, lead);
-      // 호출 어림 조각(결정 0019): 화면이 고른 값으로 바로 더한다. 목표 잡기에 이미 쓴 호출을 같이 싣는다.
-      // 구독 한도 줄에 보일 프로바이더: 팀원이 직접 정한 AI(자동 라우팅은 어디로 갈지 몰라서 뺀다). 한도 기록은 화면이 이미 받은 것만 본다
-      const seenPv = new Set();
-      const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
-        .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
-      const est = estimateParts(team, agents, { lead, spent: m.calls.used, cap: m.calls.cap });
-      const card = {
-        id: newId('m'), role: 'proposal', kind: 'goal', status: 'open', text: '', missionId: m.id, leadId: lead, draftMsgId: got?.msg.id || null,
-        goal: draft.goal, criteria: draft.criteria, outOfScope: draft.outOfScope, userDecides: draft.userDecides,
-        ...(draft.checks ? { checks: draft.checks } : {}), ...(draft.keep ? { keep: draft.keep } : {}),
-        review: reviewCard(team, agents, rpNow),
-        reviewerReadOnly: !!rpNow.reviewerId && this.store.get('agents', rpNow.reviewerId)?.permission === 'plan',
-        // 교차 검수 줄(결정 0032): 둘째 검수자(레드팀)와 못 하는 까닭. 기본값은 팀 설정(crossReview)
-        cross: this.#crossCard(team, crossPlan(team, agents, { leadId: lead, reviewerId: rpNow.reviewerId, usable: (a) => this.#usable(a) })),
-        prep: prepCard(team, agents, lead, got?.p.raw?.direct === true),
-        work: workCard(team, agents),
-        // 두 갈래 줄(결정 0031): 기본값은 팀 설정, 갈릴 수 있는 회의가 있는지(진행자·반대편 빼고 참석자 둘 이상), 한 번에 드는 추가 호출
-        fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS },
-        estimate: est, providers,
-        ...(warn ? { warn } : {}), ...(got ? {} : { fallback: true }), createdAt: Date.now(),
-      };
-      s.messages.push(card);
-      Object.assign(m, { status: 'draft', goal: draft.goal, criteria: toCriteria(draft.criteria, draft.checks), outOfScope: draft.outOfScope, userDecides: draft.userDecides, mustKeep: draft.keep || [], cardMsgId: card.id });
+      const card = this.#goalCardMsg(s, m, lead, draft, { draftMsgId: got?.msg.id || null, direct: got?.p.raw?.direct === true, warn, ...(got ? {} : { fallback: true }) });
       logLine(m, 'goal', got ? tr('목표 카드 초안이 나왔어. 확인해 줘.') : tr('진행자 답에서 목표 카드를 읽지 못해서 요청 글로 카드를 만들었어. 기준을 직접 적어 줘.'), card.id);
       this.bus.emit('message', { sessionId: s.id, message: card });
       this.emitMission(s);
@@ -433,6 +415,97 @@ export class Orchestrator {
         else if (s[k]) delete s[k][lead];
       }
     }
+  }
+
+  // 목표 카드 메시지 하나를 만들어 대화에 넣고 목표를 카드 대기(draft)로 둔다. 진행자가 쓴 초안(#goalTurn)과 다음 일 제안에서 코드가 채운 초안(nextStep, 결정 0042)이 같이 쓴다.
+  // extra: { draftMsgId, direct(진행자가 바로 실행을 권함), warn, fallback?, from? }
+  #goalCardMsg(s, m, lead, draft, { draftMsgId = null, direct = false, warn = '', ...more } = {}) {
+    // 검수 줄(결정 0015): 누가 기준마다 판정하는지, 기준 판정으로 대신해서 건너뛸 수 있는 단계. 사용자가 확인하기 전에 보여 준다.
+    // 조사·회의 먼저 줄(결정 0017): 할 수 있는 대목, 담당·참석자, 어림값. 진행자가 블록에 "direct": true 를 적었으면 기본이 꺼짐
+    const team = this.store.get('teams', s.teamId);
+    const agents = this.store.all('agents');
+    // 일하는 방식 줄(결정 0018): 일 카드로 나눠 할 수 있는 팀인지(못 쓰면 이유). 검수자 권한 줄(결정 0015 개정): 안내일 뿐 확인 대조에는 안 넣는다
+    const rpNow = reviewPlan(team, agents, lead);
+    // 호출 어림 조각(결정 0019): 화면이 고른 값으로 바로 더한다. 목표 잡기에 이미 쓴 호출을 같이 싣는다.
+    // 구독 한도 줄에 보일 프로바이더: 팀원이 직접 정한 AI(자동 라우팅은 어디로 갈지 몰라서 뺀다). 한도 기록은 화면이 이미 받은 것만 본다
+    const seenPv = new Set();
+    const providers = (team?.stages || []).flatMap((x) => x.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id)))
+      .filter((a) => a && a.routing !== 'auto' && a.provider).map((a) => a.provider).filter((pv) => !seenPv.has(pv) && seenPv.add(pv));
+    const est = estimateParts(team, agents, { lead, spent: m.calls.used, cap: m.calls.cap });
+    const card = {
+      id: newId('m'), role: 'proposal', kind: 'goal', status: 'open', text: '', missionId: m.id, leadId: lead, draftMsgId,
+      goal: draft.goal, criteria: draft.criteria, outOfScope: draft.outOfScope, userDecides: draft.userDecides,
+      ...(draft.checks ? { checks: draft.checks } : {}), ...(draft.keep ? { keep: draft.keep } : {}),
+      review: reviewCard(team, agents, rpNow),
+      reviewerReadOnly: !!rpNow.reviewerId && this.store.get('agents', rpNow.reviewerId)?.permission === 'plan',
+      // 교차 검수 줄(결정 0032): 둘째 검수자(레드팀)와 못 하는 까닭. 기본값은 팀 설정(crossReview)
+      cross: this.#crossCard(team, crossPlan(team, agents, { leadId: lead, reviewerId: rpNow.reviewerId, usable: (a) => this.#usable(a) })),
+      prep: prepCard(team, agents, lead, direct),
+      work: workCard(team, agents),
+      // 두 갈래 줄(결정 0031): 기본값은 팀 설정, 갈릴 수 있는 회의가 있는지(진행자·반대편 빼고 참석자 둘 이상), 한 번에 드는 추가 호출
+      fork: { mode: forkMode(team?.fork), can: !!(est.fork.prep || est.fork.stages), calls: FORK_CALLS },
+      estimate: est, providers,
+      ...(warn ? { warn } : {}), ...more, createdAt: Date.now(),
+    };
+    s.messages.push(card);
+    Object.assign(m, { status: 'draft', goal: draft.goal, criteria: toCriteria(draft.criteria, draft.checks), outOfScope: draft.outOfScope, userDecides: draft.userDecides, mustKeep: draft.keep || [], cardMsgId: card.id });
+    return card;
+  }
+
+  // 다음 일 제안 카드(결정 0042)의 단추. action 'close': 카드를 닫는다(목표는 그대로). action 'goal': 고른 제안으로 새 목표 카드 초안을 코드가 채운다(AI 호출 없음).
+  // 시작은 하지 않는다: 사용자가 그 목표 카드에서 확인해야 일한다(결정 0014). 사용자 말 하나(제안 글로 만든 요청, nextOf 표시)를 남기고 그 뒤에 카드를 둔다.
+  // 그 제안을 낸 목표가 세션의 지금 목표(끝난 상태)일 때만. 내 PC 모델만 받은 목표에서 나온 제안은 지금 팀이 내 PC 모델만일 때만(결정 0007)
+  nextStep(sessionId, body = {}) {
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const card = s.messages.find((x) => x.id === String(body.msgId || '') && x.role === 'proposal' && x.kind === 'next');
+    if (!card) throw fail(404, tr('다음 일 제안 카드를 찾을 수 없어.'));
+    if (card.status !== 'open') throw fail(409, tr('이미 처리한 제안 카드야.'));
+    if (body.action === 'close') {
+      Object.assign(card, { status: 'closed', resolvedAt: Date.now() });
+      this.bus.emit('message', { sessionId: s.id, message: card });
+      this.store.saveSession(s, 50);
+      return { ok: true };
+    }
+    if (body.action !== 'goal') throw fail(400, tr('모르는 동작이야.'));
+    const item = (card.items || []).find((x) => x.id === String(body.itemId || ''));
+    if (!item) throw fail(400, tr('그 제안을 찾을 수 없어.'));
+    const old = s.mission;
+    if (!old || old.id !== card.missionId) throw fail(409, tr('이 제안을 낸 목표 뒤에 다른 목표가 있어. 새 요청으로 보내 줘.'));
+    if (alive(old)) throw fail(409, tr('살아 있는 목표가 있어서 새 목표 카드를 만들 수 없어.'));
+    if (this.ctx.has(s.id)) throw fail(409, tr('다른 작업이 도는 중이야. 끝난 뒤에 다시 눌러 줘.'));
+    if (!s.goalMode) throw fail(409, tr('목표 모드가 꺼져 있어. 켠 뒤에 다시 눌러 줘.'));
+    const why = this.missionProblem(s);
+    if (why) throw fail(400, why);
+    const team = this.store.get('teams', s.teamId);
+    const agents = this.store.all('agents');
+    const lead = pickLead(team, agents);
+    if (card.local) {
+      const ids = (team?.stages || []).flatMap((st) => st.agentIds || []).map((id) => agents.find((a) => String(a.id) === String(id))).filter(Boolean);
+      if (!ids.length || ids.some((a) => a.routing === 'auto' || a.provider !== 'local')) throw fail(409, tr('이 제안은 내 PC 모델만 받은 목표에서 나왔어. 지금 팀에 클라우드 AI(또는 자동 라우팅)가 있어서 그 글을 넘기지 않아. 내 PC 모델만으로 짠 팀에서 눌러 줘.'));
+    }
+    const draft = nextDraft(old, item);
+    const now = Date.now();
+    // 요청 말: 코드가 쓴 정해진 문구(제안 글은 에이전트가 쓴 글이라 [사용자 요청] 칸에 넣지 않는다). 목표·기준은 사용자가 확인한 목표 카드 값으로만 일 단계에 간다.
+    // 넘기는 대화·기억에서도 뺀다(notTalk·unmemorable). 화면은 "다음 일 제안에서 고름" 칩, 다시 보내기·고쳐 쓰기 없음
+    const userMsg = { id: newId('m'), role: 'user', text: tr('다음 일 제안에서 고른 목표야. 확인한 목표 카드의 목표와 합격 기준대로 해 줘.'), mention: null, createdAt: now, status: 'done', attachments: [], mission: true, nextOf: { msgId: card.id, itemId: item.id } };
+    s.messages.push(userMsg);
+    this.#premark(s, userMsg);
+    if (card.local) userMsg.local = true;
+    const m = newMission({ request: userMsg.text, requestMsgId: userMsg.id, leadId: lead }, now);
+    s.mission = m;
+    // 사용자가 고른 것 줄(완주 보고의 "사용자가 고른 것"에 들어간다): 제안 글(에이전트 글)은 빼고 종류와 출처 id 만
+    userLine(m, 'goal', tr('다음 일 제안에서 골랐어: {head}{ref}', { head: nextHead(item.kind), ref: item.ref ? ` (${item.ref})` : '' }), userMsg.id);
+    const goalCard = this.#goalCardMsg(s, m, lead, draft, { warn: nextWarn(item, draft), from: 'next', nextOf: { msgId: card.id, itemId: item.id, missionId: old.id } });
+    logLine(m, 'goal', draft.criteria.length ? tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 확인해 줘.') : tr('다음 일 제안으로 목표 카드 초안을 채웠어(AI 호출 없음). 기준을 직접 적어 줘.'), goalCard.id);
+    Object.assign(card, { status: 'used', used: { itemId: item.id, missionId: m.id, cardMsgId: goalCard.id }, resolvedAt: now });
+    this.bus.emit('message', { sessionId: s.id, message: userMsg });
+    this.bus.emit('message', { sessionId: s.id, message: goalCard });
+    this.bus.emit('message', { sessionId: s.id, message: card });
+    this.bus.emit('session', this.store.sessionMeta(s));
+    this.emitMission(s, true);
+    return { ok: true, missionId: m.id, cardMsgId: goalCard.id };
   }
 
   // 목표 카드 확인(본 것과 저장된 것이 같아야 확정한다). 확정하면 팀 단계표로 실행 하나를 시작한다.
@@ -925,6 +998,10 @@ export class Orchestrator {
       // 진행자 정리(결정 0025 개정)를 돌기 전에 정한 끝 상태(ctx.sumEnd)는 정리 도중 중지해도 그대로
       const end = ctx.sumEnd || (!ctx.stopped && run.status === 'done' ? ctx.missionEnd : null);
       const t = tally(m);
+      // 다음 일 제안(결정 0042): 완주 보고와 같은 재료(기준 판정·카드 상태와 끝 칸·마지막 검수의 남은 일)로 코드가 고른다(AI 호출 없음).
+      // 진행 기록 줄은 끝 줄 앞에 둔다(끝 줄이 늘 마지막 줄로 남게). 제안이 없으면 카드 없이 그 줄만
+      const next = m.reportMsgId ? null : nextSteps(m);
+      if (next) logLine(m, 'next', next.length ? tr('다음 일 제안 {n}개를 모았어(완주 보고 재료에서, AI 호출 없음).', { n: next.length }) : tr('다음 일 제안이 없어: 못 채운 기준·막힌 카드·검수가 본 남은 일·카드의 남은 것이 없어.'));
       if (end === 'done') {
         m.status = 'done';
         logLine(m, 'done', tr('기준 {n}개 중 {n}개 통과. 목표를 끝냈어.', { n: t.total }));
@@ -942,6 +1019,9 @@ export class Orchestrator {
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
       // 완주 보고(결정 0025): 끝 상태가 정해진 뒤에 코드만으로. 실행의 끝 처리 안이라 던져도 세션 저장·대기열의 다음 말이 건너뛰어지지 않게 감싸고 대화에 한 줄
       try { this.#report(ctx); } catch { this.#systemNote(s, tr('완주 보고를 만들지 못했어. 목표는 끝난 그대로야.')); }
+      if (next?.length) {
+        try { this.#nextCard(s, m, next); } catch { this.#systemNote(s, tr('다음 일 제안 카드를 만들지 못했어. 목표는 끝난 그대로야.')); }
+      }
       dropNotes(this.dirs.handoff, s.id, m.id); // 절약 프로필의 조사 노트 파일(결정 0026): 끝난 목표는 더 쓰지 않는다
     }
     this.emitMission(s);
@@ -986,6 +1066,16 @@ export class Orchestrator {
       this.bus.emit('message', { sessionId: s.id, message: msg });
       this.store.saveSession(s, 50);
     }).catch(() => { if (msg.filesState === 'pending') msg.filesState = 'none'; }); // 채우다 실패해도 카드에 "물어보는 중"이 남지 않게
+  }
+
+  // 다음 일 제안 카드(결정 0042): 완주 보고 바로 뒤에 하나. 넘기는 대화·기억에 싣지 않는다(proposal, 글 없음). 내 PC 모델만 받은 목표면 local
+  #nextCard(s, m, items) {
+    const msg = {
+      id: newId('m'), role: 'proposal', kind: 'next', status: 'open', text: '', missionId: m.id, reportMsgId: m.reportMsgId || null, end: m.status, items,
+      ...(reportLocal({ m, messages: s.messages, runs: s.runs }) ? { local: true } : {}), createdAt: Date.now(),
+    };
+    s.messages.push(msg);
+    this.bus.emit('message', { sessionId: s.id, message: msg });
   }
 
   // 완주 보고를 프로젝트 기억에 넣기·빼기(결정 0025). 사용자가 보고 카드에서 눌러야 들어간다(목표가 끝났다고 저절로 넣지 않는다).
@@ -1120,13 +1210,15 @@ export class Orchestrator {
   // 방(결정 0035)의 "답하게 하기"·"과제 초안 쓰게 하기": 사용자가 누를 때만, 고른 에이전트 혼자 한 번 실행(prep kind 'room').
   // #runAgentBody 가 그 실행을 읽기 전용으로 돌리고 대화 id·기억·역할 노트·스킬·커넥터·브라우저·올린 파일 폴더를 붙이지 않는다.
   // 세션에는 방 글이 든 프롬프트 대신 짧은 요청 줄(label)만 남긴다. → Promise<{ text, error, stopped, provider }>
-  roomRun(sessionId, { agentId, prompt, label }) {
+  // kind 'study': 역할 노트의 공부하기(결정 0044, server/learn.js). 같은 한 번 실행 틀로 돌고, #runAgentBody 가 조사 차례처럼 읽기 전용·웹 허용으로 돌린다
+  roomRun(sessionId, { agentId, prompt, label, kind = 'room' }) {
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
-    if (this.ctx.has(sessionId)) throw Object.assign(new Error(tr('이 방의 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.')), { status: 409 });
+    const study = kind === 'study';
+    if (this.ctx.has(sessionId)) throw Object.assign(new Error(study ? tr('이 에이전트의 공부 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.') : tr('이 방의 세션에서 다른 실행이 도는 중이야. 끝난 뒤 다시 눌러 줘.')), { status: 409 });
     return new Promise((resolve) => {
-      const userMsg = { id: newId('m'), role: 'user', text: String(label || ''), mention: null, createdAt: Date.now(), status: 'done', roomRun: { agentId: String(agentId) } };
-      (this.roomJobs ||= new Map()).set(userMsg.id, { prompt: String(prompt || ''), resolve });
+      const userMsg = { id: newId('m'), role: 'user', text: String(label || ''), mention: null, createdAt: Date.now(), status: 'done', roomRun: { agentId: String(agentId), ...(study ? { kind: 'study' } : {}) } };
+      (this.roomJobs ||= new Map()).set(userMsg.id, { prompt: String(prompt || ''), resolve, kind: study ? 'study' : 'room' });
       s.messages.push(userMsg);
       this.store.saveSession(s, 50);
       this.bus.emit('message', { sessionId: s.id, message: userMsg });
@@ -1148,7 +1240,8 @@ export class Orchestrator {
     this.roomJobs?.delete(userMsg.id);
     st.status = 'running';
     this.#emitRun(ctx);
-    let out = { error: tr('방 실행을 시작하지 못했어.') };
+    const study = userMsg.roomRun?.kind === 'study';
+    let out = { error: study ? tr('공부를 시작하지 못했어.') : tr('방 실행을 시작하지 못했어.') };
     try {
       // 구독 한도 상한(결정 0026): 실제로 돌 AI(#capTarget)가 상한을 넘었거나 한도가 다 찼으면 돌리지 않는다. 목표 실행처럼 묻는 창을 띄우지 않는다:
       // 사용자가 누른 한 번짜리라 기다릴 일이 없고, 까닭을 보고 다시 누르면 된다(팀 초안은 목표 실행이 아니라 이 검사가 없다)
@@ -1157,10 +1250,11 @@ export class Orchestrator {
       const full = !!pv && this.#capFull(pv);
       if (full || (pv && cap > 0 && overCap(this.store.usage.limits?.[pv], cap))) {
         const ai = PROVIDERS[pv]?.label || pv;
-        out = { error: full ? tr('{ai}의 구독 한도가 다 차서 방 실행을 하지 않았어.', { ai }) : tr('{ai}의 구독 한도가 상한 {cap}%를 넘어서 방 실행을 하지 않았어.', { ai, cap }) };
+        out = { error: study ? (full ? tr('{ai}의 구독 한도가 다 차서 공부를 하지 않았어.', { ai }) : tr('{ai}의 구독 한도가 상한 {cap}%를 넘어서 공부를 하지 않았어.', { ai, cap }))
+          : full ? tr('{ai}의 구독 한도가 다 차서 방 실행을 하지 않았어.', { ai }) : tr('{ai}의 구독 한도가 상한 {cap}%를 넘어서 방 실행을 하지 않았어.', { ai, cap }) };
         this.#systemNote(ctx.s, out.error);
       } else if (job) {
-        const { r, msg } = await this.#prepOnce(ctx, 0, id, job.prompt, { kind: 'room' });
+        const { r, msg } = await this.#prepOnce(ctx, 0, id, job.prompt, { kind: study ? 'study' : 'room' });
         const stopped = !!(r?.stopped || ctx.stopped || msg?.status === 'stopped');
         out = { text: msg?.status === 'done' ? msg.text || '' : '', error: stopped ? null : (r?.error || (msg?.status === 'error' ? msg.error : null) || (msg ? null : tr('에이전트가 삭제됐어.'))), stopped, provider: msg?.provider || null };
       }
@@ -1259,7 +1353,7 @@ export class Orchestrator {
         // 방의 한 번 실행(결정 0035): 사용자가 고른 에이전트 혼자
         const id = String(userMsg.roomRun.agentId || '');
         if (!this.store.get('agents', id)) throw new Error(tr('에이전트가 삭제됐어.'));
-        plan = { teamId: null, stages: [{ label: tr('방 실행'), agentIds: [id], approve: false, instruction: '' }] };
+        plan = { teamId: null, stages: [{ label: userMsg.roomRun.kind === 'study' ? tr('역할 공부') : tr('방 실행'), agentIds: [id], approve: false, instruction: '' }] };
       } else plan = userMsg.teamDoc ? teamPlan(this.store, s, this.#loggedIn, { localOnly: !!userMsg.teamGoal && this.#goalLocal(s) }) : this.#plan(s, userMsg.mention); // 팀 초안(결정 0024)은 쓰는 사람 혼자
     } catch (e) {
       this.#systemNote(s, e.message);
@@ -1331,6 +1425,7 @@ export class Orchestrator {
         // 사용자 말은 실행이 끝난 뒤에 기억에 넣는다. 누가 받았는지(내 PC 모델만인지) 정해진 뒤여야 표시가 맞다.
         // 세션이 지워졌어도 넣는다(답은 이미 들어갔다. 기억은 세션을 지워도 남는다)
         this.#remember(s, userMsg);
+        this.#learnCorrection(s, userMsg); // 고쳐 준 말의 초안(결정 0044)도 받은 AI 가 정해진 지금
         if (ctx.missionTurn === 'work') this.#rememberNotes(s, ctx.mission); // 목표 실행 중에 온 추가 지시도 끝난 지금(받은 AI 가 정해진 뒤에)
         if (!this.store.hasSession(s.id)) return;
         this.#missionEnd(ctx); // 대기열의 다음 말(새 목표 요청일 수 있다)을 시작하기 전에 이 목표의 끝 상태를 정한다
@@ -3716,6 +3811,7 @@ export class Orchestrator {
     if (!got) st.note = tr('판정 없음');
     else delete st.note;
     if (d.cross) this.#crossRecord(ctx, d, t);
+    this.#learnReview(ctx, i, round, got, t);
     delete m.split; // 판정 카드 값은 반영한 뒤 지운다(끊겼다 이어서 다시 띄울 일이 없다)
     const words = { n: round, total: t.total, pass: t.pass, fail: t.fail, unknown: t.unknown };
     const line = logLine(m, 'review', got ? tr('검수 {n}회차: 기준 {total}개 중 통과 {pass} · 불합격 {fail} · 확인 못 함 {unknown}', words)
@@ -3730,6 +3826,65 @@ export class Orchestrator {
     for (const x of m.keepBroken) logLine(m, 'keep', tr('지키기로 한 것을 어김: {text}', { text: x }), last?.id || null).fail = 'keep';
     this.#emitRun(ctx);
     this.emitMission(s);
+  }
+
+  // 일하며 배우기(결정 0044): 판정이 난 검수 한 회차에서, 추가 AI 호출 없이
+  // - 불합격 기준마다 그 근거를 책임 에이전트의 역할 노트 초안으로 낸다(출처 goal:<목표 id>/<기준 id>, 같은 자리는 다시 내지 않는다)
+  // - 지난 판정 뒤 일 차례가 받은 확정 항목(ctx.noteUse)을 센다: 기준이 모두 통과면 쓰인 항목 전부 helped +1, 불합격이 있으면 책임 에이전트가 받은 항목만 harmed +1
+  // 책임 에이전트: 되돌림이 가는 단계(#missionRun 과 같은 규칙: 정한 되돌릴 단계, 없으면 마지막 일 단계와 그 뒤에 미룬 카드 단계)의 에이전트. 회의 단계면 진행자만, 방의 바깥 에이전트(room:)는 뺀다.
+  // 기준 밖 남은 일(extras)은 초안으로 내지 않는다. 그 회차 검수 답이나 책임 에이전트·검수자가 내 PC 모델이면 초안은 내 PC 모델 전용(결정 0007)
+  // 판정이 없는 회차(got 없음: 판정 차례 실패·중지)는 쓰인 항목 기록을 그대로 두고 다음 판정에 넘긴다. 판정이 난 회차는 셈과 상관없이 기록을 비운다:
+  // 통과와 "확인 못 함"이 섞인 회차(불합격 0, 아직 전부 통과 아님)는 helped·harmed 를 세지 않고 넘어간다
+  #learnReview(ctx, rv, round, got, t) {
+    if (!this.notes || !got) return;
+    const use = ctx.noteUse;
+    ctx.noteUse = null;
+    const { s, run } = ctx;
+    const m = ctx.mission;
+    let last = rv - 1;
+    while (last > 0 && run.stages[last]?.raised) last--;
+    const at = ctx.returnStage >= 0 && ctx.returnStage < rv ? ctx.returnStage : last;
+    const blamed = new Set();
+    for (let j = at; j >= 0 && j < rv && (j === at || run.stages[j]?.raised); j++) {
+      const st = run.stages[j];
+      for (const id of st.meeting?.chairId ? [st.meeting.chairId] : st.agentIds || []) if (!String(id).startsWith('room:') && this.store.get('agents', id)) blamed.add(String(id));
+    }
+    const changed = new Set();
+    try {
+      if (t.fail > 0) {
+        const local = [...blamed, ...(run.stages[rv]?.agentIds || [])].some((id) => this.store.get('agents', id)?.provider === 'local')
+          || s.messages.some((x) => x.review?.round === round && x.missionId === m.id && x.provider === 'local');
+        // 근거에 주입 무늬가 있는 기준은 초안을 내지 않는다(reviewNote 가 빈 글)
+        const drafts = got.filter((x) => x.verdict === 'fail').map((x) => ({
+          kind: 'pitfall', text: reviewNote(m.criteria.find((c) => c.id === x.id)?.text || x.id, x.evidence), source: { type: 'agent', ref: `goal:${m.id}/${x.id}` }, origin: 'review', localOnly: local,
+        })).filter((x) => x.text);
+        for (const id of blamed) {
+          if (this.notes.addDrafts(id, drafts).added.length) changed.add(id);
+          if (this.notes.count(id, [...(use?.get(id) || [])], 'harmed')) changed.add(id);
+        }
+      } else if (use && allPass(m)) {
+        for (const [id, ids] of use) if (this.notes.count(id, [...ids], 'helped')) changed.add(id);
+      }
+    } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 회차는 배우지 않는다(목표 실행은 그대로) */ }
+    for (const id of changed) this.#notesEvent(id);
+  }
+
+  // 역할 노트가 바뀌었다고 화면에 알린다(server/index.js 의 노트 라우트와 같은 이벤트)
+  #notesEvent(agentId) {
+    try { this.bus.emit('notes', { agentId, drafts: this.notes.counts(agentId).drafts }); } catch { /* 알림만 못 간다 */ }
+  }
+
+  // 일하며 배우기(결정 0044): 사용자가 에이전트의 답을 고쳐 준 말(send 가 learnFrom 을 달았다)을 그 에이전트의 역할 노트 초안으로. 실행이 끝난 뒤에 부른다:
+  // 그 말을 받은 AI 가 정해진 뒤라 내 PC 모델만 받은 말(userMsg.local)인지 안다. 그 말이나 고친 답이 내 PC 모델 것이거나 에이전트가 내 PC 모델이면 내 PC 모델 전용(결정 0007)
+  #learnCorrection(s, u) {
+    const f = u?.learnFrom;
+    if (!f || !this.notes || !this.store.get('agents', f.agentId)) return;
+    const target = s.messages.find((x) => x.id === f.msgId);
+    const local = !!u.local || target?.provider === 'local' || !!target?.local || this.store.get('agents', f.agentId)?.provider === 'local';
+    try {
+      const r = this.notes.addDrafts(f.agentId, [{ kind: 'pitfall', text: u.text, source: { type: 'agent', ref: `chat:${s.id}/${u.id}` }, origin: 'correction', localOnly: local }]);
+      if (r.added.length) this.#notesEvent(f.agentId);
+    } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 말은 배우지 않는다 */ }
   }
 
   // 교차 검수 한 회차의 기록(결정 0032): 회차 기록(mission.crossLog, CROSS_LOG_MAX 회차)과 진행 기록 줄(검수자별 판정 수와 합친 결과, 한 명만 본 기준).
@@ -5097,7 +5252,8 @@ export class Orchestrator {
     // 준비 회의와 목표 안 팀 회의 단계의 모든 차례(의견·차례·판정·결론·회의 중 조사). 기준 판정과 일 단계는 에이전트 자기 권한 그대로(사용자 결정).
     // readOnlyRun: 시스템 지시의 권한 문장을 바꾼다('research' 조사, 'talk' 그 밖의 차례. 그 AI가 읽기 전용을 실제로 막는지에 맞춰)
     const goalMeetTurn = ctx.missionTurn === 'work' && !!ctx.meet?.has(agentId);
-    const researchTurn = ['scan', 'research'].includes(given?.prep?.kind) || (goalMeetTurn && ctx.meet.get(agentId).phase === 'research');
+    // 역할 노트의 공부하기(결정 0044, kind 'study')도 조사 차례처럼: 그 실행만 읽기 전용이고 웹 검색을 켠다(설정 researchWeb 을 따른다)
+    const researchTurn = ['scan', 'research', 'study'].includes(given?.prep?.kind) || (goalMeetTurn && ctx.meet.get(agentId).phase === 'research');
     // 일 카드의 계획 대목(결정 0018)도 조사 질문처럼 그 실행만 읽기 전용
     // savedPermission: 시스템 지시의 권한 문장은 저장된 권한으로 고정한다(결정 0023. 이 실행만 읽기 전용이라는 문장은 프롬프트 앞머리로)
     // 문서로 팀 짜기의 초안(결정 0024)도 그 실행만 읽기 전용이고, 역할 노트·스킬·커넥터 없이(코드의 지시와 문서만) 돈다
@@ -5106,7 +5262,8 @@ export class Orchestrator {
     // 진행자 정리(결정 0025 개정, prep 'sum')도 그 실행만 읽기 전용이고 커넥터 없이 돈다(브라우저는 읽기 전용 차례라 붙지 않는다)
     // 바깥 보고를 읽는 기준 판정(결정 0039, given.outsideRead)도 정리처럼 커넥터만 뺀다(작업 폴더·역할 노트·스킬은 그대로. 읽기 전용은 given.readOnly 로, 웹 가져오기 막기는 아래 noWeb)
     if (base && (researchTurn || goalMeetTurn || ['questions', 'plan', 'team', 'fork', 'lead', 'meet', 'sum', 'room'].includes(given?.prep?.kind) || given?.readOnly === true)) base = { ...base, permission: 'plan', readOnlyRun: researchTurn ? 'research' : 'talk', savedPermission: base.permission };
-    if (base && ['team', 'room'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
+    // 공부하기(결정 0044)도 역할 노트·스킬·커넥터 없이(받은 노트 대신 역할과 하는 일만 프롬프트에 든다)
+    if (base && ['team', 'room', 'study'].includes(given?.prep?.kind)) base = { ...base, noNotes: true, skills: [], connectors: [] };
     if (base && (given?.prep?.kind === 'sum' || given?.outsideRead === true)) base = { ...base, connectors: [] };
     // 배정 기록의 "요청한 AI"(결정 0022)는 아래에서 바꾸기 전의 설정으로 적는다
     const asked = base;
@@ -5207,6 +5364,8 @@ export class Orchestrator {
     // 방의 한 번 실행(결정 0035)도 바깥 에이전트가 쓴 글을 읽으니 같은 기준이다
     const roomRun = given?.prep?.kind === 'room';
     const teamRun = given?.prep?.kind === 'team' || roomRun;
+    // 공부하기(결정 0044)는 웹 글을 읽으니 같은 기준(앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 로만)
+    const studyRun = given?.prep?.kind === 'study';
     // 웹 검색을 켜는 실행(결정 0017 개정): 목표의 훑어보기·조사 차례(그 실행은 읽기 전용), 회의 중 조사(목표 밖 회의는 저장된 권한 그대로 돌아서 그 권한이 읽기 전용·기본일 때만),
     // 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행(한 번 실행·회의 차례·목표 실행(목표 잡기·일 단계·일 카드)·세션이 정한 덮어쓰기는 빼고).
     // 쓰기 권한(편집·자동·전부)으로 도는 실행, 방 실행, 바깥 보고를 읽는 실행(noWeb), 인수인계 메모를 쓰는 실행에는 켜지 않는다(제공자에서도 막기가 이긴다).
@@ -5215,8 +5374,9 @@ export class Orchestrator {
     const webRun = this.store.settings.researchWeb !== false && !roomRun && !once?.outsideRead && !ctx.userMsg?.handoffAsk && (researchTurn
       || (meet?.phase === 'research' && readish)
       || (!once && !meet && !ctx.missionTurn && !s.agentOverride && roleWeb(asked.role) && readish)); // 웹 검색을 받는 역할은 역할 틀 표에서(결정 0043)
-    if (teamRun && !safeWriter(prov.caps)) {
-      finish('error', roomRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 방 글을 주지 않았어(바깥 에이전트가 쓴 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
+    if ((teamRun || studyRun) && !safeWriter(prov.caps)) {
+      finish('error', studyRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 공부를 하지 않았어(웹 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
+        : roomRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 방 글을 주지 않았어(바깥 에이전트가 쓴 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
         : tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 팀 초안을 쓰지 않았어(남이 쓴 문서를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider }));
       this.#state(s.id, agentId, 'error', msg.error.slice(0, 80));
       return { agent, error: msg.error };
@@ -5262,7 +5422,7 @@ export class Orchestrator {
       const askOk = settings.agentAsks !== false && !s.scheduleId && !ctx.userMsg?.handoffAsk && !meet && !s.agentOverride && !once;
       // 에이전트가 읽을 수 있게 여는 폴더. 대화 전체 파일을 건네면 그 폴더가 여기에 더해진다
       // 방의 한 번 실행(결정 0035)에는 올린 파일 폴더도 열지 않는다(답이 바깥에 올라간다)
-      const addDirs = roomRun ? [] : [this.dirs.uploads];
+      const addDirs = roomRun || studyRun ? [] : [this.dirs.uploads]; // 공부하기(결정 0044)도 올린 파일 폴더를 열지 않는다
       const extraDirs = []; // 대화 전체 파일 폴더만(Codex·Gemini 처럼 올린 파일 폴더를 따로 열지 않는 CLI 용)
       (ctx.talkOut ||= new Map()).set(agentId, { addDirs, extraDirs, msg, files: null });
       // 에이전트 설정 하나로 실행 준비(이어받기 때는 다른 AI 설정으로 다시 만든다)
@@ -5304,6 +5464,8 @@ export class Orchestrator {
           // 방의 한 번 실행(결정 0035): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않고, 묻지 않고 허락하는 종류에서 fetch 를 뺀다(다른 실행의 ACP 동작은 그대로).
           // Claude 는 이 실행에서 WebFetch·WebSearch 를 뺀다
           ...(roomRun ? { strictRead: true } : {}),
+          // 공부하기(결정 0044): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않는다(웹 가져오기는 막지 않는다). Claude 는 CLI 설정의 MCP 서버를 싣지 않는다(아래 provider)
+          ...(studyRun ? { strictMode: true } : {}),
           // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
           // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
           ...(once?.outsideRead || (once?.prep?.kind === 'sum' && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
@@ -5371,6 +5533,18 @@ export class Orchestrator {
             }
           };
           h.done = h.done.then((r) => { closeTools(); return r; }, (e) => { closeTools(); throw e; });
+          // 일하며 배우기(결정 0044): 목표 일 실행의 일 차례(한 번 실행이 아닌 것)에서 이 호출이 오류·중지 없이 끝났으면 고른 역할 노트 항목을 적어 둔다.
+          // 다음 기준 판정 결과로 도움·해로움을 센다(#learnReview). 앱 메모리에만 둔다(앱을 다시 켜면 그 전 차례 기록은 없다)
+          const workUse = !once && ctx.missionTurn === 'work' && sys.notes.ids.length ? sys.notes.ids : null;
+          if (workUse) {
+            h.done = h.done.then((r) => {
+              if (r && !r.error && !r.stopped) {
+                const use = (ctx.noteUse ||= new Map());
+                use.set(String(agentId), new Set([...(use.get(String(agentId)) || []), ...workUse]));
+              }
+              return r;
+            });
+          }
           // 이어 갈 수 있는 AI 의 대화가 이 호출을 끝까지 받았으면, 그 대화가 받은 노트와 앞머리 구성을 적어 둔다(오류·중지면 다음에 다시 준다)
           if (pv.caps.resume && !once) {
             h.done = h.done.then((r) => {
@@ -5455,7 +5629,7 @@ export class Orchestrator {
         const next = fo.agent;
         // 이어받을 AI를 고르는 사이에 중지·건너뛰기를 눌렀으면 시작하지 않는다
         if (ctx.stopped || ctx.skipped.has(agentId)) { res = { ...res, error: null, stopped: true }; break; }
-        if (teamRun && !safeWriter(PROVIDERS[next.provider]?.caps)) break; // 팀 초안은 읽기 전용을 걸 수 없는 AI 가 이어받지 않는다(위와 같은 기준)
+        if ((teamRun || studyRun) && !safeWriter(PROVIDERS[next.provider]?.caps)) break; // 팀 초안·공부하기(결정 0044)는 읽기 전용을 걸 수 없는 AI 가 이어받지 않는다(위와 같은 기준)
         tried.push(next.provider);
         const from = PROVIDERS[cur.agent.provider]?.label || cur.agent.provider;
         const partial = msg.text;
@@ -5500,8 +5674,9 @@ export class Orchestrator {
       let askFrom = 0;
       const asking = () => (askOk ? parseAsk(msg.text.slice(askFrom)) : null);
       if (!asking()) await drainSteer();
-      // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다
-      if (!ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
+      // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다.
+      // 공부하기(결정 0044)는 다시 요청하지 않는다(누를 때 보인 호출 수를 지킨다. 빈 답은 블록 없음으로 끝난다)
+      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
         this.#notice(s, msg, tr('응답이 비어 있어서(도구 거부 등) 최종 답변을 한 번 더 요청했어.'));
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);

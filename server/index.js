@@ -30,6 +30,7 @@ import { Board } from './board.js';
 import { PhoneNotify, checkPhoneUrl, buildRequest } from './notify.js';
 import { MemoryStore, projectKey, TOPIC_TITLE_MAX, TOPIC_BODY_MAX } from './memory.js';
 import { NoteStore, strip, suspicious } from './notes.js';
+import { Learning } from './learn.js';
 import { tr, bindLang, serverLang } from './i18n.js';
 import { Scheduler, cleanSchedule } from './scheduler.js';
 import { alive } from './mission.js';
@@ -427,7 +428,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 형식 오류는 notes.js 가 400(이유), 없는 항목·기록은 404, 되돌릴 수 없는 변경은 409 로 던진다
   const noteAgent = (id) => { if (!store.get('agents', id)) throw new HttpError(404, tr('에이전트 없음')); };
   const notesChanged = (id, n) => { bus.emit('notes', { agentId: id, drafts: n.items.filter((x) => x.status === 'draft').length }); return n; };
-  route('GET', '/api/agents/([\\w-]+)/notes', async (req, url, [id]) => { noteAgent(id); return notes.get(id); });
+  const learning = new Learning({ store, notes, orch, dirs, onChange: (id) => bus.emit('notes', { agentId: id, drafts: notes.counts(id).drafts, studying: learning.studying.has(id) }) });
+  // studying: 지금 공부하기(결정 0044)가 도는 중인지(메모리 값, 파일에는 없다)
+  route('GET', '/api/agents/([\\w-]+)/notes', async (req, url, [id]) => { noteAgent(id); return { ...notes.get(id), studying: learning.studying.has(id) }; });
+  // 공부하기(결정 0044): 그 에이전트 자신의 CLI 로 읽기 전용 한 번 실행(호출 1번)해서 출처 붙은 항목 초안을 받는다. 바로 돌려주고 끝나면 'notes' 이벤트로 알린다.
+  // 이미 공부 중이거나 그 공부 세션에서 다른 실행이 돌면 409
+  route('POST', '/api/agents/([\\w-]+)/notes/study', async (req, url, [id]) => { noteAgent(id); return learning.study(id); });
   route('PUT', '/api/agents/([\\w-]+)/notes/role', async (req, url, [id]) => {
     const b = await readJson(req);
     noteAgent(id);
@@ -802,6 +808,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/sessions/([\\w-]+)/mission/team', async (req, url, [id]) => { const b = await readJson(req); return orch.goalTeam(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/discard', async (req, url, [id]) => { const b = await readJson(req); return orch.discardMission(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/resume', async (req, url, [id]) => { const b = await readJson(req); return orch.resumeMission(id, b); });
+  // 다음 일 제안 카드(결정 0042): { msgId, action: 'goal', itemId } 고른 제안으로 목표 카드 초안 채우기(시작은 안 함) · { msgId, action: 'close' } 닫기
+  route('POST', '/api/sessions/([\\w-]+)/mission/next', async (req, url, [id]) => { const b = await readJson(req); return orch.nextStep(id, b); });
   // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기, 바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). 화면의 사용자 요청으로만
   route('POST', '/api/sessions/([\\w-]+)/mission/card-owner', async (req, url, [id]) => { const b = await readJson(req); return orch.cardOwner(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });

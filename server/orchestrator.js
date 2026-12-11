@@ -3914,9 +3914,9 @@ export class Orchestrator {
   }
 
   // 일 카드에서 배운 것(결정 0044 개정) 1: 이 카드 차례가 배운 것 블록을 적을 수 있으면 일회용 값을 정한다(프롬프트가 이 값을 보고 안내를 붙인다). 받지 않는 차례:
-  // 끝의 세 칸 다시 쓰기, 프로젝트 기억을 끈 때, 방의 바깥 에이전트의 보고 글을 읽는 카드(결정 0038. 바깥 글이 초안의 글을 정할 수 있다)
+  // 끝의 세 칸 다시 쓰기, 방의 바깥 에이전트의 보고 글을 읽는 카드(결정 0038. 바깥 글이 초안의 글을 정할 수 있다)
   #learnKey(ctx, card, msg) {
-    const open = this.notes && this.store.settings.memory && !msg.cardTail
+    const open = this.notes && !msg.cardTail
       && !card.needs.some((id) => { const o = this.#cardResult(ctx, id).outside; return o && !o.held; });
     ctx.learnKeys ||= new Map();
     if (open) ctx.learnKeys.set(String(msg.agentId), randomBytes(4).toString('hex')); else ctx.learnKeys.delete(String(msg.agentId));
@@ -3939,7 +3939,7 @@ export class Orchestrator {
     const m = ctx.mission;
     const id = String(msg.agentId);
     const agent = this.store.get('agents', id);
-    if (msg.status !== 'done' || !agent || !this.store.settings.memory) return;
+    if (msg.status !== 'done' || !agent) return;
     if (p.flagged) logLine(m, 'card', tr('⚠ {id}: 배운 것 {n}개는 지시처럼 보이는 글이라 역할 노트 초안에 넣지 않았어.', { id: c.id, n: p.flagged }), msg.id);
     try {
       const room = Math.max(0, LEARNED_OPEN - this.notes.counts(id).drafts);

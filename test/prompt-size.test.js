@@ -46,7 +46,7 @@ const pure = () => ({
   browserHead: browserHead('isolated'), browserHeadProfile: browserHead('profile'), browserHeadAside: browserHead('aside'),
   // 진행자 정리(결정 0025 개정): 목표가 통과·받아들임으로 끝난 뒤 진행자에게 한 번(사실 표·카드 끝 칸은 값이라 비움)
   sumPrompt: sumPrompt({ mark: M8 }),
-  // 일 카드에서 배운 것(결정 0044 개정): 프로젝트 기억을 켠 때 카드 차례마다 붙는 안내와 블록 꼴
+  // 일 카드에서 배운 것(결정 0044 개정): 카드 차례마다 붙는 안내와 블록 꼴
   learnedRule: learnedRule(M8),
 });
 

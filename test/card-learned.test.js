@@ -13,11 +13,7 @@ import { startTestApp, promptBody } from './helpers.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 let t = null;
-const app = async () => {
-  t ||= await startTestApp({ record: true });
-  t.app.store.settings.memory = true; // 배운 것은 프로젝트 기억을 켠 때만 받는다
-  return t;
-};
+const app = async () => (t ||= await startTestApp({ record: true }));
 after(async () => { if (t) { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } } });
 
 const S = (id) => t.app.store.getSession(id);
@@ -135,18 +131,25 @@ test('2. 카드 답의 블록 → 담당의 역할 노트 초안만. 호출은 �
   assert.deepEqual(rep.learned, [{ id: r.id, name: r.name, n: 2 }, { id: b2.id, name: b2.name, n: 1 }]);
 });
 
-test('3. 프로젝트 기억을 끄면 안내도 붙지 않고 받지 않는다(블록을 써도 답에서는 뗀다). 완주 보고에 줄이 없다', async () => {
+test('3. 프로젝트 기억 설정과 상관없이 받는다(기본은 꺼짐). 블록을 안 쓴 목표의 완주 보고에는 줄이 없다', async () => {
   await app();
-  const { r, tm } = await team('끔');
-  t.app.store.settings.memory = false;
+  const { r, tm } = await team('기억');
+  assert.equal(t.app.store.settings.memory, false, '기본은 꺼짐');
   const n0 = mark();
   const sid = await goal(tm.id, `LEARN:${r.name}`);
   await done(sid);
   assert.equal(card(sid, 'k1').status, 'done');
-  assert.ok(cardPrompts(n0, 'k1').every((p) => !RULE.test(p)));
-  assert.equal((await learned(r.id)).length, 0);
-  assert.ok(!answer(sid, 'k1').text.includes('oc-learned'));
-  assert.ok(!('learned' in S(sid).messages.find((x) => x.kind === 'report')));
+  assert.ok(cardPrompts(n0, 'k1').every((p) => RULE.test(p)));
+  assert.equal((await learned(r.id)).length, 2);
+  const s2 = await goal(tm.id, '');
+  await done(s2);
+  assert.ok(!('learned' in S(s2).messages.find((x) => x.kind === 'report')));
+  t.app.store.settings.memory = true;
+  try {
+    const s3 = await goal(tm.id, `LEARN:${r.name}`);
+    await done(s3);
+    assert.ok(cardPrompts(n0, 'k1').every((p) => RULE.test(p)), '켜도 같다');
+  } finally { t.app.store.settings.memory = false; }
 });
 
 test('4. 값이 다른 블록은 받지 않고, 400자를 넘는 항목과 셋째 항목은 버린다', async () => {

@@ -171,7 +171,7 @@ emit(ev):
   { type:'text', text }              // 출력 조각(누적 아님)
   { type:'thinking', text }
   { type:'tool', id, name, input, status:'running'|'done'|'error', output?, sub?, parent? }   // sub·parent: Claude 서브에이전트의 도구(parent_tool_use_id)
-  { type:'usage', input, output, cacheRead, cacheWrite, cost, tree? }   // tree: Claude 만. 결과의 { modelUsage, totalCost } 그대로(하위 에이전트 포함 누적). 이번 몫은 오케스트레이터가 정산한다(결정 0012)
+  { type:'usage', input, output, cacheRead, cacheWrite, cost, tree? }   // tree: Claude 만. 결과의 { modelUsage, totalCost } 그대로(하위 에이전트 포함 누적). 이번 몫은 오케스트레이터가 정산한다(결정 0012). Codex 하위 에이전트의 토큰은 빠질 수 있고 표시할 근거도 없다(결정 0012 개정 2026-12-11)
   { type:'limits', provider, windows:{ five_hour?:{pct,resetsAt}, seven_day?:{pct,resetsAt}, primary?:... } }
   { type:'session', id }
   { type:'notice', text }

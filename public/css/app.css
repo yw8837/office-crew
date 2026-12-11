@@ -772,6 +772,13 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .feed-me { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: var(--panel-3); color: var(--text-2); font-size: 11px; font-weight: 700; }
 .feed-when { flex: none; white-space: nowrap; line-height: 20px; }
 
+/* 역할 배분 표(결정 0047). 좁은 패널에서는 표만 옆으로 민다 */
+.roles-wrap { margin-top: 6px; overflow-x: auto; }
+.mission-gate .roles-wrap { max-height: 45vh; overflow: auto; }
+.roles-table { width: 100%; min-width: 520px; border-collapse: collapse; }
+.roles-table th, .roles-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.roles-table th { color: var(--muted); font-weight: 700; white-space: nowrap; }
+
 /* 계획 카드의 담당 바꾸기와 바깥 카드 표시(결정 0038). 좁은 창(360px)에서도 줄이 넘치지 않게 */
 .owner-pick { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); max-width: 100%; box-sizing: border-box; }
 .owner-pick label.col { display: flex; flex-direction: column; gap: 3px; font-weight: 700; color: var(--text-2); }

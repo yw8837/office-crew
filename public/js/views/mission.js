@@ -10,7 +10,8 @@ import { WIN_LABEL } from './session.js'; // 한도 창 이름(세션 화면의 
 import { answerRows, durationWords, unverifiedLines, failWords, raisedWords, forkLines, crossWords, cardLines, ownerLine, callWords, verdictWord } from '../report-lines.js'; // 완주 보고의 글줄(서버가 기억에 넣는 글 판과 같은 함수, 결정 0025)
 import { goalEndWord, raiseChoices, gateKeys } from '../stage-model.js'; // 끝 상태 이름(흐름 무대의 끝 깃발과 같은 말), 넘기기 보기·번호 키(결정 0027)
 import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 해시(서버 forkHash 와 같은 글, 결정 0031)
-import { cardWarn, rolePreset, presetName } from '../role-presets.js'; // 역할 틀(결정 0043): 카드 배정이 틀·권한과 어긋나면 경고만
+import { cardWarn, rolePreset, presetName, roleKind } from '../role-presets.js'; // 역할 틀(결정 0043): 카드 배정이 틀·권한과 어긋나면 경고만
+import { agentLayer } from '../layers.js'; // 층 표(결정 0046)
 import { showHidden } from '../hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(서버 outsideLine 과 같은 함수, 결정 0038)
 
 const CRIT_COUNT = 7; // 서버와 같은 상한(server/mission.js)
@@ -364,15 +365,20 @@ function OutsideGuard({ s }) {
     <div id=${did} class="muted">${t('켜면 뒤 카드는 보고 글 없이 원래 권한으로 돌고, 검수자는 보고 글을 읽되 그 실행만 읽기 전용이라 명령·테스트를 못 돌리고, 앱에서 붙인 커넥터도 안 붙고(CLI 에 직접 등록한 것은 그대로), 웹 가져오기도 막아(Claude·ACP). 그 검수 답은 다른 에이전트에게 넘기는 대화에 싣지 않아. 앱이 읽기 전용을 걸지 못하는 AI(Hermes·API·내 PC 모델, 읽기 전용 모드가 없는 ACP)는 글 지시로만 묶여. 이 설정은 이 목표 안에서만 적용되고, 바꾸면 다음에 시작하는 실행부터 적용돼.')}</div>
   </div>`;
 }
-// 담당 바꾸기(계획 카드, 결정 0038): 방과 그 방의 참가자를 고른다. 바깥 카드는 "원래 담당"으로 되돌릴 수 있다(과제를 아직 안 보냈을 때). 되는 때는 서버가 다시 본다
+// 일 카드를 맡을 수 있는 팀원(서버의 cardRoster 와 같은 규칙: 팀 단계 순서, 검수 역할·검수자는 뺀다)
+const cardPeople = (s) => [...new Set((state.teams.find((x) => x.id === s.teamId)?.stages || []).flatMap((st) => st.agentIds || []).map(String))]
+  .map((id) => agentById(id)).filter((a) => a && String(a.id) !== String(s.mission?.reviewerId ?? '') && roleKind(a.role) !== 'review');
+// 담당 바꾸기(계획 카드·계획 보고 시작 창): 다른 팀원(결정 0047)이나 방의 바깥 참가자(결정 0038)를 고른다. 되는 때와 되는 사람은 서버가 다시 본다
 // localLead: 계획을 쓴 진행자 답이 내 PC 모델이었다(그 카드 글이 방으로 나간다고 경고한다). 자동 이어가기와 읽기 전용 검수자만 읽기(결정 0039)는 사용자가 그 스위치를 만졌을 때만 보낸다(touched·guardTouched)
-function OwnerPicker({ s, c, from, localLead = false }) {
+// at: 같은 카드의 양식이 화면 두 곳에 있을 때 id 가 겹치지 않게 붙이는 자리 이름
+function OwnerPicker({ s, c, localLead = false, at = 'plan' }) {
   const m = s.mission;
   const [open, setOpen] = useState(false);
   const [rooms, setRooms] = useState(null);
   const [roomId, setRoomId] = useState(m.room?.id || '');
   const [members, setMembers] = useState(null);
-  const [pick, setPick] = useState('');
+  const [who, setWho] = useState(''); // 고른 팀원 id 또는 'room'(방의 바깥 참가자)
+  const [pick, setPick] = useState(''); // 방의 참가자 id
   const [auto, setAuto] = useState(m.outsideAuto === true);
   const [touched, setTouched] = useState(false);
   const [guard, setGuard] = useState(m.outsideGuard === true);
@@ -381,51 +387,63 @@ function OwnerPicker({ s, c, from, localLead = false }) {
   // 사용자가 양식에서 만지지 않은 스위치는 목표의 지금 값을 따라간다(열어 둔 사이에 계획 카드의 스위치로 바뀌어도)
   const autoNow = touched ? auto : m.outsideAuto === true;
   const guardNow = guardTouched ? guard : m.outsideGuard === true;
+  const people = cardPeople(s).filter((a) => String(a.id) !== String(c.ownerId));
+  const whoNow = who || (people[0] ? String(people[0].id) : 'room');
+  const toRoom = whoNow === 'room';
   useEffect(() => {
     if (!open) return;
+    setWho('');
     setTouched(false);
     setGuardTouched(false);
-    get('/api/rooms').then((list) => { setRooms(list); setRoomId((r) => (list.some((x) => x.id === r) ? r : m.room?.id && list.some((x) => x.id === m.room.id) ? m.room.id : list[0]?.id || '')); })
-      .catch((e) => { toast(e.message, 'error'); setRooms([]); });
   }, [open]);
   useEffect(() => {
-    if (!open || !roomId) { setMembers(null); return; }
+    if (!open || !toRoom) return;
+    get('/api/rooms').then((list) => { setRooms(list); setRoomId((r) => (list.some((x) => x.id === r) ? r : m.room?.id && list.some((x) => x.id === m.room.id) ? m.room.id : list[0]?.id || '')); })
+      .catch((e) => { toast(e.message, 'error'); setRooms([]); });
+  }, [open, toRoom]);
+  useEffect(() => {
+    if (!open || !toRoom || !roomId) { setMembers(null); return; }
     get(`/api/rooms/${roomId}`).then((r) => {
       const live = (r.members || []).filter((x) => !x.cut);
       setMembers(live);
-      setPick((p) => (p === 'back' || live.some((x) => x.id === p) ? p : live.find((x) => x.id === c.outside?.memberId)?.id || live[0]?.id || (c.outside ? 'back' : '')));
+      setPick((p) => (live.some((x) => x.id === p) ? p : live.find((x) => x.id === c.outside?.memberId)?.id || live[0]?.id || ''));
     }).catch(() => setMembers([]));
-  }, [open, roomId]);
+  }, [open, toRoom, roomId]);
+  const ready = toRoom ? !!pick && !!rooms?.length : true;
   const send = async (e) => {
     e.preventDefault();
-    if (busy || !pick) return;
+    if (busy || !ready) return;
     setBusy(true);
     try {
-      await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: pick === 'back' ? null : { roomId, memberId: pick }, ...(touched ? { auto } : {}), ...(guardTouched ? { guard } : {}) });
+      const r = await post(`/api/sessions/${s.id}/mission/card-owner`, { missionId: m.id, cardId: c.id, to: toRoom ? { roomId, memberId: pick } : whoNow === c.outside?.from ? null : whoNow, ...(toRoom && touched ? { auto } : {}), ...(toRoom && guardTouched ? { guard } : {}) });
       toast(t('담당을 바꿨어.'));
+      for (const x of r.notes || []) toast(x, 'warn');
       setOpen(false);
     } catch (err) { toast(err.message, 'error'); }
     setBusy(false);
   };
-  const fid = `owner-${m.id}-${c.id}`;
-  if (!open) return html`<button type="button" class="btn ghost sm" aria-expanded="false" aria-controls=${fid} onClick=${() => setOpen(true)}>${c.outside ? t('담당 바꾸기') : t('바깥 참가자에게 맡기기')}</button>`;
+  const fid = `owner-${at}-${m.id}-${c.id}`;
+  if (!open) return html`<button type="button" class="btn ghost sm" aria-expanded="false" aria-controls=${fid} onClick=${() => setOpen(true)}>${t('담당 바꾸기')}</button>`;
   return html`<form id=${fid} class="owner-pick small" onSubmit=${send} aria-label=${t('담당 바꾸기')}>
-    ${rooms === null ? html`<div class="muted">${t('방 목록을 불러오는 중…')}</div>`
+    <label class="col">${t('맡을 사람')}<select value=${whoNow} disabled=${busy} onChange=${(e) => setWho(e.target.value)}>
+      ${people.map((a) => html`<option value=${a.id}>${String(a.id) === c.outside?.from ? t('원래 담당: {name}', { name: a.name }) : `${a.name}${a.role ? ` (${a.role})` : ''}`}</option>`)}
+      <option value="room">${t('방의 바깥 참가자…')}</option>
+    </select></label>
+    ${toRoom && (rooms === null ? html`<div class="muted">${t('방 목록을 불러오는 중…')}</div>`
       : !rooms.length ? html`<div class="notice" role="note">${t('방이 없어. 왼쪽의 방 메뉴에서 방을 만들고 참가자를 추가해 줘.')}</div>`
         : html`<label class="col">${t('방')}<select value=${roomId} disabled=${busy} onChange=${(e) => setRoomId(e.target.value)}>${rooms.map((r) => html`<option value=${r.id}>${r.name}</option>`)}</select></label>
-          <label class="col">${t('맡을 사람')}<select value=${pick} disabled=${busy || members === null} onChange=${(e) => setPick(e.target.value)}>
-            ${c.outside && html`<option value="back">${t('원래 담당: {name}', { name: from || '?' })}</option>`}
+          <label class="col">${t('참가자')}<select value=${pick} disabled=${busy || members === null} onChange=${(e) => setPick(e.target.value)}>
             ${(members || []).map((x) => html`<option value=${x.id}>${t('바깥: {name}', { name: x.name })}</option>`)}
           </select></label>
           ${members !== null && !members.length && html`<div class="notice" role="note">${t('이 방에 끊기지 않은 참가자가 없어. 방 화면에서 참가자를 추가해 줘.')}</div>`}
           <div class="muted">${t('목표·기준·카드 조건과 앞 카드 요약이 방으로 나가. 방의 바깥 에이전트가 읽어.')}</div>
           ${localLead && html`<div class="warnbox" role="note">${t('진행자가 내 PC 모델이라 진행자가 쓴 카드 글(제목·조건)이 방으로 나가. 내 PC 모델이 맡은 앞 카드의 끝 요약은 싣지 않아.')}</div>`}
-          <div class="muted">${t('1단계 카드는 계획 뒤 바로 시작해. 1단계 카드를 바꾸려면 시작 전에 일시정지로 잡아 줘.')}</div>
           <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${autoNow} disabled=${busy} title=${t('바깥 보고가 오면 자동으로 이어가기')} onChange=${(v) => { setAuto(v); setTouched(true); }} /><span>${t('바깥 보고가 오면 자동으로 이어가기')}: <b>${autoNow ? t('켜짐') : t('꺼짐')}</b></span></div>
           <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><${Toggle} checked=${guardNow} disabled=${busy} title=${t('바깥 보고는 읽기 전용 검수자만 읽기')} describedBy=${`${fid}-guard`} onChange=${(v) => { setGuard(v); setGuardTouched(true); }} /><span>${t('바깥 보고는 읽기 전용 검수자만 읽기')}: <b>${guardNow ? t('켜짐') : t('꺼짐')}</b></span></div>
-          <div id=${`${fid}-guard`} class="muted">${t('켜면 보고 글은 읽기 전용 검수자만 읽고 뒤 카드에는 한 줄만 가. 이 목표 안에서만 적용돼.')}</div>`}
+          <div id=${`${fid}-guard`} class="muted">${t('켜면 보고 글은 읽기 전용 검수자만 읽고 뒤 카드에는 한 줄만 가. 이 목표 안에서만 적용돼.')}</div>`)}
+    ${!m.planReview && html`<div class="muted">${t('1단계 카드는 계획 뒤 바로 시작해. 1단계 카드를 바꾸려면 시작 전에 일시정지로 잡아 줘.')}</div>`}
     <div class="row" style="gap:6px;flex-wrap:wrap">
-      <button type="submit" class="btn sm" disabled=${busy || !pick || !rooms?.length}>${t('바꾸기')}</button>
+      <button type="submit" class="btn sm" disabled=${busy || !ready}>${t('바꾸기')}</button>
       <button type="button" class="btn ghost sm" disabled=${busy} onClick=${() => setOpen(false)}>${t('취소')}</button>
     </div>
   </form>`;
@@ -446,13 +464,39 @@ function FitWarn({ c, now }) {
   return html`<div class="warnbox small" role="note">⚠ ${text}</div>`;
 }
 
+// 계획을 쓴 진행자 답이 내 PC 모델이었나(계획 카드 메시지의 답으로, 못 찾으면 진행자 에이전트의 AI 로). 담당 바꾸기 양식이 경고한다(결정 0038)
+const leadLocal = (s, plan) => {
+  const draft = plan?.draftMsgId ? (s?.messages || []).find((x) => x.id === plan.draftMsgId) : null;
+  return draft ? draft.provider === 'local' || (draft.aiChain || []).includes('local') : agentById(plan?.leadId)?.provider === 'local';
+};
+
+// 역할 배분 표(결정 0047): 지금 목표의 카드마다 담당·층과 AI·맡긴 까닭·맡은 파일을 한 줄로. 앱이 아는 값만 적고 없는 값은 빈 칸으로 둔다.
+// edit: 시작 안 한 카드의 담당을 여기서 바꿀 수 있게(계획 보고 시작 창)
+function RolesTable({ s, edit = false }) {
+  const m = s.mission;
+  const localLead = leadLocal(s, (s.messages || []).find((x) => x.id === m.planMsgId));
+  return html`<div class="roles-wrap" role="group" aria-label=${t('역할 배분')}><table class="roles-table small">
+    <thead><tr>${[t('일 카드'), t('담당'), t('층 · AI'), t('맡긴 까닭'), t('맡을 파일')].map((x) => html`<th scope="col">${x}</th>`)}</tr></thead>
+    <tbody>${(m.cards || []).map((c) => {
+      const a = c.outside ? null : agentById(c.ownerId);
+      const l = a && agentLayer(a, state.settings.layers);
+      return html`<tr>
+        <td><b>${c.id}</b> · ${c.title}</td>
+        <td>${c.outside ? t('바깥: {name}', { name: c.outside.name }) : a?.name || ''}
+          ${edit && html`<${FitWarn} c=${c} now=${c} />`}${edit && ownerEditable(s, c) && html`<div><${OwnerPicker} s=${s} c=${c} localLead=${localLead} at="roles" /></div>`}</td>
+        <td>${l ? html`<div>${l.layer.name}${l.guess ? html` <span class="muted">(${t('추정')})</span>` : ''}</div>` : ''}${a ? (a.routing === 'auto' ? t('자동 라우팅') : html`<${ProviderChip} id=${a.provider} /> <span class="muted">${a.model || ''}</span>`) : ''}</td>
+        <td>${c.planOwner ? t('사용자가 바꿈') : c.why || ''}</td>
+        <td>${(c.files || []).join(', ')}</td>
+      </tr>`;
+    })}</tbody>
+  </table></div>`;
+}
+
 // 계획 카드: 진행자가 쓴 일 카드 목록(코드가 다듬고 번호·단계를 붙임). 사용자 확인 없이 이어 간다. 지금 목표의 카드면 상태 칩도
 export function PlanCard({ m }) {
   const s = state.sessionData[state.route.id];
   const live = s?.mission?.id === m.missionId ? s.mission.cards || [] : [];
-  // 계획을 쓴 진행자 답이 내 PC 모델이었나(답 메시지로, 못 찾으면 진행자 에이전트의 AI 로). 담당 바꾸기 양식이 경고한다(결정 0038)
-  const draft = m.draftMsgId ? (s?.messages || []).find((x) => x.id === m.draftMsgId) : null;
-  const localLead = draft ? draft.provider === 'local' || (draft.aiChain || []).includes('local') : agentById(m.leadId)?.provider === 'local';
+  const localLead = leadLocal(s, m);
   return html`<div class="msg proposal"><div class="hire goal-card" role="group" aria-label=${t('일 계획')}>
     <div class="hire-head"><b>📋 ${t('일 계획')}</b><span class="chip">${t('카드 {n}장', { n: m.cards.length })}</span>
       <span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>
@@ -467,12 +511,13 @@ export function PlanCard({ m }) {
     <ol class="plan-cards">${m.cards.map((c) => {
       const now = live.find((x) => x.id === c.id);
       const [label, cls] = now ? cardChip(now.status) : ['', ''];
+      const own = now && !now.raised?.length ? { id: now.ownerId, why: now.planOwner ? t('사용자가 바꿈') : now.why } : { id: c.ownerId, why: c.why }; // 사용자가 바꾼 담당(결정 0047)
       return html`<li>
         <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
-        <div class="small">${now?.outside ? t('담당: 바깥 {name} · 원래 담당 {from}', { name: now.outside.name, from: agentById(now.outside.from)?.name || c.owner || '?' }) : ownerLine(t, agentById(c.ownerId)?.name || c.owner, c.why)}</div>
+        <div class="small">${now?.outside ? t('담당: 바깥 {name} · 원래 담당 {from}', { name: now.outside.name, from: agentById(now.outside.from)?.name || c.owner || '?' }) : ownerLine(t, agentById(own.id)?.name || c.owner, own.why)}</div>
         <${FitWarn} c=${c} now=${now} />
         <${OutsideInfo} s=${s} c=${now} />
-        ${ownerEditable(s, now) && html`<${OwnerPicker} s=${s} c=${now} from=${agentById(now.outside?.from || c.ownerId)?.name || c.owner} localLead=${localLead} />`}
+        ${ownerEditable(s, now) && html`<${OwnerPicker} s=${s} c=${now} localLead=${localLead} />`}
         ${c.needs?.length > 0 && html`<div class="small muted">${t('{ids}의 결과를 기다려', { ids: c.needs.join(', ') })}</div>`}
         ${c.done && html`<div class="small muted">${t('끝 기준')}: ${c.done}</div>`}
         <div class="small muted">${t('맡을 파일')}: ${c.files?.length ? c.files.join(', ') : t('(적지 않음)')}${c.solo ? ` · ${t('파일을 안 적어서 혼자 돌아')}` : ''}</div>
@@ -715,6 +760,7 @@ export function GoalCard({ m }) {
   const [prepOn, setPrepOn] = useState(null); // 사용자가 고친 체크 { research, meeting }(없으면 카드의 기본값)
   const [workShown, setWorkShown] = useState(null); // 일 카드를 지금 팀으로 못 쓸 때 서버가 준 지금 값(결정 0018)
   const [workSel, setWorkSel] = useState(null); // 사용자가 고른 일하는 방식('cards' | 'stages', 없으면 카드의 기본값)
+  const [planReview, setPlanReview] = useState(false); // 계획 보고 시작(결정 0047, 기본 꺼짐)
   const [estShown, setEstShown] = useState(null); // 확인이 어긋났을 때 서버가 준 지금 팀의 호출 어림 조각(결정 0019)
   const [forkSel, setForkSel] = useState(null); // 사용자가 고른 두 갈래 값(결정 0031. 없으면 카드의 기본값 = 팀 설정)
   const [crossShown, setCrossShown] = useState(null); // 교차 검수의 둘째 검수자가 어긋났을 때 서버가 준 지금 값(결정 0032)
@@ -740,6 +786,7 @@ export function GoalCard({ m }) {
       ${mission && 'reviewerId' in mission && mission.status !== 'unreviewed' && html`<div class="small muted">${mission.reviewerId ? t('검수: {name}이(가) 기준마다 판정해.', { name: agentById(mission.reviewerId)?.name || mission.reviewerId }) : t('검수할 다른 팀원이 없어서 판정 없이 끝나고 네게 물어.')}${mission.dropped?.length ? ` · ${t('기준 판정으로 대신해서 건너뛰는 단계: {labels}', { labels: mission.dropped.join(', ') })}` : ''}</div>`}
       ${m.prepChosen && html`<div class="small muted">${prepWords(m.prepChosen)}</div>`}
       ${m.workChosen && html`<div class="small muted">${m.workChosen === 'cards' ? t('일 카드로 나눠 해.') : t('팀 단계표대로 해.')}</div>`}
+      ${m.planReviewChosen && html`<div class="small muted">${t('계획 보고 시작: 계획이 나오면 첫 카드 앞에서 멈춰.')}</div>`}
       ${m.forkChosen && m.fork?.can && html`<div class="small muted">${t('회의가 두 안으로 갈리면: {mode}', { mode: FORK_WORD()[m.forkChosen] || m.forkChosen })}</div>`}
       ${m.crossChosen && mission?.cross?.secondId && html`<div class="small muted">${t('교차 검수: {name}이(가) 레드팀으로 따로 판정해.', { name: agentById(mission.cross.secondId)?.name || mission.cross.secondId })}</div>`}
       ${mission?.status === 'unreviewed' && html`<div class="notice">${t('일은 끝났어. 기준 판정은 아직 없어.')}</div>`}
@@ -808,12 +855,13 @@ export function GoalCard({ m }) {
   const estPick = { work: work === 'cards' ? 'cards' : 'stages', research: !!prep?.research, meeting: !!prep?.meeting, kept, ...(fork ? { fork } : {}), cross: crossOn };
   const seen = est ? sumEstimate(est, estPick) : null;
   const estimate = seen ? { estimate: { min: seen.min, max: seen.max } } : {};
-  const start = () => send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate });
+  const seeFirst = work === 'cards' && planReview ? { planReview: true } : {};
+  const start = () => send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...seeFirst, ...(fork ? { fork } : {}), ...cross, ...estimate });
   // 고친 값: 기준 줄과 같은 줄의 확인 방법을 짝지어 빈 기준은 그 확인 방법과 같이 뺀다
   const pairs = edit ? String(edit.criteria).split(/\r?\n/).map((c, i) => [c.trim(), (String(edit.checks || '').split(/\r?\n/)[i] || '').trim()]).filter(([c]) => c) : [];
   const edited = edit && { goal: edit.goal.trim(), criteria: pairs.map((x) => x[0]), checks: pairs.map((x) => x[1]), outOfScope: lines(edit.outOfScope), userDecides: lines(edit.userDecides), keep: lines(edit.keep) };
   const canEdited = !!edited && !!edited.goal && edited.criteria.length > 0;
-  const startEdited = () => { if (canEdited) send('confirm', { missionId: m.missionId, expected: v, edited, review, prep, ...(wk ? { work } : {}), ...(fork ? { fork } : {}), ...cross, ...estimate }); };
+  const startEdited = () => { if (canEdited) send('confirm', { missionId: m.missionId, expected: v, edited, review, prep, ...(wk ? { work } : {}), ...seeFirst, ...(fork ? { fork } : {}), ...cross, ...estimate }); };
   const names = (who) => who.map((w) => agentById(w.id)?.name || w.name || w.id).join(', ');
   const prepLine = pp && html`<div class="goal-sec goal-prep">
     <div class="small muted"><b>${t('조사·회의 먼저')}</b></div>
@@ -860,6 +908,8 @@ export function GoalCard({ m }) {
       <span><b>${t('일 카드로 나눠 하기')}</b> — ${wk.can ? t('진행자가 일을 카드 몇 장으로 나눠 담당에게 맡겨(계획 1번). 결과가 실제로 필요할 때만 순서를 걸어. 팀 단계표의 단계는 이번 목표에서 돌지 않아.') : workWhy(wk.why)}</span></label>
     <label class="goal-keep small"><input type="radio" name=${`work-${m.id}`} checked=${work !== 'cards'} disabled=${busy} onChange=${() => setWorkSel('stages')} />
       <span><b>${t('팀 단계표대로')}</b> — ${t('팀에 짜 둔 단계를 순서대로 돌아.')}</span></label>
+    ${work === 'cards' && html`<label class="goal-keep small"><input type="checkbox" checked=${planReview} disabled=${busy} onChange=${(e) => setPlanReview(e.target.checked)} />
+      <span><b>${t('계획 보고 시작')}</b> — ${t('계획이 나오면 첫 카드 앞에서 멈춰. 누가 무엇을 맡는지 보고 바꾼 뒤 시작을 눌러(AI 호출 없음).')}</span></label>`}
   </div>`;
   // 두 갈래 줄(결정 0031): 회의가 두 안으로 갈리면 묻고 요약 받기(기본) · 바로 요약 받기 · 안 하기. 기본값은 팀 설정
   const forkLine = fk && html`<div class="goal-sec goal-fork" role="radiogroup" aria-label=${t('회의가 두 안으로 갈리면')}>
@@ -1040,6 +1090,16 @@ export function MissionGate({ s, run }) {
       <div class="ask-question">${t('호출 {used}번에 닿았어(상한 {cap}번). 더 할까?', { used: hold.used, cap: hold.cap })}</div>
       <div class="small muted">${t('다음 단계를 시작하기 전에 멈췄어. 회의 단계는 회의 호출 수(의견·차례·판정·결론)를 보고 시작해. 단계 안의 다시 시도·이어받기와 회의 중 조사는 상한을 넘을 수 있어.')}</div>
       <div class="ask-rows">${row(1, t('{n}번 더', { n: hold.step }), t('상한을 늘리고 이어서 해.'), 'more')}</div>
+      <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>
+    </div>`;
+  }
+  // 계획 보고 시작(결정 0047): 첫 카드 앞에서 담당을 보여 주고 기다린다. 담당은 이 표에서 바꿀 수 있다
+  if (hold.kind === 'roles') {
+    return html`<div class="ask-panel mission-gate" role="group" aria-label=${t('계획 보고 시작')}>
+      <div class="ask-head"><span class="ask-who">👥 ${t('계획 보고 시작')}</span></div>
+      <div class="ask-question">${t('계획이 나왔어. 담당을 보고 바꿀 게 있으면 바꾼 뒤 시작을 눌러 줘.')}</div>
+      <${RolesTable} s=${s} edit=${true} />
+      <div class="ask-rows">${row(1, t('이대로 시작'), t('지금 담당대로 첫 카드부터 시작해.'), 'more')}</div>
       <div class="ask-foot"><span class="grow"></span><button type="button" class="btn sm danger" disabled=${busy} onClick=${() => ctl('stop')}>${t('그만')}</button></div>
     </div>`;
   }
@@ -1227,6 +1287,7 @@ export function MissionLog({ s }) {
       ${m.mustKeep?.length > 0 && html`<div class="small muted" style="margin-top:6px"><b>${t('바뀌면 안 되는 것')}</b> · ${t('사용자 확인')}<ul>${m.mustKeep.map((x) => html`<li>${x}</li>`)}</ul></div>`}
       ${m.keepBroken?.length > 0 && html`<div class="warnbox" style="margin-top:6px"><b>${t('지키기로 한 것을 어김')}</b><ul class="small">${m.keepBroken.map((x) => html`<li>${x}</li>`)}</ul><span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>`}
       ${m.extras?.length > 0 && html`<div class="notice" style="margin-top:6px"><b>${t('남은 일')}</b> <span class="small muted">${t('기준 밖에서 본 문제야. 막지 않아.')} · ${t('에이전트가 씀 · 사용자 확인 안 함')}</span><ul class="small">${m.extras.map((x) => html`<li>${x}</li>`)}</ul></div>`}
+      ${m.cards?.length > 0 && html`<div class="small muted" style="margin-top:8px"><b>${t('역할 배분')}</b></div><${RolesTable} s=${s} />`}
       ${m.cards?.length > 0 && html`<${CardList} s=${s} m=${m} />`}
       ${m.status === 'unreviewed' && html`<div class="notice" style="margin-top:6px">${t('일은 끝났어. 기준 판정은 아직 없어.')}</div>`}
       ${m.status === 'done' && html`<div class="notice" style="margin-top:6px">✅ ${t('기준 {n}개를 모두 통과해서 끝냈어.', { n: m.criteria.length })}</div>`}

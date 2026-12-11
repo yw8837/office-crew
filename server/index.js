@@ -29,6 +29,7 @@ import { Board } from './board.js';
 import { PhoneNotify, checkPhoneUrl, buildRequest } from './notify.js';
 import { MemoryStore, projectKey, TOPIC_TITLE_MAX, TOPIC_BODY_MAX } from './memory.js';
 import { NoteStore, strip, suspicious } from './notes.js';
+import { Learning } from './learn.js';
 import { tr, bindLang, serverLang } from './i18n.js';
 import { Scheduler, cleanSchedule } from './scheduler.js';
 import { alive } from './mission.js';
@@ -424,7 +425,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   // 형식 오류는 notes.js 가 400(이유), 없는 항목·기록은 404, 되돌릴 수 없는 변경은 409 로 던진다
   const noteAgent = (id) => { if (!store.get('agents', id)) throw new HttpError(404, tr('에이전트 없음')); };
   const notesChanged = (id, n) => { bus.emit('notes', { agentId: id, drafts: n.items.filter((x) => x.status === 'draft').length }); return n; };
-  route('GET', '/api/agents/([\\w-]+)/notes', async (req, url, [id]) => { noteAgent(id); return notes.get(id); });
+  const learning = new Learning({ store, notes, orch, dirs, onChange: (id) => bus.emit('notes', { agentId: id, drafts: notes.counts(id).drafts, studying: learning.studying.has(id) }) });
+  // studying: 지금 공부하기(결정 0044)가 도는 중인지(메모리 값, 파일에는 없다)
+  route('GET', '/api/agents/([\\w-]+)/notes', async (req, url, [id]) => { noteAgent(id); return { ...notes.get(id), studying: learning.studying.has(id) }; });
+  // 공부하기(결정 0044): 그 에이전트 자신의 CLI 로 읽기 전용 한 번 실행(호출 1번)해서 출처 붙은 항목 초안을 받는다. 바로 돌려주고 끝나면 'notes' 이벤트로 알린다.
+  // 이미 공부 중이거나 그 공부 세션에서 다른 실행이 돌면 409
+  route('POST', '/api/agents/([\\w-]+)/notes/study', async (req, url, [id]) => { noteAgent(id); return learning.study(id); });
   route('PUT', '/api/agents/([\\w-]+)/notes/role', async (req, url, [id]) => {
     const b = await readJson(req);
     noteAgent(id);
@@ -806,6 +812,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });
   // 바깥 보고는 읽기 전용 검수자만 읽기 켜고 끄기(결정 0039). 같은 규칙(화면의 사용자 요청으로만)
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-guard', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideGuard(id, b); });
+  // 합격 기준 도중에 바꾸기(결정 0014 개정): 화면이 보던 목록(base)과 새 목록. 바로 반영하지 않고 다음 차례 경계부터. 화면의 사용자 요청으로만
+  route('POST', '/api/sessions/([\\w-]+)/mission/criteria', async (req, url, [id]) => { const b = await readJson(req); return orch.editCriteria(id, b); });
   // 완주 보고를 프로젝트 기억에 넣기({ on: true })·빼기({ on: false }). 결정 0025
   route('POST', '/api/sessions/([\\w-]+)/report/([\\w-]+)/memory', async (req, url, [id, mid]) => { const b = await readJson(req); return orch.reportMemory(id, mid, b.on !== false); });
   // 실행 기록 내보내기(결정 0030): 이 세션의 지금 목표 하나(새 목표가 끝난 목표를 덮어써서 지난 목표는 없다). body=1 이면 답·요청 글도.
@@ -1328,9 +1336,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (status === 500) console.error('[오류]', e);
       // extra 에서는 정해 둔 값만 싣는다(목표 카드 대조가 어긋났을 때의 지금 초안 draft, 검수 줄 대조가 어긋났을 때의 지금 검수 줄 review,
       // 조사·회의 먼저가 지금 팀으로 안 될 때의 지금 값 prep, 일 카드를 지금 팀으로 쓸 수 없을 때의 지금 값 work, 그때의 호출 어림 조각 estimate,
-      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032)). error 는 덮이지 않게 맨 뒤에
+      // 교차 검수의 둘째 검수자가 어긋났을 때의 지금 값 cross(결정 0032), 도는 목표의 기준을 바꿀 때 화면이 보던 목록이 어긋났을 때의 지금 목록 criteria(결정 0014 개정)). error 는 덮이지 않게 맨 뒤에
       const pick = (k) => (e.extra?.[k] && typeof e.extra[k] === 'object' ? { [k]: e.extra[k] } : {});
-      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), error: e.message || String(e) });
+      if (!res.headersSent) send(res, status, { ...pick('draft'), ...pick('review'), ...pick('prep'), ...pick('work'), ...pick('estimate'), ...pick('cross'), ...pick('criteria'), error: e.message || String(e) });
       else try { res.end(); } catch { /* 이미 닫힘 */ }
     }
   });

@@ -121,13 +121,16 @@ export function ResearchCard({ m }) {
   </div></div>`;
 }
 
+// 기준 줄의 번호: 기준 id 가 순서 번호(c1, c2, …)와 어긋나면(도중에 빼거나 더함, 결정 0014 개정) 판정·보고와 같은 id(c3)로, 아니면 지금처럼 1. 2.
+const critNo = (list, c, i) => (list.some((x, k) => x.id && x.id !== `c${k + 1}`) ? c.id : i + 1);
+
 // 기준 한 줄: 칩, 기준(사용자 확인), 근거(에이전트가 씀)
 // 교차 검수(결정 0032)의 표시: 한 명만 본 기준, 판정 카드에서 사용자가 정한 것(사유는 사용자 글)
 const PICK = () => ({ fix: t('불합격으로 고치기'), fold: t('합격으로 접기'), hold: t('보류') });
 function CritRow({ c, n }) {
   const [label, cls] = verdictChip(c.status);
   return html`<div class="crit" role="listitem">
-    <div class="crit-head"><span class=${`chip${cls}`}>${label}</span><span>${n ? `${n}. ` : ''}${c.text || c.id}</span>${c.one && html` <span class="chip" title=${t('다른 검수자의 판정을 받지 못한 기준이야.')}>${t('한 명만 봄')}</span>`}${c.user && html` <span class="chip accent">${t('사용자가 정함: {pick}', { pick: PICK()[c.user.pick] || c.user.pick })}</span>`}</div>
+    <div class="crit-head"><span class=${`chip${cls}`}>${label}</span><span>${n ? `${n}. ` : ''}${c.text || c.id}</span>${c.changed && html` <span class="chip accent" title=${t('목표가 도는 중에 사용자가 바꾼 기준이야. 바꾼 뒤의 판정만 셀게.')}>${c.changed === 'added' ? t('사용자가 더함') : t('사용자가 고침')}</span>`}${c.one && html` <span class="chip" title=${t('다른 검수자의 판정을 받지 못한 기준이야.')}>${t('한 명만 봄')}</span>`}${c.user && html` <span class="chip accent">${t('사용자가 정함: {pick}', { pick: PICK()[c.user.pick] || c.user.pick })}</span>`}</div>
     ${c.evidence && html`<div class="small muted crit-ev">${c.evidence} <span class="crit-who">· ${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>`}
     ${c.user?.note && html`<div class="small crit-ev">${t('사유')}: ${c.user.note} <span class="crit-who muted">· ${t('사용자가 씀')}</span></div>`}
   </div>`;
@@ -560,7 +563,9 @@ export function ReportCard({ m }) {
         <div class="small">${raisedWords(t, m.raised)}</div>
         <div class="small muted">${t('카드 기록에서 코드가 모았어(넘기기는 질문 창에서 고른 것).')}</div></div>`}
       <div class="goal-sec"><div class="small muted"><b>${t('기준별 최종 판정')}</b></div>
-        ${crit.length ? html`<div class="crit-table" role="list" aria-label=${t('기준별 최종 판정')}>${crit.map((c, i) => html`<${CritRow} c=${c} n=${i + 1} />`)}</div>` : html`<div class="small muted">${t('없음')}</div>`}</div>
+        ${crit.length ? html`<div class="crit-table" role="list" aria-label=${t('기준별 최종 판정')}>${crit.map((c, i) => html`<${CritRow} c=${c} n=${critNo(crit, c, i)} />`)}</div>` : html`<div class="small muted">${t('없음')}</div>`}
+        ${m.removed?.length > 0 && html`<div class="small muted" style="margin-top:4px"><b>${t('사용자가 뺀 기준')}</b> · ${t('판정에서 빠졌어')}</div>
+          <ul class="small">${m.removed.map((c) => html`<li>${c.id} <span class="chip">${t('사용자가 뺌')}</span> ${c.text}</li>`)}</ul>`}</div>
       ${m.cards?.length > 0 && html`<div class="goal-sec"><div class="small muted"><b>${t('일 카드')}</b> · ${t('카드 {n}장', { n: m.cards.length })}</div>
         <ul class="small report-cards">${cardLines(t, m.cards).map((x) => html`<li>${x}</li>`)}</ul>
         <div class="small muted">${t('카드 기록에서 코드가 모았어(남은 것·막힌 까닭은 카드 담당이 쓴 글).')}</div></div>`}
@@ -1259,6 +1264,74 @@ function CardList({ s, m }) {
   </div>`;
 }
 
+// ── 도는 목표의 합격 기준 바꾸기(결정 0014 개정) ──
+// 더하기·고치기·빼기. 저장해도 지금 차례는 그대로 끝나고 다음 차례부터 새 기준을 쓴다(서버가 대기로 둔다). 화면이 보던 목록(base)을 같이 보내 서버가 대조한다
+const critViewOf = (m) => (m.critEdit?.list || m.criteria || []).map((c) => ({ id: String(c.id ?? ''), text: String(c.text ?? ''), check: String(c.check ?? '') }));
+function CritBox({ s, m }) {
+  const [rows, setRows] = useState(null); // 고치는 중인 목록 [{ id, text, check }](새 기준은 id '')
+  const [base, setBase] = useState(null); // 고치기를 열 때 본 목록
+  const [busy, setBusy] = useState(false);
+  const openBtn = useRef(null);
+  const can = ['active', 'waiting', 'cut'].includes(m.status) && m.confirmedAt > 0 && m.at?.phase !== 'sum';
+  const pend = m.critEdit;
+  const removed = m.removed || [];
+  const open = () => { const b = critViewOf(m); setBase(b); setRows(b.map((c) => ({ ...c }))); };
+  const close = () => { setRows(null); setTimeout(() => openBtn.current?.focus(), 0); };
+  const set = (k, key, v) => setRows(rows.map((r, j) => (j === k ? { ...r, [key]: v } : r)));
+  const filled = rows ? rows.filter((r) => r.text.trim()) : [];
+  const save = async () => {
+    if (busy || !filled.length) return;
+    setBusy(true);
+    try {
+      const r = await post(`/api/sessions/${s.id}/mission/criteria`, { missionId: m.id, base, criteria: filled.map((x) => ({ ...(x.id ? { id: x.id } : {}), text: x.text, check: x.check })) });
+      if (!r?.same) toast(r?.pending ? t('저장했어. 지금 차례는 그대로 끝내고 다음 차례부터 새 기준을 써.') : t('바꾼 것을 되돌렸어. 지금 기준 그대로 가.'));
+      close();
+    } catch (e) {
+      toast(e.message, 'error');
+      // 그사이 기준이 바뀌었으면(409) 지금 목록으로 다시 연다
+      if (e.status === 409 && Array.isArray(e.data?.criteria)) { setBase(e.data.criteria); setRows(e.data.criteria.map((c) => ({ ...c }))); }
+    }
+    setBusy(false);
+  };
+  const onKey = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+  };
+  const left = Math.max(0, (m.calls?.cap ?? 0) - (m.calls?.used ?? 0));
+  return html`<div style="margin-top:6px">
+    ${can && pend && !rows && html`<div class="notice" role="status">
+      <div><b>${t('바꾼 기준 · 다음 차례부터 적용')}</b> <span class="small muted">${t('지금 차례는 그대로 끝나.')}</span></div>
+      <ul class="small">${pend.list.map((c) => html`<li>${c.id}. ${c.text}${c.check ? html` <span class="muted">· ${t('확인 방법')}: ${c.check}</span>` : ''}</li>`)}</ul>
+      ${pend.extra > 0 && html`<div class="small muted">${t('바꾼 기준을 다시 판정하려면 되돌림 한 번(약 {n}번 호출)이 더 들 수 있어. 남은 호출 {left}/{cap}번.', { n: pend.extra, left, cap: m.calls?.cap ?? 0 })}${left < pend.extra ? ` ${t('남은 호출이 모자라면 상한에서 다시 물어.')}` : ''}</div>`}
+    </div>`}
+    ${removed.length > 0 && html`<div class="small muted" style="margin-top:4px"><b>${t('사용자가 뺀 기준')}</b> · ${t('판정에서 빠졌어')}<ul>${removed.map((c) => html`<li>${c.id}. ${c.text}</li>`)}</ul></div>`}
+    ${rows ? html`<div class="goal-edit" role="group" aria-label=${t('합격 기준 바꾸기')}>
+        ${rows.map((r, k) => html`<div class="row" style="gap:6px;align-items:flex-start;flex-wrap:wrap">
+          <span class="chip" style="margin-top:6px">${r.id || t('새 기준')}</span>
+          <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px">
+            <input class="input" value=${r.text} maxlength="300" disabled=${busy} aria-label=${t('기준 {id}', { id: r.id || t('새 기준') })} placeholder=${t('끝난 뒤 확인할 수 있는 문장')}
+              onInput=${(e) => set(k, 'text', e.target.value)} onKeyDown=${onKey} />
+            <input class="input" value=${r.check} maxlength="200" disabled=${busy} aria-label=${t('확인 방법 ({id})', { id: r.id || t('새 기준') })} placeholder=${t('확인 방법 (없으면 비워 둬)')}
+              onInput=${(e) => set(k, 'check', e.target.value)} onKeyDown=${onKey} />
+          </div>
+          <button type="button" class="btn ghost sm" disabled=${busy} aria-label=${t('기준 {id} 빼기', { id: r.id || t('새 기준') })} onClick=${() => setRows(rows.filter((_, j) => j !== k))}>${t('빼기')}</button>
+        </div>`)}
+        <div class="row" style="gap:6px"><button type="button" class="btn sm" disabled=${busy || rows.length >= CRIT_COUNT} onClick=${() => setRows([...rows, { id: '', text: '', check: '' }])}>${t('기준 더하기')}</button>
+          <span class="small muted">${t('기준 {n}개', { n: filled.length })} · ${t('{n}개까지', { n: CRIT_COUNT })}</span></div>
+        <div class="small muted">${t('고친 기준은 이미 통과했어도 다시 판정해. 뺀 기준은 판정에서 빠지고 완주 보고에 "사용자가 뺌"으로 남아. 저장해도 지금 차례는 그대로 끝나고 다음 차례부터 새 기준을 써.')}</div>
+        ${m.reviewerId ? html`<div class="small muted">${t('판정이 끝난 뒤에 고치면 되돌림 한 번과 다시 판정에 호출이 더 들 수 있어. 남은 호출 {left}/{cap}번.', { left, cap: m.calls?.cap ?? 0 })}</div>`
+          : html`<div class="small muted">${t('검수할 다른 팀원이 없어서 바꾼 기준도 판정 없이 끝나.')}</div>`}
+        <div class="hire-acts">
+          <button type="button" class="btn primary sm" disabled=${busy || !filled.length} onClick=${save}>${t('기준 저장')}</button>
+          <button type="button" class="btn sm" disabled=${busy} onClick=${close}>${t('취소')}</button>
+          <span class="small muted">${t('Esc 취소 · Ctrl+Enter 저장')}</span>
+        </div>
+      </div>`
+      : can && html`<button type="button" class="btn sm" ref=${openBtn} onClick=${open} title=${t('도는 중에도 기준을 더하고 고치고 뺄 수 있어. 지금 차례는 그대로 끝나고 다음 차례부터 새 기준을 써.')}>${t('기준 바꾸기')}</button>`}
+  </div>`;
+}
+
 // ── 오른쪽 패널의 진행 기록 탭 ──
 export function MissionLog({ s }) {
   const m = s.mission;
@@ -1292,8 +1365,9 @@ export function MissionLog({ s }) {
       })()}
       ${m.calls && html`<div class="stat"><span>${t('호출')}</span><span>${m.calls.used} / ${m.calls.cap}</span></div>`}
       ${m.criteria?.length > 0 && html`<div style="margin-top:8px" class="crit-table" role="list" aria-label=${t('합격 기준')}>
-        ${m.criteria.map((c, i) => html`<${CritRow} c=${c} n=${i + 1} />`)}
+        ${m.criteria.map((c, i) => html`<${CritRow} c=${c} n=${critNo(m.criteria, c, i)} />`)}
       </div>`}
+      ${m.confirmedAt > 0 && html`<${CritBox} key=${m.id} s=${s} m=${m} />`}
       ${m.mustKeep?.length > 0 && html`<div class="small muted" style="margin-top:6px"><b>${t('바뀌면 안 되는 것')}</b> · ${t('사용자 확인')}<ul>${m.mustKeep.map((x) => html`<li>${x}</li>`)}</ul></div>`}
       ${m.keepBroken?.length > 0 && html`<div class="warnbox" style="margin-top:6px"><b>${t('지키기로 한 것을 어김')}</b><ul class="small">${m.keepBroken.map((x) => html`<li>${x}</li>`)}</ul><span class="small muted">${t('에이전트가 씀 · 사용자 확인 안 함')}</span></div>`}
       ${m.extras?.length > 0 && html`<div class="notice" style="margin-top:6px"><b>${t('남은 일')}</b> <span class="small muted">${t('기준 밖에서 본 문제야. 막지 않아.')} · ${t('에이전트가 씀 · 사용자 확인 안 함')}</span><ul class="small">${m.extras.map((x) => html`<li>${x}</li>`)}</ul></div>`}

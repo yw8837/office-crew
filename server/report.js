@@ -74,7 +74,9 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     // noSum: 진행자 정리 몫(sum, 결정 0025 개정)을 세기 전 버전이 저장한 어림인데 정리 호출이 있었다(실제 호출에는 들고 어림에는 없다)
     estimate: m.estimate ? { min: m.estimate.min, max: m.estimate.max, ...(!('sum' in m.estimate) && answers.sum ? { noSum: true } : {}) } : null,
     answers, answerFails,
-    criteria: (m.criteria || []).map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', evidence: cut(c.evidence, REPORT_EVIDENCE) })),
+    criteria: (m.criteria || []).map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', evidence: cut(c.evidence, REPORT_EVIDENCE), ...(c.changed ? { changed: c.changed } : {}) })),
+    // 목표가 도는 중에 사용자가 뺀 기준(결정 0014 개정): 판정에서 빠졌다. 있을 때만
+    ...(m.removed?.length ? { removed: m.removed.map((c) => ({ id: c.id, text: cut(c.text, 300) })) } : {}),
     user: users.slice(-REPORT_USER), userMore: Math.max(0, users.length - REPORT_USER),
     unverified: {
       unknown: (m.criteria || []).filter((c) => c.status === 'unknown').map((c) => c.id),
@@ -170,7 +172,10 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
     session: { id: s.id, title: body ? s.title || '' : '' },
     goal: {
       id: m.id, status: m.status, goal: m.goal || '', work: m.work || 'stages', createdAt: m.createdAt || 0, confirmedAt: m.confirmedAt || 0, editedByUser: !!m.editedByUser,
-      criteria: (m.criteria || []).map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', evidence: c.evidence || '', ...(c.check ? { check: c.check } : {}) })),
+      criteria: (m.criteria || []).map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', evidence: c.evidence || '', ...(c.check ? { check: c.check } : {}), ...(c.changed ? { changed: c.changed } : {}) })),
+      // 도는 중에 사용자가 뺀 기준과 아직 반영 전인 바꿈(결정 0014 개정). 있을 때만
+      ...(m.removed?.length ? { removed: m.removed.map((c) => ({ id: c.id, text: c.text, status: c.status || 'open', at: c.at || 0 })) } : {}),
+      ...(m.critEdit?.list ? { criteriaPending: m.critEdit.list.map((c) => ({ id: c.id, text: c.text, ...(c.check ? { check: c.check } : {}) })) } : {}),
       outOfScope: [...(m.outOfScope || [])], userDecides: [...(m.userDecides || [])], mustKeep: [...(m.mustKeep || [])],
       lead: who(m.leadId), reviewer: who(m.reviewerId), reviewer2: who(m.cross?.secondId), dropped: [...(m.dropped || [])], prep: m.prep || null, // reviewer2: 교차 검수의 둘째 검수자(결정 0032)
       calls: m.calls || null, estimate: m.estimate || null, round: m.round || 0, returns: m.returns || 0, returnCap: m.returnCap ?? null,
@@ -216,7 +221,8 @@ const endWord = (s) => ({ done: tr('통과로 끝'), accepted: tr('받아들여 
 // REPORT_TEXT_MAX 에서 자르므로 "확인 못 한 것"은 기준별 결과 바로 뒤에 둔다(카드·사용자 줄이 길어도 밀려나지 않게).
 // beforeSum: 진행자 정리(결정 0025 개정)의 입력으로 쓸 때. 호출 수·답 수에 그 정리 호출이 아직 없다고 한 줄 붙인다
 // accepted: 받아들임으로 끝난 목표의 못 채운 기준에 "사용자가 받아들임(다시 하지 말 것)"을 붙인다(스스로 이어 가기의 다음 목표 찾기 입력, 결정 0045)
-export function reportText(r, { missionId = '', beforeSum = false, accepted = false } = {}) {
+// forNext: 그 찾기 입력일 때. 사용자가 도중에 뺀 기준에 "다시 하지 말 것"을 붙인다
+export function reportText(r, { missionId = '', beforeSum = false, accepted = false, forNext = false } = {}) {
   const d = new Date(r.to || Date.now());
   const p = (x) => String(x).padStart(2, '0');
   const time = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -229,7 +235,8 @@ export function reportText(r, { missionId = '', beforeSum = false, accepted = fa
     `${tr('종류별 답 수')}: ${answerRows(tr, a).map(([k, name]) => `${name} ${a[k] || 0}`).join(' · ')}${r.answerFails ? ` ${tr('(오류·중지로 끝난 답 {n}개 포함)', { n: r.answerFails })}` : ''}`,
     ...(beforeSum ? [tr('(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)')] : []),
     `${tr('기준별 결과')}:`,
-    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${accepted && c.status !== 'pass' ? ` · ${tr('사용자가 받아들임(다시 하지 말 것)')}` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
+    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${c.changed === 'added' ? ` (${tr('사용자가 더함')})` : c.changed === 'edited' ? ` (${tr('사용자가 고침')})` : ''}${accepted && c.status !== 'pass' ? ` · ${tr('사용자가 받아들임(다시 하지 말 것)')}` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
+    ...(r.removed || []).map((c) => `- ${c.id} ${forNext ? tr('사용자가 뺌(다시 하지 말 것)') : tr('사용자가 뺌')}: ${cut(c.text, 300)}`), // 도는 중에 사용자가 뺀 기준(결정 0014 개정)
   ];
   const u = unverifiedLines(tr, r);
   if (u.length) lines.push(`${tr('확인 못 한 것')}:`, ...u.map((x) => `- ${x}`));

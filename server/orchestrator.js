@@ -36,6 +36,7 @@ import { crossPlan, mergeReviews, applyPicks, cleanPicks, CROSS_LOG_MAX, CROSS_W
 import { sumPrompt, sumText, sumLead } from './mission.js'; // 진행자 정리(결정 0025 개정)
 import { aheadCards, cardClean } from './mission.js'; // 준비된 카드 미리 시작(결정 0037)
 import { outsideCard, outsideTask, isLocalAnswer, localEvidence } from './mission.js'; // 방의 바깥 에이전트에게 맡긴 카드(결정 0038)
+import { CRIT_COUNT, critView, cleanCritList, critIds, critDiff, critWords, applyCritEdit, critChangePrompt, critMerge } from './mission.js'; // 합격 기준 도중에 바꾸기(결정 0014 개정)
 import { nextSteps, nextDraft, nextHead, nextWarn } from './mission.js'; // 끝난 목표의 다음 일 제안(결정 0042)
 import { FAIL_ASK } from './room.js';
 import { execFile } from 'node:child_process';
@@ -655,6 +656,7 @@ export class Orchestrator {
     const fc = m.forkAt ? s.messages.find((x) => x.id === m.forkAt.msgId && x.kind === 'fork') : null;
     if (fc && ['offer', 'writing', 'open'].includes(fc.status)) { fc.status = 'cancelled'; fc.resolvedAt = Date.now(); this.bus.emit('message', { sessionId: s.id, message: fc }); }
     delete m.forkAt;
+    delete m.critEdit; delete m.critNotice; // 반영 전인 기준 바꿈과 아직 전하지 않은 알림도(버린 목표라 반영할 차례가 없다. 결정 0014 개정)
     delete m.split; // 교차 검수의 판정 카드에서 끊겼으면(결정 0032) 그 카드 값도 지운다(흐름도·내보내기에 대기 중으로 남지 않게)
     this.#outsideCancel(m); // 방에 낸 열린 바깥 과제도 취소한다(결정 0038)
     dropNotes(this.dirs.handoff, s.id, m.id); // 조사 노트 파일(결정 0026)
@@ -756,6 +758,78 @@ export class Orchestrator {
     this.store.saveSessionNow(s);
     this.emitMission(s);
     return { ok: true, outsideGuard: m.outsideGuard };
+  }
+
+  // 합격 기준 도중에 바꾸기(결정 0014 개정 2026-12-09). body: { missionId, base(화면이 보던 목록 [{ id, text, check }]), criteria(새 목록 [{ id?, text, check? }]) }.
+  // 도는 중(active)·대기 중(waiting: 일시정지·판정 뒤 묻기 등)·끊김(cut)인 목표만. 끝난 목표와, 끝 상태가 정해진 뒤의 진행자 정리 중에는 409.
+  // 바로 반영하지 않고 대기(critEdit)로 둔다: 지금 차례는 그대로 끝내고 다음 차례 경계(#critApply)부터 새 기준을 쓴다. 대기 중에 다시 바꾸면 대기 목록을 바꾼다.
+  // 화면이 보던 목록(base)이 지금 목록(대기가 있으면 그것)과 다르면 409 와 지금 목록. 새 목록이 지금 기준과 같아지면 대기를 지운다
+  editCriteria(sessionId, body = {}) {
+    const fail = (status, msg, extra) => Object.assign(new Error(msg), { status, ...(extra ? { extra } : {}) });
+    const s = this.store.getSession(sessionId);
+    if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
+    const m = s.mission;
+    if (!m || m.id !== String(body.missionId || '')) throw fail(409, tr('지금 목표가 아니야. 화면을 새로 보고 다시 해 줘.'));
+    if (!['active', 'waiting', 'cut'].includes(m.status) || !m.confirmedAt) throw fail(409, tr('도는 중이거나 멈춘 목표의 기준만 바꿀 수 있어. 끝난 목표는 못 바꿔.'));
+    const ctx = this.ctx.get(s.id);
+    if ((ctx?.mission === m && ctx.sumEnd) || m.at?.phase === 'sum') throw fail(409, tr('끝 상태가 정해져서(진행자 정리 중) 기준을 바꿀 수 없어.'));
+    if (ctx?.mission === m && ctx.stopped) throw fail(409, tr('목표를 멈추는 중이라 기준을 바꿀 수 없어.'));
+    const view = critView(m);
+    const base = Array.isArray(body.base) ? body.base.map((c) => ({ id: String(c?.id ?? ''), text: String(c?.text ?? ''), check: String(c?.check ?? '') })) : null;
+    if (!base || JSON.stringify(base) !== JSON.stringify(view)) throw fail(409, tr('화면에 보이던 기준과 지금 기준이 달라. 지금 기준을 다시 보여 줄게.'), { criteria: view });
+    const list = cleanCritList(body.criteria, new Set(view.map((c) => c.id)));
+    if (!list) throw fail(400, tr('새 기준 목록(criteria)을 보내 줘.'));
+    if (!list.length) throw fail(400, tr('합격 기준이 하나는 있어야 해.'));
+    if (list.length > CRIT_COUNT) throw fail(400, tr('합격 기준은 {n}개까지야.', { n: CRIT_COUNT }));
+    const next = critIds(m, list);
+    if (JSON.stringify(next) === JSON.stringify(view)) return { ok: true, same: true, criteria: view, pending: !!m.critEdit };
+    const d = critDiff(m.criteria || [], next);
+    if (d.same && !d.order) {
+      delete m.critEdit;
+      userLine(m, 'criteria', tr('사용자가 기준 바꿈을 되돌렸어(지금 기준 그대로 가).'));
+    } else {
+      m.critEdit = { list: next, at: Date.now(), extra: this.#critExtra(s, m, d) };
+      userLine(m, 'criteria', m.status === 'cut' ? tr('사용자가 합격 기준을 바꿨어({what}). 이어서 하면 첫 차례부터 새 기준을 써.', { what: critWords(d) })
+        : tr('사용자가 합격 기준을 바꿨어({what}). 지금 차례는 그대로 끝내고 다음 차례부터 새 기준을 써.', { what: critWords(d) }));
+    }
+    this.store.saveSessionNow(s);
+    this.emitMission(s);
+    return { ok: true, pending: !!m.critEdit, criteria: critView(m), calls: { used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 }, ...(m.critEdit ? { extra: m.critEdit.extra } : {}) };
+  }
+
+  // 바꾼 기준을 다시 판정하는 데 더 들 수 있는 호출(어림): 되돌림 한 번 = 되돌릴 단계의 사람 수(회의 단계면 진행자 한 명, 모르면 1) + 기준 판정(교차 검수면 2).
+  // 더하거나 고친 기준이 없으면(빼기·순서만) 다시 판정할 것이 없어 0. 검수자가 없으면 0(판정하지 않는다). 도는 실행이 없으면(끊긴 목표) 마지막 일 실행의 단계표로
+  #critExtra(s, m, d) {
+    if (!m.reviewerId || !(d?.added?.length || d?.edited?.length)) return 0;
+    const ctx = this.ctx.get(s.id);
+    const live = ctx?.mission === m;
+    const stages = live ? ctx.run.stages : s.runs.findLast((r) => r.mission === 'work' && r.missionId === m.id)?.stages || [];
+    const rv = stages.findIndex((st) => st.mission === 'review');
+    const end = rv >= 0 ? rv : stages.length;
+    let i = live && ctx.returnStage >= 0 && ctx.returnStage < end ? ctx.returnStage : end - 1;
+    while (i > 0 && stages[i]?.raised) i--;
+    const back = stages[i]?.meeting ? 1 : Math.max(1, (stages[i]?.agentIds || []).filter((id) => !String(id).startsWith('room:')).length);
+    return back + (m.cross?.on ? 2 : 1);
+  }
+
+  // 대기 중인 기준 바꿈을 반영한다(다음 차례 경계: 준비 대목·계획·일 단계·기준 판정을 시작하기 직전, 판정 뒤 다음 일을 정하기 직전, 묻는 창의 답 뒤).
+  // 다음 프롬프트의 확정 블록(ctx.goalCard)을 새 기준으로 바꾸고, 바꾼 것 알림을 목표에 적어 둔다(m.critNotice: 아직 어느 프롬프트에도 안 들어간 알림. 앱을 다시 켜도 남는다).
+  // 경계마다 앞 단계 실행에 붙였던 알림(ctx.critNotice)은 비운다: 같은 단계를 다시 돌아도(되돌림) 알림이 또 들어가지 않는다
+  #critApply(ctx) {
+    ctx.critNotice = null;
+    const m = ctx.mission;
+    if (!m?.critEdit || ctx.s.mission !== m || ctx.missionTurn !== 'work') return;
+    const d = applyCritEdit(m);
+    if (!d) return;
+    ctx.goalCard = this.#cardOfMission(m);
+    if (!d.same) m.critNotice = { d: critMerge(m.critNotice?.d || null, d), at: Date.now() };
+    const left = Math.max(0, (m.calls?.cap ?? 0) - (m.calls?.used ?? 0));
+    const words = { what: critWords(d), left, cap: m.calls?.cap ?? 0 };
+    logLine(m, 'criteria', d.same ? tr('바꾼 기준 순서를 이 차례부터 써.')
+      : d.added.length || d.edited.length ? tr('바꾼 합격 기준을 이 차례부터 써({what}). 고친 기준·더한 기준은 다시 판정해. 남은 호출 {left}/{cap}번.', words)
+        : tr('바꾼 합격 기준을 이 차례부터 써({what}). 남은 호출 {left}/{cap}번.', words));
+    this.emitMission(ctx.s);
+    this.store.saveSessionNow(ctx.s);
   }
 
   // 담당을 바꾼 뒤 계획 카드의 남은 호출 어림을 다시 적는다: 아직 시작하지 않은 카드만 세고(바깥 카드는 세지 않는다), 지금까지 쓴 호출·상한은 지금 값으로(결정 0038)
@@ -999,6 +1073,12 @@ export class Orchestrator {
       }
       const left = (m.notes || []).filter((n) => !n.used).length;
       if (left) logLine(m, 'note', tr('반영하지 못한 추가 지시가 {n}개 있어.', { n: left }));
+      // 다음 차례 경계가 오기 전에 끝났으면(그만·오류·진행자 정리 중) 바꾼 기준은 반영하지 않는다(판정한 기준 그대로 보고에 남는다. 결정 0014 개정)
+      if (m.critEdit) {
+        logLine(m, 'criteria', tr('다음 차례가 오기 전에 목표가 끝나서 바꾼 기준은 반영하지 못했어({what}).', { what: critWords(critDiff(m.criteria || [], m.critEdit.list || [])) }));
+        delete m.critEdit;
+      }
+      delete m.critNotice; // 끝난 목표에는 전할 다음 차례가 없다
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
       this.#outsideCancel(m); // 방에 낸 열린 바깥 과제는 취소한다(결정 0038. 앱을 끄는 중이면 위에서 돌아가서 취소하지 않는다)
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
@@ -1651,6 +1731,8 @@ export class Orchestrator {
         }
         skipCheck = false;
         if (ctx.stopped) break;
+        // 차례 경계(결정 0014 개정): 판정 차례 동안 사용자가 바꾼 기준을 다음 일을 정하기 전에 반영한다(고친·더한 기준은 아직 판정 전이라 통과로 끝나지 않는다)
+        this.#critApply(ctx);
         const at = rv >= 0 ? rv : end - 1;
         const notes = (m.notes || []).filter((n) => !n.used).length;
         // 되돌릴 물결(과 뒤에 미룬 카드 단계)이 방의 바깥 카드만이면(결정 0038) 저절로 되돌리지 않는다: 되돌려도 바깥 카드는 같은 보고를 다시 써서 같은 판정을 되풀이한다.
@@ -1664,19 +1746,22 @@ export class Orchestrator {
         let renew = false;
         if (notes) {
           const d = await this.#missionAsk(ctx, 'notes', at, true, rv >= 0);
-          if (d === 'stop') break;
+          if (d === 'stop') break; // 그만이면 반영하지 않는다(#missionEnd 가 반영 못 한 바꿈을 한 줄 남긴다)
+          this.#critApply(ctx); // 묻는 동안 바꾼 기준(받아들이기의 끝 상태도 새 기준으로 정한다)
           if (d === 'accept') { close(); break; }
           m.returnCap = m.returns + 1; // 한 번 더 = 되돌림 한 번(그 뒤에 또 불합격이면 자동으로 돌지 않고 묻는다)
           back = true;
         } else if (allPass(m) && !ctx.asks.size && !m.keepBroken?.length) {
           ctx.missionEnd = 'done';
           break;
-        } else if (tally(m).fail && m.returns < m.returnCap && !m.keepBroken?.length && !m.noProgress && !outsideOnly) back = true; // 바뀌면 안 되는 것을 어겼거나 진전이 없으면(결정 0028) 저절로 되돌리지 않고 묻는다
+        } else if ((tally(m).fail || (rv >= 0 && tally(m).open)) && m.returns < m.returnCap && !m.keepBroken?.length && !m.noProgress && !outsideOnly) back = true; // 바뀌면 안 되는 것을 어겼거나 진전이 없으면(결정 0028) 저절로 되돌리지 않고 묻는다. 판정 전(open)인 기준은 사용자가 판정 뒤에 고치거나 더한 기준(결정 0014 개정)
         else {
-          // 교차 검수를 켠 목표(결정 0032): 되돌릴 기준이 없으면(남은 기준을 판정 카드에서 보류했다) "한 번 더"를 내지 않는다(고칠 것 없이 일 단계만 다시 돈다). 끈 목표는 지금 그대로
-          const noReturn = !!m.cross && !returnItems(m).length;
+          // 교차 검수를 켠 목표(결정 0032): 되돌릴 기준이 없으면(남은 기준을 판정 카드에서 보류했다) "한 번 더"를 내지 않는다(고칠 것 없이 일 단계만 다시 돈다). 끈 목표는 지금 그대로.
+          // 사용자가 고치거나 더해 아직 판정 전인 기준(open)이 있으면 되돌릴 게 있다(결정 0014 개정)
+          const noReturn = !!m.cross && !returnItems(m).length && !tally(m).open;
           const d = await this.#missionAsk(ctx, 'verdict', at, rv >= 0 && !noReturn, rv >= 0, noReturn, outsideOnly);
-          if (d === 'stop') break;
+          if (d === 'stop') break; // 그만이면 반영하지 않는다
+          this.#critApply(ctx); // 묻는 동안 바꾼 기준(받아들이기의 끝 상태도 새 기준으로 정한다)
           if (d === 'accept') { close(); break; }
           m.returnCap = m.returns + 1; // 한 번 더 = 되돌림 한 번(그 뒤에 또 불합격이면 자동으로 돌지 않고 묻는다)
           back = true;
@@ -1687,12 +1772,16 @@ export class Orchestrator {
         if (renew) for (let j = i; j < end && (j === i || run.stages[j]?.raised); j++) for (const c of (m.cards || []).filter((x) => (run.stages[j].cardIds || []).includes(x.id) && outsideCard(x) && x.outside)) c.outside.renew = true;
         m.returns++;
         const k = returnItems(m).length;
-        logLine(m, 'return', k ? tr('되돌림 {n}번째: "{label}" 단계가 걸린 기준 {k}개를 고쳐.', { n: m.returns, label: run.stages[i].label, k }) : tr('되돌림 {n}번째: "{label}" 단계를 추가 지시와 함께 다시 해.', { n: m.returns, label: run.stages[i].label }));
+        const fresh = tally(m).open; // 사용자가 판정 뒤에 고치거나 더해 아직 판정 전인 기준(결정 0014 개정)
+        logLine(m, 'return', k ? tr('되돌림 {n}번째: "{label}" 단계가 걸린 기준 {k}개를 고쳐.', { n: m.returns, label: run.stages[i].label, k })
+          : fresh ? tr('되돌림 {n}번째: "{label}" 단계가 사용자가 바꾼 기준 {k}개를 채우게 다시 해.', { n: m.returns, label: run.stages[i].label, k: fresh })
+            : tr('되돌림 {n}번째: "{label}" 단계를 추가 지시와 함께 다시 해.', { n: m.returns, label: run.stages[i].label }));
         // 되돌린 단계 뒤의 남은 단계(남긴 검수 단계 등)는 다시 돌지 않는다: 다음 검수 자료에서 그 단계의 옛 답은 뺀다(#reviewStage)
         const after = run.stages.slice(i + 1, end).map((x) => x.label);
         if (after.length) logLine(m, 'return', tr('뒤의 "{labels}" 단계는 다시 돌지 않아서, 다음 검수에는 그 단계의 옛 답을 넣지 않아.', { labels: after.join('", "') }));
         this.#missionAt(ctx, { stageIndex: i, phase: 'work', back: true }); // 되돌림 단계를 시작하기 전(일시정지·상한 앞)에 끊겨도 이 되돌림부터 이어 간다
       }
+      this.#critApply(ctx); // 이어서 한 되돌림도 걸린 기준 목록을 만들기 전에 대기 중인 기준 바꿈을 반영한다(결정 0014 개정)
       const items = returnItems(m);
       ctx.returnedAt = i;
       this.emitMission(s);
@@ -1790,6 +1879,7 @@ export class Orchestrator {
         const d = await this.#hold(ctx, 'paused', { reason: 'pause', stageIndex: i });
         if (d.action === 'stop' || ctx.stopped) { ctx.stopped = true; return; }
       }
+      this.#critApply(ctx); // 차례 경계(결정 0014 개정)
       if (kind === 'scan') await this.#scanStage(ctx, i);
       else if (kind === 'questions') await this.#questionsStage(ctx, i);
       else if (kind === 'research') await this.#researchStage(ctx, i);
@@ -2081,6 +2171,7 @@ export class Orchestrator {
       const d = await this.#hold(ctx, 'paused', { reason: 'pause', stageIndex: i });
       if (d.action === 'stop' || ctx.stopped) { ctx.stopped = true; return; }
     }
+    this.#critApply(ctx); // 차례 경계(결정 0014 개정)
     if (!(await this.#capCheck(ctx, i, 1, 'plan'))) return;
     if (!(await this.#limitCheck(ctx, i, [st.agentIds[0]], { phase: 'plan' }))) return; // 구독 한도 상한(결정 0026)
     const lead = st.agentIds[0];
@@ -3057,6 +3148,7 @@ export class Orchestrator {
       const d = await this.#hold(ctx, 'paused', { reason: 'pause', stageIndex: i });
       if (d.action === 'stop' || ctx.stopped) { ctx.stopped = true; return; }
     }
+    this.#critApply(ctx); // 차례 경계: 사용자가 바꾼 합격 기준을 이 단계부터(결정 0014 개정)
     const st = run.stages[i];
     let ids = back && st.meeting ? [st.agentIds.includes(String(m.leadId)) ? String(m.leadId) : st.agentIds[0]] : null;
     let first = resume;
@@ -3525,6 +3617,7 @@ export class Orchestrator {
       const d = await this.#hold(ctx, 'paused', { reason: 'pause', stageIndex: i });
       if (d.action === 'stop' || ctx.stopped) { ctx.stopped = true; return; }
     }
+    this.#critApply(ctx); // 차례 경계: 사용자가 바꾼 합격 기준으로 판정한다(결정 0014 개정)
     if (!(await this.#capCheck(ctx, i, 1, 'review'))) return;
     if (!(await this.#limitCheck(ctx, i, [rid], { phase: 'review' }))) return; // 구독 한도 상한(결정 0026)
     const round = (m.round || 0) + 1; // 끊긴 검수를 이어서 하면 그 회차를 다시 센다(round 는 끝난 검수만 센 값)
@@ -6606,6 +6699,17 @@ ${lead.reply}`;
     // 목표 실행: 사용자가 확인한 목표와 합격 기준을 이 단계 지시의 맨 앞에 준다(사용자가 고른 값이라 표식으로 감싸지 않는다. 결정 0014).
     // 이어 갈 대화가 없는 에이전트에게 붙이는 [이전 대화]·인수인계 메모·프로젝트 기억은 이 글 앞에 붙는다(#withHistory·#withMissed·#recall)
     if (ctx.goalCard) parts.push(this.#goalCardPrompt(ctx.goalCard));
+    // 사용자가 목표가 도는 중에 바꾼 합격 기준(결정 0014 개정): 반영한 뒤 처음 프롬프트를 만드는 단계의 이번 실행에만 바뀐 것을 표식 안에 알린다(준비 대목은 빼고).
+    // 목표에 적어 둔 알림(m.critNotice)은 처음 넣을 때 지우고 이 단계 실행(ctx.critNotice)으로 옮긴다. 같은 단계의 사람들·다시 만드는 프롬프트는 같은 글(같은 표식). 다음 차례 경계(#critApply)에서 비운다
+    if (ctx.goalCard && !isPrep(st)) {
+      const m = ctx.mission;
+      if (m?.critNotice?.d && ctx.critNotice?.stage !== i) {
+        ctx.critNotice = { stage: i, text: critChangePrompt(m.critNotice.d) };
+        delete m.critNotice;
+        this.store.saveSessionNow(ctx.s);
+      }
+      if (ctx.critNotice?.stage === i) parts.push(ctx.critNotice.text);
+    }
     if (multi) {
       parts.push(tr('[팀 작업] {team} — 전체 {total}단계 중 {n}단계 "{label}"를 네가 맡았어.', { team: team?.name || tr('팀'), total: run.stages.length, n: i + 1, label: st.label }));
       parts.push(`${tr('흐름:')} ${run.stages.map((x, k) => `${k + 1}.${x.label}(${x.agentIds.map(name).join('+')})${k === i ? ` ← ${tr('지금')}` : ''}`).join(' → ')}`);
@@ -6749,7 +6853,7 @@ ${lead.reply}`;
     const out = [
       tr('[확정된 목표와 합격 기준 (사용자가 확인함. 바꾸지 마)]'),
       `${tr('목표')}: ${wide(card.goal)}`,
-      `${tr('합격 기준')}:\n${card.criteria.map((c, k) => `${k + 1}. ${wide(c)}${checks[k] ? `\n   ${tr('확인 방법')}: ${wide(checks[k])}` : ''}`).join('\n')}`,
+      `${tr('합격 기준')}:\n${card.criteria.map((c, k) => `${card.ids?.[k] || k + 1}. ${wide(c)}${checks[k] ? `\n   ${tr('확인 방법')}: ${wide(checks[k])}` : ''}`).join('\n')}`,
       card.outOfScope.length ? `${tr('범위 밖')}:\n${card.outOfScope.map((x) => `- ${wide(x)}`).join('\n')}` : `${tr('범위 밖')}: ${tr('없음')}`,
       keep.length ? `${tr('바뀌면 안 되는 것')}:\n${keep.map((x) => `- ${wide(x)}`).join('\n')}` : '',
       tr('이 목표와 기준을 채우는 쪽으로 네 단계를 해. 기준을 바꾸거나 범위 밖의 일을 하지 마.'),
@@ -6760,7 +6864,10 @@ ${lead.reply}`;
   // 확정한 카드(프롬프트의 확정 블록에 쓰는 값): 목표·기준·범위 밖, 기준마다 확인 방법, 바뀌면 안 되는 것
   #cardOfMission(m) {
     const checks = (m.criteria || []).map((c) => c.check || '');
-    return { goal: m.goal, criteria: (m.criteria || []).map((c) => c.text), outOfScope: [...(m.outOfScope || [])], ...(checks.some(Boolean) ? { checks } : {}), ...(m.mustKeep?.length ? { keep: [...m.mustKeep] } : {}) };
+    // 기준 id 가 순서 번호와 어긋나면(사용자가 도중에 빼거나 더함, 결정 0014 개정) 블록에 id 를 쓴다(판정·알림의 c3 과 같은 이름으로). 어긋나지 않으면 지금처럼 1. 2.
+    const ids = (m.criteria || []).map((c) => String(c.id || ''));
+    const named = ids.some((id, k) => id !== `c${k + 1}`);
+    return { goal: m.goal, criteria: (m.criteria || []).map((c) => c.text), outOfScope: [...(m.outOfScope || [])], ...(checks.some(Boolean) ? { checks } : {}), ...(m.mustKeep?.length ? { keep: [...m.mustKeep] } : {}), ...(named ? { ids } : {}) };
   }
 
   // 목표 차례에 진행자에게 붙이는 지시: 아직 일하지 말고 요청을 목표 카드로 정리해 블록 하나로(못 읽어서 다시 요청할 땐 그 말을 앞에)

@@ -3742,6 +3742,7 @@ export default {
   "다음 목표 찾기: 못 채운 것이 없어서 {name}이(가) 읽기 전용으로 한 번 다음 목표 후보를 내.": "Find next goal: nothing was left unmet, so {name} gives one next-goal candidate in a read-only run.",
   "다음 목표 찾기가 오류·건너뜀·중지로 끝났어.": "Finding the next goal ended with an error, skip or stop.",
   "다음 목표 찾기 답에서 블록을 읽지 못했어(형식이 틀림).": "Couldn't read the block in the next-goal answer (wrong format).",
+  "사용자가 빼거나 고친 기준과 같은 남은 일 {n}개는 다음 목표로 잡지 않아.": "{n} leftover item(s) match criteria the user removed or changed, so the next goal leaves them out.",
   "다음 목표 찾기 답에 지시처럼 보이는 글이 있어.": "The next-goal answer has text that looks like an instruction.",
   "진행자가 이어서 할 일이 없다고 했어.": "The chair said there's nothing more to do.",
   "진행자가 다음 목표 후보를 냈어(기준 {n}개).": "The chair gave a next-goal candidate ({n} criteria).",

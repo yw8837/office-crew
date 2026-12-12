@@ -391,7 +391,7 @@ function OwnerPicker({ s, c, localLead = false, at = 'plan' }) {
   const autoNow = touched ? auto : m.outsideAuto === true;
   const guardNow = guardTouched ? guard : m.outsideGuard === true;
   const people = cardPeople(s).filter((a) => String(a.id) !== String(c.ownerId));
-  const whoNow = who || (people[0] ? String(people[0].id) : 'room');
+  const whoNow = who || (c.outside || !people[0] ? 'room' : String(people[0].id)); // 바깥 카드면 지금 참가자부터
   const toRoom = whoNow === 'room';
   useEffect(() => {
     if (!open) return;
@@ -488,7 +488,7 @@ function RolesTable({ s, edit = false }) {
         <td>${c.outside ? t('바깥: {name}', { name: c.outside.name }) : a?.name || ''}
           ${edit && html`<${FitWarn} c=${c} now=${c} />`}${edit && ownerEditable(s, c) && html`<div><${OwnerPicker} s=${s} c=${c} localLead=${localLead} at="roles" /></div>`}</td>
         <td>${l ? html`<div>${l.layer.name}${l.guess ? html` <span class="muted">(${t('추정')})</span>` : ''}</div>` : ''}${a ? (a.routing === 'auto' ? t('자동 라우팅') : html`<${ProviderChip} id=${a.provider} /> <span class="muted">${a.model || ''}</span>`) : ''}</td>
-        <td>${c.planOwner ? t('사용자가 바꿈') : c.why || ''}</td>
+        <td>${c.planOwner ? t('사용자가 바꿈') : c.outside || c.raised?.length ? '' : c.why || ''}</td>
         <td>${(c.files || []).join(', ')}</td>
       </tr>`;
     })}</tbody>

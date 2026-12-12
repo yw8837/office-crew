@@ -264,8 +264,9 @@ test('6. 확인 카드를 만든 사람과 같은 회사 AI 에게 맡기면 알
   assert.ok(h.S(sid).mission.log.some((l) => l.text === b.json.notes[0]), '진행 기록에도');
   const why = card('k1').why;
   assert.ok(why);
-  await owner(h, sid, 'k1', x.B2.id);
+  const c = await owner(h, sid, 'k1', x.B2.id);
   assert.equal(card('k1').why, undefined);
+  assert.deepEqual(c.json.notes, ['k2: 같은빌드2이(가) 만든 것을 같은 회사 AI인 같은빌드2이(가) 확인하게 돼. 막지는 않아.'], '만드는 카드를 확인 담당과 같은 회사 AI 로 바꿔도 알린다');
   await owner(h, sid, 'k1', x.R.id);
   assert.equal(card('k1').why, why);
   await ctl(h, sid, 'stop');
@@ -387,4 +388,80 @@ test('10. 스스로 이어 가기(결정 0045)로 시작한 목표는 계획 보
   assert.ok(!m.log.some((l) => l.text.includes('담당을 봐 달라고') || l.text.includes('계획 보고 시작')), '이어 간 목표에서는 묻지 않는다');
   const card = h.S(sid).messages.find((c) => c.id === m.cardMsgId);
   assert.deepEqual([card.autoStarted, card.planReviewChosen], [{ n: 1, max: 1 }, undefined]);
+});
+
+test('11. 방에 맡긴 카드를 원래 담당에게 되돌릴 때도 같은 물결 검사: 원래 담당이 그 물결의 다른 카드를 맡았으면 409. 방에 맡기면 옛 이유를 지우고 되돌리면 되살린다', async () => {
+  await app();
+  const h = main();
+  const x = await team('되돌');
+  const sid = await goal(h, x.tm.id, 'PLANCHAIN PLANWHY');
+  await waitRoles(h, sid);
+  const room = (await t.api('POST', '/api/rooms', { name: '되돌방' })).json;
+  const who = (await t.api('POST', `/api/rooms/${room.id}/members`, { name: '되돌바깥' })).json;
+  const card = (id) => h.S(sid).mission.cards.find((c) => c.id === id);
+  const why = card('k1').why;
+  assert.ok(why, '진행자가 쓴 이유');
+  assert.equal((await owner(h, sid, 'k1', { roomId: room.id, memberId: who.id })).status, 200);
+  assert.equal(card('k1').why, undefined, '방에 맡기면 진행자의 옛 이유는 지운다');
+  assert.equal((await owner(h, sid, 'k2', x.R.id)).status, 200, 'k1 이 방에 있으니 R 은 이 물결에 카드가 없다');
+  const r = await owner(h, sid, 'k1', null);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  assert.match(r.json.error, /이미 카드를 하나/);
+  assert.deepEqual([card('k1').ownerId, card('k1').outside?.memberId, card('k2').ownerId], [`room:${who.id}`, who.id, x.R.id], '거절하면 그대로');
+  assert.equal((await owner(h, sid, 'k2', x.B1.id)).status, 200);
+  assert.equal((await owner(h, sid, 'k1', null)).status, 200);
+  assert.deepEqual([card('k1').ownerId, card('k1').outside, card('k1').why, card('k1').planOwner], [x.R.id, undefined, why, undefined], '계획 때 담당으로 돌아오면 이유도 돌아온다');
+  await ctl(h, sid, 'stop');
+  await done(h, sid);
+});
+
+test('12. 클라우드 AI로 하는 목표에서는 내 PC 모델 팀원에게 카드를 못 넘긴다(결정 0007). 내 PC 모델만 받은 목표면 넘길 수 있다', async () => {
+  await app();
+  const h = main();
+  const x = await team('클라', { extra: [['로컬', '빌드']] });
+  const [lo] = x.more;
+  const sid = await goal(h, x.tm.id, 'PLANCHAIN');
+  await waitRoles(h, sid);
+  // 섞인 팀은 목표 모드를 못 켜므로, 목표를 연 뒤 팀원이 내 PC 모델로 바뀐 경우로 만든다
+  Object.assign(t.app.store.get('agents', lo.id), { provider: 'local', model: 'local-model' });
+  const r = await owner(h, sid, 'k3', lo.id);
+  assert.equal(r.status, 400, JSON.stringify(r.json));
+  assert.match(r.json.error, /클라우드 AI로 하는 목표라 내 PC 모델인/);
+  assert.equal(h.S(sid).mission.cards.find((c) => c.id === 'k3').ownerId, x.B2.id);
+  const req = h.S(sid).messages.find((m) => m.id === h.S(sid).mission.requestMsgId);
+  req.local = true;
+  const ok = await owner(h, sid, 'k3', lo.id);
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  delete req.local;
+  await ctl(h, sid, 'stop');
+  await done(h, sid);
+});
+
+test('13. 1단계 물결이 구독 한도 상한 질문으로 서 있으면(시작한 물결) 그 카드의 담당은 못 바꾼다', async () => {
+  await app();
+  const h = main();
+  const x = await team('상한', { b2: { provider: 'codex', model: 'gpt-5.6-luna' } });
+  const sid = await goal(h, x.tm.id, 'PLANCHAIN');
+  await waitRoles(h, sid);
+  t.app.store.usage.limits = { claude: { windows: { five_hour: { pct: 92, resetsAt: Math.floor(Date.now() / 1000) + 3600 } }, observedAt: Date.now() } };
+  assert.equal((await ctl(h, sid, 'more')).status, 200);
+  await t.waitFor(() => holdOf(h, sid)?.reason === 'limitcap', 30000, '한도 상한 질문');
+  const run = h.S(sid).runs.at(-1);
+  const k = run.stages.findIndex((st) => st.mission === 'cards');
+  assert.deepEqual([run.hold.stageIndex, run.stageIndex, h.S(sid).mission.cards.find((c) => c.id === 'k1').status], [k, k, 'waiting'], '첫 카드 물결 앞, 카드는 아직 안 돎');
+  const r = await owner(h, sid, 'k1', x.B2.id);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  assert.match(r.json.error, /물결이 이미 시작해서/);
+  await ctl(h, sid, 'stop');
+  await done(h, sid);
+});
+
+test('14. 화면(정적): 목표 카드의 두 시작 단추가 계획 보고 시작을 보내고, 담당 바꾸기에서 원래 담당을 고르면 to: null 을 보낸다', () => {
+  const src = fs.readFileSync(new URL('../public/js/views/mission.js', import.meta.url), 'utf8');
+  assert.match(src, /const seeFirst = work === 'cards' && planReview \? \{ planReview: true \} : \{\};/);
+  const sends = src.split('\n').filter((l) => /send\('confirm', \{ missionId: m\.missionId, expected: v,/.test(l));
+  assert.equal(sends.length, 2, '이대로 시작·이 내용으로 시작');
+  assert.ok(sends.every((l) => l.includes('...seeFirst')), sends.join('\n'));
+  assert.match(src, /to: toRoom \? \{ roomId, memberId: pick \} : whoNow === c\.outside\?\.from \? null : whoNow/);
+  assert.match(src, /String\(a\.id\) === c\.outside\?\.from \? t\('원래 담당: \{name\}'/, '원래 담당 줄의 값은 원래 담당 id');
 });

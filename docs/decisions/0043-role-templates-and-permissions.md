@@ -8,6 +8,10 @@
 
 The role kinds of this table (plus `general` for roles with no template) are what a layer in the layer table covers. Auto routing now finds an agent's layer by its saved layer or by its role kind, and uses that layer's model before the old name-based guess. The templates themselves (permission, skills, cards) are unchanged, and a layer never changes a permission.
 
+## Revision (2026-12-11, with [0047](0047-roles-on-a-goal.md))
+
+The card kinds a role template takes are also written in the plan prompt's roster as advice, and when the user hands a task card to another member the app says (and doesn't block) when that member's template doesn't usually take that card kind.
+
 ## Context
 
 People want "one agent, one permission": a researcher, a planner, a marketer, each with a clear set of what it may do. Before this, the pieces were scattered. The new-agent screen gave a research role the research skills and "Auto decide" (a narrow word check in `server/routing.js`), the server gave the same defaults to agents made through the API, the role kind used by routing lived in two copies (server and the skill picker, already drifting apart), and goal mode let the lead give any card to anyone with nothing to say when a read-only planner got a card that changes files.

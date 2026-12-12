@@ -4055,6 +4055,7 @@ export default {
   "{name}에게는 지금 못 맡겨: {why}.": "Can't hand this to {name} now: {why}.",
   "{name}은(는) 읽기 전용인데 그 AI에는 앱이 읽기 전용을 걸 수 없어서 못 맡겨.": "{name} is read-only, but the app can't enforce read-only on that AI, so it can't take the card.",
   "내 PC 모델로만 하는 목표라 {name}에게는 못 맡겨.": "This goal runs only on models on your PC, so {name} can't take the card.",
+  "클라우드 AI로 하는 목표라 내 PC 모델인 {name}에게는 못 맡겨.": "This goal uses cloud AIs, so {name}, a model on your PC, can't take the card.",
   "{id}의 담당을 {from}에서 {to}(으)로 바꿨어.": "Changed the owner of {id} from {from} to {to}.",
   "{id}: {names}이(가) 만든 것을 같은 회사 AI인 {name}이(가) 확인하게 돼. 막지는 않아.": "{id}: {name} will check work made by {names}, which runs on the same company's AI. Not blocked.",
   "계획이 나왔어. 첫 카드를 시작하기 전에 담당을 봐 달라고 물어봤어.": "The plan is ready. Asked you to check the owners before the first card starts.",

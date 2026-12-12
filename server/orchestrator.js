@@ -749,8 +749,14 @@ export class Orchestrator {
     if (to === null || to === undefined) {
       if (!c.outside) throw fail(400, tr('이미 팀원이 맡은 카드야.'));
       if (c.outside.taskId) throw fail(409, tr('이미 방에 과제를 보낸 카드라 되돌릴 수 없어.'));
-      c.ownerId = String(c.outside.from);
+      const back = String(c.outside.from);
+      // 원래 담당이 그사이 같은 물결의 다른 카드를 맡았으면 되돌리지 않는다(한 사람이 한 물결에 두 장이면 한 장은 돌지 않는다. 결정 0047)
+      if ((run.stages[k].cardIds || []).some((id) => id !== c.id && m.cards.find((x) => x.id === id)?.ownerId === back)) throw fail(409, tr('같은 물결에서 {name}은(는) 이미 카드를 하나 맡았어.', { name: this.store.get('agents', back)?.name || back }));
+      c.ownerId = back;
       delete c.outside;
+      if (c.planOwner === back) delete c.planOwner;
+      const planned = c.planOwner ? null : s.messages.find((x) => x.id === m.planMsgId)?.cards?.find((x) => x.id === c.id);
+      if (planned?.why && planned.ownerId === back) c.why = planned.why;
       line = tr('{id}의 담당을 원래대로 {name}에게 되돌렸어.', { id: c.id, name: this.store.get('agents', c.ownerId)?.name || c.ownerId });
       if (!(m.cards || []).some(outsideCard)) delete m.room;
     } else if (typeof to === 'string') {
@@ -765,6 +771,8 @@ export class Orchestrator {
       if (away) throw fail(400, tr('{name}에게는 지금 못 맡겨: {why}.', { name: who.name, why: away }));
       if (a.routing !== 'auto' && a.permission === 'plan' && !safeWriter(PROVIDERS[a.provider]?.caps)) throw fail(400, tr('{name}은(는) 읽기 전용인데 그 AI에는 앱이 읽기 전용을 걸 수 없어서 못 맡겨.', { name: who.name }));
       if (this.#goalLocal(s) && (a.routing === 'auto' || a.provider !== 'local')) throw fail(400, tr('내 PC 모델로만 하는 목표라 {name}에게는 못 맡겨.', { name: who.name }));
+      // 클라우드 목표에서 내 PC 모델에게 맡기면 그 답이 뒤 카드·검수(클라우드 AI)에게 가지 않는다(결정 0007)
+      if (!this.#goalLocal(s) && a.routing !== 'auto' && a.provider === 'local') throw fail(400, tr('클라우드 AI로 하는 목표라 내 PC 모델인 {name}에게는 못 맡겨.', { name: who.name }));
       const from = c.outside ? c.outside.name : this.store.get('agents', c.ownerId)?.name || c.ownerId;
       c.planOwner ??= String(c.outside?.from ?? c.ownerId); // 물결은 계획 때 담당으로 나눈 그대로 둔다(planWaves)
       delete c.outside;
@@ -779,6 +787,9 @@ export class Orchestrator {
       fit = cardFit(a, c.kind);
       const same = sameAiMakers(c, m.cards, (id) => this.store.get('agents', id));
       if (same.length) notes.push(tr('{id}: {names}이(가) 만든 것을 같은 회사 AI인 {name}이(가) 확인하게 돼. 막지는 않아.', { id: c.id, names: same.join(', '), name: who.name }));
+      for (const x of ['write', 'build'].includes(c.kind) ? m.cards.filter((y) => y !== c && sameAiMakers(y, m.cards, (id) => this.store.get('agents', id)).includes(who.name)) : []) {
+        notes.push(tr('{id}: {names}이(가) 만든 것을 같은 회사 AI인 {name}이(가) 확인하게 돼. 막지는 않아.', { id: x.id, names: who.name, name: this.store.get('agents', x.ownerId)?.name || x.ownerId }));
+      }
     } else {
       const roomId = String(to?.roomId || '');
       const memberId = String(to?.memberId || '');
@@ -792,6 +803,7 @@ export class Orchestrator {
       const from = c.outside ? c.outside.from : c.ownerId;
       if (c.outside?.taskId) throw fail(409, tr('이미 방에 과제를 보낸 카드야. 다른 참가자에게는 방 화면에서 다시 맡겨 줘.'));
       c.ownerId = owner;
+      delete c.why;
       c.outside = { memberId: mem.id, name: mem.name, taskId: null, no: null, attempt: 0, state: 'new', report: null, ask: false, quietFrom: null, from: String(from) };
       m.room = { id: room.id, name: room.name };
       line = tr('{id}을(를) 방 "{room}"의 바깥 참가자 {name}에게 맡겼어. 목표·기준·카드 조건과 앞 카드 요약이 방으로 나가.', { id: c.id, room: room.name, name: mem.name });

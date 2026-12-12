@@ -116,16 +116,16 @@ export function routeTip(route, { t = (s) => s, label = (p) => p } = {}) {
 // 조사·계획·검수·회의 차례, 목표 차례, 목표가 아닌 실행의 답은 아니다. run: 그 답의 실행(실행 기록이 잘렸으면 없고, 그때는 일 카드 답만 안다)
 export function agentWrote(m, run) {
   if (!m || (!m.card && run?.mission !== 'work')) return false;
-  if (['fork', 'lead', 'meet', 'sum'].includes(m.prep?.kind)) return true; // sum: 끝난 목표의 진행자 정리(결정 0025 개정)
+  if (['fork', 'lead', 'meet', 'sum', 'find'].includes(m.prep?.kind)) return true; // sum: 끝난 목표의 진행자 정리(결정 0025 개정), find: 다음 목표 찾기(결정 0045)
   return m.meeting ? m.meeting.phase === 'conclude' : !m.review && !m.prep && !m.once;
 }
 
 // 입력 기록(↑/↓, 셸처럼): 이 세션에서 내가 보낸 말을 최근 것부터 입력칸에 불러온다.
-// 보낸 말 목록(오래된 것 → 최근): 사용자 메시지의 글. 앱이 만든 방 실행 꼬리표(roomRun)·다음 일 제안에서 고른 요청(nextOf, 결정 0042)·빈 글은 빼고, 바로 앞과 같은 글은 한 번만, 최근 max 개
+// 보낸 말 목록(오래된 것 → 최근): 사용자 메시지의 글. 앱이 만든 방 실행 꼬리표(roomRun)·다음 일 제안에서 고른 요청(nextOf, 결정 0042)·스스로 이어 가기가 만든 요청(autoOf, 결정 0045)·빈 글은 빼고, 바로 앞과 같은 글은 한 번만, 최근 max 개
 export function sentTexts(messages = [], max = 100) {
   const out = [];
   for (const m of messages || []) {
-    if (m?.role !== 'user' || m.roomRun || m.nextOf) continue;
+    if (m?.role !== 'user' || m.roomRun || m.nextOf || m.autoOf) continue;
     const v = String(m.text || '').trim();
     if (v && out.at(-1) !== v) out.push(v);
   }

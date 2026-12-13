@@ -10,7 +10,7 @@ import { feedList } from '../feed.js';
 // 결정을 기다리는 오류는 "막힘", 오류로 끝난 실행은 "오류로 멈춤"
 const KIND = () => ({ working: ['⚙️', t('일하는 중')], ask: ['🙋', t('질문')], quota: ['⏳', t('한도 대기')], blocked: ['⚠️', t('막힘')], failed: ['🛑', t('오류로 멈춤')], paused: ['⏸️', t('일시정지됨')], done: ['✅', t('끝남')] });
 // 나를 기다리는 줄의 자세한 종류: 사이드바 "기다리는 일"과 같은 말(끝난 실행에는 붙이지 않는다. 종류 이름과 같으면 되풀이하지 않는다)
-const DETAIL = () => ({ ask: t('답 필요'), approve: t('승인 필요'), verdict: t('목표 판정 확인'), cap: t('호출 상한'), quota: t('한도 대기'), limitcap: t('구독 한도 상한'), fork: t('두 갈래 고르기'), decide: t('결정 필요') });
+const DETAIL = () => ({ ask: t('답 필요'), approve: t('승인 필요'), verdict: t('목표 판정 확인'), cap: t('호출 상한'), quota: t('한도 대기'), limitcap: t('구독 한도 상한'), roles: t('계획·담당 확인'), fork: t('두 갈래 고르기'), decide: t('결정 필요') });
 
 function FeedRow({ r }) {
   const [icon, label] = KIND()[r.kind] || ['•', ''];

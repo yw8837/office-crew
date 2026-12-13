@@ -15,6 +15,7 @@ export function aiKey(a = {}) {
 
 // 역할 이름 → 역할 종류(넓은 판정)와 새 에이전트 권한 기본값의 좁은 판정은 화면과 같이 쓰는 역할 틀 모듈에 있다(결정 0043)
 import { roleKind, isResearchRole } from '../public/js/role-presets.js';
+import { layerFor, layerShift, layerPick, layersOf } from '../public/js/layers.js';
 export { roleKind, isResearchRole };
 
 // 역할별 후보: [프로바이더, 등급, 프로필별 노력]. 앞에서부터, 로그인된 것 중 첫 번째를 쓴다
@@ -68,11 +69,38 @@ export function pickModel(models, tier, providerId = '') {
   return usable[0] || null;
 }
 
+// 층 표(결정 0046)로 고르기: 에이전트의 층(저장된 층 → 역할 종류를 맡는 층)을 프로필로 한 층 옮기고, 그 층의 AI 칸 중 로그인됐고 모델이 지금 목록에 있는 첫 칸.
+// AI 순서는 역할별 후보 순서 다음에 층에만 있는 AI. allow 가 거짓인 AI 는 건너뛴다(피할 AI 는 부르는 쪽이 따로 한 번 더 본다). 쓸 칸이 없으면 null(부르는 쪽이 지금까지의 추정으로 고른다).
+// 목록에 없는 모델 칸은 건너뛴다(오타나 낡은 이름으로 실행이 실패하지 않게. 층 화면은 "목록에 없음"으로 보여 주기만 한다)
+function layerRoute(agent, ctx, { profile, kind, ordered, ready, allow }) {
+  const layers = layersOf(ctx.layers);
+  const base = layers ? layerFor(layers, agent) : null;
+  if (!base) return null;
+  const layer = layerShift(layers, base, profile);
+  const known = ordered.map((c) => c[0]);
+  const extra = Object.keys(layer.picks || {}).filter((pid) => !known.includes(pid)).map((pid) => [pid]);
+  const seen = new Set();
+  for (const [pid, , efforts] of [...ordered, ...extra]) {
+    if (seen.has(pid) || !ready.has(pid) || !allow([pid])) continue;
+    seen.add(pid);
+    const pick = layerPick(layer, pid);
+    const m = pick && (ctx.models?.[pid] || []).find((x) => x.id === pick.model && !x.hidden);
+    if (!m) continue;
+    const prov = (ctx.providers || []).find((p) => p.id === pid);
+    const supported = m.efforts?.length ? m.efforts : (prov?.efforts || []);
+    // 칸에 노력을 비웠으면 역할 후보의 프로필 노력(층에만 있는 AI 는 medium)
+    const want = pick.effort || efforts?.[profile] || 'medium';
+    const effort = clampEffort(want, supported); // 그 모델이 받는 세기 목록이 없으면 보내지 않는다('')
+    return { provider: pid, model: m.id, modelLabel: m.label || m.id, effort, layer: layer.id, reason: `${kind}·${profile} → ${layer.name} → ${pid}/${m.label || m.id}` };
+  }
+  return null;
+}
+
 /**
  * 자동 라우팅 계산
- * @param agent { role, routingProfile }
- * @param ctx { providers: [{id, loggedIn, efforts}], models: { [providerId]: [{id,label,tier,efforts,hidden,legacy}] }, avoid?: providerId | providerId[] }
- * @returns { provider, model, modelLabel, effort, reason } | null
+ * @param agent { role, routingProfile, layer? }
+ * @param ctx { providers: [{id, loggedIn, efforts}], models: { [providerId]: [{id,label,tier,efforts,hidden,legacy}] }, avoid?: providerId | providerId[], layers?: 층 표(결정 0046) }
+ * @returns { provider, model, modelLabel, effort, reason, layer? } | null
  */
 export function resolveRoute(agent, ctx) {
   const profile = PROFILES.includes(agent.routingProfile) ? agent.routingProfile : 'balanced';
@@ -86,17 +114,25 @@ export function resolveRoute(agent, ctx) {
   const avoid = new Set([].concat(ctx.avoid || []).map(baseProvider));
   const avoided = (c) => avoid.has(baseProvider(c[0]));
   const ordered = avoid.size ? [...list.filter((c) => !avoided(c)), ...list.filter(avoided)] : list;
-  for (const [pid, tier, efforts] of ordered) {
-    if (!ready.has(pid)) continue;
-    const m = pickModel(ctx.models?.[pid], wantedTier(tier, profile), pid);
-    if (!m) continue;
-    const prov = (ctx.providers || []).find((p) => p.id === pid);
-    const supported = m.efforts?.length ? m.efforts : (prov?.efforts || []);
-    return {
-      provider: pid, model: m.id, modelLabel: m.label || m.id,
-      effort: clampEffort(efforts[profile], supported),
-      reason: `${kind}·${profile} → ${pid}/${m.label || m.id}`,
-    };
-  }
-  return null;
+  // 층 표가 있으면 먼저 본다. 맞는 층·칸이 없을 때만 아래의 등급 추정(모델 이름으로 정한 fast·balanced·top)으로 고른다.
+  // 피할 AI 가 있으면(검수) 피하지 않는 AI 를 먼저: 층 칸 → 추정, 그래도 없을 때만 피할 AI 의 층 칸 → 추정(같은 AI 로 교차 검수하지 않게)
+  const byLayer = (allow) => layerRoute(agent, ctx, { profile, kind, ordered, ready, allow });
+  const byGuess = (allow) => {
+    for (const [pid, tier, efforts] of ordered) {
+      if (!ready.has(pid) || !allow([pid])) continue;
+      const m = pickModel(ctx.models?.[pid], wantedTier(tier, profile), pid);
+      if (!m) continue;
+      const prov = (ctx.providers || []).find((p) => p.id === pid);
+      const supported = m.efforts?.length ? m.efforts : (prov?.efforts || []);
+      return {
+        provider: pid, model: m.id, modelLabel: m.label || m.id,
+        effort: clampEffort(efforts[profile], supported),
+        reason: `${kind}·${profile} → ${pid}/${m.label || m.id}`,
+      };
+    }
+    return null;
+  };
+  if (!avoid.size) return byLayer(() => true) || byGuess(() => true);
+  const fine = (c) => !avoided(c);
+  return byLayer(fine) || byGuess(fine) || byLayer(avoided) || byGuess(avoided);
 }

@@ -338,7 +338,8 @@ test('7. 계획: 명단에 AI(회사), 카드의 담당 이유는 계획 카드�
   await done(sid);
   const pp = prompts(from).find((p) => /^\[일 계획\]$/m.test(p));
   // AI 이름은 앱의 AI 목록 이름 그대로(가짜 Claude CLI 는 "Claude")
-  assert.ok(pp.includes(`- ${r.name} (조사, AI: Claude)`) && pp.includes(`- ${b.name} (빌드, AI: Claude)`), pp);
+  // 이름 뒤에 앱이 아는 사실이 더 붙는다(결정 0047, roles-rnr 시험)
+  assert.ok(pp.includes(`- ${r.name} (조사, AI: Claude, `) && pp.includes(`- ${b.name} (빌드, AI: Claude, `), pp);
   const why = `가짜 이유: ${r.name}이(가) 자료 조사를 잘해`;
   assert.deepEqual(planCard(sid).cards.map((c) => [c.id, c.owner, c.why]), [['k1', r.name, why], ['k2', b.name, undefined]]);
   assert.deepEqual(S(sid).mission.cards.map((c) => [c.id, String(c.ownerId), c.why]), [['k1', String(r.id), why], ['k2', String(b.id), undefined]]);

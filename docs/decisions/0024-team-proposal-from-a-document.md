@@ -8,6 +8,10 @@
 
 `tier`, `ladder` and `escalateAfter` are now used: a ladder team asks before handing a stuck task card to a higher-tier agent. Agents and teams not made from a document can set them in the agent and team editors; `cleanAgent` and `cleanTeam` now check and keep them (tier 1 to 4, `escalateAfter` 1 to 5). The sentence in Consequences that says they are stored for a later step describes the state before this. The meaning of `tier` is fixed as a difficulty grade across the whole team (1 simple chores … 4 the hardest work), and several agents, also on different AIs, can share a grade; the draft prompt said "a ladder within the same AI" and now says this, and so does the agent editor's hint.
 
+## Revision (2026-12-11, with [0046](0046-team-layers-and-goal-team-proposal.md))
+
+The draft reads the layer table when there is one: an `oc-team` agent may name a layer, and when the block leaves the AI, model or effort empty they come from that layer's slot, and the tier from the layer's place in the table. A goal card waiting for confirmation reuses the same one-time run (same writer, read-only, the same block and clean-up, the same card type with `source: 'goal'`) with the goal text instead of a document, and its card also lists people to remove from the current team (`drop`); applying it changes the session's team instead of making a new one, and never deletes agents. The block's `agents` may be empty for that card only. Document drafts work as before.
+
 ## Context
 
 People keep notes on which AI, model and effort to use for which kind of work (for example "everyday work: Sonnet medium or Sol medium; hard bugs: Opus high or Astra medium; chores: Haiku low or Luna low"). Turning such a note into Office Crew agents meant making each agent by hand on the Agents page and then a team on the Teams page. Automatic routing picks by role and profile only and can't follow a table like that.

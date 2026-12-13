@@ -267,7 +267,7 @@ export function pickFallback(agent, catalog, opts = {}) {
   const cat = availableCatalog(catalog, opts);
   const sib = siblingAccount(agent, cat);
   if (sib) return sib;
-  const r = resolveRoute({ role: agent.role, routingProfile: agent.routingProfile || 'balanced' }, cat);
+  const r = resolveRoute({ role: agent.role, routingProfile: agent.routingProfile || 'balanced', layer: agent.layer }, cat); // 층 표(결정 0046)는 카탈로그에 실려 온다
   if (!r || r.provider === agent.provider) return null;
   return r;
 }

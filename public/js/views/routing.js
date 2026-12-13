@@ -5,6 +5,7 @@ import { state, changed, toast } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { PageHead } from './manage.js';
 import { t, tmap, locale } from '../i18n/index.js';
+import { agentLayer, layerPick } from '../layers.js';
 
 export const PROFILE_LABEL = tmap(() => ({ economy: [t('경제'), t('빠르고 저렴한 모델·낮은 노력')], balanced: [t('균형'), t('역할에 맞는 모델·적당한 노력 (추천)')], best: [t('최고'), t('최상 모델·높은 노력 (사용량 많음)')] }));
 const TIER_LABEL = tmap(() => ({ top: t('최상'), balanced: t('균형'), fast: t('빠름'), local: t('로컬') }));
@@ -48,7 +49,8 @@ export function effortOptions(providerId, modelId) {
 // 자동 에이전트들의 "지금 실행하면" 미리보기
 export function useRoutePreview(items) {
   const [map, setMap] = useState({});
-  const key = items.map((i) => `${i.key}:${i.role}:${i.profile}`).join('|');
+  // 층(결정 0046)도 열쇠에 넣는다: 에이전트의 층이나 층 표가 바뀌면 다시 묻는다
+  const key = `${items.map((i) => `${i.key}:${i.role}:${i.profile}:${i.layer || ''}`).join('|')}#${JSON.stringify(state.settings.layers || null)}`;
   useEffect(() => {
     if (!items.length) { setMap({}); return; }
     let alive = true;
@@ -60,7 +62,8 @@ export function useRoutePreview(items) {
 
 export function routeText(r) {
   if (!r) return t('쓸 수 있는 AI 없음 — 로그인 확인');
-  return `${PROVIDER_SHORT[r.provider] || r.provider} · ${r.modelLabel}${r.effort ? ` · ${EFFORT_LABEL[r.effort] || r.effort}` : ''}`;
+  const ly = r.layer && (state.settings.layers || []).find((l) => l.id === r.layer); // 층 표로 골랐으면(결정 0046) 층 이름도
+  return `${PROVIDER_SHORT[r.provider] || r.provider} · ${r.modelLabel}${r.effort ? ` · ${EFFORT_LABEL[r.effort] || r.effort}` : ''}${ly ? ` · ${t('{name} 층', { name: ly.name })}` : ''}`;
 }
 
 async function saveAgent(a, patch) {
@@ -75,7 +78,7 @@ export function RoutingPage() {
   useEffect(() => { loadCatalog().catch((e) => toast(e.message, 'error')).finally(() => setLoading(false)); }, []);
   const agents = state.agents.filter((a) => a.provider !== 'mock' || a.routing === 'auto');
   const autos = agents.filter((a) => a.routing === 'auto');
-  const preview = useRoutePreview(autos.map((a) => ({ key: a.id, role: a.role, profile: a.routingProfile || 'balanced' })));
+  const preview = useRoutePreview(autos.map((a) => ({ key: a.id, role: a.role, profile: a.routingProfile || 'balanced', layer: a.layer || '' })));
   const ready = state.catalog?.providers || state.providers; // 가상 AI 는 서버가 주는 목록에 없다(결정 0021)
 
   const refresh = async () => {
@@ -174,7 +177,7 @@ export function RoutingFields({ a, set, setMany }) {
   const [custom, setCustom] = useState(false);
   useEffect(() => { loadCatalog().catch(() => {}); }, []);
   const auto = a.routing === 'auto';
-  const preview = useRoutePreview(auto ? [{ key: 'x', role: a.role, profile: a.routingProfile || 'balanced' }] : [])?.x;
+  const preview = useRoutePreview(auto ? [{ key: 'x', role: a.role, profile: a.routingProfile || 'balanced', layer: a.layer || '' }] : [])?.x;
   const ready = state.catalog?.providers || state.providers;
   const models = modelOptions(a.provider, { showLegacy: legacy });
   const efforts = effortOptions(a.provider, a.model);
@@ -184,7 +187,31 @@ export function RoutingFields({ a, set, setMany }) {
     setMany({ provider: pid, model: first?.id || '', effort: ef.includes(a.effort) ? a.effort : (ef.includes('medium') ? 'medium' : ef[0] || '') });
     setCustom(false);
   };
+  // 층(결정 0046): 층 표가 있을 때만. 층을 고르면 직접 설정은 그 층의 칸으로 모델·노력을 채우고(고친 뒤 저장 가능), 자동 라우팅은 실행 때 그 층의 칸을 먼저 쓴다.
+  // "역할로 찾기"는 저장하지 않고 역할 종류를 맡는 층을 쓴다(아래에 지금 그 층을 보여 준다)
+  const layers = state.settings.layers || [];
+  const guess = layers.length ? agentLayer({ ...a, layer: '' }, layers) : null;
+  const pickLayer = (id) => {
+    const l = layers.find((x) => x.id === id);
+    if (!l || auto) { set('layer', id); return; }
+    const pid = layerPick(l, a.provider) ? a.provider : Object.keys(l.picks || {}).find((p) => layerPick(l, p) && ready.some((x) => x.id === p && x.loggedIn));
+    const p = pid && layerPick(l, pid);
+    if (!p) { set('layer', id); return; }
+    const ef = effortOptions(pid, p.model);
+    setMany({ layer: id, provider: pid, model: p.model, effort: p.effort && (!ef.length || ef.includes(p.effort)) ? p.effort : (ef.includes('medium') ? 'medium' : ef[0] || '') });
+    setCustom(!modelOptions(pid, { showLegacy: true }).some((m) => m.id === p.model));
+  };
+  const layerOff = a.layer && !layers.some((l) => l.id === a.layer);
   return html`
+    ${layers.length > 0 && html`<div class="field"><label for="agent-layer">${t('층')}</label>
+      <select id="agent-layer" class="select" value=${a.layer || ''} onChange=${(e) => pickLayer(e.target.value)}>
+        <option value="">${t('역할로 찾기')}</option>
+        ${layers.map((l) => html`<option value=${l.id}>${l.name}${l.desc ? ` — ${l.desc}` : ''}</option>`)}
+        ${layerOff && html`<option value=${a.layer}>${t('(지운 층)')}</option>`}
+      </select>
+      <div class="hint">${a.layer && !layerOff ? (auto ? t('실행할 때 이 층의 AI 칸을 먼저 써.') : t('이 층의 AI 칸으로 모델·노력을 채웠어. 바꿔도 돼.'))
+        : guess ? t('지금은 "{name}" 층으로 봐(역할·모델로 추정).', { name: guess.layer.name }) : t('맞는 층이 없어서 지금까지처럼 골라.')}</div>
+    </div>`}
     <div class="field"><label>${t('라우팅')}</label>
       <div class="seg">
         <button class=${auto ? 'on' : ''} onClick=${() => set('routing', 'auto')}>✨ ${t('자동 (추천)')}</button>

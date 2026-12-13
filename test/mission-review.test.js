@@ -161,12 +161,15 @@ test('3. 검수 프롬프트·판정 적기·되돌림 블록(순수 함수)', (
   assert.ok(p.includes(COUNTER()) && reviewPrompt({ criteria, nonce: 'x', role: 'red' }).includes(COUNTER()) && p.endsWith(reviewBlock('abcd')), '반례 한 줄');
   assert.ok(COUNTER().includes('반례') && STANCE().includes('동의 / 일부 동의 / 반대') && STANCE().includes('근거'));
   assert.ok(r.includes(`다시 해. ${STANCE()}\n--- 검수 MK 시작 ---`), '표식 앞(코드가 쓴 지시)에 지적에 답하기 한 줄');
-  // 그 꼴로 답 맨 앞에 쓴 줄은 끝의 세 칸·막힘 블록·판정 블록 읽기를 깨지 않는다
-  const stance = '- c1: 반대 — `npm test` 가 통과해(test/a.test.js:3)\n- c2: 일부 동의 — 바꾼 파일: 표는 고쳤어\n\n고친 내용';
+  // 입장 줄은 답 끝(끝의 세 칸·블록 바로 앞)에: 답 앞부분(뒤 카드가 받는 CARD_SHOW 자)은 실제 내용 그대로이고, 끝의 세 칸·막힘 블록·판정 블록 읽기도 깨지지 않는다
+  assert.ok(STANCE().includes('답 끝에') && !STANCE().includes('맨 앞'), '입장 줄 자리는 답 끝');
+  const body = '고친 내용';
+  const stance = '\n\n- c1: 반대 — `npm test` 가 통과해(test/a.test.js:3)\n- c2: 일부 동의 — 바꾼 파일: 표는 고쳤어';
   const tail = '\n\n바꾼 파일: src/a.js\n다음 카드가 알아야 할 것: 없음\n남은 것: 없음';
-  assert.ok(hasTail(stance + tail) && cardTail(stance + tail).startsWith('바꾼 파일: src/a.js'), '꼬리는 끝의 세 칸 그대로');
-  assert.equal(parseBlocked(`${stance}\n\`\`\`oc-blocked\n{"reason":"권한 없음","kind":"capability"}\n\`\`\``).reason, '권한 없음');
-  const rv = parseReview(`${stance}\n\`\`\`oc-review\n{"nonce":"n1","results":[{"id":"c1","verdict":"pass","evidence":"반례 [] 를 넣어 봤어(test/a.test.js:3)"}]}\n\`\`\``, { nonce: 'n1', ids: ['c1', 'c2'] });
+  assert.ok(hasTail(body + stance + tail) && cardTail(body + stance + tail).startsWith('바꾼 파일: src/a.js'), '꼬리는 끝의 세 칸 그대로');
+  assert.ok(!cardTail(body + stance + tail).includes('c2: 일부 동의'), '입장 줄의 "바꾼 파일:" 이 꼬리로 읽히지 않는다');
+  assert.equal(parseBlocked(`${body}${stance}\n\`\`\`oc-blocked\n{"reason":"권한 없음","kind":"capability"}\n\`\`\``).reason, '권한 없음');
+  const rv = parseReview(`${body}${stance}\n\`\`\`oc-review\n{"nonce":"n1","results":[{"id":"c1","verdict":"pass","evidence":"반례 [] 를 넣어 봤어(test/a.test.js:3)"}]}\n\`\`\``, { nonce: 'n1', ids: ['c1', 'c2'] });
   assert.deepEqual(rv.results.map((x) => x.verdict), ['pass', 'unknown'], '판정 블록 읽기 그대로');
   // 기다리는 일: 판정 뒤 묻기와 호출 상한은 따로
   assert.equal(attentionOf({ id: 'r', status: 'waiting', hold: { reason: 'mission', at: 5 } }).kind, 'verdict');

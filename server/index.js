@@ -582,7 +582,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     let tx;
     try { tx = await readTranscript(source, id, { keepOlder: true, thinking: !!thinking, subagents: true, saveImage: keepImage, entries }); } catch (e) { throw new HttpError(e.status || 500, tr(e.message)); }
     const agent = importAgent(tx.source);
-    const s = store.createSession({ title: tx.title, teamId: null, agentId: agent.id, cwd: tx.cwdExists ? tx.cwd : '' });
+    // 원래 폴더가 맡기기 위험한 폴더(홈·드라이브 맨 위·앱 데이터 폴더, 결정 0051)면 새로 고르는 작업 폴더처럼 쓰지 않고 새 작업 폴더에서 이어 간다
+    const unsafe = tx.cwdExists && unsafeWorkdir(tx.cwd, dirs.home);
+    const s = store.createSession({ title: tx.title, teamId: null, agentId: agent.id, cwd: tx.cwdExists && !unsafe ? tx.cwd : '' });
     const at = Date.now();
     // 대화 전체(화면에 안 싣는 앞부분 포함)를 원문 파일에 적어 둔다: 다른 AI에게 건넬 파일·프로젝트 기억·화면의 앞 대화 더 보기와 전체 보기에 쓴다.
     // 화면 메시지에는 그 행 번호(imp)를 붙인다
@@ -608,6 +610,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (img?.skipped?.kind) notes.push(tr('이미지 {n}개는 형식이 맞지 않거나 저장하지 못해 건너뛰었어.', { n: img.skipped.kind }));
     notes.push(tr('{from} 에이전트로 이어 가면 앞부분 맥락까지 그대로야. 다른 AI에게 맡기면 최근 대화와 대화 전체 파일을 건네.', { from }));
     if (!tx.cwdExists) notes.push(tr('원래 프로젝트 폴더가 없어서 새 작업 폴더에서 이어가. 이어하기가 안 되면 최근 대화를 넣어서 맥락을 잇게 해.'));
+    if (unsafe) notes.push(tr('원래 폴더가 홈·드라이브 맨 위·앱 데이터 폴더라서 새 작업 폴더에서 이어가. 이어하기가 안 되면 최근 대화를 넣어서 맥락을 잇게 해.'));
     s.messages.push({ id: newId('m'), role: 'system', text: notes.join(' '), createdAt: Date.now(), status: 'done' });
     s.providerSessions[agent.id] = tx.id;
     s.sessionProvider = { [agent.id]: tx.source };
@@ -615,7 +618,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     store.saveSessionNow(s);
     orch.rememberImported(s);
     bus.emit('session', store.sessionMeta(s));
-    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists, images: tx.images };
+    return { sessionId: s.id, agentId: agent.id, total: tx.total, shown: tx.messages.length, truncated: tx.truncated, cwdExists: tx.cwdExists, images: tx.images, ...(unsafe ? { cwdUnsafe: true } : {}) };
   };
   route('POST', '/api/import', async (req) => {
     const b = await readJson(req);
@@ -884,7 +887,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   browserRoute(route, { shots: orch.browser, store }); // 에이전트 브라우저가 찍은 화면 그림(결정 0029)
   browserProfileRoute(route, { dirs, store, lock: orch.profileLock, env: orch.browserEnv }); // 앱 전용 프로필의 상태·로그인용 열기·지우기(결정 0034)
   // 작업 폴더 파일 보기(결정 0051): 읽기 전용. 작업 폴더는 cwdOf 처럼 고르되 만들지 않는다(없으면 빈 목록)
-  filesRoute(route, { store, cwdOf: (s) => (s.cwd && !(s.importedFrom && !fs.existsSync(s.cwd)) ? s.cwd : store.settings.defaultCwd || path.join(dirs.workspaces, s.id)) });
+  filesRoute(route, { store, appHome: dirs.home, cwdOf: (s) => (s.cwd && !(s.importedFrom && !fs.existsSync(s.cwd)) ? s.cwd : store.settings.defaultCwd || path.join(dirs.workspaces, s.id)) });
   // 실시간 화면(결정 0040): 상태(지금 그 세션에 볼 수 있는 진짜 브라우저 호출이 있나)와 스트림(multipart JPEG, 보는 동안만 브라우저에 붙는다). 토큰은 다른 /api 처럼 위에서 본다
   route('GET', '/api/browser-live/([\\w-]+)', (req, url, [sid]) => {
     if (!store.getSession(sid)) throw new HttpError(404, tr('세션 없음'));

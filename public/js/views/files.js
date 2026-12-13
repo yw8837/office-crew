@@ -5,6 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { html, Icon } from '../ui.js';
 import { get, fileUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
+const MD_MAX = 64 * 1024; // 이보다 긴 마크다운은 그리지 않고 글 그대로(서버도 같은 상한으로 text 로 준다, 결정 0051)
 import { t } from '../i18n/index.js';
 
 const kb = (n = 0) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : n >= 1024 ? `${Math.round(n / 1024)}KB` : `${n}B`);
@@ -51,7 +52,7 @@ export function FilesTab({ s }) {
         <${Icon} name=${it.secret ? 'alert' : /\.(png|jpe?g|gif|webp|svg)$/i.test(it.name) ? 'image' : 'file'} size=${14} /><span class="ftree-nm">${it.name}</span>
         ${it.secret ? html`<span class="ftree-tag">${t('비밀')}</span>` : html`<span class="ftree-sz">${kb(it.size)}</span>`}
       </button>`;
-    })}${d.more > 0 && html`<div class="ftree-note muted small" style=${`padding-left:${depth * 14 + 8}px`}>${t('…그 밖에 {n}개(목록 상한)', { n: d.more })}</div>`}`;
+    })}${(d.more > 0 || d.over) && html`<div class="ftree-note muted small" style=${`padding-left:${depth * 14 + 8}px`}>${(d.over ? t('…그 밖에 {n}개 이상(목록 상한)', { n: d.more }) : t('…그 밖에 {n}개(목록 상한)', { n: d.more }))}</div>`}`;
   };
 
   const recent = root?.recent;
@@ -87,7 +88,7 @@ function Preview({ sid, pv }) {
     body = pv.tooBig ? html`<div class="small muted">${t('그림이 너무 커서 미리 보지 않아.')}</div>`
       : broken ? html`<div class="small muted">${t('그림을 읽지 못했어.')}</div>`
         : html`<img class="files-img" src=${fileUrl(sid, pv.path)} alt=${pv.name} onError=${() => setBroken(true)} />`;
-  } else if (pv.kind === 'markdown') body = html`<div class="md files-md" dangerouslySetInnerHTML=${{ __html: renderMarkdown(pv.text || '') }}></div>`;
+  } else if (pv.kind === 'markdown' && (pv.text || '').length <= MD_MAX) body = html`<div class="md files-md" dangerouslySetInnerHTML=${{ __html: renderMarkdown(pv.text || '') }}></div>`;
   else body = html`<pre class="files-code">${pv.text || ''}</pre>`;
   return html`<div class="card files-pv" aria-live="polite">${head}
     ${pv.truncated && html`<div class="small muted">${t('파일이 커서 앞부분({n})만 보여 줘.', { n: kb(new TextEncoder().encode(pv.text || '').length) })}</div>`}

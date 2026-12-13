@@ -1,4 +1,6 @@
 // 비밀값 이름 판별(설정 화면의 가리기와 불러온 대화의 도구 입력 가리기가 같이 쓴다)
+import os from 'node:os';
+import path from 'node:path';
 // 비밀값 이름 판별: 이름을 단어로 나눠(GH_TOKEN·apiKey·X-Api-Key, 붙여 쓴 PGPASSWORD 는 한 단어) 단어마다 본다
 // - 긴 단어는 붙여 써도 잡는다(PGPASSWORD·ACCESSTOKEN·SECRETKEY·PASSPHRASE·CLIENT_SECRETS)
 // - 짧은 단어는 단어가 정확히 맞을 때만(API_KEY·GH_PAT·DB_PASS. AUTHOR·KEYBOARD_LAYOUT·SESSION_DIR 은 일반 값)
@@ -55,3 +57,22 @@ export const isSecretName = (name) => {
     return SECRET_WORDS.has(w) || SECRET_PARTS.some((p) => w.includes(p));
   });
 };
+
+// ── 비밀 파일 이름 규칙(한곳에서 정하고 같이 쓴다) ──
+// 읽기 전용 안티그래비티 실행의 파일 이름 목록(providers/acp.js, 결정 0033)과 작업 폴더 파일 보기(files.js, 결정 0051)가 같은 규칙을 쓴다.
+// 비밀 폴더: 이름도 안의 것도 비밀로 본다
+export const SECRET_DIR = /^(?:secrets?|keys?|credentials|certs?|private)$/i;
+// 비밀 파일: 개인 키(공개 키 .pub 는 아님)·인증서·키 저장소, CLI 로그인 파일 이름(아래 LOGIN_FILES 의 이름), 토큰·서비스 계정 JSON, secret(s) 파일,
+// *.env·*.env.*·*.env-*, terraform 상태 파일, 점으로 시작하는 인증·설정 파일(.credentials.json·.token·.envrc·.netrc·.npmrc·.pypirc·.git-credentials·.htpasswd·.pgpass·.yarnrc.yml).
+// 이름 규칙이라 이름이 다른 비밀 파일은 빠져나갈 수 있다. 맥 Keynote 의 .key 도 함께 잡힌다
+export const SECRET_FILE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?![\w.-]*\.pub$)(?:[._-][\w.-]*)?$|^(?:auth|credentials|oauth_creds|google_accounts|token)\.json$|^(?:client_secret|service-account)[\w.-]*\.json$|^secrets?(?:\.[\w.-]+)?$|^(?:credentials|_netrc)$|\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk|kdbx|gpg|asc|tfstate(?:\.backup)?)$|\.env(?:[.-][\w.-]+)?$|^\.(?:credentials\.json|token|envrc|netrc|npmrc|pypirc|git-credentials|htpasswd|pgpass|yarnrc\.yml)$/i;
+// CLI 로그인 파일(사용자 홈 아래 CLI 설정 폴더 기준. 앞이 '' 면 어느 폴더든): Claude Code 의 읽기 거부 설정(providers/claude.js)과 파일 보기가 같이 쓴다
+export const LOGIN_FILES = Object.freeze(['.credentials.json', '.codex/auth.json', '.hermes/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json']);
+// 앱 데이터 폴더 안의 비밀(API 키가 든 설정, 접속 토큰, 추가 Codex 계정의 로그인, 진짜 브라우저 프로필, 방 폴더)
+export const APP_SECRET_FILES = Object.freeze(['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**', 'rooms/**']);
+// 이름 하나가 비밀 파일인가: 규칙 SECRET_FILE, 또는 로그인 파일·앱 비밀 파일의 이름(글롭이 아닌 것)
+const NAMED = new Set([...LOGIN_FILES, ...APP_SECRET_FILES].filter((p) => !p.includes('*')).map((p) => p.split('/').pop().toLowerCase()));
+export const isSecretFile = (name) => { const n = String(name || ''); return SECRET_FILE.test(n) || NAMED.has(n.toLowerCase()); };
+// CLI 설정 폴더(로그인 파일·대화 기록이 있는 곳): CLAUDE_CONFIG_DIR·CODEX_HOME 을 바꿨으면 그쪽도
+export const cliHomes = (home = os.homedir()) => [...new Set([process.env.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), process.env.CODEX_HOME, path.join(home, '.codex'),
+  path.join(home, '.gemini'), path.join(home, '.hermes')].filter(Boolean))];

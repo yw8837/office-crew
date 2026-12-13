@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startTestApp } from './helpers.js';
-import { TEXT_MAX, isSecretFile } from '../server/files.js';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { TEXT_MAX, MD_MAX, isSecretFile, within } from '../server/files.js';
 
 let t;
 let A; // 세션 A 와 그 작업 폴더
@@ -59,7 +61,7 @@ test('1. 폴더 안 읽기: 목록(폴더 먼저, .git·node_modules 접힘, 비
   assert.equal(by.node_modules.folded, true);
   assert.equal(by.src.folded, undefined);
   assert.equal(by['.env'].secret, true, '비밀 파일도 목록에는 보인다');
-  assert.equal(by['.env.example'].secret, undefined, '예시 파일은 비밀이 아니다');
+  assert.equal(by['.env.example'].secret, true, '예시 파일도 .env 이름이면 비밀로(안티그래비티 목록과 같은 규칙)');
   assert.equal(by['README.md'].size, fs.statSync(path.join(A.dir, 'README.md')).size);
   assert.deepEqual([by['to-b'].link, by['to-b'].outside], [true, true], '밖을 가리키는 링크');
   assert.deepEqual([by['src-link'].link, by['src-link'].outside, by['src-link'].dir], [true, undefined, true], '안을 가리키는 링크');
@@ -121,12 +123,12 @@ test('5. 큰 파일은 앞 TEXT_MAX 바이트만(잘린 글자 없이), 비밀 �
     assert.ok(!r.text.includes(SECRET), `${p} 내용이 응답에 없다`);
   }
   const ex = await look(A.sid, '.env.example');
-  assert.equal(ex.json.kind, 'text');
+  assert.equal(ex.json.kind, 'secret');
   const bin = await look(A.sid, 'bin.dat');
   assert.deepEqual([bin.json.kind, bin.json.text], ['binary', undefined]);
   assert.equal((await raw(A.sid, '.env')).status, 400, '그림이 아닌 파일은 원본으로 안 준다');
   assert.equal((await raw(A.sid, 'bin.dat')).status, 400);
-  assert.ok(isSecretFile('.env.local') && isSecretFile('id_rsa') && isSecretFile('.npmrc') && !isSecretFile('.env.sample') && !isSecretFile('env.js') && !isSecretFile('id_rsa.pub'));
+  assert.ok(isSecretFile('.env.local') && isSecretFile('id_rsa') && isSecretFile('.npmrc') && !isSecretFile('env.js') && !isSecretFile('id_rsa.pub'));
 });
 
 test('6. 그림: 미리보기는 kind image, 원본은 확장자의 MIME 과 nosniff·sandbox(svg 도 img 로만 쓰게)', async () => {
@@ -165,4 +167,104 @@ test('8. 기존 보호 그대로(토큰·Origin), 쓰기·지우기 길은 없�
   const l = await list(r.json.id);
   assert.deepEqual([l.status, l.json.missing, l.json.items], [200, true, []]);
   assert.equal(fs.existsSync(gone), false, '목록을 봐도 폴더를 만들지 않는다');
+});
+
+// 보안 검토에서 내용이 보였던 이름들: 모두 비밀(내용 없이)
+const NAMES = ['.credentials.json', 'auth.json', 'oauth_creds.json', 'token.json', 'prod.env', '.envrc', '.env-local', '.token', 'settings.json',
+  'service-account-x.json', 'client_secret_1.json', 'terraform.tfstate', 'x.p8', '_netrc', 'id_rsa.old', 'id_ed25519_sk'];
+
+test('9. 로그인 파일·토큰·키 이름과 .git/config, 비밀 폴더 안의 파일은 목록에 비밀로 표시되고 내용을 주지 않는다', async () => {
+  fs.mkdirSync(path.join(A.dir, 'names'), { recursive: true });
+  for (const n of NAMES) fs.writeFileSync(path.join(A.dir, 'names', n), SECRET);
+  fs.writeFileSync(path.join(A.dir, '.git', 'config'), `[remote "origin"]\n\turl = https://user:${SECRET}@example.invalid/r.git\n`);
+  fs.mkdirSync(path.join(A.dir, 'secrets'), { recursive: true });
+  fs.writeFileSync(path.join(A.dir, 'secrets', 'plain.txt'), SECRET);
+  const items = Object.fromEntries((await list(A.sid, 'names')).json.items.map((x) => [x.name, x]));
+  for (const n of [...NAMES.map((x) => `names/${x}`), '.git/config', 'secrets/plain.txt']) {
+    const r = await look(A.sid, n);
+    assert.deepEqual([r.status, r.json.kind], [200, 'secret'], n);
+    assert.ok(!r.text.includes(SECRET), `${n} 내용이 응답에 없다`);
+    if (n.startsWith('names/')) assert.equal(items[n.slice(6)]?.secret, true, `${n} 목록 표시`);
+  }
+  assert.ok(!isSecretFile('id_ed25519_sk.pub') && !isSecretFile('package.json') && !isSecretFile('config'));
+});
+
+test('10. 막은 곳: 작업 폴더가 앱 데이터 폴더를 품으면(기본 작업 폴더가 그 위) 탭 전체 403, CLI 설정 폴더는 403·비밀, 세션 작업 공간은 열린다', async () => {
+  const st = t.app.store.settings;
+  const old = st.defaultCwd;
+  try {
+    st.defaultCwd = t.root; // 앱 데이터 폴더(t.root/home)를 품는 폴더
+    const r = await t.api('POST', '/api/sessions', { title: 'up' });
+    const l = await list(r.json.id);
+    assert.equal(l.status, 403, l.text);
+    assert.equal((await look(r.json.id, 'home/.token')).status, 403);
+  } finally { st.defaultCwd = old; }
+  const ws = await t.api('POST', '/api/sessions', { title: 'ws' });
+  const wdir = path.join(t.app.dirs.workspaces, ws.json.id);
+  fs.mkdirSync(wdir, { recursive: true });
+  fs.writeFileSync(path.join(wdir, 'note.txt'), 'hi');
+  assert.equal((await look(ws.json.id, 'note.txt')).json.text, 'hi', '앱 데이터 폴더 안이라도 세션 작업 공간은 열린다');
+  // CLI 설정 폴더(CLAUDE_CONFIG_DIR)가 작업 폴더 안에 있으면: 그 폴더 목록은 403, 안의 파일은 비밀
+  const cfg = path.join(A.dir, 'cli-cfg');
+  fs.mkdirSync(cfg, { recursive: true });
+  fs.writeFileSync(path.join(cfg, 'history.txt'), SECRET);
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  try {
+    assert.equal((await list(A.sid, 'cli-cfg')).status, 403);
+    const v = await look(A.sid, 'cli-cfg/history.txt');
+    assert.deepEqual([v.status, v.json.kind], [200, 'secret']);
+    assert.ok(!v.text.includes(SECRET));
+  } finally { process.env.CLAUDE_CONFIG_DIR = prev; }
+  assert.equal((await look(A.sid, 'cli-cfg/history.txt')).json.kind, 'text', '설정 폴더가 아니면 보통 파일');
+});
+
+test('11. 홈에서 돌린 대화를 불러와도 작업 폴더가 홈이 되지 않고, 홈이 작업 폴더인 세션은 파일 탭 403(가짜 홈)', async () => {
+  // 진짜 홈이 아닌 임시 폴더를 홈으로(이 시험 동안만), 앱 데이터 폴더도 그 홈 아래(.office-crew)
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-fakehome-'));
+  const keep = Object.fromEntries(['USERPROFILE', 'HOME', 'CLAUDE_CONFIG_DIR'].map((k) => [k, process.env[k]]));
+  let h;
+  try {
+    process.env.USERPROFILE = fake; process.env.HOME = fake;
+    process.env.CLAUDE_CONFIG_DIR = path.join(fake, '.claude');
+    assert.equal(os.homedir(), fake);
+    const id = randomUUID();
+    const proj = path.join(fake, '.claude', 'projects', 'fakehome');
+    fs.mkdirSync(proj, { recursive: true });
+    const at = new Date().toISOString();
+    fs.writeFileSync(path.join(proj, `${id}.jsonl`), [
+      { type: 'user', uuid: randomUUID(), sessionId: id, cwd: fake, timestamp: at, message: { role: 'user', content: 'hello' } },
+      { type: 'assistant', uuid: randomUUID(), sessionId: id, cwd: fake, timestamp: at, message: { role: 'assistant', model: 'x', content: [{ type: 'text', text: 'hi' }] } },
+    ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+    fs.writeFileSync(path.join(fake, '.claude', '.credentials.json'), `{"token":"${SECRET}"}`);
+    h = await startTestApp({ home: path.join(fake, '.office-crew') });
+    const r = await h.api('POST', '/api/import', { source: 'claude', id });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.cwdUnsafe, true);
+    const s = h.app.store.getSession(r.json.sessionId);
+    assert.notEqual(s.cwd, fake, '홈을 작업 폴더로 쓰지 않는다');
+    assert.ok(s.messages.some((m) => m.role === 'system' && m.text.includes('원래 폴더가 홈')), '새 작업 폴더에서 이어 간다고 알린다');
+    // 홈이 작업 폴더인 세션(예전에 불러온 것)도 파일 탭은 통째로 막는다
+    s.cwd = fake;
+    for (const u of ['files?path=', 'files/preview?path=.claude%2F.credentials.json', 'files/preview?path=.office-crew%2F.token', 'files/raw?path=x.png']) {
+      const v = await h.api('GET', `/api/sessions/${s.id}/${u}`);
+      assert.equal(v.status, 403, u);
+      assert.ok(!v.text.includes(SECRET) && !v.text.includes(h.app.token), u);
+    }
+  } finally {
+    await h?.close();
+    for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(fake, { recursive: true, force: true });
+  }
+});
+
+test('12. 큰 마크다운(MD_MAX 넘음)은 글로, 실제 경로 비교는 표기 그대로(대소문자 다른 폴더를 같게 보지 않는다)', async () => {
+  fs.writeFileSync(path.join(A.dir, 'huge.md'), '['.repeat(MD_MAX + 10));
+  fs.writeFileSync(path.join(A.dir, 'small.md'), '# 작다\n');
+  assert.equal((await look(A.sid, 'huge.md')).json.kind, 'text');
+  assert.equal((await look(A.sid, 'small.md')).json.kind, 'markdown');
+  const r = path.join(path.parse(A.dir).root, 'Work');
+  assert.equal(within(r, path.join(r, 'x')), true);
+  assert.equal(within(r, path.join(path.parse(A.dir).root, 'work', 'x')), false);
+  assert.equal(within(r, `${r}-b`), false);
 });

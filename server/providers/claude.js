@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuick, authEnv, browserEnvUnset } from './util.js';
 import { TurnFeeder } from './feeder.js';
 import { tr } from '../i18n.js';
+import { LOGIN_FILES, APP_SECRET_FILES } from '../secret-name.js';
 
 // 별칭(opus·sonnet·haiku·fable)은 Claude Code가 항상 최신 모델로 연결해 줘서 업데이트가 자동 반영된다.
 // 화면에는 Claude Code 모델 고르기처럼 "Opus 5.5" 식 버전을 보여 준다. 버전은 ① 실제 실행에서 확인한 모델(설정에 기억)
@@ -66,8 +67,7 @@ const ruleRoot = (p) => `//${path.resolve(p).replace(/\\/g, '/').replace(/^([A-Z
 // Read 계열 도구만 막는다. 명령 실행까지 허락한 에이전트의 셸은 막지 못한다
 function crewSettings(appHome) {
   const app = ruleRoot(appHome);
-  const paths = ['//**/.credentials.json', '//**/.codex/auth.json', '//**/.hermes/auth.json', '//**/.gemini/oauth_creds.json', '//**/.gemini/google_accounts.json',
-    `${app}/settings.json`, `${app}/.token`,`${app}/accounts/*/auth.json`, `${app}/browser-profile/**`, `${app}/rooms/**`];
+  const paths = [...LOGIN_FILES.map((f) => `//**/${f}`), ...APP_SECRET_FILES.map((f) => `${app}/${f}`)]; // 목록은 secret-name.js 한곳(파일 보기와 같이 쓴다)
   if (process.env.CODEX_HOME) paths.push(`${ruleRoot(process.env.CODEX_HOME)}/auth.json`);
   return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) } });
 }

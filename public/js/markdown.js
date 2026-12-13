@@ -11,7 +11,8 @@ function inline(s) {
   const hold = (html) => { held.push(html); return `\u0000${held.length - 1}\u0000`; };
   s = s.replace(/\u0000/g, '');
   s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`));
-  s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => {
+  // 길이 상한: 닫는 ] 나 ) 가 없는 긴 글([ 를 수만 개)에서 시작마다 줄 끝까지 다시 훑어 제곱으로 느려지지 않게(결정 0051)
+  s = s.replace(/\[([^\]\n]{1,500})\]\(([^)\s]{1,2000})\)/g, (m, text, url) => {
     const u = url.replace(/&amp;/g, '&');
     if (!/^(https?:|mailto:)/i.test(u)) return m;
     return `${hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">`)}${text}${hold('</a>')}`;
@@ -37,7 +38,7 @@ export function renderMarkdown(src = '') {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^\s*```\s*([\w+-]*)\s*$/);
+    const fence = line.match(/^\s*```(?:\s*([\w+-]+))?\s*$/); // 언어 이름 앞뒤 공백을 한 번만 훑게(겹치는 \s* 두 개는 공백이 긴 줄에서 제곱으로 느리다)
     if (fence) {
       const buf = [];
       i++;

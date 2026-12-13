@@ -52,7 +52,7 @@ server/catalog.js           스킬·커넥터·플러그인 목록
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/failover.js          자동 이어받기(한도 오류 판별, 쉬는 시간, 대체 AI 고르기, 이어받기 지시), 일시 장애 판별(isTransientError, 결정 0030)
 server/importer.js          Claude Code·Codex 기록(jsonl) 목록·읽기(원본은 읽기만)
-server/secret-name.js       비밀값 이름 판별(설정 화면의 가리기와 불러온 대화·넘기는 파일의 가리기가 같이 쓴다)
+server/secret-name.js       비밀값 이름 판별(설정 화면의 가리기와 불러온 대화·넘기는 파일의 가리기가 같이 쓴다). 비밀 파일·폴더 이름 규칙(SECRET_FILE·SECRET_DIR·LOGIN_FILES·APP_SECRET_FILES·cliHomes)도 한곳에 두고 안티그래비티 파일 목록·Claude Code 읽기 거부·파일 보기가 같이 쓴다(결정 0051)
 server/storage.js           저장공간 보고·정리
 server/providers/index.js   프로바이더 레지스트리(각 어댑터의 detect: 설치·로그인 탐지, models: 모델 목록)
 server/providers/*.js       어댑터: claude, codex, gemini, hermes, openai(호환 API), local(내 PC 모델), acp(ACP 표준 에이전트), mock(가상 AI, 테스트용. 화면에 주는 프로바이더 목록에는 없다, 결정 0021)

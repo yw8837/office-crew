@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand } from './util.js';
 import { VERSION } from '../config.js';
 import { tr } from '../i18n.js';
+import { SECRET_DIR, SECRET_FILE } from '../secret-name.js'; // 비밀 폴더·파일 이름 규칙(파일 보기와 같이 쓴다, 결정 0051)
 import { showHidden } from '../../public/js/hidden-chars.js'; // 보이지 않는 글자 드러내기(바깥 보고와 같은 함수)
 
 // 많이 쓰는 ACP 에이전트(설정에서 버튼 하나로 추가). 명령이 PC 에 있어야 동작한다.
@@ -135,8 +136,6 @@ function writeNoFollow(file, text) {
 // 심볼릭 링크·정션은 목록에 넣지 않고 따라가지 않는다
 const LIST_DEPTH = 3, LIST_MAX = 200, LIST_CHARS = 6000, LIST_SCAN = 5000, LIST_MS = 2000;
 const LIST_SKIP_DIRS = new Set(['node_modules', '__pycache__']);
-const SECRET_DIR = /^(?:secrets?|keys?|credentials|certs?|private)$/i;
-const SECRET_FILE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?![\w.-]*\.pub$)(?:[._-][\w.-]*)?$|^(?:auth|credentials|oauth_creds|google_accounts|token)\.json$|^(?:client_secret|service-account)[\w.-]*\.json$|^secrets?(?:\.[\w.-]+)?$|^(?:credentials|_netrc)$|\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk|kdbx|gpg|asc|tfstate(?:\.backup)?)$|\.env(?:\.[\w.-]+)?$/i;
 // 이름을 프롬프트에 그대로 넣지 않는다: 줄바꿈·제어 문자는 '?'로, 보이지 않는 글자(폭 없는 글자·글 방향 바꾸는 글자·소프트 하이픈 등)는
 // showHidden 으로 ⟨U+XXXX⟩ 로 드러내고, < > 는 전각으로, 긴 이름은 120자에서 자른다(목록 줄은 앞에 "- "를 붙여 표식 줄처럼 보이지 않게)
 const listName = (s) => {

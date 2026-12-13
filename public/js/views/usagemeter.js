@@ -3,14 +3,14 @@ import { html, ProviderChip } from '../ui.js';
 import { state, toast } from '../state.js';
 import { post } from '../api.js';
 import { t, locale } from '../i18n/index.js';
-import { pickForecast, lastContext, CONTEXT_FULL } from '../usage-forecast.js';
+import { pickForecast, lastContext, CONTEXT_FULL, NO_LIMITS } from '../usage-forecast.js';
 
 const winName = (key) => ({ five_hour: t('5시간 창'), seven_day: t('주간 창') }[key] || key);
 const when = (ms) => new Date(ms).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // AI마다 한 줄: "지금 속도면 초기화 전에 바닥남/여유". 앱이 본 사용률 변화가 모자라면(기록 2개 미만·짧음·오래됨) 그 AI 는 안 보인다
 export function ForecastLines({ hist = state.usage?.limitHist, now = Date.now() }) {
-  const rows = Object.entries(hist || {}).filter(([p]) => p !== 'mock').map(([p, h]) => [p, pickForecast(h, now)]).filter(([, f]) => f);
+  const rows = Object.entries(hist || {}).filter(([p]) => !NO_LIMITS.has(p)).map(([p, h]) => [p, pickForecast(h, now)]).filter(([, f]) => f);
   if (!rows.length) return null;
   return html`<div class="forecast" role="list" aria-label=${t('한도 소진 예측')}>
     ${rows.map(([p, f]) => html`<div class=${`stat small forecast-row${f.state === 'out' ? ' warn' : ''}`} role="listitem" title=${t('앱이 본 사용률 변화로 셈: 시간당 약 {n}%p', { n: f.perHour })}>

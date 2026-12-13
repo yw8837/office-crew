@@ -1,6 +1,15 @@
 // English dictionary: Korean source text → English
 export default {
   // ── 요금 가드·한도 소진 예측·대화 맥락 %(결정 0050) ──
+  "{ai}: {win} 다 참 · {reset}": "{ai}: {win} full · {reset}",
+  "{ai}: {win} {pct}% · 오늘 {spent}%p 써서 하루 몫 {allow}%p(남은 양 ÷ 남은 날)를 넘음 · {reset}": "{ai}: {win} {pct}% · used {spent} points today, over the daily share of {allow} points (what is left ÷ days left) · {reset}",
+  "요금 가드 켜짐": "Usage guard on",
+  "요금 가드 꺼짐": "Usage guard off",
+  "다음 목표를 시작하기 전에 팀이 쓸 AI의 구독 한도를 봐(AI 호출 없음). 창이 기준 % 이상이거나 다 찼으면 멈추고 까닭을 묶음 보고에 남겨. 30분 안에 초기화되는 창은 남은 걸 써(주간 창은 다 찼을 때만). 사용률을 모르는 AI는 막지 않아.": "Before the next goal starts, checks the subscription limits of the AIs the team will use (no AI call). If a window is at or over the threshold, or full, it stops and writes why in the chain report. A window that resets within 30 minutes may be used up (a weekly window only when it is full). AIs with unknown usage are not blocked.",
+  "기준 {cap}%(구독 한도 % 상한 설정)": "Threshold {cap}% (subscription % cap setting)",
+  "기준 90%(% 상한이 꺼져 있으면 90%)": "Threshold 90% (90% when the % cap is off)",
+  "주간 하루 몫 {n}%p(하루 예산 설정)": "Weekly daily share {n} points (daily budget setting)",
+  "주간 하루 몫 = 오늘 시작 때 남은 % ÷ 초기화까지 남은 날 수(하루 미만이면 1일, 하루 예산이 꺼져 있을 때)": "Weekly daily share = % left at the start of today ÷ days until the reset (at least 1 day; used while the daily budget is off)",
   "5시간 창": "5-hour window",
   "주간 창": "weekly window",
   "초기화 시각 모름": "reset time unknown",
@@ -8,7 +17,6 @@ export default {
   "{ai}: {win} {pct}% · 오늘 {spent}%p 써서 하루 몫 {allow}%p를 넘음 · {reset}": "{ai}: {win} {pct}% · used {spent} pts today, over the daily share of {allow} pts · {reset}",
   "{ai}: {win} {pct}% · {reset}": "{ai}: {win} {pct}% · {reset}",
   "{win} {pct}%지만 곧 초기화({time})라 남은 걸 씀": "{win} at {pct}% but resets soon ({time}), so the rest is used",
-  "{win} 다 참({reset}): 한도 대기에 맡김": "{win} full ({reset}): left to the usage-limit wait",
   "{ai}: 괜찮음(가장 찬 창 {pct}%)": "{ai}: fine (fullest window {pct}%)",
   "한도 소진 예측": "Limit run-out forecast",
   "앱이 본 사용률 변화로 셈: 시간당 약 {n}%p": "Based on usage changes the app saw: about {n} pts per hour",
@@ -22,7 +30,6 @@ export default {
   "다음 목표를 시작하기 전에 본 구독 한도가 위험해서 멈췄어(요금 가드): {detail}": "Stopped because the plan limits checked before the next goal were at risk (usage guard): {detail}",
   "이 에이전트는 이어 가는 대화가 없어서 새 대화로 바꿀 게 없어.": "This agent has no ongoing conversation, so there is nothing to switch to a new one.",
   "요금 가드": "Usage guard",
-  "다음 목표를 시작하기 전에 팀이 쓸 AI의 구독 한도를 봐. 5시간 창은 곧 초기화되면 남은 걸 쓰고, 주간 창은 오늘 하루 몫을 넘었으면 멈춰. 한도 상한을 넘은 AI가 하나라도 있으면 멈추고 까닭을 묶음 보고에 남겨. 사용률을 모르는 AI는 막지 않아.": "Before starting the next goal, checks the plan limits of the AIs the team will use. A 5-hour window that resets soon may use what is left; a weekly window stops once today's share is used. If any AI is over the limit cap, it stops and writes the reason in the run report. AIs with unknown usage are not blocked.",
   // ── 에이전트·팀·커넥터·스킬·플러그인 (manage.js) ──
   '짧은 머리': 'Short',
   '단발': 'Bob',

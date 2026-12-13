@@ -1977,7 +1977,10 @@ export class Orchestrator {
       // 끊겼다가 이어서 하면 이미 찾았을 때(m.autoFind) 다시 부르지 않는다. 반영하지 못한 기준 바꿈(critEdit. 순서만 바꾼 건 빼고)이 있으면 어차피 이어 가지 않으니 부르지 않는다
       const ch = this.#chainLive(s, m);
       if (!ctx.stopped && !m.autoFind && (!m.critEdit || critDiff(m.criteria || [], m.critEdit.list || []).same) && ch?.status === 'on' && !autoItems(m, ctx.sumEnd, droppedCrit(m, ch.removed)).length) {
-        try { await this.#findRun(ctx, at, ch); } catch { if (!this.closing) m.autoFind = { status: 'fail' }; }
+        // 요금 가드(결정 0050)를 찾기 앞에서 먼저 본다: 어차피 멈출 상황이면 진행자 찾기 1호출을 쓰지 않고 그 까닭을 남긴다(#chainAfter 가 그 까닭으로 멈춘다)
+        const guard = ch.guard === false ? null : this.#usageGuard(s);
+        if (guard?.stop) m.autoFind = { status: 'usage', text: guard.text };
+        else try { await this.#findRun(ctx, at, ch); } catch { if (!this.closing) m.autoFind = { status: 'fail' }; }
       }
     }
     // 앱을 끄는 중(정리 도중 포함)이면 멈춘 실행으로 둔다(목표는 다시 켤 때 끊김으로, 결정 0016)
@@ -2127,6 +2130,7 @@ export class Orchestrator {
     if (draft && goalWarn(draft)) { stop = from === 'find' ? 'find-warn' : 'warn'; draft = null; }
     if (draft && from === 'find' && [draft.goal, ...draft.criteria].some((x) => hitsDropped(x, dropped))) { stop = 'find-removed'; draft = null; }
     if (draft && ch.goals.some((x) => [x.key, x.endKey].includes(chainKey(draft.criteria)))) { stop = 'same'; draft = null; }
+    if (stop === 'find-fail' && f?.status === 'usage') { this.#chainStop(s, ch, 'usage', f.text); return; } // 찾기 앞에서 요금 가드가 멈춤(결정 0050)
     if (stop) { this.#chainStop(s, ch, stop, f?.ais || ''); return; }
     // 요금 가드(결정 0050): 다음 목표에 쓸 팀의 AI 가운데 하나라도 구독 한도가 위험하면 멈추고 까닭(어느 AI·몇 %·언제 초기화)을 묶음 보고에 남긴다
     const guard = ch.guard === false ? null : this.#usageGuard(s);

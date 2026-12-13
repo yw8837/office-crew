@@ -687,11 +687,12 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
   const s2 = await run('REVIEWFAIL2 FINDSAME', ['찾은 기준 1', '가짜 기준 2']);
   assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, goalCards(S(s2)).length], [0, 'find-removed', 1]);
   assert.equal(chainCard(S(s2)).stop.text, '진행자가 낸 다음 목표에 사용자가 도중에 뺀 합격 기준이 들어 있어서 멈췄어.');
-  // 판정의 한도 대기에서 기준을 바꾸고 받아들이면 바꿈은 반영되지 않는다(다음 차례가 없다) → 놓친 채 이어 가지 않고, 찾기도 부르지 않는다
+  // 판정의 한도 대기에서 기준을 바꾸고 받아들이면 바꿈은 반영되지 않는다(다음 차례가 없다) → 놓친 채 이어 가지 않고, 찾기도 부르지 않는다.
+  // 가짜 판정의 한도 기록(5시간 창 100%, 한 시간 뒤 초기화)은 요금 가드(결정 0050)가 멈출 기록이라, 여기서는 기준 바꿈만 보도록 가드를 끈다(가드는 test/chain-usage-guard.test.js)
   const from3 = mark();
   t.app.store.settings.failover = false;
   try {
-    const s3 = await goal(H(), tm.id, { signal: 'REVIEWQUOTA', auto: { on: true, goals: 3, calls: 100 } });
+    const s3 = await goal(H(), tm.id, { signal: 'REVIEWQUOTA', auto: { on: true, goals: 3, calls: 100, guard: false } });
     await t.waitFor(() => S(s3).runs.at(-1)?.hold?.reason === 'quota', 60000, '한도 대기');
     await editCrit(s3, (b) => [...b, { text: '더한 기준', check: '' }]);
     assert.equal((await ctl(s3, 'accept')).json.ok, true);
@@ -700,7 +701,7 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
     assert.equal(chainCard(S(s3)).stop.text, '사용자가 바꾼 합격 기준을 이 목표가 반영하지 못하고 끝나서 이어 가지 않았어.');
     assert.equal(finds(from3).length, 0);
     // 순서만 바꾼 건 놓친 바꿈이 아니다: 찾기도 부르고 이어 간다
-    const s4 = await goal(H(), tm.id, { signal: 'REVIEWQUOTA', auto: { on: true, goals: 1, calls: 100 } });
+    const s4 = await goal(H(), tm.id, { signal: 'REVIEWQUOTA', auto: { on: true, goals: 1, calls: 100, guard: false } });
     await t.waitFor(() => S(s4).runs.at(-1)?.hold?.reason === 'quota', 60000, '한도 대기');
     await editCrit(s4, (b) => [...b].reverse());
     assert.equal((await ctl(s4, 'accept')).json.ok, true);

@@ -4,22 +4,27 @@
 
 const H = 3600e3;
 const MIN = 60e3;
-export const HIST_MAX = 48; // 창 하나에 남기는 사용률 기록 수
-// 지금 속도를 재는 구간과 그 구간에 있어야 하는 최소 길이: 주간 창은 하루, 그 밖(5시간 창 등)은 한 시간
-const LOOK = (key) => (key === 'seven_day' ? { back: 24 * H, span: H } : { back: H, span: 10 * MIN });
+export const HIST_MAX = 48; // 창 하나에 남기는 사용률 기록 수(이 창의 첫 기록은 늘 남긴다: 주간 창의 평균 속도 기준)
+// 구독 한도가 없는 AI(내 PC 모델·가상 AI): 예측 줄과 서버의 요금 가드가 같이 뺀다
+export const NO_LIMITS = new Set(['local', 'mock']);
+// 지금 속도를 재는 방법. 5시간 창 등: 최근 한 시간의 기울기(구간이 10분 이상일 때만).
+// 주간 창: 바쁜 한 시간의 기울기로 며칠을 그으면 쉽게 "바닥남"이 뜨니, 이 창에서 처음 본 기록부터의 평균 속도(밤·쉬는 시간 포함)를 쓰고 6시간 이상 지켜봤을 때만 낸다
+const LOOK = (key) => (key === 'seven_day' ? { back: 24 * H, span: 6 * H, whole: true } : { back: H, span: 10 * MIN, whole: false });
 
 // 사용률 기록 하나 더하기: hist 는 [{ t(ms), pct, r(초기화 시각 초, 모르면 0) }]. 초기화 시각이 한 시간 넘게 바뀌었거나(새 창) 값이 내려갔으면 새로 센다.
-// 같은 값이 1분 안에 또 오면 마지막 것만 시각을 고친다(같은 실행의 이벤트 여러 개)
+// 마지막 기록보다 옛 시각이면 버린다(늦게 온 이벤트). 같은 값이 이어지면 그 값의 첫 기록은 두고 끝 기록만 시각을 고친다(평탄한 구간의 시작을 남긴다)
 export function pushSample(hist, w, now = Date.now()) {
   if (!w || typeof w.pct !== 'number' || !Number.isFinite(w.pct)) return hist || [];
   const r = Number(w.resetsAt) || 0;
   let list = Array.isArray(hist) ? hist.slice() : [];
   const last = list.at(-1);
+  if (last && now < last.t) return hist;
   if (last && ((r && last.r && Math.abs(r - last.r) > 3600) || w.pct < last.pct)) list = [];
   const prev = list.at(-1);
-  if (prev && prev.pct === w.pct && now - prev.t < MIN) list[list.length - 1] = { ...prev, t: now };
+  const before = list.at(-2);
+  if (prev && prev.pct === w.pct && before && before.pct === w.pct) list[list.length - 1] = { ...prev, t: now };
   else list.push({ t: now, pct: w.pct, r });
-  return list.slice(-HIST_MAX);
+  return list.length > HIST_MAX ? [list[0], ...list.slice(-(HIST_MAX - 1))] : list;
 }
 
 // 창 하나의 예측. → null(기록이 모자람·초기화 시각을 모름·지난 창·오래된 기록) | { key, state: 'out'|'ok', at(바닥나는 시각 ms, out 일 때), resetsAt(ms), endPct(초기화 때 예상 %, ok 일 때), perHour }
@@ -27,9 +32,9 @@ export function forecast(hist, key, now = Date.now()) {
   const list = Array.isArray(hist) ? hist : [];
   const last = list.at(-1);
   if (!last || !last.r || last.r * 1000 <= now) return null;
-  const { back, span } = LOOK(key);
+  const { back, span, whole } = LOOK(key);
   if (now - last.t > back) return null; // 지금 속도라고 할 수 없다
-  const recent = list.filter((x) => x.t >= last.t - back);
+  const recent = whole ? list : list.filter((x) => x.t >= last.t - back);
   const first = recent[0];
   if (recent.length < 2 || last.t - first.t < span) return null;
   const rate = (last.pct - first.pct) / (last.t - first.t); // %/ms
@@ -72,12 +77,13 @@ export function contextPct(tokens, window) {
 }
 export const CONTEXT_FULL = 80; // 이 % 를 넘으면 "요약해서 새 대화로 이어 가기"를 보인다
 
-// 세션에서 에이전트 하나의 마지막 실행 맥락: 그 에이전트의 CLI 대화에 남는 답(한 번 실행·기준 판정·목표 카드 초안은 빼고) 가운데 마지막 것.
-// 그 뒤에 "새 대화로" 메모를 썼으면(restart) 대화가 새로 시작하니 null. → null | { tokens, window, pct, model, msgId }
+// 세션에서 에이전트 하나의 마지막 실행 맥락: 그 에이전트의 CLI 대화에 남는 답(한 번 실행·기준 판정·목표 카드 초안·카드 전용 대화는 빼고) 가운데 끝난 마지막 것.
+// 그 답에 맥락 값이 없으면(다른 AI 가 이어받아 답했거나 맥락을 알려 주지 않는 AI) 옛 % 를 보이지 않는다.
+// "새 대화로" 메모를 썼으면(restart) 대화가 새로 시작하니 null. → null | { tokens, window, pct, model, msgId }
 export function lastContext(messages, agentId) {
-  const mine = (messages || []).filter((m) => m?.role === 'agent' && String(m.agentId) === String(agentId) && !m.once && !m.review && !m.goalDraft);
-  const last = mine.findLast((m) => m.context?.tokens > 0 || m.restart);
-  if (!last || last.restart) return null;
+  const mine = (messages || []).filter((m) => m?.role === 'agent' && String(m.agentId) === String(agentId) && !m.once && !m.review && !m.goalDraft && !m.cardConv && m.status !== 'running');
+  const last = mine.at(-1);
+  if (!last || last.restart || !(last.context?.tokens > 0)) return null;
   const window = contextWindow(last.model, last.context.window);
   const pct = contextPct(last.context.tokens, window);
   return pct === null ? null : { tokens: last.context.tokens, window, pct, model: last.model || '', msgId: last.id };

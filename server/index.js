@@ -403,6 +403,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('DELETE', '/api/agents/([\\w-]+)', async (req, url, [id]) => {
     if (store.remove('agents', id)) dropNotes(id);
+    // 마을 밖 목록에서도 뺀다(결정 0048)
+    if ((store.settings.villageOut || []).includes(id)) {
+      store.settings = { ...store.settings, villageOut: store.settings.villageOut.filter((x) => x !== id) };
+      store.saveSettings();
+      bus.emit('settings', publicSettings());
+    }
     for (const t of store.all('teams')) {
       const stages = t.stages.map((s) => ({ ...s, agentIds: s.agentIds.filter((x) => x !== id) })).filter((s) => s.agentIds.length);
       if (stages.length !== t.stages.length || stages.some((s, i) => s.agentIds.length !== t.stages[i].agentIds.length)) store.upsert('teams', { ...t, stages });
@@ -1067,6 +1073,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
+    // 마을 밖에 둔 주민(결정 0048): 있는 에이전트 id 만, 겹치지 않게. 목록이 아니면 빈 목록(모두 마을 안)
+    if ('villageOut' in b) b.villageOut = [...new Set((Array.isArray(b.villageOut) ? b.villageOut : []).map(String))].filter((id) => store.get('agents', id)).slice(0, 200);
     // 층 표(결정 0046): null·빈 목록이면 지운다(자동 라우팅이 지금까지의 추정으로 돌아간다). 층마다 이름이 있어야 한다
     if ('layers' in b) {
       b.layers = cleanLayers(b.layers, () => newId('ly'));

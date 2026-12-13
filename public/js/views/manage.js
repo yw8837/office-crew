@@ -12,6 +12,7 @@ import { BrowserSwitch } from './browser.js';
 import { rolePreset, presetChanges, presetName, presetDesc, cardKindName, permRank, webScope, webScopeName, ROLE_LIST } from '../role-presets.js';
 import { agentLayer } from '../layers.js';
 import { LayersCard } from './layers.js';
+import { isOut, setOut } from '../village-out.js';
 
 // 층 칩(결정 0046): 고른 층은 그대로, 고르지 않았으면 역할·모델로 추정한 층(추정 표시)
 function LayerChip({ a }) {
@@ -288,6 +289,7 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
       <div>
         <div class="field"><label>${t('미리보기')}</label>
           <div class="preview-av" dangerouslySetInnerHTML=${{ __html: avatarSvg ? avatarSvg(a.avatar, { size: 96, color: providerColor(a.provider), id: a.id || a.name }) : `<span style="font-size:44px">${escapeHtml(a.emoji)}</span>` }}></div></div>
+        ${!isNew && html`<div class="field"><div class="row"><${Toggle} checked=${isOut(agent.id)} title=${t('마을 밖에 두기')} describedBy=${`vo-hint-${agent.id}`} onChange=${(v) => setOut(agent.id, v)} /><div><b aria-hidden="true">${t('마을 밖에 두기')}</b><div class="hint" id=${`vo-hint-${agent.id}`}>${t('쉬는 동안 마을 그림에 안 보이고, 일을 시작하면 문으로 들어와. 누르면 바로 저장돼.')}</div></div></div></div>`}
         <div class="field"><label>${t('모습')}</label>
           <div class="seg">${KINDS().map(([k, l]) => html`<button class=${kind === k ? 'on' : ''} onClick=${() => setA((x) => ({ ...x, avatar: { ...x.avatar, kind: k, ...(k === 'creature' && !x.avatar.species ? { species: 'puff' } : {}) } }))}>${l}</button>`)}</div></div>
         ${kind === 'person' && html`

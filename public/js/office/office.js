@@ -7,6 +7,7 @@ import { buildRig } from './character.js';
 import { renderScreen, SCREEN_OF } from './screens.js';
 import { tr, normLang } from './i18n.js';
 import { isTalking, MEET_PHASES, sayText } from './meeting.js';
+import { villagePlace, houseIndexes, OUT_DELAY_MS } from './outside.js';
 
 const QUALITIES = ['full', 'lite', 'static'];
 
@@ -92,6 +93,7 @@ export function createOffice(container, opts = {}) {
   if (!container) throw new Error('createOffice: container 가 필요해');
   const onSelect = typeof opts.onSelect === 'function' ? opts.onSelect : null;
   const onCard = typeof opts.onCard === 'function' ? opts.onCard : null; // 게시판의 결론 카드를 눌렀을 때(메시지 id)
+  const onOutside = typeof opts.onOutside === 'function' ? opts.onOutside : null; // 지금 마을 밖에 있는 주민 id 목록이 바뀔 때(결정 0048)
   const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   let reducedOpt = opts.reducedMotion;
   let reduced = !!(reducedOpt ?? (mq && mq.matches));
@@ -230,6 +232,7 @@ export function createOffice(container, opts = {}) {
     stopWalk(ch, false);
     clearTimers(ch);
     clearTimeout(ch.flashTimer);
+    clearTimeout(ch.outTimer);
     releaseSpot(ch);
     releaseHold(ch);
     removeItem(ch.item);
@@ -375,7 +378,7 @@ export function createOffice(container, opts = {}) {
   }
   function desired(ch) {
     const s = ch.st.state, t = ch.st.tool;
-    if (ch.leaving) return 'door';
+    if (ch.leaving || ch.gone) return 'door'; // 퇴근하는 도우미·마을 밖으로 나가는(나간) 주민
     // 회의 중 조사를 맡으면 모임 자리보다 먼저 조사 자리(마을은 전망탑, 사무실은 정보검색실)로 간다. 그 자리가 없는 스킨이면 건너뛴다
     if (ch.st.errand && !ch.helper && scene.spots[ch.st.errand] && scene.spots[ch.st.errand].length) return ch.st.errand;
     // 회의 중인 참석자는 차례가 아니어도 모임 자리(마을은 광장, 사무실은 회의실)에 머문다
@@ -450,6 +453,7 @@ export function createOffice(container, opts = {}) {
   }
   function reconcile(ch, instant) {
     if (!scene || ch.busy || destroyed) return;
+    if (!ch.helper) syncOut(ch, instant);
     const want = desired(ch);
     holdSeat(ch, want);
     if (ch.targetKey === want) {
@@ -488,6 +492,66 @@ export function createOffice(container, opts = {}) {
     apply(ch);
     updateZones();
     if (d.at === 'meeting' && meet && meet.speakerId === ch.id) lookAtSpeaker(); // 말하는 사람이 도착하면 다른 참석자가 그쪽을 본다
+    if (d.at === 'door' && ch.leaving && !ch.helper) vanish(ch); // 마을 밖 주민이 문에 닿았다
+  }
+
+  // ── 마을 밖 주민(결정 0048) ──
+  // 밖에 둔 주민(agent.out)은 쉬는 동안 마을에 없다(캐릭터·이름표·말풍선 숨김, ch.gone). 일하거나 확인을 기다리거나 오류·회의면 문으로 들어오고,
+  // 다시 쉬면 OUT_DELAY_MS 뒤에 문까지 걸어가 사라진다. 장면을 다시 만들 때(instant)는 걷지 않고 바로 숨기거나 보인다
+  const outWant = (ch) => !ch.helper && villagePlace({ out: !!ch.agent.out, state: ch.st.state, relax: ch.relax, meeting: !!ch.st.meeting, errand: ch.st.errand }) === 'out';
+  function syncOut(ch, instant) {
+    if (outWant(ch)) {
+      if (ch.gone || ch.leaving) return;
+      if (instant) { clearTimeout(ch.outTimer); ch.outTimer = 0; vanish(ch, true); return; }
+      if (!ch.outTimer) ch.outTimer = setTimeout(() => { ch.outTimer = 0; if (!destroyed && chars.get(ch.id) === ch && outWant(ch) && !ch.gone && !ch.leaving) leave(ch); }, OUT_DELAY_MS);
+      return;
+    }
+    clearTimeout(ch.outTimer); ch.outTimer = 0;
+    if (ch.leaving) { ch.leaving = false; ch.flash = null; clearTimeout(ch.flashTimer); } // 나가다가 다시 일이 생기면 돌아선다
+    if (ch.gone) enter(ch, instant);
+  }
+  function leave(ch) {
+    ch.leaving = true;
+    flash(ch, '👋', T('bub.leave'), 2500);
+    ch.targetKey = null;
+    reconcile(ch);
+  }
+  function vanish(ch, quiet) {
+    ch.leaving = false;
+    ch.gone = true;
+    ch.flash = null;
+    clearTimeout(ch.flashTimer);
+    releaseSpot(ch);
+    releaseHold(ch);
+    if (!quiet) openDoor();
+    applyClass(ch);
+    ch.ov.root.classList.add('gone');
+    updateZones();
+    reportOut();
+  }
+  function enter(ch, instant) {
+    ch.gone = false;
+    ch.ov.root.classList.remove('gone');
+    ch.ov.dirty = true;
+    ch.targetKey = null;
+    if (!instant) {
+      // 문에서 나타나 자리로 걸어간다(움직임 줄이기면 reconcile 이 바로 옮긴다)
+      stopWalk(ch, false);
+      ch.pos = scene.doorPos.slice();
+      ch.dest = { pos: ch.pos.slice(), pose: 'stand', face: 'front', flip: 1, at: 'door' };
+      settle(ch);
+      openDoor();
+    }
+    applyClass(ch);
+    reportOut();
+  }
+  let outKey = '';
+  function reportOut() {
+    const ids = list.map((a) => a.id).filter((id) => chars.get(id)?.gone);
+    const k = ids.join('\u0001');
+    if (k === outKey) return;
+    outKey = k;
+    if (onOutside) onOutside(ids);
   }
   // 모임 자리의 참석자는 지금 말하는 한 사람 쪽을 본다(좌우 뒤집기만). 말하는 사람이 없거나 여럿이면 자리의 기본 방향
   function meetFlip(ch, d) {
@@ -679,12 +743,13 @@ export function createOffice(container, opts = {}) {
 
   // ── 상태 변경 ──
   // 상태가 실제로 바뀔 때만 호출됨 → 같은 상태 반복 setState 로는 타이머가 리셋되지 않음
-  function onStateChange(ch) {
+  function onStateChange(ch, first) {
     clearTimers(ch);
     ch.longThink = false;
     ch.relax = false;
     ch.doneQuiet = false;
     const s = ch.st.state;
+    if (first && s === 'done' && ch.agent.out) ch.relax = true; // 그림을 열 때 이미 끝난 밖 주민은 들어왔다 나가지 않고 밖에 있는다(결정 0048)
     if (s === 'done') ch.timers.doneBub = setTimeout(() => { if (ch.st.state === 'done') { ch.doneQuiet = true; updateBubble(ch); } }, DONE_BUBBLE_MS);
     if (s === 'thinking') ch.timers.think = setTimeout(() => { if (ch.st.state === 'thinking') { ch.longThink = true; reconcile(ch); } }, LONG_THINK_MS);
     if (s === 'done') ch.timers.done = setTimeout(() => { if (ch.st.state === 'done') { ch.relax = true; reconcile(ch); apply(ch); } }, DONE_RELAX_MS);
@@ -695,11 +760,13 @@ export function createOffice(container, opts = {}) {
     if (!ch || !patch || typeof patch !== 'object') return;
     const prev = ch.st.state, prevTool = ch.st.tool;
     const prevMeet = !!ch.st.meeting, prevErrand = ch.st.errand;
+    const first = !ch.seen; // 이 주민이 처음 받는 상태인가
+    ch.seen = true;
     for (const k of ['state', 'text', 'tool', 'tokens', 'badge', 'meeting']) if (patch[k] !== undefined) ch.st[k] = patch[k];
     if (patch.errand !== undefined) ch.st.errand = patch.errand === 'search' ? 'search' : null; // 심부름: 지금은 회의 중 조사('search')만
     if (patch.subs !== undefined) ch.st.subs = Math.max(0, Math.floor(Number(patch.subs) || 0)); // 지금 도는 서브에이전트 수(이름표의 ↳N)
     if (!STATES.has(ch.st.state)) ch.st.state = 'idle';
-    if (ch.st.state !== prev) onStateChange(ch);
+    if (ch.st.state !== prev) onStateChange(ch, first);
     else if (ch.st.tool !== prevTool || !!ch.st.meeting !== prevMeet || ch.st.errand !== prevErrand) reconcile(ch);
     apply(ch);
   }
@@ -752,7 +819,8 @@ export function createOffice(container, opts = {}) {
           const atDesk = to.at === 'desk' && to.desk && !to.walking;
           // 마을: 받는 사람이 집에 있으면(곧 출근할 다음 단계) 빈 집 대신 그 사람 회사 책상으로 가져다 둠
           const atHome = to.house && to.desk && (to.at === 'house' || to.dest?.at === 'house' || to.dest?.at === 'desk');
-          const vpos = atDesk || atHome ? scene.visitor(to.desk, k) : scene.beside(to.pos, k);
+          const outside = to.desk && (to.gone || to.leaving); // 마을 밖 주민이면 그 사람 책상에 가져다 둔다(결정 0048)
+          const vpos = atDesk || atHome || outside ? scene.visitor(to.desk, k) : scene.beside(to.pos, k);
           dest = { pos: vpos, pose: 'stand', face: 'front', flip: 1, at: 'visit' };
           from.dest = dest;
           apply(from);
@@ -861,8 +929,9 @@ export function createOffice(container, opts = {}) {
     for (const ch of chars.values()) stopWalk(ch, false);
     spotOcc.clear();
     clearTimeout(doorTimer);
+    const hidx = houseIndexes(list); // 집은 마을 안 주민에게만(결정 0048)
     scene = skin.type === 'image' ? buildImageScene(skin, list.length)
-      : skin.type === 'village' ? buildVillageScene(skin, list.length, { lite: quality !== 'full' })
+      : skin.type === 'village' ? buildVillageScene(skin, list.length, { lite: quality !== 'full', houses: hidx.filter((x) => x >= 0).length })
         : buildVectorScene(skin, list.length, { lite: quality !== 'full' });
     applySkinVars();
     svg.setAttribute('viewBox', `0 0 ${scene.width} ${scene.height}`);
@@ -920,7 +989,7 @@ export function createOffice(container, opts = {}) {
         ch.desk.setPlate(colorOf(a));
         ch.desk.group && ch.desk.group.setAttribute('data-agent-desk', a.id);
       }
-      ch.house = (scene.houses && scene.houses[i]) || null;
+      ch.house = (scene.houses && scene.houses[hidx[i]]) || null;
       if (ch.house) ch.house.setPlate(colorOf(a));
     });
     for (const ch of [...chars.values()]) {
@@ -944,11 +1013,13 @@ export function createOffice(container, opts = {}) {
     updateZones();
     fit();
     scheduleLayout();
+    reportOut();
   }
   const visualKey = (a) => JSON.stringify([a.color || '', a.avatar || null]);
   function setAgents(arr) {
     const next = (Array.isArray(arr) ? arr : []).filter((a) => a && a.id != null).slice(0, MAX_DESKS).map((a) => ({ ...a, id: String(a.id) }));
     const same = !!scene && next.length === list.length && next.every((a, i) => a.id === list[i].id);
+    const outChanged = next.some((a, i) => !!a.out !== !!(list[i] && list[i].out)); // 마을 밖 켜고 끄기: 집 수가 바뀌어 장면을 다시 만든다(결정 0048)
     const ids = new Set(next.map((a) => a.id));
     for (const ch of [...chars.values()]) if (!ch.helper && !ids.has(ch.id)) removeChar(ch);
     const changed = [];
@@ -961,7 +1032,7 @@ export function createOffice(container, opts = {}) {
       }
     }
     list = next;
-    if (!same) { rebuild(); return; }
+    if (!same || outChanged) { rebuild(); return; }
     for (const ch of chars.values()) {
       if (changed.includes(ch)) {
         removeItem(ch.item);
@@ -1345,6 +1416,7 @@ export function createOffice(container, opts = {}) {
         };
         if (ch.carry != null) o.carry = ch.carry;
         if (ch.helper) { o.helper = true; o.parentId = ch.parentId; }
+        else if (ch.gone) o.out = true; // 마을 밖(보이지 않음)
         return o;
       });
     },
@@ -1360,6 +1432,7 @@ export function createOffice(container, opts = {}) {
       clearTimeout(doorTimer);
       clearTimeout(boardTimer);
       for (const ch of chars.values()) { stopWalk(ch, false); clearTimers(ch); clearTimeout(ch.flashTimer); }
+      for (const ch of chars.values()) clearTimeout(ch.outTimer);
       chars.clear();
       if (ro) ro.disconnect();
       if (io) io.disconnect();

@@ -174,6 +174,13 @@ a { color: var(--link); }
 .office-host { position: absolute; inset: 0; }
 .office-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 5; }
 .office-tools .btn { background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(6px); }
+/* 마을 밖 주민 "밖에 n명"(결정 0048): 왼쪽 위 구석 */
+.office-out { position: absolute; top: 10px; left: 10px; z-index: 5; }
+.office-out > .btn { background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(6px); }
+.office-out-list { list-style: none; margin: 4px 0 0; padding: 4px; min-width: 200px; max-height: 260px; overflow: auto; background: var(--panel); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: var(--shadow-lg); }
+.office-out-list li { display: flex; align-items: center; gap: 6px; }
+.office-out-list .nm { flex: 1; min-width: 0; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-out-list .nm[aria-pressed='true'] { color: var(--accent); font-weight: 700; }
 .resizer { height: 14px; cursor: row-resize; position: absolute; left: 0; right: 0; bottom: -7px; z-index: 6; touch-action: none; }
 .resizer:hover::after { background: var(--accent); width: 64px; }
 .resizer::after { content: ""; position: absolute; left: 50%; top: 5px; width: 44px; height: 4px; transition: background .15s, width .15s; border-radius: 3px; background: var(--border-2); transform: translateX(-50%); }

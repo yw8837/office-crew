@@ -1,6 +1,6 @@
 // 벡터 아이소메트릭 마을 씬: 주민(에이전트)은 쉬면 자기 집에 들어가 있고, 일하면 회사로 출근한다.
 // 도구별 목적지 — 읽기=도서관, 검색=전망탑, 실행=작업장, 계획·긴 생각=광장 분수.
-// 씬 인터페이스는 buildVectorScene 과 같다(+ houses: 에이전트마다 집 하나).
+// 씬 인터페이스는 buildVectorScene 과 같다(+ houses: 마을 안 주민마다 집 하나, opts.houses 개).
 import {
   el, pts, projector, planeX, planeY, planeF, box, cylinder, floorShadow, setDetail,
   shade, rng, L,
@@ -186,9 +186,10 @@ export function buildVillageScene(skin, nAgents, opts = {}) {
   for (let k = 0; k < 5; k++) zebra.append(el('rect', { x: k * 9, y: 3, width: 5, height: (ROAD_Y[1] - ROAD_Y[0]) * L - 6, fill: '#fff', 'fill-opacity': 0.8 }));
   road.append(dash, dash2, zebra);
   stat.append(road);
-  // 집 앞마당 오솔길(문 앞 1타일)
+  // 집 앞마당 오솔길(문 앞 1타일). 집은 마을 안 주민 수만큼(opts.houses, 없으면 전원. 마을 밖 주민은 집 없음, 결정 0048)
+  const nH = Math.min(Math.max(0, opts.houses ?? nAgents), MAX_DESKS);
   const paths = el('g');
-  for (const [hx, hy] of HOUSE_SLOTS.slice(0, Math.min(Math.max(0, nAgents), MAX_DESKS))) {
+  for (const [hx, hy] of HOUSE_SLOTS.slice(0, nH)) {
     paths.append(el('g', { transform: planeF(P, hx + 0.65, hy + HS, 0.3) }, el('rect', { x: 0, y: 0, width: 0.7 * L, height: 1.0 * L, rx: 5, fill: pal.path })));
   }
   stat.append(paths);
@@ -330,7 +331,6 @@ export function buildVillageScene(skin, nAgents, opts = {}) {
 
   // 집
   const houses = [];
-  const nH = Math.min(Math.max(0, nAgents), MAX_DESKS);
   for (let i = 0; i < nH; i++) {
     const [hx, hy] = HOUSE_SLOTS[i];
     const hu = house(P, i, hx, hy, pal, skin.homeImage, !!skin.homePixel);

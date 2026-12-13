@@ -498,7 +498,8 @@ export function createOffice(container, opts = {}) {
   // ── 마을 밖 주민(결정 0048) ──
   // 밖에 둔 주민(agent.out)은 쉬는 동안 마을에 없다(캐릭터·이름표·말풍선 숨김, ch.gone). 일하거나 확인을 기다리거나 오류·회의면 문으로 들어오고,
   // 다시 쉬면 OUT_DELAY_MS 뒤에 문까지 걸어가 사라진다. 장면을 다시 만들 때(instant)는 걷지 않고 바로 숨기거나 보인다
-  const outWant = (ch) => !ch.helper && villagePlace({ out: !!ch.agent.out, state: ch.st.state, relax: ch.relax, meeting: !!ch.st.meeting, errand: ch.st.errand }) === 'out';
+  const helpersOf = (ch) => { let n = 0; for (const h of chars.values()) if (h.helper && h.parentId === ch.id && !h.leaving) n++; return n; };
+  const outWant = (ch) => !ch.helper && villagePlace({ out: !!ch.agent.out, state: ch.st.state, relax: ch.relax, meeting: !!ch.st.meeting, errand: ch.st.errand, helpers: helpersOf(ch) }) === 'out';
   function syncOut(ch, instant) {
     if (outWant(ch)) {
       if (ch.gone || ch.leaving) return;
@@ -799,6 +800,13 @@ export function createOffice(container, opts = {}) {
     if (!scene || !from || !to || from === to) return Promise.resolve(false);
     return new Promise((resolve) => {
       const job = async () => {
+        // 넘겨주는 쪽이 마을 밖(숨어 있음)이면 안 보이는 채로 걷지 않고 그 사람 책상에서 서류만 날린다(결정 0048)
+        if (from.gone) {
+          if (destroyed || chars.get(fromId) !== from || chars.get(toId) !== to) return resolve(false);
+          flyPaper({ pos: from.desk ? from.desk.chairPos : scene.doorPos, scale: from.scale }, to);
+          flash(to, '📥', label || T('bub.received'));
+          return resolve(true);
+        }
         let ok = false, dest = null;
         const cleanup = () => {
           to.visitors = Math.max(0, to.visitors - 1);
@@ -872,6 +880,7 @@ export function createOffice(container, opts = {}) {
     const ch = makeChar(agent, { helper: true, parentId });
     ch.autoName = !(o.label || o.name); // 기본 이름이면 언어를 바꿀 때 같이 바뀜
     chars.set(id, ch);
+    if (parent.gone || parent.leaving) reconcile(parent); // 마을 밖 부모도 도우미와 같이 들어온다(결정 0048). 도우미 자리는 부모가 갈 자리 옆
     ch.pos = scene.doorPos.slice();
     ch.home = helperHome(ch);
     ch.st.state = o.state && STATES.has(o.state) ? o.state : 'idle';
@@ -888,6 +897,8 @@ export function createOffice(container, opts = {}) {
     if (ch.leavingP) return ch.leavingP;
     ch.leaving = true;
     clearTimers(ch);
+    const parent = chars.get(ch.parentId);
+    if (parent) reconcile(parent); // 도우미가 다 나가면 마을 밖 부모는 쉬는 대로 다시 나간다
     ch.leavingP = new Promise((res) => {
       flash(ch, '👋', T('bub.leave'), 4000);
       const go = () => {
@@ -929,9 +940,9 @@ export function createOffice(container, opts = {}) {
     for (const ch of chars.values()) stopWalk(ch, false);
     spotOcc.clear();
     clearTimeout(doorTimer);
-    const hidx = houseIndexes(list); // 집은 마을 안 주민에게만(결정 0048)
+    const hidx = houseIndexes(list); // 집 칸은 주민 순서 그대로, 밖 주민 칸만 비워 나무로(결정 0048)
     scene = skin.type === 'image' ? buildImageScene(skin, list.length)
-      : skin.type === 'village' ? buildVillageScene(skin, list.length, { lite: quality !== 'full', houses: hidx.filter((x) => x >= 0).length })
+      : skin.type === 'village' ? buildVillageScene(skin, list.length, { lite: quality !== 'full', away: hidx.flatMap((h, i) => (h < 0 ? [i] : [])) })
         : buildVectorScene(skin, list.length, { lite: quality !== 'full' });
     applySkinVars();
     svg.setAttribute('viewBox', `0 0 ${scene.width} ${scene.height}`);

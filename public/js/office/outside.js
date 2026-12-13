@@ -4,15 +4,20 @@
 /** 쉬다가 나가기까지 기다리는 시간(상태가 짧게 깜빡일 때 들락날락하지 않게) */
 export const OUT_DELAY_MS = 3000;
 
-/** 마을 밖에 있어야 하는가: { out, state, relax, meeting, errand } → 'out' | 'in' */
-export function villagePlace({ out, state, relax, meeting, errand } = {}) {
-  if (!out || meeting || errand) return 'in'; // 회의에 불리거나 회의 중 조사를 맡으면 들어온다
+/** 마을 밖에 있어야 하는가: { out, state, relax, meeting, errand, helpers } → 'out' | 'in' */
+export function villagePlace({ out, state, relax, meeting, errand, helpers } = {}) {
+  if (!out || meeting || errand || helpers) return 'in'; // 회의에 불리거나 회의 중 조사를 맡거나 도우미(서브에이전트)가 있으면 들어온다
   if (state === 'idle' || state === 'offline' || (state === 'done' && relax)) return 'out';
   return 'in';
 }
 
-/** 집 주인: 마을 안 주민에게만 차례로 집 번호를 준다. [{ out }] → [집 번호 | -1] */
+/** 집 칸: 주민마다 원래 순서의 칸을 그대로 쓰고, 밖 주민 칸만 비운다(-1, 그 칸은 나무). 한 명을 밖에 둬도 다른 사람 집은 옮겨지지 않는다. [{ out }] → [칸 번호 | -1] */
 export function houseIndexes(list) {
-  let n = 0;
-  return (Array.isArray(list) ? list : []).map((a) => (a && a.out ? -1 : n++));
+  return (Array.isArray(list) ? list : []).map((a, i) => (a && a.out ? -1 : i));
+}
+
+/** "마을 안에 두기"를 누른 뒤 초점 둘 곳: 지운 줄 번호와 남은 줄 수 → 다음 줄 번호 | 'toggle'(펼침 단추) | 'office'(그림) */
+export function focusAfterKeep(index, left) {
+  if (!left) return 'office';
+  return index < left ? index : 'toggle';
 }

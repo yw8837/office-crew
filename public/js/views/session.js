@@ -21,6 +21,7 @@ import { weighted, rawSum, cacheHit, usageBreakdown, windowPassed, ANSWER_KINDS 
 import { recordAge } from '../mission-numbers.js';
 import { BrowserTab, BrowserTabButton, browserUsed, ShotThumb } from './browser.js';
 import { isOut, setOut } from '../village-out.js';
+import { focusAfterKeep } from '../office/outside.js';
 
 export const sessionAgents = (s) => {
   if (!s) return [];
@@ -210,7 +211,7 @@ function VillagePanel({ s, onJump }) {
   return html`<div class="office-wrap full">
     ${!mod && html`<div class="empty">${t('사무실 그래픽을 불러오는 중…')}</div>`}
     <div class="office-host" ref=${host}></div>
-    <${OutsideList} ids=${outIds} />
+    <${OutsideList} ids=${outIds} focusOffice=${() => host.current?.querySelector('.office-root')?.focus()} />
     <div class="office-tools">
       <select class="select" style="width:auto;padding:4px 8px;font-size:12px" value=${state.settings.skin} onChange=${(e) => setSkin(e.target.value)} title=${t('사무실 스킨')}>
         ${(mod?.SKINS || []).map((k) => html`<option value=${k.id}>${mod.skinName ? mod.skinName(k, uiLang()) : k.name}</option>`)}
@@ -224,19 +225,32 @@ function VillagePanel({ s, onJump }) {
 }
 
 // 마을 구석의 "밖에 n명"(결정 0048): 누르면 이름 목록. 이름을 누르면 그 주민을 고르고, 옆 단추로 마을 안에 둔다. 0명이면 안 보인다
-function OutsideList({ ids }) {
+function OutsideList({ ids, focusOffice }) {
   const [open, setOpen] = useState(false);
   const btn = useRef(null);
+  const box = useRef(null);
+  const pending = useRef(null); // "마을 안에 두기"를 누른 줄 번호: 목록이 바뀐 뒤 초점을 다음 줄 → 펼침 단추 → 그림 순으로 옮긴다(누른 단추가 사라져 초점이 body 로 가지 않게)
   const list = ids.map(agentById).filter(Boolean);
+  const sig = list.map((a) => a.id).join(',');
   useEffect(() => { if (!list.length) setOpen(false); }, [list.length]);
+  useEffect(() => {
+    const i = pending.current;
+    if (i == null) return;
+    pending.current = null;
+    const to = focusAfterKeep(i, list.length);
+    if (to === 'office') focusOffice?.();
+    else if (to === 'toggle') btn.current?.focus();
+    else box.current?.querySelectorAll('.office-out-list .keep')[to]?.focus();
+  }, [sig]);
+  const keepIn = async (a, i) => { pending.current = i; if (!(await setOut(a.id, false))) pending.current = null; };
   if (!list.length) return null;
   const esc = (e) => { if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
-  return html`<div class="office-out" onKeyDown=${esc}>
+  return html`<div class="office-out" ref=${box} onKeyDown=${esc}>
     <button type="button" ref=${btn} class="btn sm" aria-expanded=${open ? 'true' : 'false'} aria-controls="office-out-list" title=${t('쉬는 동안 마을 밖에 있는 주민')} onClick=${() => setOpen(!open)}>${t('밖에 {n}명', { n: list.length })}</button>
     ${open && html`<ul id="office-out-list" class="office-out-list" aria-label=${t('마을 밖 주민')}>
-      ${list.map((a) => html`<li>
+      ${list.map((a, i) => html`<li>
         <button type="button" class="btn sm ghost nm" aria-pressed=${state.ui.inspector === a.id ? 'true' : 'false'} onClick=${() => { state.ui.inspector = a.id; changed(); }}>${a.name}</button>
-        <button type="button" class="btn sm" aria-label=${t('{name} 마을 안에 두기', { name: a.name })} onClick=${() => setOut(a.id, false)}>${t('마을 안에 두기')}</button>
+        <button type="button" class="btn sm keep" aria-label=${t('{name} 마을 안에 두기', { name: a.name })} onClick=${() => keepIn(a, i)}>${t('마을 안에 두기')}</button>
       </li>`)}
     </ul>`}
   </div>`;

@@ -20,6 +20,8 @@ import { FlowStage, StageStrip } from './stage.js';
 import { weighted, rawSum, cacheHit, usageBreakdown, windowPassed, ANSWER_KINDS } from '../usage-numbers.js';
 import { recordAge } from '../mission-numbers.js';
 import { BrowserTab, BrowserTabButton, browserUsed, ShotThumb } from './browser.js';
+import { isOut, setOut } from '../village-out.js';
+import { focusAfterKeep } from '../office/outside.js';
 
 export const sessionAgents = (s) => {
   if (!s) return [];
@@ -125,7 +127,9 @@ function VillagePanel({ s, onJump }) {
   const key = agents.map((a) => `${a.id}:${a.name}:${a.model}:${avatarKey(a.avatar)}`).join('|');
   const mod = officeMod.m;
 
-  const meta = (a) => ({ id: a.id, name: a.name, role: a.role, model: agentModelText(a, state.sessionData[s.id]), color: providerColorOf(a), avatar: a.avatar || {} });
+  const meta = (a) => ({ id: a.id, name: a.name, role: a.role, model: agentModelText(a, state.sessionData[s.id]), color: providerColorOf(a), avatar: a.avatar || {}, out: isOut(a.id) });
+  const outKey = agents.map((a) => (isOut(a.id) ? 1 : 0)).join(''); // 마을 밖에 둔 주민(결정 0048): 바뀌면 그림이 장면을 다시 만든다
+  const [outIds, setOutIds] = useState([]); // 지금 마을 밖에 있는(안 보이는) 주민
   const meetKey = meetingIds(s).join(',');
   // 회의 중 조사하러 간 사람(참석자가 아니어도): 그 동안 조사 자리로 간다
   const lm = liveMeeting(s);
@@ -140,6 +144,7 @@ function VillagePanel({ s, onJump }) {
       skin: skinValue(), reducedMotion: !!state.settings.reducedMotion, lang: uiLang(), quality: state.settings.officeQuality || 'full',
       onSelect: (id) => { state.ui.inspector = id; changed(); },
       onCard: (id) => jumpRef.current?.(id),
+      onOutside: (ids) => setOutIds(ids),
     });
     officeRef.current = office;
     boardSid.current = null;
@@ -157,7 +162,7 @@ function VillagePanel({ s, onJump }) {
       const u = agentUsage(s, a.id);
       o.setState(a.id, { state: l?.state || 'idle', text: l?.detail || '', tool: l?.tool || null, tokens: usageTotal(u), badge: badgeFor(a, u), meeting: meetKey.split(',').includes(a.id), errand: a.id === errandId ? 'search' : null });
     }
-  }, [key, s.id, mod, meetKey, errandId]);
+  }, [key, s.id, mod, meetKey, errandId, outKey]);
   // 이름표의 "↳N": 지금 도는 서브에이전트 수(Claude 의 도구 블록에만 있어서 다른 AI 는 늘 0)
   const subs = subAgentCounts(s.messages);
   const subsKey = agents.map((a) => subs[a.id] || 0).join(',');
@@ -206,6 +211,7 @@ function VillagePanel({ s, onJump }) {
   return html`<div class="office-wrap full">
     ${!mod && html`<div class="empty">${t('사무실 그래픽을 불러오는 중…')}</div>`}
     <div class="office-host" ref=${host}></div>
+    <${OutsideList} ids=${outIds} focusOffice=${() => host.current?.querySelector('.office-root')?.focus()} />
     <div class="office-tools">
       <select class="select" style="width:auto;padding:4px 8px;font-size:12px" value=${state.settings.skin} onChange=${(e) => setSkin(e.target.value)} title=${t('사무실 스킨')}>
         ${(mod?.SKINS || []).map((k) => html`<option value=${k.id}>${mod.skinName ? mod.skinName(k, uiLang()) : k.name}</option>`)}
@@ -215,6 +221,38 @@ function VillagePanel({ s, onJump }) {
     ${agents.length > 0 && html`<div class="office-chips" role="group" aria-label=${t('에이전트 상태')}>
       ${chipOrder(agents, state.live[s.id] || {}).map(([a, st]) => { const label = STATE_LABEL[st] || st; return html`<button type="button" class=${`ochip st-${st}${state.ui.inspector === a.id ? ' on' : ''}`} aria-pressed=${state.ui.inspector === a.id ? 'true' : 'false'} aria-label=${`${a.name}, ${label}`} title=${`${a.name}${a.role ? ` · ${a.role}` : ''} · ${label}`} onClick=${() => { state.ui.inspector = a.id; changed(); }}><${Avatar} agent=${a} size=${18} /><b>${a.name}</b><span>${label}</span></button>`; })}
     </div>`}
+  </div>`;
+}
+
+// 마을 구석의 "밖에 n명"(결정 0048): 누르면 이름 목록. 이름을 누르면 그 주민을 고르고, 옆 단추로 마을 안에 둔다. 0명이면 안 보인다
+function OutsideList({ ids, focusOffice }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const box = useRef(null);
+  const pending = useRef(null); // "마을 안에 두기"를 누른 줄 번호: 목록이 바뀐 뒤 초점을 다음 줄 → 펼침 단추 → 그림 순으로 옮긴다(누른 단추가 사라져 초점이 body 로 가지 않게)
+  const list = ids.map(agentById).filter(Boolean);
+  const sig = list.map((a) => a.id).join(',');
+  useEffect(() => { if (!list.length) setOpen(false); }, [list.length]);
+  useEffect(() => {
+    const i = pending.current;
+    if (i == null) return;
+    pending.current = null;
+    const to = focusAfterKeep(i, list.length);
+    if (to === 'office') focusOffice?.();
+    else if (to === 'toggle') btn.current?.focus();
+    else box.current?.querySelectorAll('.office-out-list .keep')[to]?.focus();
+  }, [sig]);
+  const keepIn = async (a, i) => { pending.current = i; if (!(await setOut(a.id, false))) pending.current = null; };
+  if (!list.length) return null;
+  const esc = (e) => { if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
+  return html`<div class="office-out" ref=${box} onKeyDown=${esc}>
+    <button type="button" ref=${btn} class="btn sm" aria-expanded=${open ? 'true' : 'false'} aria-controls="office-out-list" title=${t('쉬는 동안 마을 밖에 있는 주민')} onClick=${() => setOpen(!open)}>${t('밖에 {n}명', { n: list.length })}</button>
+    ${open && html`<ul id="office-out-list" class="office-out-list" aria-label=${t('마을 밖 주민')}>
+      ${list.map((a, i) => html`<li>
+        <button type="button" class="btn sm ghost nm" aria-pressed=${state.ui.inspector === a.id ? 'true' : 'false'} onClick=${() => { state.ui.inspector = a.id; changed(); }}>${a.name}</button>
+        <button type="button" class="btn sm keep" aria-label=${t('{name} 마을 안에 두기', { name: a.name })} onClick=${() => keepIn(a, i)}>${t('마을 안에 두기')}</button>
+      </li>`)}
+    </ul>`}
   </div>`;
 }
 

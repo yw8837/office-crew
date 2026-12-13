@@ -403,6 +403,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('DELETE', '/api/agents/([\\w-]+)', async (req, url, [id]) => {
     if (store.remove('agents', id)) dropNotes(id);
+    // 마을 밖 목록에서도 뺀다(결정 0048). 손으로 고쳐 목록이 아니게 된 값은 건드리지 않는다
+    if (Array.isArray(store.settings.villageOut) && store.settings.villageOut.includes(id)) {
+      store.settings = { ...store.settings, villageOut: store.settings.villageOut.filter((x) => x !== id) };
+      store.saveSettings();
+      bus.emit('settings', publicSettings());
+    }
     for (const t of store.all('teams')) {
       const stages = t.stages.map((s) => ({ ...s, agentIds: s.agentIds.filter((x) => x !== id) })).filter((s) => s.agentIds.length);
       if (stages.length !== t.stages.length || stages.some((s, i) => s.agentIds.length !== t.stages[i].agentIds.length)) store.upsert('teams', { ...t, stages });
@@ -410,6 +416,17 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     bus.emit('agents', store.all('agents'));
     bus.emit('teams', store.all('teams'));
     return { ok: true };
+  });
+  // 마을 밖에 두기(결정 0048): 한 명씩 더하고 뺀다. 화면이 목록 전체를 보내면 연달아 바꿀 때 앞의 것이 사라져서, 서버가 지금 목록에서 바꾼다(읽고 쓰는 사이에 기다림 없음)
+  route('POST', '/api/village-out', async (req) => {
+    const b = await readJson(req);
+    const id = String(b.id ?? '');
+    if (!store.get('agents', id)) throw new HttpError(404, tr('에이전트 없음'));
+    const cur = Array.isArray(store.settings.villageOut) ? store.settings.villageOut.filter((x) => typeof x === 'string' && x !== id) : [];
+    store.settings = { ...store.settings, villageOut: b.out === true ? [...cur, id] : cur };
+    store.saveSettings();
+    bus.emit('settings', publicSettings());
+    return { villageOut: store.settings.villageOut };
   });
   // 에이전트 편집 화면의 "새 대화마다 보내는 고정 글"(결정 0026): 저장 전에 고친 값으로 센 시스템 지시 글자 수와 스킬 본문 몫(화면에는 스킬 본문을 보내지 않고 숫자만)
   route('POST', '/api/agents/fixed-text', async (req) => {
@@ -1067,6 +1084,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('stallMinutes' in b) b.stallMinutes = Math.min(1440, Math.max(0, Math.round(Number(b.stallMinutes) || 0)));
     if ('dailyBudget' in b) b.dailyBudget = b.dailyBudget === true;
     if ('dailyBudgetPercent' in b) b.dailyBudgetPercent = Math.min(50, Math.max(5, Math.round(Number(b.dailyBudgetPercent) || 13)));
+    // 마을 밖에 둔 주민(결정 0048): 있는 에이전트 id 만, 겹치지 않게. 목록이 아니면 빈 목록(모두 마을 안)
+    if ('villageOut' in b) b.villageOut = [...new Set((Array.isArray(b.villageOut) ? b.villageOut : []).map(String))].filter((id) => store.get('agents', id)).slice(0, 200);
     // 층 표(결정 0046): null·빈 목록이면 지운다(자동 라우팅이 지금까지의 추정으로 돌아간다). 층마다 이름이 있어야 한다
     if ('layers' in b) {
       b.layers = cleanLayers(b.layers, () => newId('ly'));

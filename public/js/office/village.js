@@ -1,6 +1,6 @@
 // 벡터 아이소메트릭 마을 씬: 주민(에이전트)은 쉬면 자기 집에 들어가 있고, 일하면 회사로 출근한다.
 // 도구별 목적지 — 읽기=도서관, 검색=전망탑, 실행=작업장, 계획·긴 생각=광장 분수.
-// 씬 인터페이스는 buildVectorScene 과 같다(+ houses: 에이전트마다 집 하나).
+// 씬 인터페이스는 buildVectorScene 과 같다(+ houses: 주민 칸마다 집 하나, opts.away 칸은 null).
 import {
   el, pts, projector, planeX, planeY, planeF, box, cylinder, floorShadow, setDetail,
   shade, rng, L,
@@ -186,9 +186,11 @@ export function buildVillageScene(skin, nAgents, opts = {}) {
   for (let k = 0; k < 5; k++) zebra.append(el('rect', { x: k * 9, y: 3, width: 5, height: (ROAD_Y[1] - ROAD_Y[0]) * L - 6, fill: '#fff', 'fill-opacity': 0.8 }));
   road.append(dash, dash2, zebra);
   stat.append(road);
-  // 집 앞마당 오솔길(문 앞 1타일)
+  // 집 앞마당 오솔길(문 앞 1타일). 집 칸은 주민 순서 그대로이고, opts.away(밖 주민의 칸 번호)는 집 대신 나무(결정 0048)
+  const nH = Math.min(Math.max(0, nAgents), MAX_DESKS);
+  const away = new Set(opts.away || []);
   const paths = el('g');
-  for (const [hx, hy] of HOUSE_SLOTS.slice(0, Math.min(Math.max(0, nAgents), MAX_DESKS))) {
+  for (const [hx, hy] of HOUSE_SLOTS.slice(0, nH).filter((_, i) => !away.has(i))) {
     paths.append(el('g', { transform: planeF(P, hx + 0.65, hy + HS, 0.3) }, el('rect', { x: 0, y: 0, width: 0.7 * L, height: 1.0 * L, rx: 5, fill: pal.path })));
   }
   stat.append(paths);
@@ -330,8 +332,8 @@ export function buildVillageScene(skin, nAgents, opts = {}) {
 
   // 집
   const houses = [];
-  const nH = Math.min(Math.max(0, nAgents), MAX_DESKS);
   for (let i = 0; i < nH; i++) {
+    if (away.has(i)) { houses.push(null); continue; } // 밖 주민 칸: 집 없음(아래에서 나무)
     const [hx, hy] = HOUSE_SLOTS[i];
     const hu = house(P, i, hx, hy, pal, skin.homeImage, !!skin.homePixel);
     items.push(...hu.items);
@@ -340,7 +342,7 @@ export function buildVillageScene(skin, nAgents, opts = {}) {
   }
   // 나무·가로등(빈 집 자리와 가장자리)
   const trees = [[0.7, 11.8, 1.1], [3.2, 12.2, 0.9], [30.6, 12.4, 1.0], [31.0, 18.0, 1.2], [30.4, 24.6, 1.1], [7.3, 24.8, 1.0], [1.2, 24.6, 1.2], [23.8, 24.7, 0.9]];
-  for (let i = nH; i < HOUSE_SLOTS.length; i++) trees.push([HOUSE_SLOTS[i][0] + 1, HOUSE_SLOTS[i][1] + 1, 1.15]);
+  for (let i = 0; i < HOUSE_SLOTS.length; i++) if (i >= nH || away.has(i)) trees.push([HOUSE_SLOTS[i][0] + 1, HOUSE_SLOTS[i][1] + 1, 1.15]);
   trees.forEach(([x, y, s], i) => {
     items.push({ el: tree(P, x, y, pal, s, i + 1), depth: x + y });
     ob(x - 0.35, y - 0.35, 0.7, 0.7, 0.05);

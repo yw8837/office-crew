@@ -4084,4 +4084,14 @@ export default {
   "구독 한도 {pct}% 씀": "plan limit {pct}% used",
   "로그인 안 됨": "not signed in",
   "쉬는 중 {time}까지": "resting until {time}",
+  // ── 마을 밖에 두기 (village-out.js·contextmenu.js·session.js·manage.js, 결정 0048) ──
+  "마을 밖 설정을 바꾸지 못했어: {msg}": "Couldn't change the outside-the-village setting: {msg}",
+  "{name} 마을 안에 두기": "Keep {name} in the village",
+  "{name} 마을 밖에 두기": "Keep {name} outside the village",
+  "마을 밖에 두기": "Keep outside the village",
+  "쉬는 동안 마을 그림에 안 보이고, 일을 시작하면 문으로 들어와. 누르면 바로 저장돼.": "Hidden from the village picture while resting; walks in through the door when work starts. Saved as soon as you switch it.",
+  "쉬는 동안 마을 밖에 있는 주민": "Residents who stay outside the village while resting",
+  "밖에 {n}명": "{n} outside",
+  "마을 밖 주민": "Residents outside the village",
+  "마을 안에 두기": "Keep in the village",
 };

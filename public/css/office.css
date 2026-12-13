@@ -224,6 +224,9 @@
 /* 서브에이전트 퇴장 */
 .office-root .oc-char.gone .oc-flip { opacity: 0; transition: opacity .45s ease; }
 .office-root .oc-ov.gone { opacity: 0; transition: opacity .4s ease; }
+/* 사라진 뒤(마을 밖 주민, 결정 0048)에는 보이지도 눌리지도 않게: 흐려지는 게 끝난 뒤 숨긴다 */
+.office-root .oc-char.gone { visibility: hidden; pointer-events: none; transition: visibility 0s linear .45s; }
+.office-root .oc-ov.gone { visibility: hidden; pointer-events: none; transition: opacity .4s ease, visibility 0s linear .4s; }
 
 /* ── 씬 장식 애니메이션(가벼운 steps 위주) ─────────────────── */
 .office-root .oc-led { animation: oc-led 1.8s steps(1) infinite; }

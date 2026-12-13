@@ -4,6 +4,7 @@ import { state, changed, toast, agentById } from './state.js';
 import { t } from './i18n/index.js';
 import { post } from './api.js';
 import { cutChars } from './views/rolenotes.js';
+import { isOut, setOut } from './village-out.js';
 
 let menu = null;
 let restore = null; // 메뉴를 닫을 때 초점을 돌려줄 곳
@@ -98,6 +99,11 @@ export function itemsFor(target) {
     if (state.route.view === 'session') items.push({ label: t('{name}에게 지시하기', { name: agent.name }), run: () => { state.ui.mentionTo = agent.id; changed(); } });
     items.push({ label: t('{name} 설정 열기', { name: agent.name }), run: () => { state.ui.editAgent = agent.id; changed(); } });
     if (state.route.view === 'session') items.push({ label: t('{name} 상태 보기', { name: agent.name }), run: () => { state.ui.inspector = agent.id; state.ui.right = true; changed(); } });
+    // 마을·사무실 그림의 주민: 쉬는 동안 마을 밖에 두기(결정 0048)
+    if (holder.closest('.office-root')) {
+      const out = isOut(agent.id);
+      items.push({ label: out ? t('{name} 마을 안에 두기', { name: agent.name }) : t('{name} 마을 밖에 두기', { name: agent.name }), run: () => setOut(agent.id, !out) });
+    }
   }
 
   if (items.length) items.push(null);

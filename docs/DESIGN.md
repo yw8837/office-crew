@@ -414,3 +414,4 @@ createSkinEditor(container, { skin, onSave(skinObj), onCancel })
 ```
 SVG 아이소메트릭(2.5D) 일러스트, CSS transform 애니메이션, 탭 숨김 시 정지, 줄이기 모드 지원.
 회의 장면 계산(그림에 넘길 회의 상태 `meetingView`, 말하는 사람 `isTalking`, 조사하러 간 사람 `researcherOf`, 결론 카드 글 `cardText`·`boardCards`)은 DOM 없는 `public/js/office/meeting.js`(시험: `test/meeting-scene.test.js`).
+마을 밖에 두기(결정 0048): 설정 `villageOut`(에이전트 id 목록, 서버가 있는 id 만 남기고 에이전트를 지우면 뺀다)을 `setAgents` 의 주민 `out` 으로 넘긴다. 밖 주민은 쉼·꺼짐·쉬는 끝이면 숨고(`ch.gone`), 일·대기·오류·회의면 문으로 들어오며 다시 쉬면 3초 뒤 문으로 나간다. 화면은 한 명씩 바꾼다(`POST /api/village-out`). 도우미가 생기면 같이 들어오고, 숨은 주민이 넘기는 서류는 그 책상에서 날아간다. 판단(`villagePlace`)과 집 칸(`houseIndexes`, 칸은 주민 순서 그대로이고 밖 주민 칸만 나무)은 DOM 없는 `public/js/office/outside.js`, 지금 밖에 있는 id 는 `onOutside(ids)` 로 알려 마을 왼쪽 위 "밖에 n명" 목록이 쓴다(시험: `test/village-out.test.js`, 그림은 가짜 DOM `test/fake-dom.js` 위에서 실제로 돌린다).

@@ -699,6 +699,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const s = store.getSession(id);
     if (!s) throw new HttpError(404, tr('세션 없음'));
     const b = await readJson(req);
+    // 세션 정리(결정 0049): tidy 는 done·snoozed(until 필요)·archived, null 이면 보통으로. 잘못된 값은 아무것도 바꾸기 전에 400
+    let tidy;
+    if ('tidy' in b) { try { tidy = cleanTidy(b.tidy, b.until); } catch (e) { throw new HttpError(e.status || 400, e.message); } }
     if ('cwd' in b && b.cwd && !(fs.existsSync(b.cwd) && fs.statSync(b.cwd).isDirectory())) throw new HttpError(400, tr('그 폴더가 없어.'));
     // 불러온 세션의 원래 폴더처럼 이미 쓰던 값은 그대로 두고, 새로 고르는 폴더만 검사한다
     if ('cwd' in b && b.cwd && b.cwd !== s.cwd && unsafeWorkdir(b.cwd, dirs.home)) throw new HttpError(400, UNSAFE_CWD());
@@ -715,9 +718,6 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (b.goalMode) { const why = orch.missionProblem(s, nextTeam); if (why) throw new HttpError(400, why); }
       else if (alive(s.mission)) throw new HttpError(409, tr('목표가 살아 있는 동안에는 목표 모드를 끌 수 없어. 목표 카드를 닫거나 끊긴 목표를 버린 뒤에 꺼 줘.'));
     }
-    // 세션 정리(결정 0049): tidy 는 done·snoozed(until 필요)·archived, null 이면 보통으로. 잘못된 값은 아무것도 바꾸기 전에 400
-    let tidy;
-    if ('tidy' in b) { try { tidy = cleanTidy(b.tidy, b.until); } catch (e) { throw new HttpError(e.status || 400, e.message); } }
     const wasGoal = !!s.goalMode;
     for (const k of ['title', 'teamId', 'agentId', 'cwd', 'pinned']) if (k in b) s[k] = b[k];
     if ('goalMode' in b) s.goalMode = b.goalMode;

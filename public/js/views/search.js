@@ -9,6 +9,7 @@ import { t } from '../i18n/index.js';
 import { NARROW_SIDE } from '../a11y.js';
 import { searchQuery, latestGate, SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS, SEARCH_DELAY } from '../body-search.js';
 import { jump } from './mission.js';
+import { tidyOf } from '../session-tidy.js';
 
 // 간 메시지에 초점을 둔다(키보드·낭독기로 온 사람이 그 자리에서 이어 읽게). 세션을 불러오는 동안은 잠깐씩 다시 본다(2초까지).
 // 초점을 받으려고 단 tabindex 는 초점이 떠나면 뗀다
@@ -56,6 +57,7 @@ export function BodySearch({ q }) {
 
   const mine = res && res.key === key ? res : null;
   const d = mine?.data;
+  const archivedIds = new Set(state.sessions.filter((x) => tidyOf(x) === 'archived').map((x) => x.id)); // 보관한 세션은 표시를 단다(결정 0049)
   const status = query.error === 'short' ? t('본문 검색은 {n}글자 이상부터야.', { n: SEARCH_MIN })
     : query.error === 'long' ? t('본문 검색은 {n}자까지야.', { n: SEARCH_MAX })
       : query.error === 'words' ? t('본문 검색은 낱말 {n}개까지야.', { n: SEARCH_WORDS })
@@ -71,7 +73,7 @@ export function BodySearch({ q }) {
     ${mine?.error && html`<div class="hit-note"><button type="button" class="btn sm" onClick=${again}>${t('다시 시도')}</button></div>`}
     ${d?.sessions.length > 0 && html`<ul class="hit-list">
       ${d.sessions.map((s) => html`<li class="hit-sess" key=${s.id}>
-        <div class="hit-head"><span class="t" title=${s.title}>${s.title}</span><span class="small muted">${t('메시지 {n}개', { n: s.count })}</span></div>
+        <div class="hit-head"><span class="t" title=${s.title}>${s.title}</span>${archivedIds.has(s.id) && html`<span class="chip">${t('보관됨')}</span>`}<span class="small muted">${t('메시지 {n}개', { n: s.count })}</span></div>
         ${s.hits.map((h) => html`<button type="button" class="hit" key=${h.id} onClick=${() => open(s.id, h.id)} aria-label=${`${s.title} · ${who(h)} · ${ago(h.at)}: ${plain(h)}`}>
           <span class="hit-src">${who(h)} · ${ago(h.at)}</span>
           <span class="hit-text">${h.pre && '…'}${h.parts.map((p, i) => (i % 2 ? html`<mark>${p}</mark>` : p))}${h.post && '…'}</span>

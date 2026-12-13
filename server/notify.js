@@ -4,6 +4,7 @@ import { tr } from './i18n.js';
 
 const TIMEOUT_MS = 10000;
 const NAME_MAX = 80;
+export const ASK_GAP_MS = 2 * 60000; // 질문 알림은 같은 세션에 2분에 한 번까지(그 사이 질문은 다음 알림의 질문 수에 묶인다, 결정 0049)
 
 export function checkPhoneUrl(raw) {
   const url = String(raw || '').trim();
@@ -32,7 +33,7 @@ export function buildRequest(type, url, { title, message, status = '' }) {
 // 단계 이름·에이전트 이름과 숫자만 쓴다. 알 수 없으면 '' (줄을 넣지 않는다)
 export function waitLine(run, store, ask = null) {
   const name = (id) => String(store?.get?.('agents', id)?.name || '').slice(0, NAME_MAX);
-  if (ask) { const who = name(ask.agentId); return who ? tr('{name}의 질문 {n}개', { name: who, n: (run.asks || []).length || 1 }) : ''; }
+  if (ask) { const who = name(ask.agentId); return who ? tr('{name}의 질문 {n}개', { name: who, n: (run.asks || []).filter((a) => a.agentId === ask.agentId).length || 1 }) : ''; }
   if (run?.status !== 'waiting' || !run.hold) return '';
   const h = run.hold;
   const stage = String(run.stages?.[h.stageIndex]?.label || '').slice(0, NAME_MAX);
@@ -48,6 +49,7 @@ export class PhoneNotify {
   constructor({ store, bus, fetchFn = (...a) => fetch(...a), onError = () => {} }) {
     Object.assign(this, { store, bus, fetchFn, onError });
     this.sent = new Set();
+    this.askAt = new Map(); // 세션 id → 마지막 질문 알림 시각
     this.lastError = '';
     bus.on((type, d) => { if (type === 'run') this.#onRun(d.sessionId, d.run); });
   }
@@ -68,6 +70,13 @@ export class PhoneNotify {
     if (keys.every((k) => this.sent.has(k))) return;
     if (this.sent.size > 500) this.sent.clear();
     for (const k of keys) this.sent.add(k);
+    if (freshAsks.length) {
+      // 같은 세션의 질문은 2분에 한 번만: 그 사이 새 질문은 보낸 걸로 치고 넘긴다(연달아 묻는 실행이 폰을 계속 울리지 않게)
+      const last = this.askAt.get(sessionId) || 0;
+      if (Date.now() - last < ASK_GAP_MS) return;
+      this.askAt.set(sessionId, Date.now());
+      if (this.askAt.size > 500) this.askAt.clear();
+    }
     const s = this.store.getSession(sessionId);
     const who = (s?.teamId && this.store.get('teams', s.teamId)?.name) || (s?.agentId && this.store.get('agents', s.agentId)?.name) || tr('오피스 크루');
     const line = waitLine(run, this.store, freshAsks.at(-1));

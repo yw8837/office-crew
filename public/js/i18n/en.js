@@ -4115,5 +4115,6 @@ export default {
   "지금 깨우기": "Wake now",
   "끝냄으로 옮기기": "Mark as done",
   "되돌려 놓기": "Undo",
+  "보관된 세션 {n}개는 여기 안 보여. 세션 검색으로 찾을 수 있어.": "{n} archived session(s) are hidden here. Find them with session search.",
   "보관하기": "Archive",
 };

@@ -43,11 +43,29 @@ export function useStore() {
 export function onServerEvent(fn) { evSubs.add(fn); return () => evSubs.delete(fn); }
 
 // action: { label, run } 이면 토스트에 단추 하나(세션 정리의 되돌리기, 결정 0049)
+// 토스트: ms 뒤에 사라진다. 단추(action)가 있는 토스트는 마우스를 올리거나 초점이 들어온 동안 시간을 멈춘다(holdToast, 결정 0049). 돌려주는 값은 토스트 id
+const toastTimers = new Map(); // id → { left, at, h, holds }
 export function toast(text, kind = 'info', ms = 3200, action = null) {
   const id = Math.random().toString(36).slice(2);
   state.ui.toasts = [...state.ui.toasts, { id, text, kind, ...(action ? { action } : {}) }];
   changed();
-  setTimeout(() => { state.ui.toasts = state.ui.toasts.filter((t) => t.id !== id); changed(); }, ms);
+  toastTimers.set(id, { left: ms, at: Date.now(), h: setTimeout(() => dropToast(id), ms), holds: new Set() });
+  return id;
+}
+export function dropToast(id) {
+  const tm = toastTimers.get(id);
+  if (tm) clearTimeout(tm.h);
+  toastTimers.delete(id);
+  state.ui.toasts = state.ui.toasts.filter((t) => t.id !== id);
+  changed();
+}
+// why: 'hover'·'focus'. 하나라도 걸려 있으면 멈추고, 다 풀리면 남은 시간(적어도 1.5초)만큼 다시 센다
+export function holdToast(id, why, on) {
+  const tm = toastTimers.get(id);
+  if (!tm) return;
+  if (on) tm.holds.add(why); else tm.holds.delete(why);
+  if (tm.holds.size && tm.h) { clearTimeout(tm.h); tm.h = null; tm.left -= Date.now() - tm.at; }
+  else if (!tm.holds.size && !tm.h) { tm.at = Date.now(); tm.left = Math.max(1500, tm.left); tm.h = setTimeout(() => dropToast(id), tm.left); }
 }
 
 export function go(view, id = null) {

@@ -40,6 +40,7 @@ import { exportRun, exportCleaner } from './report.js';
 import { searchSessions } from './search.js';
 import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.js';
 import { Rooms } from './room.js';
+import { filesRoute } from './files.js'; // 작업 폴더 파일 보기(결정 0051)
 import os from 'node:os';
 
 const MIME = {
@@ -882,6 +883,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
 
   browserRoute(route, { shots: orch.browser, store }); // 에이전트 브라우저가 찍은 화면 그림(결정 0029)
   browserProfileRoute(route, { dirs, store, lock: orch.profileLock, env: orch.browserEnv }); // 앱 전용 프로필의 상태·로그인용 열기·지우기(결정 0034)
+  // 작업 폴더 파일 보기(결정 0051): 읽기 전용. 작업 폴더는 cwdOf 처럼 고르되 만들지 않는다(없으면 빈 목록)
+  filesRoute(route, { store, cwdOf: (s) => (s.cwd && !(s.importedFrom && !fs.existsSync(s.cwd)) ? s.cwd : store.settings.defaultCwd || path.join(dirs.workspaces, s.id)) });
   // 실시간 화면(결정 0040): 상태(지금 그 세션에 볼 수 있는 진짜 브라우저 호출이 있나)와 스트림(multipart JPEG, 보는 동안만 브라우저에 붙는다). 토큰은 다른 /api 처럼 위에서 본다
   route('GET', '/api/browser-live/([\\w-]+)', (req, url, [sid]) => {
     if (!store.getSession(sid)) throw new HttpError(404, tr('세션 없음'));

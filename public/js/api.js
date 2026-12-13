@@ -50,6 +50,8 @@ export const uploadUrl = (id) => `/api/uploads/${id}?token=${encodeURIComponent(
 export const browserUrl = (sid, agentId, file) => `/api/browser/${encodeURIComponent(sid)}/${encodeURIComponent(agentId)}/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`;
 // 진짜 브라우저의 실시간 화면 스트림(결정 0040). n: 다시 열 때 주소를 바꿔 새 요청이 되게
 export const liveUrl = (sid, n = 0) => `/api/browser-live/${encodeURIComponent(sid)}/stream?token=${encodeURIComponent(token)}&n=${n}`;
+// 작업 폴더의 그림 원본(결정 0051). p: 작업 폴더에서의 상대 경로
+export const fileUrl = (sid, p) => `/api/sessions/${encodeURIComponent(sid)}/files/raw?path=${encodeURIComponent(p)}&token=${encodeURIComponent(token)}`;
 
 export function connectEvents(onEvent, onStatus) {
   let es = null, retry = 0, closed = false;

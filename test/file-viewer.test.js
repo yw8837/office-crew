@@ -170,7 +170,7 @@ test('8. 기존 보호 그대로(토큰·Origin), 쓰기·지우기 길은 없�
 });
 
 // 보안 검토에서 내용이 보였던 이름들: 모두 비밀(내용 없이)
-const NAMES = ['.credentials.json', 'auth.json', 'oauth_creds.json', 'token.json', 'prod.env', '.envrc', '.env-local', '.token', 'settings.json',
+const NAMES = ['.credentials.json', 'auth.json', 'oauth_creds.json', 'token.json', 'prod.env', '.envrc', '.env-local', '.token',
   'service-account-x.json', 'client_secret_1.json', 'terraform.tfstate', 'x.p8', '_netrc', 'id_rsa.old', 'id_ed25519_sk'];
 
 test('9. 로그인 파일·토큰·키 이름과 .git/config, 비밀 폴더 안의 파일은 목록에 비밀로 표시되고 내용을 주지 않는다', async () => {
@@ -187,6 +187,10 @@ test('9. 로그인 파일·토큰·키 이름과 .git/config, 비밀 폴더 안�
     if (n.startsWith('names/')) assert.equal(items[n.slice(6)]?.secret, true, `${n} 목록 표시`);
   }
   assert.ok(!isSecretFile('id_ed25519_sk.pub') && !isSecretFile('package.json') && !isSecretFile('config'));
+  // 흔한 이름 settings.json 은 평범한 폴더에선 보인다(앱·CLI 폴더 안의 것은 자리로 막는다: 10·11번)
+  fs.mkdirSync(path.join(A.dir, '.vscode'), { recursive: true });
+  fs.writeFileSync(path.join(A.dir, '.vscode', 'settings.json'), '{"editor.tabSize": 2}');
+  assert.equal((await look(A.sid, '.vscode/settings.json')).json.text, '{"editor.tabSize": 2}');
 });
 
 test('10. 막은 곳: 작업 폴더가 앱 데이터 폴더를 품으면(기본 작업 폴더가 그 위) 탭 전체 403, CLI 설정 폴더는 403·비밀, 세션 작업 공간은 열린다', async () => {
@@ -246,7 +250,8 @@ test('11. 홈에서 돌린 대화를 불러와도 작업 폴더가 홈이 되지
     assert.ok(s.messages.some((m) => m.role === 'system' && m.text.includes('원래 폴더가 홈')), '새 작업 폴더에서 이어 간다고 알린다');
     // 홈이 작업 폴더인 세션(예전에 불러온 것)도 파일 탭은 통째로 막는다
     s.cwd = fake;
-    for (const u of ['files?path=', 'files/preview?path=.claude%2F.credentials.json', 'files/preview?path=.office-crew%2F.token', 'files/raw?path=x.png']) {
+    assert.ok(fs.existsSync(path.join(fake, '.office-crew', 'settings.json')), '앱 settings.json 이 있다');
+    for (const u of ['files?path=', 'files/preview?path=.claude%2F.credentials.json', 'files/preview?path=.office-crew%2F.token', 'files/preview?path=.office-crew%2Fsettings.json', 'files/raw?path=x.png']) {
       const v = await h.api('GET', `/api/sessions/${s.id}/${u}`);
       assert.equal(v.status, 403, u);
       assert.ok(!v.text.includes(SECRET) && !v.text.includes(h.app.token), u);

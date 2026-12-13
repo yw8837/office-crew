@@ -62,7 +62,7 @@ export const isSecretName = (name) => {
 // 읽기 전용 안티그래비티 실행의 파일 이름 목록(providers/acp.js, 결정 0033)과 작업 폴더 파일 보기(files.js, 결정 0051)가 같은 규칙을 쓴다.
 // 비밀 폴더: 이름도 안의 것도 비밀로 본다
 export const SECRET_DIR = /^(?:secrets?|keys?|credentials|certs?|private)$/i;
-// 비밀 파일: 개인 키(공개 키 .pub 는 아님)·인증서·키 저장소, CLI 로그인 파일 이름(아래 LOGIN_FILES 의 이름), 토큰·서비스 계정 JSON, secret(s) 파일,
+// 비밀 파일: 개인 키(공개 키 .pub 는 아님)·인증서·키 저장소, CLI 로그인 파일 이름(아래 LOGIN_FILES 의 이름, 앱의 .token 포함), 토큰·서비스 계정 JSON, secret(s) 파일,
 // *.env·*.env.*·*.env-*, terraform 상태 파일, 점으로 시작하는 인증·설정 파일(.credentials.json·.token·.envrc·.netrc·.npmrc·.pypirc·.git-credentials·.htpasswd·.pgpass·.yarnrc.yml).
 // 이름 규칙이라 이름이 다른 비밀 파일은 빠져나갈 수 있다. 맥 Keynote 의 .key 도 함께 잡힌다
 export const SECRET_FILE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?![\w.-]*\.pub$)(?:[._-][\w.-]*)?$|^(?:auth|credentials|oauth_creds|google_accounts|token)\.json$|^(?:client_secret|service-account)[\w.-]*\.json$|^secrets?(?:\.[\w.-]+)?$|^(?:credentials|_netrc)$|\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk|kdbx|gpg|asc|tfstate(?:\.backup)?)$|\.env(?:[.-][\w.-]+)?$|^\.(?:credentials\.json|token|envrc|netrc|npmrc|pypirc|git-credentials|htpasswd|pgpass|yarnrc\.yml)$/i;
@@ -70,9 +70,8 @@ export const SECRET_FILE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?![\w.-]*\.pub$)(?:[._
 export const LOGIN_FILES = Object.freeze(['.credentials.json', '.codex/auth.json', '.hermes/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json']);
 // 앱 데이터 폴더 안의 비밀(API 키가 든 설정, 접속 토큰, 추가 Codex 계정의 로그인, 진짜 브라우저 프로필, 방 폴더)
 export const APP_SECRET_FILES = Object.freeze(['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**', 'rooms/**']);
-// 이름 하나가 비밀 파일인가: 규칙 SECRET_FILE, 또는 로그인 파일·앱 비밀 파일의 이름(글롭이 아닌 것)
-const NAMED = new Set([...LOGIN_FILES, ...APP_SECRET_FILES].filter((p) => !p.includes('*')).map((p) => p.split('/').pop().toLowerCase()));
-export const isSecretFile = (name) => { const n = String(name || ''); return SECRET_FILE.test(n) || NAMED.has(n.toLowerCase()); };
+// 이름 하나가 비밀 파일인가(SECRET_FILE). 앱 settings.json 처럼 흔한 이름은 이름으로 막지 않고 자리(앱 데이터 폴더·CLI 설정 폴더)로 막는다(files.js)
+export const isSecretFile = (name) => SECRET_FILE.test(String(name || ''));
 // CLI 설정 폴더(로그인 파일·대화 기록이 있는 곳): CLAUDE_CONFIG_DIR·CODEX_HOME 을 바꿨으면 그쪽도
 export const cliHomes = (home = os.homedir()) => [...new Set([process.env.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), process.env.CODEX_HOME, path.join(home, '.codex'),
   path.join(home, '.gemini'), path.join(home, '.hermes')].filter(Boolean))];

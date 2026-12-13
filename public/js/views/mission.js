@@ -836,7 +836,7 @@ export function GoalCard({ m }) {
   const [crossSel, setCrossSel] = useState(null); // 사용자가 고친 교차 검수 스위치(없으면 카드의 기본값: 팀 설정)
   const [forkShown, setForkShown] = useState(null); // 확인이 어긋났을 때 서버가 준 지금 팀의 두 갈래 줄(결정 0031, 0046 개정)
   const [provShown, setProvShown] = useState(null); // 같은 때의 구독 한도 줄 프로바이더(결정 0026)
-  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS) }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
+  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS), guard: true }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
   const goalIn = useRef(null);
   const editBtn = useRef(null);
   const editing = !!edit;
@@ -933,7 +933,7 @@ export function GoalCard({ m }) {
   const autoGoals = Number(autoSel.goals);
   const autoCalls = Number(autoSel.calls);
   const autoBad = autoSel.on && (!inRange(autoGoals, 1, AUTO_GOALS_MAX) || !inRange(autoCalls, AUTO_CALLS_MIN, AUTO_CALLS_MAX));
-  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls } } : {};
+  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls, ...(autoSel.guard === false ? { guard: false } : {}) } } : {}; // 요금 가드는 끌 때만 보낸다(결정 0050)
   const start = () => { if (!autoBad) send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...seeFirst, ...(fork ? { fork } : {}), ...cross, ...estimate, ...auto }); };
   // 고친 값: 기준 줄과 같은 줄의 확인 방법을 짝지어 빈 기준은 그 확인 방법과 같이 뺀다
   const pairs = edit ? String(edit.criteria).split(/\r?\n/).map((c, i) => [c.trim(), (String(edit.checks || '').split(/\r?\n/)[i] || '').trim()]).filter(([c]) => c) : [];
@@ -1012,6 +1012,10 @@ export function GoalCard({ m }) {
       </div>
       ${autoBad ? html`<div class="warnbox" role="alert">${t('이어 갈 목표 수는 1~{n}, 묶음 전체 호출 상한은 {a}~{b} 사이 정수로 적어 줘.', { n: AUTO_GOALS_MAX, a: AUTO_CALLS_MIN, b: AUTO_CALLS_MAX })}</div>`
         : html`<div class="small">${t('이어 가기 최대 {n}개 × 목표당 상한 {cap}번 = 최대 {x}번. 그보다 먼저 묶음 전체 상한 {c}번에 닿으면 멈춰(이 목표의 어림과 따로).', { n: autoGoals, cap: perGoal, x: autoGoals * perGoal, c: autoCalls })}</div>`}
+      <div class="goal-keep small goal-guard">
+        <${Toggle} checked=${autoSel.guard !== false} disabled=${busy} title=${t('요금 가드')} describedBy=${`guard-why-${m.id}`} onChange=${(guard) => setAutoSel({ ...autoSel, guard })} />
+        <span id=${`guard-why-${m.id}`}><b>${t('요금 가드')}</b> — ${t('다음 목표를 시작하기 전에 팀이 쓸 AI의 구독 한도를 봐. 5시간 창은 곧 초기화되면 남은 걸 쓰고, 주간 창은 오늘 하루 몫을 넘었으면 멈춰. 한도 상한을 넘은 AI가 하나라도 있으면 멈추고 까닭을 묶음 보고에 남겨. 사용률을 모르는 AI는 막지 않아.')}</span>
+      </div>
       <div class="small muted">${t('이어 가는 목표가 시작할 때 대화와 진행 기록에 알려. 언제든 중지하거나 "이어 가기 끄기"로 멈출 수 있어. 멈춤·실패·중지로 끝나거나, 제안에 지시처럼 보이는 글(⚠)이 있거나, 진행자가 할 일이 없다고 하면 이어 가지 않고 보고해. 구독 한도 % 상한은 지금처럼 물어.')}</div>`}
   </div>`;
   const openEdit = () => setEdit({ goal: v.goal, criteria: v.criteria.join('\n'), checks: checksOf(v).join('\n'), outOfScope: v.outOfScope.join('\n'), userDecides: v.userDecides.join('\n'), keep: (v.keep || []).join('\n') });

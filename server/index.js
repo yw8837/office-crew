@@ -686,7 +686,10 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const writer = orch.handoffWriter(s, b.agentId || null);
     if (!writer) throw new HttpError(400, tr('이 세션에서 답한 적이 있는 에이전트만 메모를 쓸 수 있어.'));
     if (orch.handoffBusy(id)) throw new HttpError(409, tr('인수인계 메모를 이미 쓰고 있어.'));
-    return { ...orch.send(id, { text: handoffRequest(), mention: writer, handoff: true }), agentId: writer };
+    // restart: 요약해서 새 대화로 이어 가기(결정 0050). 같은 AI 가 메모를 쓰고, 끝나면 그 AI 의 CLI 대화를 새로 시작해 메모를 받는다. 이어 가는 대화가 있어야 한다
+    const restart = b.restart === true;
+    if (restart && !s.providerSessions?.[writer]) throw new HttpError(400, tr('이 에이전트는 이어 가는 대화가 없어서 새 대화로 바꿀 게 없어.'));
+    return { ...orch.send(id, { text: handoffRequest(), mention: writer, handoff: true, restart }), agentId: writer, ...(restart ? { restart: true } : {}) };
   });
   route('GET', '/api/sessions/([\\w-]+)', async (req, url, [id]) => {
     const s = store.getSession(id);

@@ -7,6 +7,7 @@ import { Limits, usageTip } from './session.js';
 import { weighted, livePeak } from '../usage-numbers.js';
 import { t } from '../i18n/index.js';
 import { dockFocus } from '../a11y.js';
+import { ForecastLines } from './usagemeter.js'; // 한도 소진 예측(결정 0050)
 
 const SHORT = { claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: 'local', acp: 'ACP' };
 const shortName = (id) => SHORT[id] || (String(id).startsWith('codex-') ? 'GPT+' : id);
@@ -52,6 +53,7 @@ export function UsageDock() {
     <div class="ud-body">
       <div class="ud-sec">${t('계정 한도')} <span class="small muted">${t('(실행할 때마다 갱신)')}</span></div>
       <${Limits} lim=${lim} />
+      <${ForecastLines} />
       <div class="ud-sec">${t('오늘 (모든 세션)')}</div>
       ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('환산 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
       ${!Object.keys(today).length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}

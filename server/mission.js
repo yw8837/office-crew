@@ -1783,6 +1783,7 @@ export function autoStopText(why, { max = 0, cap = 0, detail = '', card = false 
     user: () => tr('사용자가 새 말을 보내서 이어 가지 않았어.'),
     start: () => (card ? tr('다음 목표를 시작하지 못했어: {msg} 목표 카드는 확인 기다림으로 남겨 뒀어.', { msg: detail }) : tr('다음 목표를 시작하지 못했어: {msg}', { msg: detail })),
     discard: () => tr('끊긴 목표를 버려서 스스로 이어 가기를 끝냈어.'),
+    usage: () => tr('다음 목표를 시작하기 전에 본 구독 한도가 위험해서 멈췄어(요금 가드): {detail}', { detail }),
   }[why] || (() => tr('스스로 이어 가기를 멈췄어.')))();
 }
 

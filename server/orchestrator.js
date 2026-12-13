@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { newId } from './store.js';
 import { PROVIDERS } from './providers/index.js';
+import { guardCheck } from './usage-guard.js'; // 요금 가드(결정 0050)
 import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
 import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
@@ -207,7 +208,7 @@ export class Orchestrator {
   // ── 메시지 보내기 ──
   // detect: 영입해 달라는 말이면 제안 카드를 낸다. 사람이 채팅에서 보낸 말에만 켠다(예약 작업·칸반 카드는 언제나 그대로 실행)
   // titled: 세션 제목을 이 말에서 만들었다(칸반 카드). 이 말이 내 PC 모델만 받은 말이면 제목도 같이 가린다
-  send(sessionId, { text = '', attachments = [], mention = null, mode = 'queue', detect = false, titled = false, handoff = false, auto = false }) {
+  send(sessionId, { text = '', attachments = [], mention = null, mode = 'queue', detect = false, titled = false, handoff = false, auto = false, restart = false }) {
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     text = String(text);
@@ -261,6 +262,7 @@ export class Orchestrator {
     if (goal) userMsg.mission = true; // 목표 차례로 돌 요청(#start 가 본다)
     if (handoff) userMsg.handoffAsk = true; // 인수인계 메모를 써 달라는 정해진 요청(대화·기억에 싣지 않는다)
     if (handoff && auto) userMsg.auto = true; // 설정으로 자동으로 보낸 요청(실패해도 사람의 결정을 기다리지 않는다)
+    if (handoff && restart) userMsg.restart = true; // 요약해서 새 대화로 이어 가기(결정 0050): 메모가 끝나면 그 AI 의 CLI 대화를 새로 시작한다
     // 일하며 배우기(결정 0044): 사람이 채팅에서 보낸 보통 말이 앞 답을 고쳐 주는 말이면(낱말 규칙), 실행이 끝난 뒤 그 답을 쓴 에이전트의 역할 노트 초안으로 낸다(#learnCorrection).
     // 직전 실행에 답한 에이전트가 둘 이상(팀 실행)이면 @이름으로 고른 때만(correctionTarget)
     if (detect && !goal && !handoff && !s.scheduleId && !s.taskId && isCorrection(text)) {
@@ -675,6 +677,7 @@ export class Orchestrator {
         goals: [{ missionId: m.id, n: 0, from: 'user', goal: final.goal, end: null, calls: 0, key: chainKey(final.criteria) }],
       };
       m.chain = { id: s.autoChain.id, n: 0 };
+      if (body.auto?.guard === false) s.autoChain.guard = false; // 요금 가드 끔(결정 0050. 기본 켜짐)
       userLine(m, 'confirm', tr('스스로 이어 가기를 켰어: 이 목표가 통과·받아들임으로 끝나면 최대 {n}개 목표를 확인 없이 이어 가(묶음 전체 호출 상한 {c}번).', { n: autoOn.goals, c: autoOn.calls }), card.id);
     }
     this.#start(s, userMsg, { plan, returnStage: work === 'stages' && rp.returnStage >= 0 ? rp.returnStage + plan.prep : -1, card: this.#cardOfMission(m) });
@@ -2018,6 +2021,15 @@ export class Orchestrator {
     const ch = s.autoChain;
     return ch && (ch.status === 'on' || ch.status === 'off') && m?.chain?.id === ch.id ? ch : null;
   }
+  // 요금 가드(결정 0050): 다음 목표에 쓸 지금 팀의 AI(팀 단계표의 사람과 진행자, 자동 라우팅은 정한 AI 가 없어 뺀다)의 구독 한도를 본다(AI 호출 없음)
+  #usageGuard(s) {
+    const team = this.store.get('teams', s.teamId);
+    const agents = this.store.all('agents');
+    const ids = [...(team?.stages || []).flatMap((x) => x.agentIds || []), pickLead(team, agents)].filter(Boolean).map(String);
+    const providers = ids.map((id) => agents.find((a) => String(a.id) === id)).filter((a) => a && a.routing !== 'auto').map((a) => a.provider);
+    const u = this.store.usage;
+    return guardCheck({ providers, limits: u.limits || {}, dayBase: u.dayBase || {}, settings: this.store.settings, label: (p) => PROVIDERS[p]?.label || p });
+  }
   // 묶음 전체 호출 상한까지 남은 호출: 처음 목표 뒤에 쓴 호출(끝난 목표들은 ch.used 에 이미 더했다)과 지금 목표가 쓴 호출(#chainSpent)을 뺀다
   #chainLeft(ch, m) {
     return ch.cap - ch.used - this.#chainSpent(m);
@@ -2116,9 +2128,12 @@ export class Orchestrator {
     if (draft && from === 'find' && [draft.goal, ...draft.criteria].some((x) => hitsDropped(x, dropped))) { stop = 'find-removed'; draft = null; }
     if (draft && ch.goals.some((x) => [x.key, x.endKey].includes(chainKey(draft.criteria)))) { stop = 'same'; draft = null; }
     if (stop) { this.#chainStop(s, ch, stop, f?.ais || ''); return; }
+    // 요금 가드(결정 0050): 다음 목표에 쓸 팀의 AI 가운데 하나라도 구독 한도가 위험하면 멈추고 까닭(어느 AI·몇 %·언제 초기화)을 묶음 보고에 남긴다
+    const guard = ch.guard === false ? null : this.#usageGuard(s);
+    if (guard?.stop) { this.#chainStop(s, ch, 'usage', guard.text); return; }
     // 앞 목표가 내 PC 모델만 받은 목표였으면(완주 보고와 같은 판단, 결정 0007) 다음 목표도 내 PC 모델만으로 짠 팀에서만 시작한다
     const local = !!reportLocal({ m, messages: s.messages, runs: s.runs });
-    ctx.autoNext = { chainId: ch.id, draft, from, items: from === 'left' ? ids : [], count: from === 'left' ? own.length : 0, prevId: m.id, local };
+    ctx.autoNext = { chainId: ch.id, draft, from, items: from === 'left' ? ids : [], count: from === 'left' ? own.length : 0, prevId: m.id, local, ...(guard?.rows.length ? { guard: guard.text } : {}) };
   }
 
   // 다음 목표를 사용자 확인 없이 시작한다(결정 0045): 코드가 쓴 요청 말(autoOf) 하나와 목표 카드(from 'auto'), 그리고 처음 목표 카드에서 물려받은 값으로 확인 몸통(#confirm)을 부른다.
@@ -2155,6 +2170,7 @@ export class Orchestrator {
       s.mission = m;
       logLine(m, 'auto', a.from === 'left' ? tr('스스로 이어 가기 {n}/{max}: 앞 목표의 못 채운 것 {k}개로 코드가 목표를 잡았어(AI 호출 없음).', { n, max: ch.max, k: a.count ?? a.items.length })
         : tr('스스로 이어 가기 {n}/{max}: 진행자가 낸 다음 목표 후보로 잡았어.', { n, max: ch.max }), userMsg.id);
+      if (a.guard) logLine(m, 'auto', tr('요금 가드: {text}', { text: a.guard })); // 시작 전에 본 구독 한도(결정 0050)
       const card = this.#goalCardMsg(s, m, lead, a.draft, { from: 'auto', autoOf: { chainId: ch.id, n, src: a.from, missionId: a.prevId } });
       this.bus.emit('message', { sessionId: s.id, message: userMsg });
       this.bus.emit('message', { sessionId: s.id, message: card });
@@ -5884,7 +5900,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       msg.status = status;
       if (error) msg.error = error;
       msg.usage.durationMs = Date.now() - msg.createdAt;
-      this.bus.emit('messageDone', { sessionId: s.id, messageId: msg.id, status, error: error || null, usage: msg.usage, text: msg.text });
+      this.bus.emit('messageDone', { sessionId: s.id, messageId: msg.id, status, error: error || null, usage: msg.usage, text: msg.text, ...(msg.context ? { context: msg.context } : {}), ...(msg.restart ? { restart: true } : {}) }); // 맥락 %·새 대화(결정 0050)
       this.#missionMsgLines(ctx, msg); // 목표 실행이면 표 밖의 블록·배정이 바뀐 것을 진행 기록에(결정 0022)
       this.store.saveSession(s, 100);
       this.#remember(s, msg);
@@ -6314,6 +6330,8 @@ ${lead.reply}`;
       if (ctx.resumeAt?.stageIndex === si()) ctx.resumeAt.agents.delete(String(agentId));
       if (myCard) ctx.resumeAt?.cards?.delete(myCard.id); // 끊기기 전에 미리 시작했던 카드(결정 0037)도 그 카드의 첫 차례에만
     }
+    // 요약해서 새 대화로 이어 가기(결정 0050): 메모를 다 썼으면 이 AI 의 CLI 대화를 잊는다(다음 차례는 새 대화로 시작하고 이 메모를 받는다)
+    if (ctx.userMsg?.restart && msg.handoff && !res.error && !res.stopped && (msg.text || res.text)) { fresh = true; msg.restart = true; }
     remember(res.providerSessionId);
     if (!msg.text && res.text) {
       msg.text = res.text;
@@ -6632,7 +6650,7 @@ ${lead.reply}`;
     const { s, run } = ctx;
     const i = s.messages.findLastIndex((m) => m.handoff && m.role === 'agent' && m.status === 'done' && m.text && m.runId !== run.id);
     const m = s.messages[i];
-    if (!m || i <= after || m.agentId === agent.id || (localOnly(m) && receiver !== 'local')) return '';
+    if (!m || i <= after || (m.agentId === agent.id && !m.restart) || (localOnly(m) && receiver !== 'local')) return ''; // 새 대화로 이어 가려고 쓴 메모(restart)는 쓴 본인에게도 준다(결정 0050)
     (ctx.noteGiven ||= new Set()).add(agent.id);
     const mark = randomBytes(4).toString('hex');
     const by = String(this.store.get('agents', m.agentId)?.name || 'AI').replace(/[\r\n#]+/g, ' ').trim().slice(0, 60) || 'AI'; // 이름에 줄바꿈·제목 기호가 있어도 한 줄로
@@ -7503,6 +7521,10 @@ ${lead.reply}`;
         if (ctx.s.mission) this.#capAskRefresh(ctx.s); // 목표 카드의 "상한 넘음" 칩(결정 0026)도 새 기록으로
         break;
       }
+      case 'context':
+        // 대화 맥락 %(결정 0050): 마지막 API 호출의 입력 토큰(캐시 포함)과 CLI 가 알린 맥락 창 크기. 화면은 실행이 끝난 메시지에서 읽는다
+        if (ev.tokens > 0 || ev.window > 0) msg.context = { ...msg.context, ...(ev.tokens > 0 ? { tokens: ev.tokens } : {}), ...(ev.window > 0 ? { window: ev.window } : {}) };
+        break;
       case 'session':
         if (ev.id) msg.providerSessionId = ev.id;
         if (ev.id && call) call.sid = ev.id;

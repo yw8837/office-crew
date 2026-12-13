@@ -1,5 +1,28 @@
 // English dictionary: Korean source text → English
 export default {
+  // ── 요금 가드·한도 소진 예측·대화 맥락 %(결정 0050) ──
+  "5시간 창": "5-hour window",
+  "주간 창": "weekly window",
+  "초기화 시각 모름": "reset time unknown",
+  "{ai}: 사용률 모름(막지 않음)": "{ai}: usage unknown (not blocked)",
+  "{ai}: {win} {pct}% · 오늘 {spent}%p 써서 하루 몫 {allow}%p를 넘음 · {reset}": "{ai}: {win} {pct}% · used {spent} pts today, over the daily share of {allow} pts · {reset}",
+  "{ai}: {win} {pct}% · {reset}": "{ai}: {win} {pct}% · {reset}",
+  "{win} {pct}%지만 곧 초기화({time})라 남은 걸 씀": "{win} at {pct}% but resets soon ({time}), so the rest is used",
+  "{win} 다 참({reset}): 한도 대기에 맡김": "{win} full ({reset}): left to the usage-limit wait",
+  "{ai}: 괜찮음(가장 찬 창 {pct}%)": "{ai}: fine (fullest window {pct}%)",
+  "한도 소진 예측": "Limit run-out forecast",
+  "앱이 본 사용률 변화로 셈: 시간당 약 {n}%p": "Based on usage changes the app saw: about {n} pts per hour",
+  "지금 속도면 {win} 초기화({reset}) 전에 바닥남 · 약 {at}": "At this pace the {win} runs out before it resets ({reset}) · around {at}",
+  "지금 속도면 {win} 초기화({reset})까지 여유 · 예상 {pct}%": "At this pace the {win} lasts until it resets ({reset}) · about {pct}% expected",
+  "이 에이전트에게 지금까지 한 일을 요약하게 하고, 다음부터는 그 요약으로 새 대화를 시작할까? AI를 한 번 부르니까 사용량이 들어.": "Have this agent summarize the work so far and start a new conversation from that summary next time? This calls the AI once, so it uses some quota.",
+  "마지막 실행의 입력 {n}토큰 / 맥락 창 {w}토큰 ({model})": "Last run input {n} tokens / context window {w} tokens ({model})",
+  "맥락 {pct}%": "Context {pct}%",
+  "요약해서 새 대화로 이어 가기": "Summarize and continue in a new conversation",
+  "요금 가드: {text}": "Usage guard: {text}",
+  "다음 목표를 시작하기 전에 본 구독 한도가 위험해서 멈췄어(요금 가드): {detail}": "Stopped because the plan limits checked before the next goal were at risk (usage guard): {detail}",
+  "이 에이전트는 이어 가는 대화가 없어서 새 대화로 바꿀 게 없어.": "This agent has no ongoing conversation, so there is nothing to switch to a new one.",
+  "요금 가드": "Usage guard",
+  "다음 목표를 시작하기 전에 팀이 쓸 AI의 구독 한도를 봐. 5시간 창은 곧 초기화되면 남은 걸 쓰고, 주간 창은 오늘 하루 몫을 넘었으면 멈춰. 한도 상한을 넘은 AI가 하나라도 있으면 멈추고 까닭을 묶음 보고에 남겨. 사용률을 모르는 AI는 막지 않아.": "Before starting the next goal, checks the plan limits of the AIs the team will use. A 5-hour window that resets soon may use what is left; a weekly window stops once today's share is used. If any AI is over the limit cap, it stops and writes the reason in the run report. AIs with unknown usage are not blocked.",
   // ── 에이전트·팀·커넥터·스킬·플러그인 (manage.js) ──
   '짧은 머리': 'Short',
   '단발': 'Bob',

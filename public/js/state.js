@@ -188,7 +188,7 @@ function handle(type, d) {
     }
     case 'messageDone': {
       const m = findMsg(d.sessionId, d.messageId);
-      if (m) { m.status = d.status; m.error = d.error; m.usage = d.usage; if (typeof d.text === 'string') m.text = d.text; m._v++; }
+      if (m) { m.status = d.status; m.error = d.error; m.usage = d.usage; if (typeof d.text === 'string') m.text = d.text; if (d.context) m.context = d.context; if (d.restart) m.restart = true; m._v++; } // context·restart: 맥락 %(결정 0050)
       break;
     }
     case 'messageUsage': { const m = findMsg(d.sessionId, d.messageId); if (m) { m.usage = d.usage; m._v++; } break; }

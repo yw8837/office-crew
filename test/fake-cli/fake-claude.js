@@ -672,6 +672,9 @@ async function pump() {
     // NEARLIMIT(확정 목표 줄): 정상으로 끝나되 5시간 창이 97%(이어받기 기준 95% 이상, 한도 임박)라고 알린다(결정 0022)
     const nearPct = goalLine.includes('NEARLIMIT') ? 0.97 : 0.25;
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: nearPct, resetsAt: nearPct > 0.9 ? Math.floor(Date.now() / 1000) + 3600 : 1793523600 }, seven_day: { utilization: 0.5, resetsAt: 1793685600 } } } });
+    // 요금 가드·맥락 %(결정 0050). GUARD92(확정 목표 줄): 5시간 창 92%(3시간 뒤 초기화. 앞 이벤트를 덮는다). CTXFULL(요청): 주 에이전트 API 호출 하나가 입력 17만 토큰(캐시 포함)을 봤다
+    if (goalLine.includes('GUARD92')) out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600 } } } });
+    if (req.includes('CTXFULL')) out({ type: 'assistant', message: { content: [], usage: { input_tokens: 1000, cache_read_input_tokens: 160000, cache_creation_input_tokens: 9000, output_tokens: 10 } } });
     out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 50 }, ...treeUsage(req) });
   }
   busy = false;

@@ -41,7 +41,7 @@ export function buildReport({ m, messages = [], runs = [], now = Date.now(), nam
     // 이 목표의 실행에서 고른 답이라 표시 없는 답은 일 단계. 팀 초안·인수인계 메모는 목표 실행에 생기지 않는다(생겨도 일 단계로 센다)
     const k = answerKind(x, { goal: true });
     // 교차 검수의 둘째 검수(결정 0032)·갈래 요약·진행자 답(결정 0031)·진행자 정리(결정 0025 개정)는 있을 때만 칸을 만든다(옛 보고·그런 답이 없는 보고의 모양은 그대로)
-    const key = k in answers || k === 'cross' || k === 'fork' || k === 'lead' || k === 'sum' ? k : 'work';
+    const key = k in answers || k === 'cross' || k === 'fork' || k === 'lead' || k === 'sum' || k === 'find' ? k : 'work';
     answers[key] = (answers[key] || 0) + 1;
     if (x.status !== 'done') answerFails++;
   }
@@ -179,6 +179,8 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
       outOfScope: [...(m.outOfScope || [])], userDecides: [...(m.userDecides || [])], mustKeep: [...(m.mustKeep || [])],
       lead: who(m.leadId), reviewer: who(m.reviewerId), reviewer2: who(m.cross?.secondId), dropped: [...(m.dropped || [])], prep: m.prep || null, // reviewer2: 교차 검수의 둘째 검수자(결정 0032)
       calls: m.calls || null, estimate: m.estimate || null, round: m.round || 0, returns: m.returns || 0, returnCap: m.returnCap ?? null,
+      // 스스로 이어 가기(결정 0045): 묶음 id 와 묶음 안 순번(0 은 사용자가 확인한 처음 목표), 확인 없이 시작한 목표인지
+      ...(m.chain ? { chain: { id: m.chain.id, n: m.chain.n || 0 }, ...(m.chain.n > 0 ? { autoStarted: true } : {}) } : {}),
       ...(body ? { request: m.request || '' } : {}),
     },
     research: m.research ? { questions: (m.research.questions || []).map((q) => ({ id: q.id, text: q.text, status: q.status, agent: who(q.agentId) })), ...(m.research.fallback ? { fallback: true } : {}) } : null,
@@ -218,7 +220,9 @@ const endWord = (s) => ({ done: tr('통과로 끝'), accepted: tr('받아들여 
 // 코드가 모은 사실과 기준별 결과만 넣고, 에이전트가 쓴 글(기준의 근거, 일 카드의 제목·남은 것·막힌 까닭)은 "에이전트가 씀" 표시와 함께. 회의 결론·조사 노트는 넣지 않는다(저장소 주인 결정).
 // REPORT_TEXT_MAX 에서 자르므로 "확인 못 한 것"은 기준별 결과 바로 뒤에 둔다(카드·사용자 줄이 길어도 밀려나지 않게).
 // beforeSum: 진행자 정리(결정 0025 개정)의 입력으로 쓸 때. 호출 수·답 수에 그 정리 호출이 아직 없다고 한 줄 붙인다
-export function reportText(r, { missionId = '', beforeSum = false } = {}) {
+// accepted: 받아들임으로 끝난 목표의 못 채운 기준에 "사용자가 받아들임(다시 하지 말 것)"을 붙인다(스스로 이어 가기의 다음 목표 찾기 입력, 결정 0045)
+// forNext: 그 찾기 입력일 때. 사용자가 도중에 뺀 기준에 "다시 하지 말 것"을 붙인다
+export function reportText(r, { missionId = '', beforeSum = false, accepted = false, forNext = false } = {}) {
   const d = new Date(r.to || Date.now());
   const p = (x) => String(x).padStart(2, '0');
   const time = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -231,8 +235,8 @@ export function reportText(r, { missionId = '', beforeSum = false } = {}) {
     `${tr('종류별 답 수')}: ${answerRows(tr, a).map(([k, name]) => `${name} ${a[k] || 0}`).join(' · ')}${r.answerFails ? ` ${tr('(오류·중지로 끝난 답 {n}개 포함)', { n: r.answerFails })}` : ''}`,
     ...(beforeSum ? [tr('(호출 수·답 수는 이 진행자 정리 호출을 빼고 센 거야.)')] : []),
     `${tr('기준별 결과')}:`,
-    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${c.changed === 'added' ? ` (${tr('사용자가 더함')})` : c.changed === 'edited' ? ` (${tr('사용자가 고침')})` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
-    ...(r.removed || []).map((c) => `- ${c.id} ${tr('사용자가 뺌')}: ${cut(c.text, 300)}`), // 도는 중에 사용자가 뺀 기준(결정 0014 개정)
+    ...(r.criteria || []).map((c) => `- ${c.id} ${verdictWord(tr, c.status)}${c.changed === 'added' ? ` (${tr('사용자가 더함')})` : c.changed === 'edited' ? ` (${tr('사용자가 고침')})` : ''}${accepted && c.status !== 'pass' ? ` · ${tr('사용자가 받아들임(다시 하지 말 것)')}` : ''}: ${cut(c.text, 300)}${c.evidence ? `\n  ${tr('근거(에이전트가 씀)')}: ${c.evidence}` : ''}`),
+    ...(r.removed || []).map((c) => `- ${c.id} ${forNext ? tr('사용자가 뺌(다시 하지 말 것)') : tr('사용자가 뺌')}: ${cut(c.text, 300)}`), // 도는 중에 사용자가 뺀 기준(결정 0014 개정)
   ];
   const u = unverifiedLines(tr, r);
   if (u.length) lines.push(`${tr('확인 못 한 것')}:`, ...u.map((x) => `- ${x}`));

@@ -805,6 +805,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', '/api/sessions/([\\w-]+)/mission/resume', async (req, url, [id]) => { const b = await readJson(req); return orch.resumeMission(id, b); });
   // 다음 일 제안 카드(결정 0042): { msgId, action: 'goal', itemId } 고른 제안으로 목표 카드 초안 채우기(시작은 안 함) · { msgId, action: 'close' } 닫기
   route('POST', '/api/sessions/([\\w-]+)/mission/next', async (req, url, [id]) => { const b = await readJson(req); return orch.nextStep(id, b); });
+  // 스스로 이어 가기 끄기(결정 0045): { chainId? } 지금 목표는 끝까지 가고 그 뒤에는 이어 가지 않는다
+  route('POST', '/api/sessions/([\\w-]+)/mission/auto-off', async (req, url, [id]) => { const b = await readJson(req); return orch.autoOff(id, b); });
   // 계획 카드에서 일 카드의 담당을 방의 바깥 참가자로 바꾸기·되돌리기, 바깥 보고가 오면 자동으로 이어가기 켜고 끄기(결정 0038). 화면의 사용자 요청으로만
   route('POST', '/api/sessions/([\\w-]+)/mission/card-owner', async (req, url, [id]) => { const b = await readJson(req); return orch.cardOwner(id, b); });
   route('POST', '/api/sessions/([\\w-]+)/mission/outside-auto', async (req, url, [id]) => { const b = await readJson(req); return orch.outsideAuto(id, b); });

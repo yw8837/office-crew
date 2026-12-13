@@ -41,8 +41,8 @@ const add = (a, u) => {
 // 인수인계 메모 · 일 단계(목표의 일 실행 답: 단계표의 단계와 되돌림) · 보통 실행(그 밖).
 // goal: 부르는 쪽이 목표 실행의 답이라는 걸 이미 안다(완주 보고는 그 목표의 실행 기록으로 고른 답만 넘긴다). 목표 표시(missionId)가 없던 옛 답도 일 단계로 센다
 // 교차 검수(결정 0032)의 둘째 검수자(레드팀) 답은 검수와 따로 cross
-// sum: 목표가 끝난 뒤 진행자가 쓴 정리 한 단락(결정 0025 개정)
-export const ANSWER_KINDS = ['normal', 'goal', 'research', 'meeting', 'plan', 'work', 'cards', 'review', 'cross', 'team', 'handoff', 'fork', 'lead', 'sum'];
+// sum: 목표가 끝난 뒤 진행자가 쓴 정리 한 단락(결정 0025 개정). find: 스스로 이어 가기에서 진행자가 낸 다음 목표 후보(결정 0045)
+export const ANSWER_KINDS = ['normal', 'goal', 'research', 'meeting', 'plan', 'work', 'cards', 'review', 'cross', 'team', 'handoff', 'fork', 'lead', 'sum', 'find'];
 export function answerKind(m, { goal = false } = {}) {
   if (m?.goalDraft) return 'goal';
   if (m?.review) return m.review.role === 'red' ? 'cross' : 'review';
@@ -51,6 +51,7 @@ export function answerKind(m, { goal = false } = {}) {
   if (pk === 'fork') return 'fork'; // 두 갈래의 한 장 요약(결정 0031)
   if (pk === 'lead') return 'lead'; // 카드 질문에 진행자가 한 답(결정 0031)
   if (pk === 'sum') return 'sum'; // 끝난 목표의 진행자 정리(결정 0025 개정)
+  if (pk === 'find') return 'find'; // 스스로 이어 가기의 다음 목표 찾기(결정 0045)
   if (pk === 'scan' || pk === 'questions' || pk === 'research' || pk === 'study' || m?.meeting?.phase === 'research') return 'research'; // 역할 노트의 공부하기(결정 0044)도 조사
   if (pk === 'team') return 'team';
   if (m?.meeting || pk === 'meeting' || pk === 'meet') return 'meeting'; // 작은 회의(결정 0031)도 회의

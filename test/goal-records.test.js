@@ -10,6 +10,7 @@ import {
   goalBlock, questionsPrompt, scanPrompt, researchPrompt, planPrompt, reviewPrompt, forkPrompt, findPrompt, leadRule, leadPrompt, smallOpinionPrompt, smallConcludePrompt,
 } from '../server/mission.js';
 import { askNote } from '../server/ask.js';
+import { learnedRule } from '../server/learn.js'; // 일 카드에서 배운 것(결정 0044 개정)
 import { verdictBlock, checkBlock } from '../server/meeting.js';
 import { routeTip, agentWrote } from '../public/js/chat-tools.js';
 import { startTestApp } from './helpers.js';
@@ -85,7 +86,7 @@ async function teamCards(tag) {
 
 test('1. 대목마다 받는 블록 표(순수 함수): 실제로 쓰는 블록만, 표에 없는 블록을 찾고, 대목마다 프롬프트가 보여 주는 블록은 표 안에 있다', () => {
   assert.deepEqual(Object.keys(BLOCK_ACCEPTS).sort(), ['cards', 'find', 'fork', 'goal', 'lead', 'meet', 'meeting', 'plan', 'questions', 'research', 'review', 'scan', 'work']); // fork·lead·meet: 두 갈래 요약, 진행자 답, 작은 회의(결정 0031). find: 다음 목표 찾기(결정 0045)
-  assert.deepEqual([...BLOCK_NAMES].sort(), ['oc-ask', 'oc-blocked', 'oc-cards', 'oc-check', 'oc-goal', 'oc-lead', 'oc-meet', 'oc-next', 'oc-research', 'oc-review', 'oc-verdict']);
+  assert.deepEqual([...BLOCK_NAMES].sort(), ['oc-ask', 'oc-blocked', 'oc-cards', 'oc-check', 'oc-goal', 'oc-lead', 'oc-learned', 'oc-meet', 'oc-next', 'oc-research', 'oc-review', 'oc-verdict']);
   assert.ok(!BLOCK_NAMES.includes(['oc', 'plan'].join('-')), '쓰이지 않는 이름은 없다'); // 조각을 잇는다: 위생 검사의 계획 문서 이름 무늬
   assert.deepEqual(blocksIn('앞\n```oc-cards\n{}\n```\n```oc-ask\n{}\n```\n```oc-cards\n{}\n```'), ['oc-cards', 'oc-ask'], '같은 블록은 한 번');
   assert.deepEqual(foreignBlocks('review', '```oc-research\n{}\n```\n\n```oc-review\n{}\n```'), ['oc-research']);
@@ -109,6 +110,7 @@ test('1. 대목마다 받는 블록 표(순수 함수): 실제로 쓰는 블록�
   fits('plan', planPrompt({ ...o, roster: [{ name: '가', role: '조사' }] }));
   fits('work', `${blockedRule()}\n${askNote()}`);
   fits('cards', `${blockedRule()}\n${askNote()}\n${leadRule(2)}`); // 진행자에게 묻기(결정 0031)
+  fits('cards', learnedRule('n')); // 일하면서 배운 것(결정 0044 개정)
   fits('lead', leadPrompt({ head: '[확정된 목표]', id: 'k1', card: { title: '제목' }, question: '질문', roster: [{ name: '가', role: '정리' }, { name: '나', role: '조사' }] }));
   fits('meet', `${smallOpinionPrompt({ topic: '주제' })}\n${smallConcludePrompt({ topic: '주제', said: [{ name: '가', text: '의견' }] })}`);
   fits('review', reviewPrompt({ goal: 'g', criteria: [{ id: 'c1', text: '기준' }], nonce: 'n' }));

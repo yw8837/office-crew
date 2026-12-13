@@ -4,6 +4,14 @@
 - Date: 2026-11-25
 - Related: [0005](0005-meeting-stage.md), [0010](0010-meetings-take-turns.md), [0011](0011-meetings-pause-for-research.md) (meetings, revised here), [0013](0013-agents-keep-role-notes.md) (role notes, revised here), [0017](0017-goal-mode-research-and-meeting-first.md) (a goal's research and meetings run once, revised here), `server/orchestrator.js` (`#system`, `#roleNotes`, `#notesFor`, `#runAgent`, `#meeting`, `#meetingPrompt`, `#prompt`, `#talkList`, `#longTalk`, `#meetPicks`, `#settle`, `notTalk`, `MEET_PICKS`, `HEAD_AGAIN`, `convSent`, `ctx.meetSteer`), `server/notes.js` (`notesKey`), `server/providers/claude.js` and `server/providers/codex.js` (no notes handling on resume any more), `server/providers/mock.js` (`prepTurn`), `public/js/views/session.js` (the "New conversation" chip), `test/prompt-assembly.test.js`, `test/helpers.js` (`promptBody`, `HEAD_STARTS`), `test/fake-cli/fake-claude.js`, `test/measure/prompt-audit.js` and `test/measure/prompt-compare.js` (the measurement)
 
+## Revision (2026-12-11): the work folder goes last, and a test holds the fixed start
+
+Prompt caching reuses a request only as far as it is the same from its first character. The system instructions named the work folder in their third line, so the same agent in another session, whose folder is usually another one, shared only the first lines. The work folder line is now the last line of the system instructions, after the role notes and the skill bodies, under a short heading of its own ("## Work folder"), so it doesn't read as part of the skill above it. The line's words are the same.
+
+`test/prompt-prefix.test.js` calls the same agent (Claude and Codex, test CLIs) in two sessions with different work folders, different requests and a clock moved by more than a day, and fails when the system instructions before the work folder line, or the first prompt of the new conversation before the role notes' reference block (its random marker), don't start with the same characters.
+
+Left as it is: role notes over 2,000 characters are picked per request and stand before the skills ([0013](0013-agents-keep-role-notes.md)), so for such an agent only the part up to the notes is shared. A CLI's own system prompt comes before these instructions and was not looked at, and real cache hits were not measured.
+
 ## Context
 
 A measurement with the test CLIs recorded the prompt and the system instructions of every call in five scenes (a three-stage team and a second request in the same session; a meeting in a fresh session; a full goal run with research, a meeting, task cards and one return; a session with 34 earlier messages that then holds a meeting; an agent with skills, role notes and project memory). It counts characters, not tokens.

@@ -17,6 +17,16 @@ Codex CLI 0.172.0, checked on 2026-12-08 by sending three short messages to one 
 
 Not covered: messages and records saved before this change keep their larger numbers; only version 0.172.0 was checked, and the version rule only notices a change the app detected; `test/fake-cli/fake-codex.js` (running totals by default, `CODEXMEASURED`, `CODEXSHRINK`, `CODEXTWICE`) checks the app's arithmetic, not the real CLI; whether a stopped Codex records the tokens of its unfinished turn was not checked.
 
+## Revision (2026-12-11): a Codex sub-agent's usage may be missing, and the app can't tell
+
+Codex can start sub-agents (`spawn_agent` and the other collaboration tools), each in its own thread. Whether their tokens are in the number Office Crew reads was looked at in Codex's public source (tag `rust-v0.172.0`), not with a running CLI:
+
+- `codex exec --json` handles token usage, finished items and the end of a turn only for the main thread (`should_process_notification` in `codex-rs/exec/src/lib.rs` compares the thread id). Usage notices of a sub-agent's own thread are dropped.
+- `turn.completed` carries the main thread's last total. The records of collaboration tool calls in the same output have no token counts.
+- Not found out: whether the Codex core adds a sub-agent's tokens to the main thread's total before that. The official sub-agents page says only that sub-agents use more tokens.
+
+So the answer is "not known, probably missing". Nothing in the app changes: a Codex answer gets no `*` for this, because the app has no sign to go by (it doesn't read collaboration tool calls). The tokens shown for a Codex agent that used sub-agents, and everything counted from them (session and agent totals, today's totals, the meeting usage limit), can be too low. The percentage of the subscription limit comes from the service, so it is not affected.
+
 ## Context
 
 Claude Code's result message has three usage fields that count different things (Agent SDK cost tracking documentation, read on 2026-11-18):

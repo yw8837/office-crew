@@ -1,6 +1,8 @@
 // 목표 카드의 숫자(결정 0019): 호출 어림을 고른 값으로 더하기, 앱이 이미 받은 구독 한도 기록에서 보일 창 고르기.
 // 화면 코드와 떨어져 있어 서버(server/mission.js 의 estimateCalls)와 테스트가 같은 함수를 부른다(서버와 화면 값이 어긋나지 않게)
 
+import { weighted, usageBreakdown, windowPassed } from './usage-numbers.js';
+
 // 서버가 카드에 실어 준 어림 조각(estimateParts)을 사용자가 고른 값으로 더한다. 예측이 아니라 대략치다.
 // est: { spent(목표 잡기에 이미 쓴 호출), cap, research: { can, min, max }, meeting: { can, min, max }, review(기준 판정 0|1), cross(교차 검수의 둘째 검수 0|1, 결정 0032), returns(자동 되돌림 최대 횟수),
 //        cards: null | { min, max, last }, stages: [{ index, min, max, review(검수 단계), drop(기준 판정으로 대신해 빠질 수 있는 단계), last(되돌림 때 드는 호출) }] }
@@ -56,6 +58,34 @@ export function limitRows(limits, providers, now = Date.now()) {
     out.push({ provider: p, windows, observedAt: at, ago: at ? Math.max(0, Math.floor((now - at) / 60000)) : null });
   }
   return out;
+}
+
+// 목표 화면의 "호출 n / 상한" 옆에 보일 AI(결정 0026 개정 2026-12-11): 팀원이 직접 정한 AI(자동 라우팅은 어디로 갈지 몰라서 뺀다)와 이 목표에서 실제로 답한 AI. 가상 AI(mock)는 뺀다(결정 0021)
+export function goalAis(mission, team, agents, messages) {
+  const ids = new Set((team?.stages || []).flatMap((x) => x.agentIds || []).map(String));
+  const out = (agents || []).filter((a) => ids.has(String(a.id)) && a.routing !== 'auto').map((a) => a.provider);
+  for (const x of messages || []) if (x?.role === 'agent' && (x.missionId || x.card?.missionId) === mission?.id) out.push(x.provider);
+  return [...new Set(out)].filter((p) => p && p !== 'mock');
+}
+
+// 그 AI 들의 지금 사용률: limitRows 에서 초기화 시각을 모르고 받은 지 오래된 창(windowPassed)까지 뺀다. 아는 값이 없는 AI 는 windows 가 빈 줄, 모두 모르면 줄이 없다
+export function rateRows(limits, providers, now = Date.now()) {
+  const known = new Map(limitRows(limits, providers, now).map((r) => [r.provider, r]));
+  const rows = [...new Set(providers || [])].map((p) => {
+    const r = known.get(p);
+    return { provider: p, windows: (r?.windows || []).filter((w) => !windowPassed(w, r.observedAt, now)), ago: r ? r.ago : null };
+  });
+  return rows.some((r) => r.windows.length) ? rows : [];
+}
+
+// 이 세션에서 마지막으로 끝난 목표(완주 보고가 있는 목표)의 호출당 평균 환산 토큰: 그 목표의 답에 적힌 사용량의 환산 합 ÷ 보고에 적힌 호출 수.
+// 사용량을 알려 주지 않은 답은 0 으로 들어간다. 끝난 목표·호출·사용량이 없으면 null → { missionId, avg }
+export function goalAverage(messages, runs) {
+  const r = (messages || []).findLast((x) => x?.kind === 'report' && x.missionId);
+  if (!(r?.calls?.used > 0)) return null;
+  const runIds = (runs || []).filter((x) => x.missionId === r.missionId).map((x) => x.id);
+  const sum = weighted(usageBreakdown(messages, { missionId: r.missionId, runIds }).total);
+  return sum > 0 ? { missionId: r.missionId, avg: Math.round(sum / r.calls.used) } : null;
 }
 
 // 한도 기록이 몇 분 전 것인지를 보일 단위로(결정 0019): 60분 미만은 분, 24시간 미만은 시간, 그 넘어는 일(오래된 기록). 모르면 null

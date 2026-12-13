@@ -286,8 +286,10 @@ test('7. 실행 통합(가짜 CLI): 확정 항목이 시스템 지시에 들어�
   notes.addItem(ag.id, { text: 'L-ONLY 내 PC 전용', localOnly: true });
   const [full] = await systems(s.id, '보고서 정리해 줘', ag.name);
   const [first] = lastPrompts; // 이어 가는 대화라도 노트가 바뀌었으니 지시와 참고 블록을 다시 받는다
-  assert.ok(full.startsWith(`${empty}\n`), '노트는 기존 지시 뒤(스킬 앞)에 붙기만 한다');
-  const block = full.slice(empty.length + 1);
+  const base = empty.slice(0, empty.indexOf('\n\n## 작업 폴더\n'));
+  const cwdLine = empty.slice(base.length); // 작업 폴더 줄은 늘 맨 뒤(결정 0023 개정 2026-12-11)
+  assert.ok(full.startsWith(`${base}\n`) && full.endsWith(cwdLine), '노트는 기존 지시 뒤(스킬·작업 폴더 줄 앞)에 붙기만 한다');
+  const block = full.slice(base.length + 1, -cwdLine.length);
   assert.match(block, /^\n## 이 역할이 하는 일\n- 코드 리뷰 — 끝: 지적 0개 \/ 확인: npm test\n- 정리\n/);
   assert.match(block, /\n## 역할 노트 \(사용자가 정한 것\)\n- U-RULE 배포 전에 테스트를 돌려$/, '사용자 항목은 "정한 것" 아래 한 줄');
   assert.ok(!/참고 [0-9a-f]{8}/.test(full) && !full.includes('A-REF') && !full.includes('W-REF'), '참고 블록은 시스템 지시에 없다(호출마다 표식이 바뀐다)');
@@ -305,7 +307,7 @@ test('7. 실행 통합(가짜 CLI): 확정 항목이 시스템 지시에 들어�
   // 상한(2,000자)을 넘으면 못 넣은 수를 한 줄로 알린다
   for (let i = 0; i < 6; i++) notes.addItem(ag.id, { text: `채움 ${i} ${'-'.repeat(380)}` });
   const [more] = await systems(s.id, '보고서 정리해 줘', ag.name);
-  assert.match(more, /\n역할 노트에 지금 일과 덜 관련된 항목이 [1-9]\d*개 더 있어\. 일부러 뺀 거니 찾아 읽지 마\.$/);
+  assert.match(more, /\n역할 노트에 지금 일과 덜 관련된 항목이 [1-9]\d*개 더 있어\. 일부러 뺀 거니 찾아 읽지 마\.\n\n## 작업 폴더\n작업 폴더: .+$/);
   // 회의 차례(의견·결론)에도 같은 노트가 들어가고, 다른 참석자에게는 들어가지 않는다
   const b = await mk('회의상대');
   const tm = (await t.api('POST', '/api/teams', { name: '노트 회의', stages: [{ label: '회의', agentIds: [ag.id, b.id], meeting: { rounds: 1, chairId: ag.id } }] })).json;
@@ -318,7 +320,7 @@ test('7. 실행 통합(가짜 CLI): 확정 항목이 시스템 지시에 들어�
   const other = logs.filter((l) => l.system.includes(`"${b.name}"`));
   assert.equal(mine.length, 2, '의견 + 결론');
   // (이때는 항목이 2,000자를 넘어서 고른 항목만 들어간다. 하는 일과 "더 있어" 줄은 늘 들어간다)
-  assert.ok(mine.every((l) => l.system.includes('- 코드 리뷰 — 끝: 지적 0개 / 확인: npm test') && /항목이 [1-9]\d*개 더 있어\. 일부러 뺀 거니 찾아 읽지 마\.$/.test(l.system)));
+  assert.ok(mine.every((l) => l.system.includes('- 코드 리뷰 — 끝: 지적 0개 / 확인: npm test') && /항목이 [1-9]\d*개 더 있어\. 일부러 뺀 거니 찾아 읽지 마\.\n\n## 작업 폴더\n작업 폴더: .+$/.test(l.system)));
   assert.ok(other.length >= 1 && other.every((l) => !l.system.includes('코드 리뷰') && !l.system.includes('역할 노트')));
   assert.deepEqual(t.app.store.getSession(ms.id).messages.filter((x) => x.meeting).map((x) => x.meeting.phase).sort(), ['conclude', 'opinion', 'opinion']);
 });
@@ -654,7 +656,7 @@ test('17. 출처 주소가 긴 항목이 여러 개여도 노트 블록 크기�
   const logs = await say(t, s.id, '정리해 줘');
   const sys = logs.find((l) => l.system?.includes(`"${ag.name}"`)).system;
   const first = logs.find((l) => l.cli === 'claude' && l.text !== undefined).text;
-  const sysBlock = sys.slice(sys.indexOf('\n## 이 역할이 하는 일'));
+  const sysBlock = sys.slice(sys.indexOf('\n## 이 역할이 하는 일'), sys.lastIndexOf('\n\n## 작업 폴더\n'));
   const tasks = sysBlock.slice(0, sysBlock.indexOf('\n역할 노트에'));
   const refs = first.match(/아래 "참고 ([0-9a-f]{8})"[^\n]*\n--- 참고 \1 시작 ---\n[\s\S]*?\n--- 참고 \1 끝 ---/)?.[0] || '';
   const lines = refs.split('\n').filter((l) => l.startsWith('- (바깥 자료: '));

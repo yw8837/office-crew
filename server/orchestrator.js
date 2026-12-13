@@ -20,6 +20,7 @@ import { writeConversation, readImported, saveImported, pickEarlier, toolNames, 
 import { readTranscript } from './importer.js';
 import { pickForPrompt, promptRef, notesKey } from './notes.js';
 import { isCorrection, correctionTarget, reviewNote } from './learn.js'; // 일하며 배우기(결정 0044)
+import { LEARNED_OPEN, learnedRule, cutLearned, parseLearned } from './learn.js'; // 일 카드에서 배운 것(결정 0044 개정)
 import { defaultSettings } from './seed.js';
 import { parseGoal, goalBlock, goalWarn, newMission, toCriteria, cardOf, sameCard, cleanGoal, pickLead, mixedLocal, logLine, alive, NOTE_COUNT,
   reviewPlan, reviewCard, parseReview, reviewPrompt, applyReview, tally, allPass, returnItems, returnPrompt, prevPrompt, sameDroppable, MISSION_CALL_CAP, CAP_STEP, RETURN_CAP,
@@ -50,7 +51,7 @@ import { roleWeb, rolePreset, cardFit } from '../public/js/role-presets.js'; // 
 import { agentLayer } from '../public/js/layers.js'; // 층 표(결정 0046)
 import { limitRows } from '../public/js/mission-numbers.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
-import { isLean, leanTurns, prevTail, prevNote, writeNote, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
+import { isLean, leanTurns, prevTail, prevNote, writeNote, writeCard, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { roomServerKeys } from './room.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
 import { BrowserLive, writeLiveConfig, mayRunUnasked } from './browser-live.js';
@@ -707,6 +708,7 @@ export class Orchestrator {
     if (fc && ['offer', 'writing', 'open'].includes(fc.status)) { fc.status = 'cancelled'; fc.resolvedAt = Date.now(); this.bus.emit('message', { sessionId: s.id, message: fc }); }
     delete m.forkAt;
     delete m.critEdit; delete m.critNotice; // 반영 전인 기준 바꿈과 아직 전하지 않은 알림도(버린 목표라 반영할 차례가 없다. 결정 0014 개정)
+    delete m.leadChat; // 진행자 답의 대화(결정 0031 개정)
     delete m.split; // 교차 검수의 판정 카드에서 끊겼으면(결정 0032) 그 카드 값도 지운다(흐름도·내보내기에 대기 중으로 남지 않게)
     this.#outsideCancel(m); // 방에 낸 열린 바깥 과제도 취소한다(결정 0038)
     dropNotes(this.dirs.handoff, s.id, m.id); // 조사 노트 파일(결정 0026)
@@ -1185,6 +1187,7 @@ export class Orchestrator {
         if (!d.same) ctx.critLost = true; // 스스로 이어 가기(결정 0045)는 사용자가 바꾼 것을 놓친 채 이어 가지 않는다(순서만 바꾼 건 놓칠 것이 없다)
       }
       delete m.critNotice; // 끝난 목표에는 전할 다음 차례가 없다
+      delete m.leadChat; // 진행자 답의 대화도(결정 0031 개정)
       delete m.split; // 판정 카드에서 그만을 골랐으면 그 카드 값은 더 쓰지 않는다(결정 0032)
       this.#outsideCancel(m); // 방에 낸 열린 바깥 과제는 취소한다(결정 0038. 앱을 끄는 중이면 위에서 돌아가서 취소하지 않는다)
       this.#skipOpenCards(m); // 진행자 정리를 돌았으면 그 앞에서 이미 했다(남은 카드가 없다)
@@ -2315,11 +2318,11 @@ export class Orchestrator {
 
   // 준비 대목의 한 번 실행 하나. 그 차례의 에이전트를 골라 보낸 지시는 바로 넣지 않고 목표의 추가 지시로 받는다(control steer).
   // → { r: 실행 결과, msg: 그 답 메시지(시작하기 전에 멈췄으면 null) }
-  async #prepOnce(ctx, i, id, prompt, prep) {
+  async #prepOnce(ctx, i, id, prompt, prep, chat = null) {
     const { s, run } = ctx;
     const mark = s.messages.length;
     ctx.onceAgents.add(id);
-    const r = await this.#runAgent(ctx, i, id, null, { once: { prompt, prep } })
+    const r = await this.#runAgent(ctx, i, id, null, { once: { prompt, prep, ...(chat ? { chat } : {}) } })
       .catch((e) => ({ agent: this.store.get('agents', id), error: tr('내부 오류: {msg}', { msg: e.message }) }))
       .finally(() => ctx.onceAgents.delete(id));
     // 미리 시작한 카드(결정 0037)의 진행자 답·작은 회의는 도는 사이에 #syncCards 가 단계 번호를 밀 수 있어 카드와 종류로도 찾는다
@@ -3448,7 +3451,7 @@ export class Orchestrator {
       const b = parseBlocked(r.text);
       if (b) { c.status = 'blocked'; c.reason = b.reason; dropTail(c); count.blocked++; continue; }
       delete c.reason;
-      if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; } else need.push({ c, r });
+      if (hasTail(r.text, three)) { c.status = 'done'; c.tail = cardTail(r.text, three); setLeft(c, r.text); count.done++; this.#learnCard(ctx, c, msg); } else need.push({ c, r });
     }
     // 바깥 보고를 기다려 받은 물결이면 끝 세 칸 다시 요청(앱 호출) 앞에서 이어가기를 기다린다(결정 0038)
     if (need.length && !ctx.stopped) await this.#outsideAsk(ctx, i);
@@ -3478,6 +3481,7 @@ export class Orchestrator {
           c.tail = cardTail(a.text, three);
           setLeft(c, a.text);
           count.done++;
+          this.#learnCard(ctx, c, findMsg(c.msgId));
         } else {
           c.status = 'hole';
           dropTail(c);
@@ -4351,6 +4355,44 @@ export class Orchestrator {
       }
     } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 회차는 배우지 않는다(목표 실행은 그대로) */ }
     for (const id of changed) this.#notesEvent(id);
+  }
+
+  // 일 카드에서 배운 것(결정 0044 개정) 1: 이 카드 차례가 배운 것 블록을 적을 수 있으면 일회용 값을 정한다(프롬프트가 이 값을 보고 안내를 붙인다). 받지 않는 차례:
+  // 끝의 세 칸 다시 쓰기와, 이 목표에서 방의 바깥 에이전트의 보고 글을 읽은 담당의 차례(결정 0038. 같은 대화를 이어 가니 다음 카드의 초안도 그 글이 정할 수 있다).
+  // 읽은 담당은 #prompt 가 m.outsideReaders 에 적는다(끊겼다 이어서 해도 남는다)
+  #learnKey(ctx, msg) {
+    const open = this.notes && !msg.cardTail && !ctx.mission.outsideReaders?.includes(String(msg.agentId));
+    ctx.learnKeys ||= new Map();
+    if (open) ctx.learnKeys.set(String(msg.agentId), randomBytes(4).toString('hex')); else ctx.learnKeys.delete(String(msg.agentId));
+  }
+
+  // 일 카드에서 배운 것 2: CLI 호출이 끝날 때마다 카드 답의 블록을 글에서 떼고, 값이 맞으면 답 메시지에 잠시 둔다(카드가 끝으로 판정되면 #learnCard 가 초안으로)
+  #takeLearned(ctx, msg) {
+    const got = cutLearned(msg.text);
+    if (!got) return;
+    msg.text = got.text;
+    const p = parseLearned(got.bodies, ctx.learnKeys?.get(String(msg.agentId)));
+    if (p.items.length || p.flagged) msg.learned = p; else delete msg.learned;
+  }
+
+  // 일 카드에서 배운 것 3: 카드가 끝(done)으로 판정됐을 때만 담당의 역할 노트 초안으로(막힘·구멍·건너뜀·오류·중지는 넣지 않는다). 만든 수는 목표에 적어 완주 보고에 싣는다
+  #learnCard(ctx, c, msg) {
+    const p = msg?.learned;
+    if (!p) return;
+    delete msg.learned;
+    const m = ctx.mission;
+    const id = String(msg.agentId);
+    const agent = this.store.get('agents', id);
+    if (msg.status !== 'done' || !agent) return;
+    if (p.flagged) logLine(m, 'card', tr('⚠ {id}: 배운 것 {n}개는 지시처럼 보이는 글이라 역할 노트 초안에 넣지 않았어.', { id: c.id, n: p.flagged }), msg.id);
+    try {
+      const room = Math.max(0, LEARNED_OPEN - this.notes.counts(id).drafts);
+      const local = isLocalAnswer(msg) || agent.provider === 'local'; // 내 PC 모델이 쓴 것은 내 PC 모델 전용(결정 0007)
+      const r = this.notes.addDrafts(id, p.items.slice(0, room).map((x, k) => ({ ...x, source: { type: 'agent', ref: `goal:${m.id}/${c.id}/${msg.id}-${k + 1}` }, origin: 'work', localOnly: local })));
+      if (!r.added.length) return;
+      (m.learned ||= {})[id] = (m.learned[id] || 0) + r.added.length;
+      this.#notesEvent(id);
+    } catch { /* 노트 파일을 못 읽거나 못 쓰면 이번 카드는 배우지 않는다(카드 결과는 그대로) */ }
   }
 
   // 역할 노트가 바뀌었다고 화면에 알린다(server/index.js 의 노트 라우트와 같은 이벤트)
@@ -5364,9 +5406,14 @@ export class Orchestrator {
     const canAsk = this.store.settings.agentAsks !== false && !s.scheduleId && !s.agentOverride && !ctx.userMsg?.handoffAsk;
     const meetFull = (m.smallMeets || 0) >= SMALL_MEET_MAX;
     const canMeet = canAsk && !meetFull && roster.length >= 2;
-    const prompt = leadPrompt({ head: this.#goalCardPrompt(ctx.goalCard), id: c.id, owner: name(ownerId), card: c, question: lq.question, context: lq.context, roster: roster.map((a) => ({ name: a.name, role: a.role })), canAsk, canMeet });
+    // 진행자 답만 쓰는 대화(결정 0031 개정 2026-12-11): 한 목표 안에서는 앞 답의 CLI 대화를 이어 간다(조건은 #runAgentBody 의 chat). 이어 갈 때는 그 대화가 모르는
+    // 사용자의 답(앞 차례에 물은 것)도 준다
+    const about = this.#goalCardPrompt(ctx.goalCard);
+    const chat = (m.leadChat ||= {});
+    const prompt = leadPrompt({ head: chat.id && m.decided?.length ? `${about}
+${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, question: lq.question, context: lq.context, roster: roster.map((a) => ({ name: a.name, role: a.role })), canAsk, canMeet });
     entry.leadRun = leadId; // 건너뛰면 이 실행을 멈춘다(#leadTurn)
-    const { r, msg: lm } = await this.#prepOnce(ctx, i, leadId, prompt, { kind: 'lead', card: c.id });
+    const { r, msg: lm } = await this.#prepOnce(ctx, i, leadId, prompt, { kind: 'lead', card: c.id }, { rec: chat, about });
     entry.leadRun = null;
     entry.msgId = lm?.id || null;
     if (ctx.stopped || entry.dropped) return null;
@@ -5717,6 +5764,8 @@ export class Orchestrator {
   // once: { prompt, phase, round, retried, prep, notes } 한 번 실행(목표의 기준 판정 결정 0015, 일하기 전 조사·회의와 목표 실행의 회의 차례 결정 0017).
   // 이 세션의 CLI 대화를 이어 가지도 남기지도 않는다: 대화 번호 읽기·저장, 사용량 직전 누적(usageBase) 읽기·쓰기, 받은 역할 노트·앞머리 기록(noteHashes·convSent)을 하지 않고,
   // 프롬프트는 once.prompt 만 준다(앞 대화·놓친 대화·인수인계 메모·대화 전체 파일·프로젝트 기억·API 대화 배열 없음). 질문 창과 밀린 추가 지시 처리도 끈다.
+  // chat: { rec, about } 진행자 답(결정 0031 개정)만: 세션 대화 대신 목표 기록의 칸(rec: mission.leadChat = { id, key, bases })에 둔 대화를 이어 간다. 세션 쪽 기록은 그대로 읽지도 쓰지도 않는다.
+  // 요청한 AI·권한·지시·확정 목표(about)가 앞 답과 같을 때만이고(key), 깨끗하게 끝난 답만 다음에 이어 간다(중지·오류·이어받기 뒤에는 새 대화)
   // once.prompt 가 없으면(회의 차례) #prompt 가 앞 대화 없이 만든다(안건·조사 노트·지금까지의 발언). notes: 이 차례가 목표의 추가 지시를 받는가(팀의 회의 단계).
   // 기준 판정 답과 조사·회의 준비 답(msg.prep)은 기억에 넣지 않는다
   // ahead: 미리 시작한 카드 id(결정 0037). 그 카드의 물결 단계로 돌고, 도는 동안 윗등급 넘김으로 단계 번호가 밀리면(#syncCards) 끝난 뒤의 처리는 밀린 번호로(si)
@@ -5825,6 +5874,7 @@ export class Orchestrator {
     if (myCard) msg.card = { missionId: ctx.mission.id, id: myCard.id };
     // 끝의 세 칸 다시 쓰기 답은 만들 때 바로 표시한다(그 사이에 끊겨도 이어서 할 때 이 답을 카드 결과로 고르지 않게)
     if (myCard && !ahead && ctx.tailAsk?.has(String(agentId))) msg.cardTail = true;
+    if (myCard) this.#learnKey(ctx, msg); // 이 차례가 배운 것을 적을 수 있는가(결정 0044 개정)
     if (conv) msg.cardConv = true; // 넘겨받은 카드를 카드 전용 대화로 한 답(결정 0027): 이 에이전트의 세션 대화에 없다(놓친 대화로 받는다)
     // 미리 시작한 카드(결정 0037): 그 답 메시지를 카드에 바로 적어 둔다(끊겼다 이어서 할 때 그 메시지의 상태로 다시 쓸지 정한다)
     if (ahead && myCard?.ahead) { myCard.ahead.msgId = msg.id; this.store.saveSessionNow(s); }
@@ -5887,6 +5937,7 @@ export class Orchestrator {
     let notesWarned = false; // 역할 노트를 못 읽었다는 알림은 이어받는 AI 가 있어도 한 번만
     // 한 번 실행의 Claude 사용량 직전 누적: 세션의 칸(usageBase) 대신 이 차례 안에서만 쓴다(긴 세션 회의 차례가 추가 지시로 같은 대화를 이어 갈 때 앞 호출의 누적을 빼게)
     const onceBases = {};
+    const chat = once?.chat || null; // 진행자 답만 쓰는 대화(결정 0031 개정)
     const remember = (id) => {
       if (once) return; // 한 번 실행은 세션의 대화 번호를 건드리지 않는다(헛돌아서 끈 대화를 지우는 것도)
       if (conv) { // 카드 전용 대화(결정 0027): 그 카드 기록에만 적는다
@@ -5963,6 +6014,7 @@ export class Orchestrator {
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
           roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
         };
+        const chatKey = chat ? createHash('sha256').update(JSON.stringify([agentId, ag.provider, ag.model || '', ag.effort || '', ag.permission, light, sys.text, sys.headKeys, sys.notesHash, connectors.map((c) => c.key), chat.about])).digest('hex') : '';
         const start = (p, rid) => {
           // 목표 실행의 호출 수(결정 0015): CLI 를 한 번 띄울 때마다(다시 시도·이어받기·빈 답 다시 요청·질문 답 뒤 이어 쓰기 포함) 센다
           if (ctx.mission?.calls) this.#countCall(ctx);
@@ -5971,7 +6023,7 @@ export class Orchestrator {
           const forkSession = !!rid && ag.provider === 'claude' && s.importedFrom?.source === 'claude' && rid === s.importedFrom.id;
           const watch = this.#watchStall(ctx, pv.caps.quiet, () => { fresh = true; });
           // 이 CLI 호출: 이어 간 대화 id, 지금 대화 id, 정산한 결과 수, 직전 결과의 누적, 앱이 껐는지(사용량 정산용), 한 번 실행인지(세션의 직전 누적을 안 쓴다)
-          const call = { rid, sid: rid, n: 0, base: null, killed: false, ...(once ? { once: true, bases: onceBases } : conv ? { bases: (conv.bases ||= {}) } : {}), ...(box ? { browser: box } : {}) };
+          const call = { rid, sid: rid, n: 0, base: null, killed: false, ...(once ? { once: true, bases: chat ? (chat.rec.bases ||= {}) : onceBases } : conv ? { bases: (conv.bases ||= {}) } : {}), ...(box ? { browser: box } : {}) };
           const tools = new Set(); // 이 호출이 낸 도구 블록 id(호출이 끝날 때 열린 채 남은 것을 닫는다)
           const emit = (ev) => { if (watch.saw(ev) === false) return; if (ev?.type === 'tool' && ev.id) tools.add(ev.id); this.#onEvent(ctx, msg, ag, ev, call); }; // 헛돌아서 끈 뒤에 밀려 나오는 출력은 버린다
           // 호출마다 달라지는 지시(head)는 새 대화의 첫 프롬프트 맨 앞에 붙인다(결정 0023). 이어 가는 대화(Claude 는 첫 요청의 시스템 지시를 그대로 쓰고, Codex 는 지시를 다시 받지 않는다)에는
@@ -6048,7 +6100,7 @@ export class Orchestrator {
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, start, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
+        return { agent: ag, prov: pv, start, chatKey, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
       };
       cur = prepare(agent);
       // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
@@ -6082,15 +6134,18 @@ export class Orchestrator {
           this.browserLive.block({ key: msg.id, sid: s.id, agentId, reason: 'unasked' });
           if (!liveWarned) { liveWarned = true; this.#notice(s, msg, `🎥 ${tr('이 에이전트는 명령을 묻지 않고 돌릴 수 있는 권한(자동 판단·전부 허용)이라서 실시간 보기를 껐어.')}`, true); }
         }
-        try { return await cur.start(p, rid).done; } finally { if (live || off) this.browserLive.end(msg.id); release(); }
+        try { return await cur.start(p, rid).done; } finally { if (live || off) this.browserLive.end(msg.id); release(); if (myCard) this.#takeLearned(ctx, msg); }
       };
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
       const saved = conv ? conv.id : s.providerSessions[agentId];
-      const resumeId = !once && prov.caps.resume && (!owner || owner === agent.provider) ? (saved || null) : null;
+      // 진행자 답의 대화: 지금 조건이 앞 답과 같을 때만 이어 간다. 도는 동안에는 칸에서 빼 두고, 깨끗하게 끝났을 때만 다시 적는다(아래 finish('done') 앞)
+      const chatId = chat && prov.caps.resume && chat.rec.key === cur.chatKey ? chat.rec.id || null : null;
+      if (chat) { delete chat.rec.id; if (!chatId) delete chat.rec.bases; }
+      const resumeId = chat ? chatId : !once && prov.caps.resume && (!owner || owner === agent.provider) ? (saved || null) : null;
       // 회의 2바퀴부터: 이 참석자가 이번 회의의 앞 차례를 자기 CLI 대화로 이어 갈 때만 앞 단계 결과를 다시 넣지 않는다.
       // 이어 가지 못하면(기억 못 하는 AI, 다른 AI가 이어받음, 이어하기 실패) full 을 써서 앞 단계 결과를 다시 준다
-      const lean = !!resumeId && !!ctx.meetSeen?.has(agentId);
+      const lean = !once && !!resumeId && !!ctx.meetSeen?.has(agentId);
       ctx.talkOut.get(agentId).resumes = !!resumeId; // 이어 가는 대화인지(그 CLI 가 폴더를 열 수 있는지 가른다. #notePart)
       const full = once ? onceText(agent, prov) : this.#prompt(ctx, si(), agent, feedback, prov, false);
       const prompt = lean ? this.#prompt(ctx, si(), agent, feedback, prov, true) : full;
@@ -6105,8 +6160,8 @@ export class Orchestrator {
       // (한도 오류는 이어하기 실패가 아니다: "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
       if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
-        if (conv) delete conv.id; else delete s.providerSessions[agentId];
-        res = await callCli(recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
+        if (conv) delete conv.id; else if (!chat) delete s.providerSessions[agentId];
+        res = await callCli(chat ? full : recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
       }
       // 사용량 한도로 멈추면 여유 있는 다른 AI가 지금까지 쓴 내용을 이어받아 끝낸다
       const tried = [agent.provider];
@@ -6163,7 +6218,8 @@ export class Orchestrator {
       if (!asking()) await drainSteer();
       // 오류 없이 빈 답으로 끝나면(도구 거부 뒤 그냥 멈춤 등) 한 번만 최종 답변을 다시 요청한다.
       // 공부하기(결정 0044)는 다시 요청하지 않는다(누를 때 보인 호출 수를 지킨다. 빈 답은 블록 없음으로 끝난다)
-      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim()) {
+      // 카드 답이 배운 것 블록뿐이라 떼고 나서 비었으면 다시 요청하지 않는다(결정 0044 개정: 호출을 늘리지 않는다)
+      if (!studyRun && !ctx.stopped && !res.stopped && !res.error && !msg.text.trim() && !(myCard && cutLearned(res.text))) {
         this.#notice(s, msg, tr('응답이 비어 있어서(도구 거부 등) 최종 답변을 한 번 더 요청했어.'));
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);
@@ -6261,7 +6317,8 @@ ${lead.reply}`;
     remember(res.providerSessionId);
     if (!msg.text && res.text) {
       msg.text = res.text;
-      this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: res.text });
+      if (myCard) this.#takeLearned(ctx, msg);
+      this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: msg.text });
     }
     const skipped = ctx.skipped.has(agentId);
     if (skipped) ctx.skipped.delete(agentId);
@@ -6300,6 +6357,14 @@ ${lead.reply}`;
       const opened = msg.blocks.some((b) => b.kind === 'tool' && b.status !== 'error' && JSON.stringify(b.input ?? '').replace(/\\+/g, '/').toLowerCase().includes(file));
       this.#notice(s, msg, `📄 ${opened ? tr('조사 노트 파일을 열어 봤어.') : tr('조사 노트 파일은 열지 않았어. 프롬프트의 요약(질문마다 첫 줄)만 보고 답했어.')}`, true);
     }
+    // 절약 프로필의 앞 카드 결과 파일(결정 0026 개정)도 같은 방식으로
+    if (told?.cards?.size && !PROVIDERS[msg.provider]?.caps.quiet) {
+      const used = msg.blocks.filter((b) => b.kind === 'tool' && b.status !== 'error').map((b) => JSON.stringify(b.input ?? '').replace(/\\+/g, '/').toLowerCase());
+      const opened = [...told.cards].filter((f) => used.some((x) => x.includes(String(f).replace(/\\/g, '/').toLowerCase()))).length;
+      this.#notice(s, msg, `📄 ${tr('앞 카드 결과 파일 {n}개 가운데 {m}개를 열어 봤어.', { n: told.cards.size, m: opened })}`, true);
+    }
+    // 진행자 답의 대화(결정 0031 개정): 처음 맡은 AI 가 깨끗하게 끝냈으면 다음 질문에 이어 간다
+    if (chat && !fresh && res.providerSessionId && cur.prov.caps.resume && worker.provider === agent.provider) Object.assign(chat.rec, { id: res.providerSessionId, key: cur.chatKey });
     finish('done');
     this.#atWorking(ctx, si(), agentId, false, (!once || once.meeting) && (!meet || meet.phase === 'conclude') ? msg.id : null); // 끝낸 일 단계 답(회의는 결론)
     this.#state(s.id, agentId, 'done', tr('완료'));
@@ -6425,7 +6490,6 @@ ${lead.reply}`;
     const parts = [
       tr('너는 로컬 앱 "오피스 크루"에서 일하는 에이전트 "{name}"(역할: {role})야.', { name: agent.name, role: agent.role || tr('일반') }),
       agent.systemPrompt || '',
-      tr('작업 폴더: {path}', { path: cwd }),
       // 저장된 권한의 문장(그 실행만 읽기 전용이면 그 문장은 head 에). 글로만 묶는 AI 는 읽기 전용 문장을 여기에
       textOnly ? roPerm(agent.readOnlyRun, caps) : PERM_NOTE[agent.readOnlyRun ? agent.savedPermission : agent.permission] || '',
       roleKind(agent.role) === 'review' ? tr('검수 규칙: 남이 쓴 "다 했다·통과했다" 같은 결론(앞 단계 결과·문서·커밋 메시지 포함)은 믿지 말고, 네가 직접 확인한 증거(파일 내용, 명령·테스트 실행 결과)로만 판정해. 판정마다 근거(파일:줄이나 실행 출력)를 붙이고, 확인 못 한 항목은 "확인 못 함"으로 따로 적어.') : '',
@@ -6440,6 +6504,9 @@ ${lead.reply}`;
         if (sk?.content) parts.push(`\n## ${tr('스킬: {name}', { name: sk.name })}\n${sk.content.slice(0, 20000)}`);
       }
     }
+    // 세션마다 다른 작업 폴더는 맨 뒤에: 같은 에이전트의 시스템 지시가 앞에서부터 같은 글자라야 캐시를 나눠 쓴다(결정 0023 개정 2026-12-11, test/prompt-prefix.test.js)
+    // 제목 줄은 앞 스킬 본문의 일부로 읽히지 않게
+    parts.push(`\n## ${tr('작업 폴더')}\n${tr('작업 폴더: {path}', { path: cwd })}`);
     // 앞머리 가운데 이어 가는 대화에 따로 다시 붙일 수 있는 줄(#runAgent 가 대화마다 받은 것을 적어 둔다, 결정 0023)
     const headParts = {
       // 읽기 전용 실행은 작업 폴더의 설정을 읽지 않으니(훅 차단) 프로젝트 규칙은 직접 읽게 한다
@@ -7204,7 +7271,13 @@ ${lead.reply}`;
     if (cardStage) {
       const m = ctx.mission;
       const card = (m?.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(agent.id));
-      if (card) parts.push(cardPrompt({ card, needs: card.needs.map((n) => this.#cardResult(ctx, n)) }));
+      const needs = card ? this.#cardNeeds(ctx, agent, prov, card) : [];
+      if (card) parts.push(cardPrompt({ card, needs }));
+      // 바깥 보고 글을 읽은 담당은 이 목표 동안 배운 것을 받지 않는다(#learnKey, 결정 0044 개정)
+      if (needs.some((n) => n.outside && !n.outside.held)) {
+        if (!m.outsideReaders?.includes(String(agent.id))) (m.outsideReaders ||= []).push(String(agent.id));
+        ctx.learnKeys?.delete(String(agent.id));
+      }
       // 넘겨받은 카드(결정 0027): 새 담당이 그 카드를 처음 맡는 차례에만 앞 담당의 마지막 답·막힌 이유(표식 안의 참고 자료)
       const r = card && !ctx.tailAsk?.has(String(agent.id)) ? this.#raisePending(ctx, card, agent.id) : null;
       if (r) parts.push(this.#raisedBlock(ctx, card, r));
@@ -7254,6 +7327,9 @@ ${lead.reply}`;
       const left = c ? LEAD_MAX - (c.leadAsks || 0) : 0;
       if (c && left > 0 && this.#leadFor(ctx, agent.id)) parts.push(leadRule(left));
     }
+    // 일하면서 배운 것(결정 0044 개정): 받을 수 있는 카드 차례에만 짧은 안내(#learnKey)
+    const learnKey = cardStage ? ctx.learnKeys?.get(String(agent.id)) : null;
+    if (learnKey) parts.push(learnedRule(learnKey));
     // 묻고 할 일(결정 0022): 밖으로 나가는 일과 작업 폴더 밖 지우기는 하기 전에 질문 블록으로 묻게(물을 수 없는 실행이면 하지 말게). 자기 권한으로 도는 일 차례에만(읽기 전용 대목·회의 차례에는 안 붙인다).
     // 회의 단계의 되돌림은 진행자 혼자 회의 없이 자기 권한으로 고치니 붙인다. 막힘 출구는 회의 단계에서 읽지 않으니(#blockedOf) 거기엔 안 붙인다
     if (ctx.missionTurn === 'work' && ctx.goalCard && workStage && !meet) {
@@ -7279,6 +7355,24 @@ ${lead.reply}`;
       out.note = w.file;
     }
     return noteSummary(qs, w.file, { work, mark: randomBytes(4).toString('hex') });
+  }
+
+  // 일 카드 프롬프트에 넣을 앞 카드 결과들. 절약 프로필이면 긴 결과는 파일로 두고 그 폴더만 이 실행에 열어 끝부분과 경로만 준다(결정 0026 개정 2026-12-11. 조건은 #notePart 와 같다).
+  // 지금처럼 프롬프트로 주는 것: 짧은 결과, 바깥 카드, 내 PC 모델이 답한 카드(그 글을 파일로 열어 주는 새 길을 만들지 않는다, 결정 0007), 파일 도구가 없는 AI, 이어 가는 Codex 대화, 파일을 못 쓸 때
+  #cardNeeds(ctx, agent, prov, card) {
+    const needs = card.needs.map((n) => this.#cardResult(ctx, n));
+    const out = ctx.talkOut?.get(agent.id);
+    if (!isLean(this.store.settings) || !prov.caps.tools || !out || (out.resumes && baseProvider(agent.provider) === 'codex')) return needs;
+    const mid = ctx.mission.id;
+    return needs.map((n) => {
+      if (!['done', 'hole'].includes(n.status)) return n;
+      if (ctx.s.messages.some((x) => x.card?.missionId === mid && x.card.id === n.id && isLocalAnswer(x))) return n;
+      const w = writeCard(this.dirs.handoff, ctx.s.id, mid, n);
+      if (!w) return n;
+      for (const d of [out.addDirs, out.extraDirs]) if (!d.includes(w.dir)) d.push(w.dir);
+      (out.cards ||= new Set()).add(w.file);
+      return { ...n, file: w.file };
+    });
   }
 
   // 회의에서 사용자가 정한 것(결정 0028): 목표 실행이면 mission.decided 전부, 아니면 이 실행의 0~i 단계 회의가 정한 것.

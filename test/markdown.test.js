@@ -44,3 +44,14 @@ test('기본 문법: 제목·목록·표·코드·링크', () => {
   assert.match(out, /<a href="https:\/\/google.com" target="_blank" rel="noopener noreferrer">구글<\/a>/);
   assert.match(out, /<code>code<\/code>/);
 });
+
+test('긴 글에서도 느려지지 않는다: 닫히지 않은 [ 가 많은 줄, 공백이 아주 긴 코드 울타리 줄(전에는 제곱으로 느려 수 초), 링크 해석은 그대로', () => {
+  const time = (s) => { const t0 = performance.now(); renderMarkdown(s); return performance.now() - t0; };
+  const link = time('['.repeat(64 * 1024)); // 고치기 전 약 5.5초
+  assert.ok(link < 2000, `[ 반복: ${Math.round(link)}ms`);
+  const fence = time('```' + ' '.repeat(60000) + '!'); // 고치기 전 약 4초
+  assert.ok(fence < 1500, `울타리 줄: ${Math.round(fence)}ms`);
+  assert.match(renderMarkdown('```js\nx\n```'), /<span>js<\/span>.*<code>x<\/code>/s);
+  assert.match(renderMarkdown('```  \nx\n```'), /<span>text<\/span>/);
+  assert.match(renderMarkdown(`[a](https://x.example/${'p'.repeat(100)})`), /<a href="https:\/\/x\.example\/p{100}"/);
+});

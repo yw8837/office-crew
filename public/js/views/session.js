@@ -23,6 +23,7 @@ import { BrowserTab, BrowserTabButton, browserUsed, ShotThumb } from './browser.
 import { isOut, setOut } from '../village-out.js';
 import { focusAfterKeep } from '../office/outside.js';
 import { ForecastLines, CtxMeter } from './usagemeter.js'; // 한도 소진 예측·대화 맥락 %(결정 0050)
+import { FilesTab } from './files.js'; // 오른쪽 패널의 파일 탭(결정 0051)
 
 export const sessionAgents = (s) => {
   if (!s) return [];
@@ -1197,6 +1198,7 @@ export function RightPanel({ s }) {
       <button class=${tab === 'mission' ? 'on' : ''} onClick=${() => setTab('mission')}>${t('진행 기록')}</button>
       ${browsing && html`<${BrowserTabButton} s=${s} on=${tab === 'browser'} onClick=${() => setTab('browser')} />`}
       <button class=${tab === 'flow' ? 'on' : ''} onClick=${() => setTab('flow')}>${t('흐름도')}</button>
+      <button class=${tab === 'files' ? 'on' : ''} onClick=${() => setTab('files')}>${t('파일')}</button>
     </div>
     <div class="right-body">
       ${tab === 'team' && html`
@@ -1244,6 +1246,7 @@ export function RightPanel({ s }) {
       ${tab === 'mission' && html`<${MissionLog} s=${s} />`}
       ${tab === 'browser' && html`<${BrowserTab} s=${s} />`}
       ${tab === 'flow' && html`<${FlowMap} s=${s} />`}
+      ${tab === 'files' && html`<${FilesTab} s=${s} />`}
     </div>
   </aside>`;
 }

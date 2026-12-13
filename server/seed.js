@@ -34,6 +34,7 @@ export function defaultSettings() {
     dailyBudget: false,         // 하루 예산: 켜면 주간 한도의 일정 몫만 하루에 쓰게 조절
     dailyBudgetPercent: 13,     // 하루 몫(주간 사용률 %포인트, 1/7 ≈ 14)
     phoneNotify: false,         // 휴대폰 알림: 사용자가 정한 주소로 상태만 보낸다
+    phoneSkipDone: false,       // 정상으로 끝난 일은 휴대폰으로 안 알리기(결정 0049). 기다림·실패·질문은 그대로 알린다
     phoneType: 'ntfy',          // ntfy | webhook
     phoneUrl: '',
     desktopNotify: false,       // 창이 뒤에 있을 때 승인 대기·작업 끝을 데스크톱 알림으로

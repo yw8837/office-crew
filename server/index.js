@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { VERSION, ROOT, PUBLIC_DIR, HOST, PORT, homeDir, dataDirs, ensureDirs, unsafeWorkdir } from './config.js';
 import { cleanAvatar, cleanSkin } from './media.js';
-import { Store, newId, DEMO_AGENT_IDS } from './store.js';
+import { Store, newId, DEMO_AGENT_IDS, cleanTidy } from './store.js';
 import { Bus } from './bus.js';
 import { Usage } from './usage.js';
 import { Catalog } from './catalog.js';
@@ -232,6 +232,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   bindLang(() => store.settings.lang);
   store.init();
   const bus = new Bus();
+  store.onWake.push((m) => bus.emit('session', m)); // 미룬 세션이 깰 시각에 깼다(결정 0049)
   const usage = new Usage(store, bus);
   usage.init();
   const catalog = new Catalog(store, dirs);
@@ -715,6 +716,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const s = store.getSession(id);
     if (!s) throw new HttpError(404, tr('세션 없음'));
     const b = await readJson(req);
+    // 세션 정리(결정 0049): tidy 는 done·snoozed(until 필요)·archived, null 이면 보통으로. 잘못된 값은 아무것도 바꾸기 전에 400
+    let tidy;
+    if ('tidy' in b) { try { tidy = cleanTidy(b.tidy, b.until); } catch (e) { throw new HttpError(e.status || 400, e.message); } }
     if ('cwd' in b && b.cwd && !(fs.existsSync(b.cwd) && fs.statSync(b.cwd).isDirectory())) throw new HttpError(400, tr('그 폴더가 없어.'));
     // 불러온 세션의 원래 폴더처럼 이미 쓰던 값은 그대로 두고, 새로 고르는 폴더만 검사한다
     if ('cwd' in b && b.cwd && b.cwd !== s.cwd && unsafeWorkdir(b.cwd, dirs.home)) throw new HttpError(400, UNSAFE_CWD());
@@ -734,6 +738,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const wasGoal = !!s.goalMode;
     for (const k of ['title', 'teamId', 'agentId', 'cwd', 'pinned']) if (k in b) s[k] = b[k];
     if ('goalMode' in b) s.goalMode = b.goalMode;
+    if ('tidy' in b) store.setTidy(s, tidy);
     // 목표 모드를 켠 채 쓸 수 없는 팀(팀 없음·섞인 팀)으로 바꾸면 목표 모드를 끈다. 화면이 알릴 수 있게 그 이유를 응답에 싣는다(goalModeOff)
     const offWhy = teamChanged && s.goalMode && !('goalMode' in b) ? orch.missionProblem(s) : '';
     if (offWhy) s.goalMode = false;
@@ -1095,6 +1100,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     Object.assign(b, cleanBrowserSettings(b)); // 웹 브라우저 쓰기의 전역 켜기·허용 도메인(결정 0029), 방식·채널·Aside 로그인 계정(결정 0034), 실시간 보기(결정 0040). 잘못된 값은 400
     if ('desktopNotify' in b) b.desktopNotify = b.desktopNotify === true;
     if ('phoneNotify' in b) b.phoneNotify = b.phoneNotify === true;
+    if ('phoneSkipDone' in b) b.phoneSkipDone = b.phoneSkipDone === true; // 정상으로 끝난 일은 폰으로 안 알리기(결정 0049, 기본 꺼짐 = 지금처럼 알림)
     if ('phoneType' in b) b.phoneType = b.phoneType === 'webhook' ? 'webhook' : 'ntfy';
     // 가린 값을 그대로 보내면 예전 주소 유지. 가린 값에 덧붙인 건 주소 형식 오류로 거부된다
     if ('phoneUrl' in b) b.phoneUrl = cur.phoneUrl && b.phoneUrl === mask(cur.phoneUrl) ? cur.phoneUrl : checkPhoneUrl(b.phoneUrl);

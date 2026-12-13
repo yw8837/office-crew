@@ -5,6 +5,7 @@ import { t } from './i18n/index.js';
 import { post } from './api.js';
 import { cutChars } from './views/rolenotes.js';
 import { isOut, setOut } from './village-out.js';
+import { tidyItems } from './tidy-actions.js';
 
 let menu = null;
 let restore = null; // 메뉴를 닫을 때 초점을 돌려줄 곳
@@ -105,6 +106,11 @@ export function itemsFor(target) {
       items.push({ label: out ? t('{name} 마을 안에 두기', { name: agent.name }) : t('{name} 마을 밖에 두기', { name: agent.name }), run: () => setOut(agent.id, !out) });
     }
   }
+
+  // 사이드바의 세션 줄: 끝냄·미루기·보관(결정 0049)
+  const row = target.closest?.('[data-sid]');
+  const rs = row && state.sessions.find((x) => x.id === row.getAttribute('data-sid'));
+  if (rs) { if (items.length) items.push(null); items.push(...tidyItems(rs)); }
 
   if (items.length) items.push(null);
   items.push({ label: t('새로 고침'), run: () => location.reload() });

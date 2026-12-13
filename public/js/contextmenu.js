@@ -4,6 +4,7 @@ import { state, changed, toast, agentById } from './state.js';
 import { t } from './i18n/index.js';
 import { post } from './api.js';
 import { cutChars } from './views/rolenotes.js';
+import { tidyItems } from './tidy-actions.js';
 
 let menu = null;
 let restore = null; // 메뉴를 닫을 때 초점을 돌려줄 곳
@@ -99,6 +100,11 @@ export function itemsFor(target) {
     items.push({ label: t('{name} 설정 열기', { name: agent.name }), run: () => { state.ui.editAgent = agent.id; changed(); } });
     if (state.route.view === 'session') items.push({ label: t('{name} 상태 보기', { name: agent.name }), run: () => { state.ui.inspector = agent.id; state.ui.right = true; changed(); } });
   }
+
+  // 사이드바의 세션 줄: 끝냄·미루기·보관(결정 0049)
+  const row = target.closest?.('[data-sid]');
+  const rs = row && state.sessions.find((x) => x.id === row.getAttribute('data-sid'));
+  if (rs) { if (items.length) items.push(null); items.push(...tidyItems(rs)); }
 
   if (items.length) items.push(null);
   items.push({ label: t('새로 고침'), run: () => location.reload() });

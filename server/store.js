@@ -49,6 +49,38 @@ export function attentionOf(run) {
   return null;
 }
 
+// 세션 정리(결정 0049): 끝냄(done)·미룸(snoozed)·보관(archived). 값이 없으면 보통 세션(옛 데이터 포함). 지우기와 다르다(기록은 그대로 남는다)
+export const TIDY_STATES = ['done', 'snoozed', 'archived'];
+export const SNOOZE_MAX = 30 * 86400000; // 미루기는 30일 안쪽까지
+// 미룬 세션을 일찍 깨우는 기다림 종류: 질문(선택창)·승인·판정·결정·오류 대기 등 사용자가 답해야 하는 것과 오류로 끝남. 결과 확인(done)과 일시정지는 깨우지 않는다
+const SNOOZE_WAKE = new Set(['ask', 'approve', 'verdict', 'roles', 'cap', 'quota', 'limitcap', 'fork', 'decide', 'failed']);
+
+// PATCH 로 온 값 검사: null·'' 이면 보통으로(null), 아니면 { state, at, until? }. 잘못된 값은 status 400 오류
+export function cleanTidy(state, until, now = Date.now()) {
+  if (state === null || state === '' || state === 'normal') return null;
+  if (!TIDY_STATES.includes(state)) throw Object.assign(new Error(tr('정리 상태는 done·snoozed·archived 가운데 하나여야 해.')), { status: 400 });
+  if (state !== 'snoozed') return { state, at: now };
+  const u = Number(until);
+  if (!Number.isFinite(u) || u <= now || u > now + SNOOZE_MAX) throw Object.assign(new Error(tr('미룰 때는 지금부터 30일 안의 깨울 시각이 있어야 해.')), { status: 400 });
+  return { state, at: now, until: Math.round(u) };
+}
+
+// 정리한 뒤 새 일이 생겼으면 보통으로 돌린다(돌렸으면 true). 끝냄: 그 뒤에 사용자 말이 아닌 새 글(에이전트 답·질문·오류·카드)이나 새 기다림.
+// 미룸: 깨울 시각이 지났거나, 그 뒤에 질문·확인·오류 같은 기다림이 생김. 보관은 사용자가 꺼낼 때까지 그대로
+export function wakeTidy(s, now = Date.now()) {
+  const td = s?.tidy;
+  if (!td) return false;
+  if (!TIDY_STATES.includes(td.state)) { delete s.tidy; return true; }
+  if (td.state === 'archived') return false;
+  const at = Number(td.at) || 0;
+  const a = attentionOf(s.runs?.[s.runs.length - 1]);
+  let wake = false;
+  if (td.state === 'done') wake = (s.messages || []).some((m) => m.role !== 'user' && (m.createdAt || 0) > at) || (!!a && a.since > at);
+  else wake = !(Number(td.until) > now) || (!!a && SNOOZE_WAKE.has(a.kind) && a.since > at);
+  if (wake) delete s.tidy;
+  return wake;
+}
+
 export class Store {
   constructor(dirs) {
     this.dirs = dirs;
@@ -62,6 +94,8 @@ export class Store {
     this.sizes = new Map(); // 세션 id → 지난번에 쓴 파일 글자 수(스트리밍 중 저장 간격, streamDelay)
     this.indexTimer = null;
     this.onDelete = []; // 세션을 지운 뒤 부를 함수(세션 id). 브라우저 화면 폴더·기록 지우기(결정 0029)
+    this.onWake = []; // 미룬 세션이 시각이 돼서 깼을 때 부를 함수(세션 요약). 화면에 알린다(결정 0049)
+    this.wakeTimer = null;
   }
 
   init() {
@@ -86,6 +120,7 @@ export class Store {
       if (['approve', 'decide', 'paused', 'ask'].includes(m.attention?.kind)) m.attention = null;
     }
     this.#saveIndexSoon();
+    this.#scheduleWake(); // 꺼져 있는 동안 깰 시각이 지난 미룸도 켜자마자 깨운다(결정 0049)
     if (first) {
       for (const c of COLLECTIONS) this.#saveCol(c);
       this.saveSettings();
@@ -237,6 +272,8 @@ export class Store {
     const text = String(last?.text || '');
     const at = [text.indexOf('```oc-goal'), text.indexOf('```oc-review'), text.indexOf('```oc-research'), text.indexOf('```oc-cards'), text.indexOf('```oc-blocked')].filter((i) => i >= 0);
     const cut = at.length ? Math.min(...at) : -1;
+    // 정리한 세션(결정 0049)은 "기다리는 일"·피드·창 제목 수에서 빠지게 기다림 표시를 싣지 않는다(새 일이 생기면 wakeTidy 가 먼저 풀어 준다)
+    const td = s.tidy && TIDY_STATES.includes(s.tidy.state) && !(s.tidy.state === 'snoozed' && !(s.tidy.until > Date.now())) ? s.tidy : null;
     return {
       id: s.id, title: s.title, teamId: s.teamId, agentId: s.agentId, cwd: s.cwd,
       pinned: !!s.pinned, createdAt: s.createdAt, updatedAt: s.updatedAt,
@@ -244,11 +281,41 @@ export class Store {
       preview: (cut >= 0 ? text.slice(0, cut).trimEnd() : text).slice(0, 80),
       previewRole: last?.role || '', // 미리보기가 누구 말인지(세션 피드가 "내 말"을 답과 구분한다)
       running: s.runs.some((r) => ['running', 'paused', 'waiting'].includes(r.status)),
-      attention: attentionOf(s.runs[s.runs.length - 1]),
+      attention: td ? null : attentionOf(s.runs[s.runs.length - 1]),
+      tidy: td ? { state: td.state, at: td.at, ...(td.until ? { until: td.until } : {}) } : null,
     };
   }
 
+  // 정리 상태 바꾸기(PATCH 가 cleanTidy 로 검사한 값. null 이면 보통으로). 저장하고 미룸 깨우기 시각을 다시 잡는다
+  setTidy(s, tidy) {
+    if (tidy) s.tidy = tidy; else delete s.tidy;
+    this.saveSessionNow(s);
+    this.#scheduleWake();
+  }
+
+  // 가장 이른 미룸 깨울 시각에 한 번 깨어 그 세션들을 보통으로 돌리고(저장·목록 맨 위로) onWake 로 알린다
+  #scheduleWake() {
+    clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    if (this.closed) return;
+    let next = Infinity;
+    for (const m of this.meta.values()) if (m.tidy?.state === 'snoozed') next = Math.min(next, Number(m.tidy.until) || 0);
+    if (next === Infinity) return;
+    this.wakeTimer = setTimeout(() => {
+      for (const m of [...this.meta.values()]) {
+        if (m.tidy?.state !== 'snoozed' || m.tidy.until > Date.now()) continue;
+        const s = this.getSession(m.id);
+        if (!s) continue;
+        this.saveSessionNow(s);
+        for (const fn of this.onWake) { try { fn(this.meta.get(s.id)); } catch { /* 화면 알림 실패는 넘긴다 */ } }
+      }
+      this.#scheduleWake();
+    }, Math.min(Math.max(0, next - Date.now()), 2 ** 31 - 1));
+    this.wakeTimer.unref?.();
+  }
+
   sessionMeta(s) {
+    if (wakeTidy(s) && this.meta.has(s.id)) this.saveSession(s, 100); // 새 글·기다림으로 깬 세션은 저장한다(목록 맨 위로)
     const m = this.#metaOf(s);
     if (this.meta.has(s.id) || this.sessions.has(s.id)) { this.meta.set(s.id, m); this.#saveIndexSoon(); }
     return m;
@@ -303,6 +370,7 @@ export class Store {
     if (cur) clearTimeout(cur.t);
     this.timers.delete(s.id);
     if (this.closed || !this.meta.has(s.id)) return;
+    if (wakeTidy(s)) s.updatedAt = Date.now(); // 정리했던 세션에 새 일이 생겼으면 보통으로(결정 0049)
     try {
       const text = JSON.stringify(s);
       writeAtomic(path.join(this.dirs.sessions, `${s.id}.json`), text);
@@ -343,6 +411,7 @@ export class Store {
     this.flush();
     this.saveUsage();
     clearTimeout(this.indexTimer);
+    clearTimeout(this.wakeTimer);
     try { writeAtomic(this.#indexFile(), JSON.stringify(Object.fromEntries(this.meta))); } catch { /* 종료 중 */ }
     this.closed = true;
   }

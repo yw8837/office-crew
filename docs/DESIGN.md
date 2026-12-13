@@ -62,6 +62,7 @@ public/js/*.js              UI(Preact+htm)
 public/js/mission-numbers.js 목표 카드의 숫자: 호출 어림 더하기(sumEstimate, 서버 estimateCalls 도 이 함수를 부른다), 받은 한도 기록에서 보일 창 고르기(limitRows), 기록 나이 단위(recordAge)(결정 0019), 진행 기록 탭의 호출 줄 아래 담당 AI 의 지금 사용률(goalAis·rateRows)과 끝난 목표의 호출당 평균 환산 토큰(goalAverage)(결정 0026 개정 2026-12-11)
 public/js/stage-model.js    흐름 무대의 모델(DOM 없음): 마지막 실행·실시간 상태·목표·질문·팀 → 역·사람·내 차례·문 자리·끝 깃발. 회의 차례 이름(meetLabel)·목표 대기 표시(goalWait)·끝 깃발 이름(goalEndWord, 완주 보고 카드도 쓴다)도 여기(결정 0020). 지금 도는 서브에이전트 수(subAgentCounts: 쓰는 중인 답의 sub 도구 블록을 띄운 Task·Agent 호출별로 센다. 무대와 마을 이름표가 같이 쓴다). 미리 시작해 도는 카드가 있는 뒤 물결 역은 하는 중·"미리 시작" 표·담당은 일을 쥔 사람, 접은 줄에 "미리 시작 n"(결정 0037)
 public/js/feed.js           세션 피드의 목록 판단(feedList, DOM 없음): 세션 목록 값(attention·preview·previewRole·updatedAt)과 도는 세션 → 위에 고정할 줄(나를 기다리는 것: 질문·한도 대기·막힘·일시정지, 그리고 일하는 중)과 최근 일(끝남·오류로 멈춤). 화면은 public/js/views/feed.js(사이드바 메뉴의 "세션 피드")
+public/js/session-tidy.js   세션 정리와 "기다리는 일" 차례의 화면 판단(DOM 없음, 결정 0049): 지금 정리 상태(tidyOf)·사이드바 묶음과 순서(sidebarGroups: 답 필요 → 일하는 중 → 최근, 끝냄·미룸은 접힌 구역, 보관은 검색에서만)·기다리는 일(waitingQueue)·다음(nextWaiting)·창 제목 수(needCount)·미루기 깰 시각(snoozeUntil). 메뉴 항목과 되돌리기 토스트는 public/js/tidy-actions.js
 public/js/hidden-chars.js   보이지 않는 글자(폭 없는 글자·방향 제어·태그 글자 U+E0000~E007F·소프트 하이픈)를 ⟨U+XXXX⟩ 로 드러내고 센다(showHidden). 바깥 보고를 프롬프트(server/mission.js outsideLine)와 화면에 넣을 때 서버와 화면이 같이 쓴다(결정 0038)
 public/js/body-search.js    세션 본문 검색의 질의어 규칙(searchQuery: 2~200자·낱말 8개까지, 여러 낱말이면 60%(적어도 2개)가 든 메시지 needOf), 늦게 온 옛 응답 버리기(latestGate), 치기 멈춘 뒤 기다림(SEARCH_DELAY). 서버 server/search.js 와 화면이 같이 쓴다
 public/js/views/search.js   사이드바 검색 칸 아래 "본문에서 찾은 것"(BodySearch): POST /api/search {q} 결과, 찾는 중·없음·오류·너무 짧음 줄, 누르면 그 세션의 그 메시지로(views/mission.js 의 jump)
@@ -103,6 +104,7 @@ Team     { id, name, description, stages:[ { id, label, agentIds:[...], instruct
            crossReview?: true(교차 검수 기본값: 목표 카드의 "교차 검수" 스위치가 켜진 채로 뜬다. 끄면 칸이 없다. 결정 0032) }
 Session  { id, title, titleFrom?(제목을 만든 사용자 말 id), titleLocal?(그 말이 내 PC 모델만 받은 말이면 true: 기억 출처 줄에 제목을 싣지 않는다), teamId|null, agentId|null, cwd, createdAt, updatedAt,
            providerSessions:{ [agentId]: string }, sessionProvider:{ [agentId]: providerId },
+           tidy?:{ state:'done'|'snoozed'|'archived', at, until? }(세션 정리. 없으면 보통 세션(옛 데이터 포함). 끝냄은 사용자 말이 아닌 새 글·새 기다림에, 미룸은 until·답이 필요한 기다림·오류에 서버가 지운다. 보관은 사용자가 꺼낼 때까지. 정리한 세션의 목록 값은 attention 이 null. 결정 0049),
            usageBase?:{ [agentId]: { id, input, output, cacheRead, cacheWrite, cost } }(Claude 사용량의 직전 누적. id 는 다음 호출이 이어 갈 CLI 대화 id 이고, 그 대화를 그대로 이어 갈 때만 뺀다. 믿을 수 없게 되면 지운다. 결정 0012),
            noteHashes?:{ [agentId]: string }(이어 갈 수 있는 AI 의 대화가 마지막으로 끝까지 받은 역할 노트 전체의 해시: 하는 일과 받을 수 있는 확정 항목(`notesKey`, 요청마다 달라지는 고른 묶음이 아니다). 없으면 노트를 받은 적 없는 걸로 본다. 이어 가는 실행에서 다르면 바뀐 노트 블록만 다시 붙인다(Codex·Claude 모두). 결정 0013·0023),
            convSent?:{ [agentId]: { id, head:['rules'|'ask'|'browser'|'browserProfile'|'browserAside'], calls, items:[itemId] } }(그 에이전트의 이어 갈 대화(id)가 받은 앞머리 구성(규칙 파일 줄·묻기 안내), 그 줄을 붙인 뒤 이어 간 호출 수, 받은 역할 노트 항목 id. id 가 지금 이어 갈 대화와 다르면 모른다고 본다. 결정 0023),

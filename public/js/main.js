@@ -22,6 +22,8 @@ import { t, setLang, getLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
 import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
 import { closeRightPanel } from './views/session.js';
+import { sidebarGroups, waitingQueue, nextWaiting, needCount, needsAnswer, windowTitle, tidyOf, isNextKey } from './session-tidy.js';
+import { tidyItems, whenText } from './tidy-actions.js';
 
 // 사이드바가 본문을 덮는 폭(app.css 와 같은 값)
 const narrow = () => matchMedia(NARROW_SIDE).matches;
@@ -48,25 +50,33 @@ const closeImport = () => { state.ui.importOpen = false; changed(); };
 
 // ── 기다리는 일: 승인·결정 대기, 오류로 멈춤, 일시정지, 끝난 지 하루 안 된 결과(열어 보면 확인한 걸로 친다) ──
 const ATTN = () => ({ ask: ['🙋', t('답 필요')], approve: ['✋', t('승인 필요')], verdict: ['🎯', t('목표 판정 확인')], roles: ['👥', t('계획·담당 확인')], cap: ['🔢', t('호출 상한')], quota: ['⏳', t('한도 대기')], limitcap: ['📊', t('구독 한도 상한')], fork: ['🔀', t('두 갈래 고르기')], decide: ['⚠️', t('결정 필요')], failed: ['🛑', t('오류로 멈춤')], paused: ['⏸️', t('일시정지됨')], done: ['✅', t('결과 확인')] });
-const ATTN_ORDER = ['ask', 'approve', 'verdict', 'roles', 'cap', 'quota', 'limitcap', 'fork', 'decide', 'failed', 'paused', 'done'];
-const DAY = 86400000;
 const seenRuns = (() => { try { return new Set(JSON.parse(localStorage.getItem('ui.seen') || '[]')); } catch { return new Set(); } })();
 function markSeen(a) {
   if (!a || !['done', 'failed'].includes(a.kind) || seenRuns.has(a.runId)) return;
   seenRuns.add(a.runId);
   try { localStorage.setItem('ui.seen', JSON.stringify([...seenRuns].slice(-300))); } catch { /* 저장소가 막혀도 이번 화면에선 숨긴다 */ }
 }
-function attentionList(sessions) {
-  const now = Date.now();
-  return sessions
-    .filter((s) => s.attention && s.id !== state.route.id && !seenRuns.has(s.attention.runId) && (s.attention.kind !== 'done' || now - s.attention.since < DAY))
-    .sort((a, b) => ATTN_ORDER.indexOf(a.attention.kind) - ATTN_ORDER.indexOf(b.attention.kind) || a.attention.since - b.attention.since);
+// 순서·거르기는 session-tidy.js(정리한 세션은 빠진다, 결정 0049)
+const attentionList = (sessions) => waitingQueue({ sessions, seen: seenRuns, currentId: state.route.id });
+
+// 차례 흐름(결정 0049): "기다리는 일"에서 연 세션(state.ui.queue)에 더 답할 게 없으면 다음 기다리는 일로. 없으면 null
+function queueNext() {
+  const cur = state.route.view === 'session' && state.ui.queue === state.route.id ? state.sessions.find((x) => x.id === state.route.id) : null;
+  if (!cur || needsAnswer(cur)) return null;
+  return nextWaiting({ sessions: state.sessions, seen: seenRuns, currentId: cur.id });
+}
+function goNext() {
+  const n = queueNext();
+  if (!n) return;
+  markSeen(n.attention);
+  state.ui.queue = n.id;
+  go('session', n.id);
 }
 
 function AttentionItem({ s }) {
   const [icon, label] = ATTN()[s.attention.kind] || ['•', ''];
-  const open = () => { markSeen(s.attention); go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
-  return html`<div class="sess attn" role="button" tabindex="0" onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
+  const open = () => { markSeen(s.attention); state.ui.queue = s.id; go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
+  return html`<div class="sess attn" data-sid=${s.id} role="button" tabindex="0" onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
     <span class="attn-ic" aria-hidden="true">${icon}</span>
     <span class="t">${s.title}<small>${label}</small></span>
     <span class="small muted">${ago(s.attention.since)}</span>
@@ -88,14 +98,16 @@ function SessionItem({ s }) {
   const open = () => { go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
   // 더보기 메뉴: 항목은 단추. Esc 는 메뉴만 닫고 더보기 단추로 초점을 돌린다(사이드바까지 닫지 않게 전파를 막는다)
   const menuKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(false); e.currentTarget.parentElement?.querySelector('.more')?.focus(); } };
-  return html`<div class=${`sess${on ? ' on' : ''}`} role="button" tabindex="0" aria-current=${on ? 'page' : undefined} onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
-    ${running ? html`<span class="dot" title=${t('작업 중')}></span>` : s.pinned ? '📌' : ''}
-    <span class="t">${s.title}</span>
-    <span class="small muted">${ago(s.updatedAt)}</span>
+  const tidy = tidyOf(s);
+  return html`<div class=${`sess${on ? ' on' : ''}`} data-sid=${s.id} role="button" tabindex="0" aria-current=${on ? 'page' : undefined} onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
+    ${running ? html`<span class="dot" title=${t('작업 중')}></span>` : tidy === 'archived' ? html`<span title=${t('보관됨')}>🗄️</span>` : s.pinned ? '📌' : ''}
+    <span class="t">${s.title}${tidy === 'archived' ? html` <span class="chip">${t('보관됨')}</span>` : ''}</span>
+    <span class="small muted">${tidy === 'snoozed' ? html`<span title=${t('미룸: {when}에 깨워', { when: whenText(s.tidy.until) })}>⏰ ${whenText(s.tidy.until)}</span>` : ago(s.updatedAt)}</span>
     <button class="icon-btn more" style="width:24px;height:24px" title=${t('더보기')} aria-label=${t('더보기')} aria-haspopup="menu" aria-expanded=${menu ? 'true' : 'false'} onClick=${(e) => { e.stopPropagation(); setMenu(!menu); }}><${Icon} name="more" /></button>
-    ${menu && html`<div class="popup" role="menu" style="top:100%;bottom:auto;left:auto;right:0;width:150px" onMouseLeave=${() => setMenu(false)} onClick=${(e) => e.stopPropagation()} onKeyDown=${menuKey}>
+    ${menu && html`<div class="popup" role="menu" style="top:100%;bottom:auto;left:auto;right:0;width:190px" onMouseLeave=${() => setMenu(false)} onClick=${(e) => e.stopPropagation()} onKeyDown=${menuKey}>
       <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); rename(); }}><${Icon} name="edit" /> ${t('이름 바꾸기')}</button>
       <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }); }}><${Icon} name="pin" /> ${s.pinned ? t('고정 해제') : t('고정')}</button>
+      ${tidyItems(s).map((it) => html`<button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); it.run(); }}>${it.label}</button>`)}
       <button type="button" class="it" role="menuitem" style="color:var(--err)" onClick=${() => { setMenu(false); remove(); }}><${Icon} name="trash" /> ${t('삭제')}</button>
     </div>`}
   </div>`;
@@ -111,9 +123,14 @@ const sessionRow = (s) => html`<${SessionRow} key=${s.id} s=${s} on=${state.rout
 
 function Sidebar() {
   const q = state.ui.search.toLowerCase();
-  const list = state.sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || (s.preview || '').toLowerCase().includes(q));
-  const pinned = list.filter((s) => s.pinned);
-  const rest = list.filter((s) => !s.pinned);
+  // 정리(결정 0049): 보통 세션은 답이 필요한 것 → 일하는 중 → 최근 순. 끝냄·미룸은 아래 접힌 구역, 보관은 검색에서만
+  const { pinned, rest, done, snoozed, archived } = sidebarGroups({ sessions: state.sessions, active: state.active, seen: seenRuns, q });
+  const list = [...pinned, ...rest, ...done, ...snoozed, ...archived];
+  const fold = (key, label, rows) => {
+    if (!rows.length) return '';
+    const openNow = !!q.trim() || !!state.ui[key];
+    return html`<button type="button" class="side-label side-fold" aria-expanded=${openNow ? 'true' : 'false'} onClick=${() => { state.ui[key] = !state.ui[key]; changed(); }}>${openNow ? '▾' : '▸'} ${label} <span class="muted">${rows.length}</span></button>${openNow && rows.map(sessionRow)}`;
+  };
   const okCount = state.providers.filter((p) => p.loggedIn && p.kind === 'cli').length;
   const waiting = q ? [] : attentionList(state.sessions);
   // 지금 보고 있는 세션의 결과·오류는 본 걸로 친다
@@ -130,6 +147,9 @@ function Sidebar() {
       ${pinned.length > 0 && html`<div class="side-label">${t('고정됨')}</div>${pinned.map(sessionRow)}`}
       <div class="side-label">${t('최근')}</div>
       ${rest.map(sessionRow)}
+      ${fold('foldDone', t('끝냄'), done)}
+      ${fold('foldSnoozed', t('미룸'), snoozed)}
+      ${archived.length > 0 && html`<div class="side-label">${t('보관됨')}</div>${archived.map(sessionRow)}`}
       ${!list.length && html`<div class="small muted" style="padding:8px">${q ? t('제목·미리보기에서 찾은 게 없어.') : t('세션이 없어. 새 세션을 만들어봐.')}</div>`}
       ${q.trim() && html`<${BodySearch} q=${state.ui.search} />`}
     </div>
@@ -167,6 +187,7 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); newSession(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); state.ui.right = !state.ui.right; changed(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); state.ui.side = !state.ui.side; changed(); }
+      else if (isNextKey(e) && !e.defaultPrevented && queueNext()) { e.preventDefault(); goNext(); } // 다음 기다리는 일(결정 0049)
       // Esc 는 한 번에 한 층만 닫는다(순서는 a11y.js 의 escTarget): 창은 창이 스스로, 그다음 덮는 오른쪽 패널 → 덮는 사이드바 → 상세 창 → 다른 화면에서 보던 세션으로
       else if (e.key === 'Escape') {
         const what = escTarget({
@@ -190,6 +211,9 @@ function App() {
     return () => removeEventListener('keydown', k);
   }, []);
 
+  // 창 제목에 답이 필요한 세션 수(결정 0049). 없으면 앱 이름 그대로
+  useEffect(() => { if (state.ready) document.title = windowTitle(needCount(state.sessions), t); });
+
   if (state.error) return html`<div class="boot"><div style="text-align:center"><h2>${t('서버에 연결할 수 없어')}</h2><p class="muted">${state.error}</p><button class="btn" onClick=${() => location.reload()}>${t('다시 시도')}</button></div></div>`;
   if (!state.ready) return html`<div class="boot">${t('오피스 크루 준비 중…')}</div>`;
 
@@ -197,6 +221,8 @@ function App() {
   const v = state.route.view;
   const back = v !== 'session' ? lastSession() : null;
   const sideOpen = state.ui.side !== false;
+  const next = queueNext();
+  const left = next ? waitingQueue({ sessions: state.sessions, seen: seenRuns, currentId: state.route.id }).length : 0;
   let main;
   if (v === 'session') main = s ? html`<${SessionView} s=${s} />` : (state.route.id ? html`<div class="boot">${t('불러오는 중…')}</div>` : html`<${Home} />`);
   else if (v === 'agents') main = html`<${AgentsPage} />`;
@@ -220,6 +246,7 @@ function App() {
     <div class="side-scrim" onClick=${() => { state.ui.side = false; changed(); }}></div>
     <main class="main">
       ${(v !== 'session' || !s) && html`<div class="top" style="min-height:48px"><button class="icon-btn side-toggle" title=${t('사이드바')} aria-label=${t('사이드바')} aria-expanded=${sideOpen ? 'true' : 'false'} onClick=${() => { state.ui.side = !sideOpen; changed(); }}><${Icon} name="sidebar" /></button>${back && html`<button class="btn sm back-to-session" title=${t('보던 세션으로 돌아가기 (Esc)')} onClick=${() => go('session', back.id)}>← ${t('세션으로 돌아가기')}<span class="bts-title">${back.title}</span><span class="kbd">Esc</span></button>`}</div>`}
+      ${next && html`<div class="queue-next" role="status"><span class="small">${t('기다리는 일이 {n}개 남았어.', { n: left })}</span><button type="button" class="btn sm primary" title=${t('다음 기다리는 일 (Alt+N)')} onClick=${goNext}>${t('다음')}: <span class="qn-title">${next.title}</span> <span class="kbd">Alt+N</span></button></div>`}
       ${main}
     </main>
     ${v === 'session' && s && state.ui.right && html`<${RightPanel} s=${s} />`}
@@ -227,7 +254,7 @@ function App() {
     ${state.ui.editAgent && agentById(state.ui.editAgent) && html`<${AgentEditor} key=${state.ui.editAgent} agent=${agentById(state.ui.editAgent)} focusNotes=${!!state.ui.editAgentNotes} onClose=${() => { state.ui.editAgent = null; state.ui.editAgentNotes = false; changed(); }} />`}
     ${v !== 'usage' && html`<${UsageDock} />`}
     ${!state.connected && html`<div class="conn-lost">${t('서버 연결 끊김 — 다시 연결 중…')}</div>`}
-    <div class="toasts">${state.ui.toasts.map((x) => html`<div class=${`toast ${x.kind}`}>${x.text}</div>`)}</div>
+    <div class="toasts">${state.ui.toasts.map((x) => html`<div class=${`toast ${x.kind}`}>${x.text}${x.action && html`<button type="button" class="toast-act" onClick=${() => { state.ui.toasts = state.ui.toasts.filter((y) => y.id !== x.id); changed(); x.action.run(); }}>${x.action.label}</button>`}</div>`)}</div>
   </div>`;
 }
 

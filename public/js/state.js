@@ -42,9 +42,10 @@ export function useStore() {
 // 사무실 등 비-Preact 구독자: 서버 이벤트 원본을 그대로 받는다
 export function onServerEvent(fn) { evSubs.add(fn); return () => evSubs.delete(fn); }
 
-export function toast(text, kind = 'info', ms = 3200) {
+// action: { label, run } 이면 토스트에 단추 하나(세션 정리의 되돌리기, 결정 0049)
+export function toast(text, kind = 'info', ms = 3200, action = null) {
   const id = Math.random().toString(36).slice(2);
-  state.ui.toasts = [...state.ui.toasts, { id, text, kind }];
+  state.ui.toasts = [...state.ui.toasts, { id, text, kind, ...(action ? { action } : {}) }];
   changed();
   setTimeout(() => { state.ui.toasts = state.ui.toasts.filter((t) => t.id !== id); changed(); }, ms);
 }

@@ -768,6 +768,11 @@ const inRange = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
 const FROM_WORD = () => ({ user: t('처음 목표(사용자 확인)'), left: t('못 채운 것에서(코드가 씀)'), find: t('진행자가 찾은 후보(에이전트가 씀)') });
 // 묶음에서 지금까지 쓴 호출: 끝난 목표들은 서버가 used 에 더했다. 살아 있는 목표는 그 목표가 쓴 것(처음 목표면 다음 목표 찾기 몫만)을 더해 보인다
 const chainUsed = (ch, m) => ch.used + (m?.chain?.id === ch.id && LIVE.includes(m.status) ? (m.chain.n > 0 ? m.calls?.used || 0 : m.autoFind?.calls || 0) : 0);
+// 요금 가드가 실제로 쓰는 숫자 기준(결정 0050): % 상한(꺼져 있으면 90%)과 주간 하루 몫(하루 예산이 켜져 있으면 그 값, 꺼져 있으면 남은 양 ÷ 남은 날)
+const guardBasis = (st = {}) => [
+  Number(st.limitCap) > 0 ? t('기준 {cap}%(구독 한도 % 상한 설정)', { cap: Number(st.limitCap) }) : t('기준 90%(% 상한이 꺼져 있으면 90%)'),
+  st.dailyBudget ? t('주간 하루 몫 {n}%p(하루 예산 설정)', { n: Number(st.dailyBudgetPercent) || 13 }) : t('주간 하루 몫 = 오늘 시작 때 남은 % ÷ 초기화까지 남은 날 수(하루 미만이면 1일, 하루 예산이 꺼져 있을 때)'),
+].join(' · ');
 // 진행 중 줄: "스스로 이어 가는 중 (n/max)"과 묶음 호출, "이어 가기 끄기" 단추. 끈 뒤·끝난 뒤에는 그 상태 한 줄
 export function ChainLine({ s, m }) {
   const ch = s?.autoChain;
@@ -779,7 +784,7 @@ export function ChainLine({ s, m }) {
     try { await post(`/api/sessions/${s.id}/mission/auto-off`, { chainId: ch.id }); } catch (e) { toast(e.message, 'error'); }
     setBusy(false);
   };
-  const calls = t('묶음 호출 {used}/{cap}번', { used: chainUsed(ch, m), cap: ch.cap });
+  const calls = `${t('묶음 호출 {used}/{cap}번', { used: chainUsed(ch, m), cap: ch.cap })} · ${ch.guard === false ? t('요금 가드 꺼짐') : t('요금 가드 켜짐')}`; // 요금 가드(결정 0050)
   if (ch.status === 'on') {
     return html`<div class="goal-sec goal-chain" role="status">
       <div class="small"><span class="chip accent">🔁 ${t('스스로 이어 가는 중 ({n}/{max})', { n: ch.n, max: ch.max })}</span> <span class="muted">${calls}</span></div>
@@ -836,7 +841,7 @@ export function GoalCard({ m }) {
   const [crossSel, setCrossSel] = useState(null); // 사용자가 고친 교차 검수 스위치(없으면 카드의 기본값: 팀 설정)
   const [forkShown, setForkShown] = useState(null); // 확인이 어긋났을 때 서버가 준 지금 팀의 두 갈래 줄(결정 0031, 0046 개정)
   const [provShown, setProvShown] = useState(null); // 같은 때의 구독 한도 줄 프로바이더(결정 0026)
-  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS) }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
+  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS), guard: true }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
   const goalIn = useRef(null);
   const editBtn = useRef(null);
   const editing = !!edit;
@@ -933,7 +938,7 @@ export function GoalCard({ m }) {
   const autoGoals = Number(autoSel.goals);
   const autoCalls = Number(autoSel.calls);
   const autoBad = autoSel.on && (!inRange(autoGoals, 1, AUTO_GOALS_MAX) || !inRange(autoCalls, AUTO_CALLS_MIN, AUTO_CALLS_MAX));
-  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls } } : {};
+  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls, ...(autoSel.guard === false ? { guard: false } : {}) } } : {}; // 요금 가드는 끌 때만 보낸다(결정 0050)
   const start = () => { if (!autoBad) send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...seeFirst, ...(fork ? { fork } : {}), ...cross, ...estimate, ...auto }); };
   // 고친 값: 기준 줄과 같은 줄의 확인 방법을 짝지어 빈 기준은 그 확인 방법과 같이 뺀다
   const pairs = edit ? String(edit.criteria).split(/\r?\n/).map((c, i) => [c.trim(), (String(edit.checks || '').split(/\r?\n/)[i] || '').trim()]).filter(([c]) => c) : [];
@@ -1012,6 +1017,11 @@ export function GoalCard({ m }) {
       </div>
       ${autoBad ? html`<div class="warnbox" role="alert">${t('이어 갈 목표 수는 1~{n}, 묶음 전체 호출 상한은 {a}~{b} 사이 정수로 적어 줘.', { n: AUTO_GOALS_MAX, a: AUTO_CALLS_MIN, b: AUTO_CALLS_MAX })}</div>`
         : html`<div class="small">${t('이어 가기 최대 {n}개 × 목표당 상한 {cap}번 = 최대 {x}번. 그보다 먼저 묶음 전체 상한 {c}번에 닿으면 멈춰(이 목표의 어림과 따로).', { n: autoGoals, cap: perGoal, x: autoGoals * perGoal, c: autoCalls })}</div>`}
+      <div class="goal-keep small goal-guard">
+        <${Toggle} checked=${autoSel.guard !== false} disabled=${busy} title=${t('요금 가드')} describedBy=${`guard-why-${m.id}`} onChange=${(guard) => setAutoSel({ ...autoSel, guard })} />
+        <span id=${`guard-why-${m.id}`}><b>${t('요금 가드')}</b> — ${t('다음 목표를 시작하기 전에 팀이 쓸 AI의 구독 한도를 봐(AI 호출 없음). 창이 기준 % 이상이거나 다 찼으면 멈추고 까닭을 묶음 보고에 남겨. 30분 안에 초기화되는 창은 남은 걸 써(주간 창은 다 찼을 때만). 사용률을 모르는 AI는 막지 않아.')}
+          <br />${guardBasis(state.settings)}</span>
+      </div>
       <div class="small muted">${t('이어 가는 목표가 시작할 때 대화와 진행 기록에 알려. 언제든 중지하거나 "이어 가기 끄기"로 멈출 수 있어. 멈춤·실패·중지로 끝나거나, 제안에 지시처럼 보이는 글(⚠)이 있거나, 진행자가 할 일이 없다고 하면 이어 가지 않고 보고해. 구독 한도 % 상한은 지금처럼 물어.')}</div>`}
   </div>`;
   const openEdit = () => setEdit({ goal: v.goal, criteria: v.criteria.join('\n'), checks: checksOf(v).join('\n'), outOfScope: v.outOfScope.join('\n'), userDecides: v.userDecides.join('\n'), keep: (v.keep || []).join('\n') });

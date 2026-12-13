@@ -22,6 +22,7 @@ import { recordAge } from '../mission-numbers.js';
 import { BrowserTab, BrowserTabButton, browserUsed, ShotThumb } from './browser.js';
 import { isOut, setOut } from '../village-out.js';
 import { focusAfterKeep } from '../office/outside.js';
+import { ForecastLines, CtxMeter } from './usagemeter.js'; // 한도 소진 예측·대화 맥락 %(결정 0050)
 
 export const sessionAgents = (s) => {
   if (!s) return [];
@@ -1210,6 +1211,7 @@ export function RightPanel({ s }) {
               <div class="sub">${a.role} · ${agentModelText(a, s)}</div>
               <div class="detail">${l?.detail || ' '}</div>
               ${going && l?.state === 'paused' && html`<button type="button" class="btn sm" style="margin:4px 0" title=${t('이 에이전트만 멈추고 다음으로')} onClick=${(e) => skipWait(e, a.id)}><${Icon} name="skip" /> ${t('건너뛰기')}</button>`}
+              <${CtxMeter} s=${s} agent=${a} />
               ${showUsage(au) && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
             </div>
           </div>`;
@@ -1229,6 +1231,7 @@ export function RightPanel({ s }) {
         <${UseBreakdown} s=${s} />
         <div class="card"><h4>🔋 ${t('계정 한도')} <span class="small muted">${t('(실행할 때마다 갱신)')}</span></h4>
           <${Limits} lim=${lim} />
+          <${ForecastLines} />
         </div>
         <div class="card"><h4>📅 ${t('오늘 (모든 세션)')}</h4>
           ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('환산 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}

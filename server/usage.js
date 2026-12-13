@@ -2,6 +2,7 @@
 import { readCodexLimits } from './providers/codex.js';
 import { noteWeekly, dayBudget } from './budget.js';
 import { weighted } from '../public/js/usage-numbers.js'; // 화면의 환산과 같은 함수(결정 0026)
+import { pushSample } from '../public/js/usage-forecast.js'; // 한도 소진 예측의 사용률 기록(결정 0050)
 
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE'); // YYYY-MM-DD(로컬)
 const blank = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, calls: 0 });
@@ -123,6 +124,7 @@ export class Usage {
     u.byAgent ||= {};
     u.limits ||= {};
     u.dayBase ||= {}; // 하루 예산: AI별 오늘 처음 본 주간 사용률
+    u.limitHist ||= {}; // 한도 소진 예측(결정 0050): AI별·창별 앱이 본 사용률 변화
   }
 
   init() {
@@ -155,6 +157,8 @@ export class Usage {
   setLimits({ provider, windows, plan, status, observedAt }, announce = true) {
     if (!provider || !windows || !Object.keys(windows).length) return;
     this.store.usage.limits[provider] = { windows, plan: plan || '', status: status || '', observedAt: observedAt || Date.now() };
+    const hist = (this.store.usage.limitHist[provider] ||= {});
+    for (const [k, w] of Object.entries(windows)) if (typeof w?.pct === 'number') hist[k] = pushSample(hist[k], w, observedAt || Date.now());
     // 주간 창이 빠진 이벤트(5시간 창만 온 경우)가 와도 예산이 풀리지 않게 마지막 주간 값을 따로 둔다
     const week = windows.seven_day;
     if (typeof week?.pct === 'number') {
@@ -178,6 +182,7 @@ export class Usage {
   forget(provider) {
     delete this.store.usage.limits[provider];
     delete this.store.usage.dayBase[provider];
+    delete this.store.usage.limitHist[provider];
     this.#changed();
   }
 
@@ -201,7 +206,7 @@ export class Usage {
       const b = dayBudget(base, base.week, 100);
       if (b) spent[p] = b.spent;
     }
-    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day() };
+    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day(), limitHist: u.limitHist };
   }
 
   close() { clearTimeout(this.timer); }

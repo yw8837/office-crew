@@ -186,6 +186,7 @@ export default {
     const feeder = new TurnFeeder(child, encode);
     const tools = new Map();
     let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false;
+    let mainModel = ''; // 대화 맥락 %(결정 0050): 결과의 모델별 사용량에서 주 모델의 맥락 창 크기를 찾는다
 
     onLines(child.stdout, (line) => {
       const ev = parseJsonLine(line);
@@ -207,6 +208,7 @@ export default {
             sessionId = ev.session_id;
             emit({ type: 'session', id: ev.session_id });
             emit({ type: 'meta', model: ev.model });
+            mainModel = typeof ev.model === 'string' ? ev.model : '';
             if (agent.model && ev.model && agent.model !== ev.model && observedModels[agent.model] !== ev.model) {
               observedModels[agent.model] = ev.model;
               onObserve?.(agent.model, ev.model);
@@ -223,11 +225,15 @@ export default {
           } else if (e?.type === 'message_start') started = true;
           break;
         }
-        case 'assistant':
+        case 'assistant': {
+          // 대화 맥락 %(결정 0050): 주 에이전트의 API 호출 하나가 본 입력(새 입력 + 캐시 읽기 + 캐시 쓰기). 결과의 usage 는 여러 호출의 합이라 쓰지 않는다
+          const cu = ev.message?.usage;
+          if (cu) { const n = (cu.input_tokens || 0) + (cu.cache_read_input_tokens || 0) + (cu.cache_creation_input_tokens || 0); if (n > 0) emit({ type: 'context', tokens: n }); }
           for (const b of ev.message?.content || []) {
             if (b.type === 'tool_use' && !tools.has(b.id)) { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: b.name, input: b.input, status: 'running', ...webMark(b.name) }); }
           }
           break;
+        }
         case 'user': {
           const content = ev.message?.content;
           const isToolResult = Array.isArray(content) && content.some((b) => b.type === 'tool_result');
@@ -249,6 +255,8 @@ export default {
           // usage 는 주 에이전트 몫만이라 하위 에이전트까지 든 modelUsage 와 비용 누적도 그대로 싣는다. 이번 몫 계산은 오케스트레이터가 한다(결정 0012)
           emit({ type: 'usage', input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cost: ev.total_cost_usd || 0,
             tree: { modelUsage: ev.modelUsage ?? null, totalCost: ev.total_cost_usd ?? null } });
+          const cw = mainModel && ev.modelUsage?.[mainModel]?.contextWindow; // CLI 가 알린 주 모델의 맥락 창 크기(있을 때만)
+          if (Number.isFinite(cw) && cw > 0) emit({ type: 'context', window: cw });
           if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) errorMsg = (typeof ev.result === 'string' && ev.result) || ev.subtype || tr('실행 오류');
           else errorMsg = null;
           feeder.result();

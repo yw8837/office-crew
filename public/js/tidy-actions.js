@@ -1,6 +1,6 @@
 // 세션 정리(결정 0049)의 메뉴 항목과 바꾸기: 사이드바의 더보기 메뉴와 우클릭 메뉴가 같은 항목을 쓴다. 바꾼 직후 몇 초간 "되돌리기" 토스트(초점은 그 단추로)
 import { toast } from './state.js';
-import { patch } from './api.js';
+import { patch, del } from './api.js';
 import { t, getLang } from './i18n/index.js';
 import { tidyOf, snoozeUntil, SNOOZE_CHOICES } from './session-tidy.js';
 
@@ -35,15 +35,36 @@ export async function setTidy(s, state, until) {
   return true;
 }
 
-// 메뉴 항목 [{ label, run }]: 지금 상태에 맞는 것만
+// 메뉴 항목 [{ label, run } | { label, sub }]: 지금 상태에 맞는 것만. 미루기는 메뉴가 길어지지 않게 한 줄로 접고,
+// 누르면 같은 메뉴 자리에 깰 때 고르기(sub)가 열린다(사이드바 더보기 메뉴·우클릭 메뉴 둘 다)
 export function tidyItems(s) {
   const st = tidyOf(s);
-  const snooze = SNOOZE_CHOICES.map((c) => ({ label: t('미루기: {when}', { when: CHOICE()[c] }), run: () => setTidy(s, 'snoozed', snoozeUntil(c)) }));
+  const snooze = { label: t('미루기…'), sub: SNOOZE_CHOICES.map((c) => ({ label: CHOICE()[c], run: () => setTidy(s, 'snoozed', snoozeUntil(c)) })) };
   if (st === 'archived') return [{ label: t('보관에서 꺼내기'), run: () => setTidy(s, null) }];
   const items = [];
   if (st === 'done' || st === 'snoozed') items.push({ label: st === 'done' ? t('다시 목록으로') : t('지금 깨우기'), run: () => setTidy(s, null) });
   if (st !== 'done') items.push({ label: t('끝냄으로 옮기기'), run: () => setTidy(s, 'done') });
-  if (st !== 'snoozed') items.push(...snooze);
+  if (st !== 'snoozed') items.push(snooze);
   items.push({ label: t('보관하기'), run: () => setTidy(s, 'archived') });
   return items;
+}
+
+// 세션 이름 바꾸기·지우기: 사이드바 더보기 메뉴와 우클릭 메뉴가 같이 쓴다
+export async function renameSession(s) {
+  const v = prompt(t('세션 이름'), s.title);
+  if (v && v.trim()) await patch(`/api/sessions/${s.id}`, { title: v.trim() }).catch((e) => toast(e.message, 'error'));
+}
+export async function removeSession(s) {
+  if (!confirm(t("'{title}' 세션을 삭제할까? 대화 기록이 지워져.", { title: s.title }))) return;
+  await del(`/api/sessions/${s.id}`).catch((e) => toast(e.message, 'error'));
+}
+
+// 우클릭 메뉴의 세션 줄 항목: 더보기 메뉴와 같은 차례(이름 바꾸기·고정·정리·삭제)
+export function rowItems(s) {
+  return [
+    { label: t('이름 바꾸기'), run: () => renameSession(s) },
+    { label: s.pinned ? t('고정 해제') : t('고정'), run: () => patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }).catch((e) => toast(e.message, 'error')) },
+    ...tidyItems(s),
+    { label: t('삭제'), run: () => removeSession(s), danger: true },
+  ];
 }

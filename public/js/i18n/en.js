@@ -4196,4 +4196,11 @@ export default {
   "되돌려 놓기": "Undo",
   "보관된 세션 {n}개는 여기 안 보여. 세션 검색으로 찾을 수 있어.": "{n} archived session(s) are hidden here. Find them with session search.",
   "보관하기": "Archive",
+  // ── 안티그래비티 로그인 확인·할당량(agy usage --json) ──
+  "{name}: 로그인 필요 — 로그인 단추를 눌러 터미널에서 로그인해 줘": "{name}: login needed — press Log in and log in from the terminal",
+  "{name}: 이 버전은 할당량을 알려 주지 않아(agy 1.5.22 이상 필요)": "{name}: this version doesn't report quota (needs agy 1.5.22 or later)",
+  "{name}: Gemini API 키로 로그인하면 할당량을 볼 수 없어": "{name}: quota isn't available when you sign in with a Gemini API key",
+  "{name}: 로그인 상태를 확인하지 못했어 ({msg})": "{name}: couldn't check the sign-in state ({msg})",
+  "{name}: 로그인 상태를 확인하지 못했어": "{name}: couldn't check the sign-in state",
+  "열린 터미널에서 안내에 따라 Google 계정으로 로그인해 줘. 끝나면 창을 닫고 다시 확인을 눌러 줘.": "Follow the steps in the terminal that opened to sign in with your Google account. When you're done, close the window and press Recheck.",
 };

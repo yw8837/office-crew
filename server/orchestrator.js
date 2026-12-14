@@ -5612,6 +5612,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const out = this.cooldown.list();
     const { limits, threshold, overBudget } = this.#foOpts();
     for (const [p, l] of Object.entries(limits)) {
+      if (l?.display) continue; // 화면 표시용 한도(안티그래비티 할당량)로는 피하지 않는다
       const until = avoidUntil(l, threshold);
       if (until <= Date.now()) continue;
       if (!out[p]) out[p] = { until, reason: 'near-limit', near: true };

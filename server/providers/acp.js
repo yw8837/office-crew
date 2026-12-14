@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand } from './util.js';
+import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand, runQuick } from './util.js';
 import { VERSION } from '../config.js';
 import { tr } from '../i18n.js';
 import { SECRET_DIR, SECRET_FILE } from '../secret-name.js'; // 비밀 폴더·파일 이름 규칙(파일 보기와 같이 쓴다, 결정 0051)
@@ -220,19 +220,133 @@ export function listBlock(cwd, list) {
   ].join('\n');
 }
 
+// ── 안티그래비티 로그인 확인·할당량(공식 `agy usage --json`, agy 1.5.22 이상) ──
+// 모델을 부르지 않는 공식 명령이다(문서: 스크립트용 --json, agy -p "/usage" 와 같은 출력). Gemini API 키로 로그인하면 이 명령을 쓸 수 없다.
+// 탐지(앱 시작·다시 확인·설정 변경·로그인 뒤)에서만 부르고, 30분 자동 다시 확인(timer)에서는 부르지 않고 마지막 결과를 쓴다(주기적으로 묻지 않는다)
+// 실제로 명령을 부르는 항목: 명령 이름이 agy 인 것만(프리셋 id 만 같고 명령이 다른 것은 그 명령에 usage 인자를 넘기지 않는다)
+const isAgyCommand = (entry) => /^agy(\.exe|\.cmd)?$/i.test(path.basename(String(entry?.command || '')));
+// 오류 글의 첫 줄을 120자로. 메일 주소, 이 PC 의 경로(사용자 이름이 들 수 있다), 토큰처럼 보이는 긴 글자 덩어리는 '…'로 가린다
+const briefLine = (s) => {
+  const line = String(s || '').split(/\r?\n/).map((x) => x.trim()).find(Boolean) || '';
+  const clean = line.replace(/\S+@\S+\.\S+/g, '…')
+    .replace(/[A-Za-z]:[\\/][^\s'"`]*/g, '…').replace(/(?:[\\/][^\s\\/'"`]+){2,}/g, '…')
+    .replace(/[A-Za-z0-9._~+/=\\:-]{24,}/g, '…');
+  return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean;
+};
+// 로그인 안 됨·만료로 보는 말. 실제 안 된 상태의 출력은 보지 못해서 말로 맞춘다
+const LOGIN_WORDS = /log ?in|sign ?in|auth|credential|unauthenticated|expired/i;
+// usage 명령을 모르는 옛 버전
+const OLD_WORDS = /unknown (command|subcommand|flag)|unrecognized (command|argument|option)|no such (command|option)|invalid (command|choice)|not a valid command|flag provided but not defined/i;
+// API 키 로그인이라 이 명령을 쓸 수 없음(문서의 설명. 실제 문구는 보지 못했다)
+const APIKEY_WORDS = /api[ _-]?key/i;
+const UNAVAILABLE_WORDS = /not (available|supported)|unavailable|isn't available|is not available/i;
+
+// agy usage --json 결과({ code, out, err }) → { state: 'ok'|'old'|'apikey'|'login'|'unknown', groups?, detail? }
+// ok: 종료 코드 0 이고 JSON 의 status 가 SUCCESS 이며 command.data.groups 가 배열. detail: 화면 알림에 넣을 오류 첫 줄(가린 것)
+export function parseAgyUsage({ code, out = '', err = '' } = {}) {
+  const s = String(out || '').trim();
+  let j = null;
+  try { j = JSON.parse(s); } catch {
+    const a = s.indexOf('{'), b = s.lastIndexOf('}'); // 앞뒤에 다른 줄이 섞였으면 첫 { 부터 마지막 } 까지
+    if (a >= 0 && b > a) { try { j = JSON.parse(s.slice(a, b + 1)); } catch { j = null; } }
+  }
+  if (j && typeof j !== 'object') j = null;
+  const groups = j?.command?.data?.groups;
+  if (code === 0 && j?.status === 'SUCCESS' && Array.isArray(groups)) return { state: 'ok', groups };
+  const msgs = [typeof j?.error === 'string' ? j.error : j?.error?.message, j?.response, j?.message, err, j ? '' : s]
+    .filter((x) => typeof x === 'string' && x.trim());
+  const text = msgs.join('\n');
+  const detail = briefLine(msgs[0] || '');
+  if (OLD_WORDS.test(text)) return { state: 'old', detail };
+  if (APIKEY_WORDS.test(text) && UNAVAILABLE_WORDS.test(text)) return { state: 'apikey', detail };
+  if (LOGIN_WORDS.test(text)) return { state: 'login', detail };
+  return { state: 'unknown', detail };
+}
+
+// 버킷 → 한도 창 이름. id 끝(-weekly·-5h) 또는 window 값(weekly, 5h·five 가 든 것)으로 맞춘다
+const windowKey = (b) => {
+  const id = String(b?.id || '').toLowerCase(), w = String(b?.window || '').toLowerCase();
+  if (/-weekly$/.test(id) || /week/.test(w)) return 'seven_day';
+  if (/-5h$/.test(id) || /5h|five/.test(w)) return 'five_hour';
+  return null;
+};
+// 초기화 시각 → 유닉스 초. 1970-01-01(창이 아직 시작되지 않음)이나 못 읽는 값은 0
+const resetSec = (v) => { const t = Date.parse(String(v || '')); return Number.isFinite(t) && t > 0 ? Math.floor(t / 1000) : 0; };
+
+// groups → 사용량 추적기에 넣을 한도 [{ provider, windows: { five_hour, seven_day: { pct(쓴 %), resetsAt? } }, observedAt, display: true }]
+// Gemini 묶음은 'antigravity', "Claude and GPT models" 묶음은 쓴 적이 있을 때(초기화 시각이 하나라도 있음)만 'antigravity-cg'.
+// 'acp' 로 넣지 않는다: 이어받기·요금 가드가 limits[에이전트의 프로바이더]를 봐서 다른 ACP 에이전트까지 막게 된다. 화면 표시용(display)
+export function agyLimits(groups, observedAt = Date.now()) {
+  const out = [];
+  for (const g of Array.isArray(groups) ? groups : []) {
+    const name = String(g?.name || '');
+    const provider = /gemini/i.test(name) ? 'antigravity' : /claude|gpt/i.test(name) ? 'antigravity-cg' : null;
+    if (!provider || out.some((o) => o.provider === provider)) continue;
+    const windows = {};
+    let used = false;
+    for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
+      const key = windowKey(b), f = b?.remaining_fraction;
+      if (!key || windows[key] || typeof f !== 'number' || !Number.isFinite(f)) continue;
+      const at = resetSec(b.reset_time);
+      if (at) used = true;
+      windows[key] = { pct: Math.max(0, Math.min(100, Math.round((1 - f) * 100))), ...(at ? { resetsAt: at } : {}) };
+    }
+    if (!Object.keys(windows).length || (provider === 'antigravity-cg' && !used)) continue;
+    out.push({ provider, windows, observedAt, display: true });
+  }
+  return out;
+}
+
+// 항목마다 마지막 확인 결과(30분 자동 다시 확인은 명령을 부르지 않고 이걸 쓴다)
+const agyLast = new Map();
+const agyKey = (e) => `${e.id}\0${e.command}`;
+async function checkAgy(entry) {
+  const r = await runQuick(entry.command, ['usage', '--json'], 20000, { env: entry.env || {} });
+  const parsed = parseAgyUsage(r);
+  if (parsed.state !== 'ok' && r.code === -2) parsed.detail = tr('시간 초과');
+  return parsed;
+}
+
 export default {
   id: 'acp', get label() { return tr('ACP 에이전트'); }, get sub() { return tr('Agent Client Protocol 표준 · Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose 등'); }, kind: 'cli', color: '#14b8a6',
   efforts: [],
   caps: { images: true, steer: false, resume: false, tools: true, connectors: true, permissions: true },
 
-  async detect(settings) {
+  // timer: 30분 자동 다시 확인이면 true(안티그래비티 할당량 명령을 부르지 않는다)
+  async detect(settings, { timer = false } = {}) {
     const list = listOf(settings);
-    if (!list.length) return { installed: false, note: tr('설정 → API 키·로컬 모델 → ACP 에이전트에서 추가해줘') };
+    const drop = ['antigravity', 'antigravity-cg']; // 안티그래비티 항목이 없으면 남은 할당량 표시를 지운다
+    if (!list.length) return { installed: false, note: tr('설정 → API 키·로컬 모델 → ACP 에이전트에서 추가해줘'), limits: [], dropLimits: drop };
     const ok = list.filter((e) => resolveCommand(e.command));
+    const agyEntries = list.filter(writesOutside);
+    // 안티그래비티 항목: 명령이 agy 이고 찾을 수 있으면 공식 usage 명령으로 로그인·할당량을 본다
+    const checks = await Promise.all(ok.map(async (e) => {
+      if (!writesOutside(e) || !isAgyCommand(e)) return [e, null];
+      if (timer) return [e, agyLast.get(agyKey(e)) || null];
+      const c = await checkAgy(e);
+      agyLast.set(agyKey(e), c);
+      return [e, c];
+    }));
+    const notes = [], limits = [];
+    const usable = [];
+    for (const [e, c] of checks) {
+      if (c?.state !== 'login') usable.push(e);
+      if (!c) continue;
+      if (c.state === 'ok' && !timer && !limits.length) limits.push(...agyLimits(c.groups));
+      else if (c.state === 'login') notes.push(tr('{name}: 로그인 필요 — 로그인 단추를 눌러 터미널에서 로그인해 줘', { name: e.name }));
+      else if (c.state === 'old') notes.push(tr('{name}: 이 버전은 할당량을 알려 주지 않아(agy 1.5.22 이상 필요)', { name: e.name }));
+      else if (c.state === 'apikey') notes.push(tr('{name}: Gemini API 키로 로그인하면 할당량을 볼 수 없어', { name: e.name }));
+      else if (c.state === 'unknown') notes.push(c.detail ? tr('{name}: 로그인 상태를 확인하지 못했어 ({msg})', { name: e.name, msg: c.detail }) : tr('{name}: 로그인 상태를 확인하지 못했어', { name: e.name }));
+    }
+    if (!ok.length) notes.unshift(tr('추가한 ACP 에이전트 명령을 찾을 수 없어. 설치했는지 확인해줘.'));
     return {
-      installed: ok.length > 0, loggedIn: ok.length > 0,
-      account: ok.map((e) => e.name).join(' · '),
-      note: ok.length ? '' : tr('추가한 ACP 에이전트 명령을 찾을 수 없어. 설치했는지 확인해줘.'),
+      installed: ok.length > 0, loggedIn: usable.length > 0,
+      account: usable.map((e) => e.name).join(' · '),
+      note: notes.join(' · '),
+      // 안티그래비티를 추가했으면 로그인 단추(터미널에서 agy 를 띄운다. 명령은 설정값이 아니라 고정)
+      ...(agyEntries.length ? { login: { command: 'agy', hint: tr('열린 터미널에서 안내에 따라 Google 계정으로 로그인해 줘. 끝나면 창을 닫고 다시 확인을 눌러 줘.') } } : {}),
+      // 사용량 추적기로 넘길 한도(레지스트리가 떼어 내서 화면에 보내지 않는다)
+      limits, ...(agyEntries.length ? {} : { dropLimits: drop }),
     };
   },
 

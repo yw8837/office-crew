@@ -238,6 +238,11 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   usage.init();
   const catalog = new Catalog(store, dirs);
   const providers = new ProviderRegistry(store);
+  // 탐지가 알려 준 한도(안티그래비티 할당량, 화면 표시용): 넣을 것은 넣고, 안티그래비티를 뺐으면 남은 표시를 지운다
+  providers.onLimits = (set = [], drop = []) => {
+    for (const l of set) usage.setLimits(l);
+    for (const p of drop) if (store.usage.limits?.[p]) usage.forget(p);
+  };
   const memory = new MemoryStore(path.join(dirs.home, 'memory'));
   const notes = new NoteStore(path.join(dirs.home, 'notes')); // 역할 노트(에이전트마다 파일 하나, 결정 0013)
   const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv, detect });
@@ -322,12 +327,14 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('POST', '/api/providers/([\\w-]+)/login', async (req, url, [id]) => {
     const p = PROVIDERS[id];
-    if (!p?.login) throw new HttpError(400, tr('이 프로바이더는 로그인 대신 설정에서 API 키를 넣어줘.'));
+    // 고정 로그인이 없는 프로바이더는 탐지가 정한 로그인(ACP 에 안티그래비티를 추가했을 때의 agy)을 쓴다
+    const login = p?.login || (p && !HIDDEN_PROVIDERS.has(id) ? providers.detected[id]?.login : null);
+    if (!login) throw new HttpError(400, tr('이 프로바이더는 로그인 대신 설정에서 API 키를 넣어줘.'));
     // 가짜 CLI만 허용된 실행(테스트)에선 로그인 터미널을 열지 않는다(터미널은 셸이 명령을 찾아서 어느 CLI가 뜰지 보장할 수 없다)
-    const blocked = fakeOnlyError(p.login.command, null);
+    const blocked = fakeOnlyError(login.command, null);
     if (blocked) throw new HttpError(400, blocked.message);
-    const ok = openTerminal(p.login.command, p.login.env);
-    return { ok, command: p.login.command, hint: tr(p.login.hint) };
+    const ok = openTerminal(login.command, login.env);
+    return { ok, command: login.command, hint: tr(login.hint) };
   });
 
   // Codex 추가 계정(ChatGPT 계정 여러 개)

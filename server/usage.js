@@ -154,14 +154,15 @@ export class Usage {
     this.#changed();
   }
 
-  setLimits({ provider, windows, plan, status, observedAt }, announce = true) {
+  // display: 화면 표시용 한도(안티그래비티 할당량). 에이전트의 프로바이더 id 가 아니라 이어받기·요금 가드·쉬는 AI 목록에 쓰이지 않고, 하루 예산 기록(dayBase)도 남기지 않는다
+  setLimits({ provider, windows, plan, status, observedAt, display = false }, announce = true) {
     if (!provider || !windows || !Object.keys(windows).length) return;
-    this.store.usage.limits[provider] = { windows, plan: plan || '', status: status || '', observedAt: observedAt || Date.now() };
+    this.store.usage.limits[provider] = { windows, plan: plan || '', status: status || '', observedAt: observedAt || Date.now(), ...(display ? { display: true } : {}) };
     const hist = (this.store.usage.limitHist[provider] ||= {});
     for (const [k, w] of Object.entries(windows)) if (typeof w?.pct === 'number') hist[k] = pushSample(hist[k], w, observedAt || Date.now());
     // 주간 창이 빠진 이벤트(5시간 창만 온 경우)가 와도 예산이 풀리지 않게 마지막 주간 값을 따로 둔다
     const week = windows.seven_day;
-    if (typeof week?.pct === 'number') {
+    if (!display && typeof week?.pct === 'number') {
       const base = noteWeekly(this.store.usage.dayBase[provider], week);
       this.store.usage.dayBase[provider] = { ...base, week: { pct: week.pct, resetsAt: week.resetsAt || 0 } };
     }

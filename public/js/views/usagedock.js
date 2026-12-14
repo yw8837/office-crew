@@ -9,7 +9,7 @@ import { t } from '../i18n/index.js';
 import { dockFocus } from '../a11y.js';
 import { ForecastLines } from './usagemeter.js'; // 한도 소진 예측(결정 0050)
 
-const SHORT = { claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: 'local', acp: 'ACP' };
+const SHORT = { claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: 'local', acp: 'ACP', antigravity: 'Antigravity', 'antigravity-cg': 'Antigravity (Claude·GPT)' };
 const shortName = (id) => SHORT[id] || (String(id).startsWith('codex-') ? 'GPT+' : id);
 const level = (pct) => (pct >= 90 ? ' high' : pct >= 60 ? ' mid' : '');
 

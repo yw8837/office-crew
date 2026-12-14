@@ -80,7 +80,7 @@ test('트레이: 띄우기 실패·비정상 종료는 onError 로만 알리고 
 });
 
 test('트레이: PowerShell 경로는 SystemRoot 기준 절대 경로, 없으면 C:\\Windows', () => {
-  assert.equal(powershellPath({ SystemRoot: 'D:\\Win' }), 'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.equal(powershellPath({ SystemRoot: 'C:\\WINNT' }), 'C:\\WINNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   assert.equal(powershellPath({}), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
 });
 

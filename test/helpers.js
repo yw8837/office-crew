@@ -93,7 +93,8 @@ export async function addMockTeam(api) {
 // 시험이 이 PC 에 설치된 브라우저에 따라 달라지지 않는다(시험이 t.app.orch.browserEnv 를 바꿔 끼울 수 있다)
 // home: 데이터 폴더를 직접 줄 때(속도 측정 test/measure/speed.js 가 미리 만든 합성 데이터). 주지 않으면 임시 폴더 안. 닫을 때 지우는 건 임시 폴더뿐이다
 // record: false 면 이벤트를 events 에 복사해 두지 않는다(속도 측정이 그 복사 비용을 서버 CPU·메모리로 재지 않게)
-export async function startTestApp({ browserEnv = {}, home = null, record = true } = {}) {
+// watchLimits: 한도 다시 읽기의 1분 타이머(Codex 기록 보기)를 켤지. 기본은 끈다(그 기능을 보는 시험만 켠다)
+export async function startTestApp({ browserEnv = {}, home = null, record = true, watchLimits = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-test-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -112,7 +113,7 @@ export async function startTestApp({ browserEnv = {}, home = null, record = true
   // 첫 실행 기본 데이터는 OS 언어로 만들어지므로, 테스트(한국어 원문 검사)는 한국어로 고정한다
   process.env.LANG = 'ko_KR.UTF-8';
   const noLaunch = () => { throw new Error('시험에서 브라우저를 띄우려 했어(browserEnv.launch 를 바꿔 끼워 줘)'); };
-  const app = createApp({ home: home || path.join(root, 'home'), port: 0, detect: false, browserEnv: { find: () => null, launch: noLaunch, resolve: () => null, ...browserEnv } });
+  const app = createApp({ home: home || path.join(root, 'home'), port: 0, detect: false, watchLimits, browserEnv: { find: () => null, launch: noLaunch, resolve: () => null, ...browserEnv } });
   const port = await app.listen(await freePort());
   app.store.settings.mockSpeed = 0.05;
   // 테스트는 한국어 문구(원문)를 검사하므로 서버 언어를 한국어로 고정한다(OS 언어와 무관하게)

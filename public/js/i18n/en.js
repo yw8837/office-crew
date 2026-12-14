@@ -428,7 +428,6 @@ export default {
   '캐시 읽기/쓰기': 'Cache read/write',
   '비용(추정, API 환산)': 'Cost (est., API pricing)',
   '계정 한도': 'Account limits',
-  '(실행할 때마다 갱신)': '(updated on every run)',
   '오늘 (모든 세션)': 'Today (all sessions)',
   '{n}회': '{n} calls',
   '오늘 기록 없음': 'Nothing today',
@@ -4198,9 +4197,23 @@ export default {
   "보관하기": "Archive",
   // ── 안티그래비티 로그인 확인·할당량(agy usage --json) ──
   "{name}: 로그인 필요 — 로그인 단추를 눌러 터미널에서 로그인해 줘": "{name}: login needed — press Log in and log in from the terminal",
-  "{name}: 이 버전은 할당량을 알려 주지 않아(agy 1.5.22 이상 필요)": "{name}: this version doesn't report quota (needs agy 1.5.22 or later)",
+  "{name}: 이 버전은 할당량을 알려 주지 않아 — Antigravity CLI를 1.5.22 이상으로 업데이트해 줘": "{name}: this version doesn't report quota — update the Antigravity CLI to 1.5.22 or later",
   "{name}: Gemini API 키로 로그인하면 할당량을 볼 수 없어": "{name}: quota isn't available when you sign in with a Gemini API key",
   "{name}: 로그인 상태를 확인하지 못했어 ({msg})": "{name}: couldn't check the sign-in state ({msg})",
   "{name}: 로그인 상태를 확인하지 못했어": "{name}: couldn't check the sign-in state",
   "열린 터미널에서 안내에 따라 Google 계정으로 로그인해 줘. 끝나면 창을 닫고 다시 확인을 눌러 줘.": "Follow the steps in the terminal that opened to sign in with your Google account. When you're done, close the window and press Recheck.",
+  // ── 한도 지금 확인·갱신 설명(사용량 창) ──
+  "한도 지금 확인": "Check limits now",
+  "GPT는 Codex 기록이 바뀌면 1분 안에 갱신돼.": "GPT updates within a minute after Codex's own records change.",
+  "Antigravity는 실행이 끝난 뒤와 확인 단추로 갱신돼.": "Antigravity updates after its runs and with the check button.",
+  "Claude는 앱에서 Claude가 돌 때만 갱신돼.": "Claude updates only while the app runs Claude.",
+  "Antigravity 할당량을 확인하지 못했어. 설정의 ACP 카드에서 다시 확인을 눌러 봐.": "Couldn't check the Antigravity quota. Try Recheck on the ACP card in Settings.",
+  // ── 안티그래비티 버전 확인·확인 단추 알림 ──
+  "{name}: 로그인·할당량 확인 중…": "{name}: checking sign-in and quota…",
+  "버전을 확인하지 못해 할당량을 묻지 않았어": "couldn't read the version, so the quota wasn't asked for",
+  "명령을 전체 경로로 적은 Antigravity CLI는 앱이 터미널을 열어 주지 않아. ACP 에이전트 목록에 적은 그 경로의 agy를 터미널에서 직접 실행해 로그인하고, 끝나면 다시 확인을 눌러 줘.": "The app doesn't open a terminal for an Antigravity CLI entered with a full path. Run that agy (the path in the ACP agent list) in a terminal yourself to sign in, then press Recheck.",
+  "방금 확인했어. 잠시 뒤에 다시 눌러 줘.": "Just checked. Press it again in a moment.",
+  "Antigravity 로그인이 필요해. 설정의 ACP 카드에서 로그인을 눌러 줘.": "Antigravity needs you to sign in. Press Log in on the ACP card in Settings.",
+  "Antigravity CLI를 1.5.22 이상으로 업데이트해야 할당량을 볼 수 있어.": "Update the Antigravity CLI to 1.5.22 or later to see its quota.",
+  "Gemini API 키로 로그인하면 Antigravity 할당량을 볼 수 없어.": "The Antigravity quota isn't available when you sign in with a Gemini API key.",
 };

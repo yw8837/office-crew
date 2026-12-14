@@ -539,6 +539,11 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .usage-dock .ud-body { overflow: auto; padding: 8px 12px 12px; }
 .usage-dock .ud-sec { font-weight: 700; margin: 8px 0 4px; }
 .usage-dock .ud-sec:first-child { margin-top: 0; }
+.usage-dock .ud-lim { display: flex; align-items: center; gap: 4px; }
+.usage-dock .ud-check { width: 24px; height: 24px; }
+.usage-dock .ud-check svg { width: 14px; height: 14px; }
+.usage-dock .ud-check:disabled { cursor: default; }
+.usage-dock .ud-how { margin: 2px 0 6px; }
 /* 알약이 오른쪽 패널 맨 아래 내용과 입력창 오른쪽 끝을 가리지 않게 자리를 비운다 */
 .right-body { padding-bottom: 52px; }
 .composer-wrap { padding-bottom: 50px; }

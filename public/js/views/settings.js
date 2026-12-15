@@ -9,6 +9,7 @@ import { t, LANGS, getLang, locale } from '../i18n/index.js';
 import { weighted, cacheHit } from '../usage-numbers.js';
 import { BrowserSettings } from './browser.js';
 import { onActivate } from '../a11y.js';
+import { PREV_TAIL, PREV_HEAD } from '../lean-numbers.js'; // 서버 prevTail 과 같은 값
 
 async function saveSettings(patch) {
   try { state.settings = await put('/api/settings', patch); applyTheme(); applyLang(); changed(); return true; } catch (e) { toast(e.message, 'error'); return false; }
@@ -356,7 +357,7 @@ function Defaults() {
           <ul class="small" style="margin:4px 0">
             <li>${t('파일을 읽을 수 있는 AI 에게 주는 최근 대화를 위 설정의 절반(올림, 최소 1)만. 줄인 앞 대화는 대화 전체 파일로 읽어 올 수 있어')}</li>
             <li>${t('목표의 조사 노트는 파일로 두고, 파일을 읽을 수 있는 AI 에는 질문마다 첫 줄과 파일 경로만(파일을 못 읽는 AI 에는 지금처럼 전문)')}</li>
-            <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 끝부분 {n}자와 전문 파일 경로만', { n: (1500).toLocaleString(locale()) })}</li>
+            <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 앞 {h}자와 끝 {n}자, 전문 파일 경로만', { h: PREV_HEAD.toLocaleString(locale()), n: (PREV_TAIL - PREV_HEAD).toLocaleString(locale()) })}</li>
           </ul>
           ${t('목표의 일 카드는 절약 여부와 상관없이 앞 카드의 끝 칸(5줄)만 받고, 그 카드 답의 전문은 파일 경로로 읽어 올 수 있어. 기준 판정(검수)도 같아. 줄인 곳은 에이전트에게 한 줄로 알려.')}
           ${s.savings !== 'normal' && html`<div class="warnbox" role="note" style="margin-top:6px">${t('절약은 줄인 글을 에이전트가 파일로 읽어 와야 해서, 안 읽고 답하면 답이 조금 나빠질 수 있어. 답의 질이 얼마나 달라지는지는 재 보지 않았어.')}</div>`}</div></div>

@@ -1,9 +1,10 @@
 // "절약" 프로필(결정 0026): 설정 savings 가 'lean' 이면 에이전트에게 넘겨주는 글을 줄인다. 기본(normal)은 지금대로.
 // - 처음 맡는 에이전트의 [이전 대화]는 설정한 수의 절반(올림, 최소 1)
 // - 목표의 조사 노트는 파일로 두고(목표마다 데이터 폴더의 handoff/<세션>/research/<목표>/work/·meeting/), 파일 도구가 있는 AI 에는 요약 + 경로만. 파일 도구가 없으면 지금처럼 전문
-// - [이전 단계 결과]는 바로 앞 단계만 전문, 그보다 앞 단계는 끝부분만
+// - [이전 단계 결과]는 바로 앞 단계만 전문, 그보다 앞 단계는 앞 300자 + 끝부분(가운데 생략)
 // - 목표의 일 카드에 넘기는 앞 카드의 긴 결과는 파일로 두고(같은 폴더의 cards/<카드>/), 파일 도구가 있는 AI 에는 끝부분 + 경로만(2026-12-11 개정)
 // 검수 자료(기준 판정)는 줄이지 않는다. 줄였다는 건 프롬프트에 한 줄로 알린다
+import { PREV_TAIL, PREV_HEAD } from '../public/js/lean-numbers.js'; // 화면(설정)과 같은 값
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,7 @@ import { tr } from './i18n.js';
 import { researchNote, answerFlags, dropInstructionLines, missText, Q_MAX, CARD_SHOW } from './mission.js';
 
 // 앞 단계 결과의 끝부분(글자), 조사 노트 요약의 질문마다 첫 줄(글자)과 요약 본문 전체(글자)
-export const LEAN = Object.freeze({ prevTail: 1500, noteFirst: 160, noteMax: 2000 });
+export const LEAN = Object.freeze({ prevTail: PREV_TAIL, noteFirst: 160, noteMax: 2000 });
 export const isLean = (settings) => settings?.savings === 'lean';
 
 // 절약 프로필의 가벼운 모드(결정 0026 개정 2026-11-28): 한 번만 도는 읽기 전용 차례 가운데 표식 안의 글만 읽고 글로 답하는 것(prep.kind)만
@@ -49,13 +50,19 @@ export function leanTurns(turns) {
 }
 
 const cps = (s) => [...String(s ?? '')];
-// 앞 단계 결과 하나를 끝부분만(넘치면 앞에 생략 표시)
+// 앞 단계 결과 하나를 같은 총 글자 수(max) 안에서 앞 PREV_HEAD 자(max 의 1/5 가 더 작으면 그만큼) + 끝 나머지로(넘치면 가운데 생략 표시).
+// 앞부분에 결론·결정이 있는 답을 덜 잃으려고 끝만 남기지 않는다(외부 검토 지적). 앞부분이 0자가 되는 아주 작은 max 는 옛 형식(앞부분 생략 표시 + 끝), max 가 0 이하면 표시만
 export function prevTail(text, max = LEAN.prevTail) {
   const c = cps(text);
-  return c.length > max ? `${tr('…(앞부분 생략)')}\n${c.slice(-max).join('')}` : String(text ?? '');
+  if (!c.length) return '';
+  if (max <= 0) return tr('…(앞부분 생략)');
+  if (c.length <= max) return String(text);
+  const head = Math.min(PREV_HEAD, Math.floor(max / 5));
+  if (!head) return `${tr('…(앞부분 생략)')}\n${c.slice(-max).join('')}`;
+  return `${c.slice(0, head).join('')}\n${tr('…(가운데 생략)')}\n${c.slice(-(max - head)).join('')}`;
 }
 // 넘겨받은 글이 줄었다는 알림 한 줄(프롬프트에 더하는 글은 이 두 줄뿐이다)
-export const prevNote = () => tr('앞 단계 결과는 바로 앞 단계만 전문이고, 그보다 앞 단계는 끝부분만 실었어. 줄인 결과의 전문은 그 결과 위에 적은 파일에 있고, 그 단계들이 만든 파일은 작업 폴더에서 확인해.');
+export const prevNote = () => tr('앞 단계 결과는 바로 앞 단계만 전문이고, 그보다 앞 단계는 앞뒤 일부만 실었어. 줄인 결과의 전문은 그 결과 위에 적은 파일에 있고, 그 단계들이 만든 파일은 작업 폴더에서 확인해.');
 export const noteNote = () => tr('조사 노트는 질문마다 답의 첫 줄만 실었어. 전문은 아래 파일에서 읽어.');
 
 const SAFE = /^[\w-]{1,80}$/;

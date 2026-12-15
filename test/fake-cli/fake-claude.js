@@ -189,7 +189,19 @@ async function pump() {
   const redTurn = reviewTurn && text.includes('레드팀 검수자');
   // 목표 블록 머리: 사용자가 확인한 목표, 또는 스스로 이어 가기로 확인 없이 시작한 목표(결정 0045)
   const goalHead = text.includes('[확정된 목표와 합격 기준') || text.includes('[스스로 이어 가기로 잡은 목표와 합격 기준');
-  const goalLine = reviewTurn || goalHead ? text.match(/^목표: (.*)$/m)?.[1] || '' : '';
+  // 이어 가는 대화의 프롬프트는 이미 받은 목표 블록을 다시 싣지 않는다(결정 0023 개정). 신호어를 읽을 목표 줄은 그 대화 번호로 기억해 둔다(FAKE_LOG 옆 .goal.log)
+  const goalFile = process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.goal.log` : null;
+  // 카드들이 한꺼번에 도니까 한 줄씩 덧붙여 쓴다(통째로 고쳐 쓰면 동시에 쓴 줄이 사라진다)
+  const goalSaved = () => {
+    const o = {};
+    let raw = '';
+    try { raw = goalFile ? fs.readFileSync(goalFile, 'utf8') : ''; } catch { /* 파일 없음 */ }
+    for (const l of raw.split('\n')) { if (!l) continue; try { const j = JSON.parse(l); o[j.sid] = j.goalLine; } catch { /* 읽다 만 줄만 건너뛴다(뒤 줄은 계속 읽는다) */ } }
+    return o;
+  };
+  let goalLine = reviewTurn || goalHead ? text.match(/^목표: (.*)$/m)?.[1] || '' : '';
+  if (goalFile && !reviewTurn && goalHead && goalLine) fs.appendFileSync(goalFile, JSON.stringify({ sid, goalLine }) + '\n');
+  else if (goalFile && !reviewTurn && !goalHead && resume && (/^\[일 카드 k\d+\]$/m.test(text) || text.includes('를 네가 맡았어'))) goalLine = goalSaved()[resume] || '';
   const reviewChunks = !reviewTurn ? null : (() => {
     const has = (w) => goalLine.includes(w);
     const round = Number(text.match(/\[기준 판정 — (\d+)번째 검수\]/)?.[1] || 1);

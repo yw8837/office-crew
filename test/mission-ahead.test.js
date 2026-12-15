@@ -248,7 +248,8 @@ test('3. PLANCHAIN + 묶인 k2: k1 이 깨끗하게 끝나면 k2 가 도는 동�
   const k3p = cardPrompts(from, 'k3');
   assert.equal(k3p.length, 1);
   const k1Text = S(sid).messages.find((x) => x.id === m.cards[0].msgId).text;
-  const tag = k1Text.match(/CARDANSWER-k1 p\d+/)[0];
+  assert.ok(/CARDANSWER-k1 p\d+/.test(k1Text));
+  const tag = 'k1 꼬리 메모'; // 뒤 카드는 앞 카드의 끝 칸만 받는다(결정 0023 개정)
   assert.ok(k3p[0].includes(tag) && outside(k3p[0], tag, '앞 카드') === 0, 'k1 결과는 앞 카드 표식 안에');
   assert.ok(!k3p[0].includes('CARDANSWER-k2'));
   assert.equal(m.cards[2].msgId, seen.k3.id, '판정은 미리 시작한 그 답으로');

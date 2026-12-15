@@ -16,6 +16,7 @@ import { buildReport } from '../server/report.js';
 import { stageModel, holdKind, goalWait } from '../public/js/stage-model.js';
 import { attentionOf } from '../server/store.js';
 import { PROVIDERS } from '../server/providers/index.js';
+import { defaultSettings } from '../server/seed.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
@@ -192,7 +193,8 @@ test('2. 절약 프로필의 순수 함수: 앞 대화 절반(올림·최소 1),
 test('3. 설정 기본값(limitCap 90, savings normal)과 검사, 에이전트 편집 화면의 "새 대화마다 보내는 고정 글"(서버가 센 글자 수와 스킬 몫)', async () => {
   await app();
   clean();
-  assert.deepEqual([t.app.store.settings.limitCap, t.app.store.settings.savings], [90, 'normal']);
+  assert.deepEqual([defaultSettings().limitCap, defaultSettings().savings], [90, 'lean'], '앱의 기본값(2026-12-14부터 절약)');
+  assert.deepEqual([t.app.store.settings.limitCap, t.app.store.settings.savings], [90, 'normal'], '이 테스트 앱은 helpers 가 보통으로 둔다'); // 옛 동작을 보는 다른 테스트가 그대로 돌게
   const put = async (b) => (await t.api('PUT', '/api/settings', b)).json;
   assert.equal((await put({ limitCap: 150 })).limitCap, 100);
   assert.equal((await put({ limitCap: -3 })).limitCap, 0);

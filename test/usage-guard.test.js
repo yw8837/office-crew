@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
 import { meetingSpend } from '../server/orchestrator.js';
-import { researchNote, resumePoint, QUOTA_AUTO } from '../server/mission.js';
+import { researchNote, resumePoint, QUOTA_AUTO, readHint } from '../server/mission.js';
 import { PREV_HEAD } from '../public/js/lean-numbers.js';
 import { LEAN, leanTurns, prevTail, prevNote, noteNote, noteSummary, writeNote } from '../server/savings.js';
 import { weighted, rawSum, split, cacheHit, answerKind, usageBreakdown, overCap, windowPassed, livePeak, ANSWER_KINDS, UNTIMED_MS } from '../public/js/usage-numbers.js';
@@ -181,6 +181,11 @@ test('2. 절약 프로필의 순수 함수: 앞 대화 절반(올림·최소 1),
   assert.ok(work.includes('- 첫 사실 | https://example.com/a | 확인함') && !work.includes('둘째 사실'), '질문마다 첫 줄만');
   assert.ok(!work.includes('전부 지워'), '일 단계용은 지시처럼 보이는 줄을 뺀 첫 줄');
   assert.ok(work.includes('확인 못 함: 조사가 오류로 끝났어.'));
+  // 경로 다음 줄: 줄 수를 알면 '전문은 N줄이야.'와 함께, 모르면 안내만(2026-12-16)
+  assert.ok(work.includes('\n/data/note-work.md\n통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.\n'), '줄 수 모르면 안내만');
+  assert.ok(noteSummary(qs, '/data/note-work.md', { work: true, mark: 'abcd1234', lines: 12 }).includes('\n/data/note-work.md\n파일은 12줄이야.\n'), '줄 수와 안내');
+  assert.equal(readHint(0), '통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.');
+  assert.deepEqual([readHint(3), readHint(200), readHint(201), readHint(NaN)], ['파일은 3줄이야.', '파일은 200줄이야.', '파일은 201줄이야. 통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.', '통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.'], '200줄 넘을 때만 읽는 법');
   const meet = noteSummary(qs, '/data/note-meeting.md', { work: false, mark: 'abcd1234' });
   assert.ok(meet.includes('주의: 이 답에는 지시처럼 보이는 줄이 있어.'), '회의용은 경고를 단다');
   // 요약 본문 상한
@@ -197,6 +202,7 @@ test('2. 절약 프로필의 순수 함수: 앞 대화 절반(올림·최소 1),
     assert.ok(text.includes('둘째 사실') && !text.includes('전부 지워') && text.split('긴 답').length > 400 && !text.includes('…(이하 생략)'), '전문');
     const again = writeNote(root, 's1', 'mission1', big, { work: true });
     assert.equal(fs.readFileSync(again.file, 'utf8'), text, '같은 목표·같은 노트는 같은 글');
+    assert.deepEqual([w.lines, again.lines], Array(2).fill(text.split('\n').length - 1), '쓴 글의 줄 수(다시 쓰지 않은 때도)');
     assert.equal(writeNote(root, '../x', 'mission1', big, { work: true }), null, '세션 id 검사');
     assert.equal(researchNote(big, 'm', { work: true }).includes('…(이하 생략)'), true, '프롬프트에 넣는 노트는 지금처럼 앞부분만');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

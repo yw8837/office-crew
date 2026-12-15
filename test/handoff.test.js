@@ -94,6 +94,7 @@ test('다른 AI(Claude)에게 맡기면: 맨 처음과 요청과 관련된 앞 �
   assert.ok(p.indexOf('[앞 대화에서 고른 부분]') < p.indexOf('[앞선 대화 전체]') && p.indexOf('[앞선 대화 전체]') < p.indexOf('[이전 대화]'), '고른 부분 → 파일 안내 → 최근 대화 순서');
   const file = path.join(handoffDir(sid), 'cloud', 'conversation.md');
   assert.ok(p.includes(file), '파일 경로를 알려 준다');
+  assert.ok(p.includes(`${file}\n통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.\n`), '경로 다음 줄은 통째로 읽지 말라는 안내(2026-12-16)');
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.includes(DECISION) && text.includes(`## ${PAIRS * 2}. `) && text.includes('답 249번'), '파일에는 메시지 500개가 모두 있다');
   assert.match(text, /## 81\. 사용자[^\n]*\n\n결제 모듈은/);

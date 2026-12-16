@@ -9,7 +9,8 @@ import { guardCheck } from './usage-guard.js'; // 요금 가드(결정 0050)
 import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
 import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
-import { resolveRoute, roleKind, aiKey, baseProvider } from './routing.js';
+import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep } from './routing.js';
+import { levelOf, blameCards, levelTarget } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속(결정 0052)
 import { Cooldown, isQuotaError, isTransientError, isLoginError, nearLimit, avoidUntil, resetTime, resetFromText, limitResetAt, availableCatalog, pickFallback, continuationPrompt, handoffFacts } from './failover.js';
 import { nextMidnight, lowerEffort } from './budget.js';
 import { settleClaude, settleCodex, tokenSum, versionAtLeast } from './usage.js';
@@ -104,7 +105,7 @@ const unmemorable = (m) => !m?.text?.trim() || !!m.nextOf || !!m.autoOf || !!m.h
 const aiOf = (a) => ({ provider: String(a?.provider || ''), model: String(a?.model || ''), effort: String(a?.effort || '') });
 const sameAi = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
 const aiText = (r) => (r.provider === 'auto' ? tr('자동 라우팅') : [PROVIDERS[r.provider]?.label || r.provider, r.model, r.effort].filter(Boolean).join(' · '));
-const WHY = () => ({ auto: tr('자동 라우팅'), 'near-limit': tr('한도 임박'), 'daily-budget': tr('하루 예산 다 씀'), 'daily-pace': tr('하루 예산 속도'), takeover: tr('이어받기'), 'wait-reset': tr('한도 풀림 기다림'), 'account-gone': tr('지운 계정'), raised: tr('윗등급에게 넘김') });
+const WHY = () => ({ auto: tr('자동 라우팅'), 'near-limit': tr('한도 임박'), 'daily-budget': tr('하루 예산 다 씀'), 'daily-pace': tr('하루 예산 속도'), takeover: tr('이어받기'), 'wait-reset': tr('한도 풀림 기다림'), 'account-gone': tr('지운 계정'), raised: tr('윗등급에게 넘김'), 'level-easy': tr('쉬운 카드'), 'level-hard': tr('어려운 카드'), 'level-lift': tr('판정 뒤 한 단계 올림') });
 
 // 회의 단계 설정 정리: 참석자가 둘 이상일 때만 회의다. 바퀴 1~3(기본 2), 진행자는 참석자 중 한 명(기본 첫 번째),
 // 사용량 상한은 토큰(기본 1,000,000, 0 = 없음). 값이 없거나 숫자가 아니면 기본값을 쓴다.
@@ -1170,6 +1171,14 @@ export class Orchestrator {
       const ch = this.#chainLive(s, m);
       const skipped = ch?.status === 'on' && ['done', 'accepted'].includes(end) ? autoSkipped(m, end, droppedCrit(m, ch.removed)) : 0;
       if (skipped) logLine(m, 'auto', tr('사용자가 빼거나 고친 기준과 같은 남은 일 {n}개는 다음 목표로 잡지 않아.', { n: skipped }));
+      // 일 카드 난이도 맞춤(결정 0052)의 요약 한 줄(이것도 끝 줄 앞에). 쉬운 카드를 아래로 시작한 장(켰으면 그랬을 장)도 판정 뒤 올린 장도 없으면 쓰지 않는다
+      // 문구는 카드에 그때 모드로 남긴 표시(easyDown·liftUp)로 고른다(목표 도중에 설정을 바꿨으면 두 줄 다). 올린 장 수는 사다리 칸이 실제로 오른 카드만
+      const lvCount = (k, v) => (m.cards || []).filter((c) => c[k] === v).length;
+      const shadowEasy = lvCount('easyDown', 'shadow');
+      const onEasy = lvCount('easyDown', 'on');
+      const onLift = lvCount('liftUp', 'on');
+      if (shadowEasy) logLine(m, 'level', tr('난이도 맞춤(기록만): 쉬운 카드 {n}장이 켰다면 한 단계 아래로 시작했을 거야.', { n: shadowEasy }));
+      if (onEasy || onLift) logLine(m, 'level', tr('난이도 맞춤: 쉬운 카드 {n}장을 한 단계 아래로 시작, {m}장을 판정 뒤 올렸어.', { n: onEasy, m: onLift }));
       if (end === 'done') {
         m.status = 'done';
         logLine(m, 'done', tr('기준 {n}개 중 {n}개 통과. 목표를 끝냈어.', { n: t.total }));
@@ -1933,6 +1942,7 @@ export class Orchestrator {
         logLine(m, 'return', k ? tr('되돌림 {n}번째: "{label}" 단계가 걸린 기준 {k}개를 고쳐.', { n: m.returns, label: run.stages[i].label, k })
           : fresh ? tr('되돌림 {n}번째: "{label}" 단계가 사용자가 바꾼 기준 {k}개를 채우게 다시 해.', { n: m.returns, label: run.stages[i].label, k: fresh })
             : tr('되돌림 {n}번째: "{label}" 단계를 추가 지시와 함께 다시 해.', { n: m.returns, label: run.stages[i].label }));
+        this.#liftCards(ctx, i, end); // 판정에서 걸린 카드는 다음 차례에 한 단계 올린다(결정 0052)
         // 되돌린 단계 뒤의 남은 단계(남긴 검수 단계 등)는 다시 돌지 않는다: 다음 검수 자료에서 그 단계의 옛 답은 뺀다(#reviewStage)
         const after = run.stages.slice(i + 1, end).map((x) => x.label);
         if (after.length) logLine(m, 'return', tr('뒤의 "{labels}" 단계는 다시 돌지 않아서, 다음 검수에는 그 단계의 옛 답을 넣지 않아.', { labels: after.join('", "') }));
@@ -2645,7 +2655,7 @@ export class Orchestrator {
       return { ...c, ownerId: to };
     }) : [{ id: 'k1', title: tr('목표를 이루는 일'), owner: '', ownerId: fallbackOwner('build', roster, lead), kind: 'build', needs: [], done: tr('확정된 합격 기준을 채운다'), files: [], not: '' }];
     // why: 진행자가 쓴 담당 이유(결정 0036. 담당을 대신 맡긴 카드·카드 하나로 일할 때는 진행자의 이유가 그 담당에 맞지 않아 비운다)
-    m.cards = cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, ...(c.why && !reassigned.some((x) => x.id === c.id) ? { why: c.why } : {}), kind: c.kind, needs: c.needs, done: c.done, files: c.files, not: c.not, status: 'waiting', starts: 0, cap: cardCap(team), msgId: null })); // 사다리 팀은 escalateAfter(결정 0027)
+    m.cards = cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, ...(c.why && !reassigned.some((x) => x.id === c.id) ? { why: c.why } : {}), kind: c.kind, level: c.level || 'normal', needs: c.needs, done: c.done, files: c.files, not: c.not, status: 'waiting', starts: 0, cap: cardCap(team), msgId: null })); // 사다리 팀은 escalateAfter(결정 0027)
     const waves = planWaves(m.cards);
     // 빈 일 단계 자리를 카드 단계들로 바꾼다(되돌릴 곳은 마지막 일 단계)
     const fresh = waveStages(m.cards, waves).map((x) => ({ ...x, status: 'pending' }));
@@ -2658,7 +2668,7 @@ export class Orchestrator {
     const est = planEstimate(m, (id) => !!this.store.get('agents', id));
     const card = {
       id: newId('m'), role: 'proposal', kind: 'plan', status: 'done', text: '', missionId: m.id, leadId: lead, draftMsgId: lastMsg?.id || null, createdAt: Date.now(),
-      cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
+      cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, level: c.level, needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
       waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, sum: est.sum, cards: est.cards, outside: est.outside, used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
       ...(got ? {} : { fallback: true }), ...(reassigned.length ? { reassigned } : {}),
     };
@@ -5683,8 +5693,9 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     };
   }
 
-  // phase: 'review' 면 역할과 상관없이 검수로 대우한다(목표의 기준 판정)
-  async #route(ctx, stageIdx, agent, phase = null) {
+  // phase: 'review' 면 역할과 상관없이 검수로 대우한다(목표의 기준 판정).
+  // card: 이 차례의 일 카드(일 카드 단계의 보통 차례만). 자동 라우팅 에이전트면 카드 난이도로 시작 단계를 고른다(결정 0052)
+  async #route(ctx, stageIdx, agent, phase = null, card = null) {
     if (!agent || !this.providers) return { agent, note: null, error: null };
     const fo = this.store.settings.failover !== false;
     const review = roleKind(agent.role) === 'review' || phase === 'review';
@@ -5730,12 +5741,86 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     try {
       // 쉬는 중·한도 임박 AI는 빼고 고른다(전부 막혔으면 원래 목록으로 시도)
       const cat = await this.providers.catalog();
-      const r = (fo && resolveRoute(agent, { ...availableCatalog(cat, this.#foOpts(budgetOpt)), avoid })) || resolveRoute(agent, { ...cat, avoid });
-      if (!r) return { agent, note: null, error: tr('자동 라우팅: 지금 쓸 수 있는 AI가 없어. 설정 → AI 계정에서 로그인 상태를 확인해줘.') };
-      return { agent: { ...agent, provider: r.provider, model: r.model, effort: r.effort }, why: ['auto'], note: `${tr('자동 라우팅')} → ${r.modelLabel}${r.effort ? ` · ${r.effort}` : ''}`, error: null };
+      const avail = fo ? availableCatalog(cat, this.#foOpts(budgetOpt)) : null;
+      const pick = (a, extra = {}) => (avail && resolveRoute(a, { ...avail, avoid, ...extra })) || resolveRoute(a, { ...cat, avoid, ...extra });
+      const base = pick(agent);
+      if (!base) return { agent, note: null, error: tr('자동 라우팅: 지금 쓸 수 있는 AI가 없어. 설정 → AI 계정에서 로그인 상태를 확인해줘.') };
+      // 난이도 맞춤 계산이 던지면 원래 배정 그대로(기록만에서 실행이 실패하지 않게)
+      let lv = null;
+      if (!review && !phase) { try { lv = this.#levelRoute(agent, card, pick, base); } catch { lv = null; } }
+      const r = lv?.use || base;
+      return { agent: { ...agent, provider: r.provider, model: r.model, effort: r.effort }, why: ['auto', ...(lv?.why || [])], note: `${tr('자동 라우팅')} → ${r.modelLabel}${r.effort ? ` · ${r.effort}` : ''}${lv?.note ? ` ${lv.note}` : ''}`, error: null, ...(lv ? { level: lv.level } : {}) };
     } catch (e) {
       return { agent, note: null, error: tr('자동 라우팅 실패: {msg}', { msg: e.message }) };
     }
+  }
+
+  // 판정 뒤 올리기(결정 0052): 되돌림으로 다시 돌 물결 i(와 같이 다시 도는 미룬 단계)의 카드 중 담당이 자동 라우팅 에이전트인 카드만 본다(없으면 아무 줄도 없다).
+  // 걸린 기준(불합격)의 글·근거로 그 카드 탓인지 정하고(blameCards: 카드 id 낱말·맡을 파일 경로), 탓인 카드의 lift 를 하나 올린다(같은 되돌림에서 두 번은 안 오른다: liftAt).
+  // 실제로 사다리 칸이 오른 카드만 liftUp(그때 모드)으로 표시해 끝 요약에서 센다(맨 위 단계 카드는 lift 만 오르고 칸은 그대로).
+  // 설정이 off 면 아무것도 안 한다. shadow 도 lift 는 올린다(켰으면 무엇을 골랐을지가 맞게 나오게. 실제 배정은 #levelRoute 가 바꾸지 않는다). 진행 기록 문구는 shadow 면 "켰다면"으로.
+  // 불합격 기준이 없으면(전부 확인 못 함 등) 아무 카드도 안 올리고 줄도 남기지 않는다.
+  // 진행 기록의 "(from → to)"는 사다리의 이름상 칸이다(빈 칸 건너뛰기로 실제 고른 칸·모델은 다를 수 있고, 그건 다음 차례의 배정 기록 route.level 에 남는다)
+  #liftCards(ctx, i, end) {
+    const { run } = ctx;
+    const m = ctx.mission;
+    const mode = LEVEL_MODES.includes(this.store.settings.levelRoute) ? this.store.settings.levelRoute : 'shadow';
+    if (!m || mode === 'off') return;
+    const ids = [];
+    for (let j = i; j < end && (j === i || run.stages[j]?.raised); j++) if (run.stages[j]?.mission === 'cards') ids.push(...(run.stages[j].cardIds || []));
+    const wave = (m.cards || []).filter((c) => ids.includes(c.id));
+    const agentOf = (c) => this.store.get('agents', c.ownerId);
+    const autos = wave.filter((c) => agentOf(c)?.routing === 'auto');
+    const failed = (m.criteria || []).filter((c) => c.status === 'fail');
+    if (!autos.length || !failed.length) return;
+    // 같은 마지막 파일 이름을 다른 카드도 맡았는지는 물결 카드 전부로 본다
+    const blamed = blameCards(wave, failed.map((c) => `${c.text || ''}\n${c.evidence || ''}`).join('\n')).filter((c) => autos.includes(c));
+    if (!blamed.length) { logLine(m, 'return', tr('걸린 기준의 근거에서 어느 카드 탓인지 못 찾아서 단계는 그대로 다시 해')); return; }
+    const pname = (p) => ({ economy: tr('경제'), balanced: tr('균형'), best: tr('최고') })[p] || p;
+    const stepName = (st) => (st.effortUp ? tr('{profile}·노력 한 단계 위', { profile: pname(st.profile) }) : pname(st.profile));
+    for (const c of blamed) {
+      if (c.liftAt === m.returns) continue;
+      const a = agentOf(c);
+      const profile = PROFILES.includes(a.routingProfile) ? a.routingProfile : 'balanced';
+      const lv = levelOf(c);
+      const from = levelStep(profile, lv.level, c.lift || 0);
+      c.lift = (Number(c.lift) || 0) + 1;
+      c.liftAt = m.returns;
+      if (from.top) { logLine(m, 'return', tr('{id}: 이미 맨 위 단계라 같은 단계로 다시 해', { id: c.id })); continue; }
+      c.liftUp = mode;
+      const words = { id: c.id, from: stepName(from), to: stepName(levelStep(profile, lv.level, c.lift)) };
+      logLine(m, 'return', mode === 'shadow' ? tr('{id}: 기록만: 켰다면 다음엔 한 단계 올렸을 거야({from} → {to})', words)
+        : tr('{id}: 판정에서 이 카드 탓으로 떨어져 다음엔 한 단계 올려({from} → {to})', words));
+    }
+  }
+
+  // 일 카드 난이도 맞춤(결정 0052): 자동 라우팅 에이전트의 일 카드 차례(검수·기준 판정·회의·조사·한 번 실행은 부르는 쪽이 뺀다).
+  // 설정 levelRoute 가 off 거나 카드가 없으면 null. 카드 난이도(levelOf)와 판정 뒤 올린 횟수(lift)로 사다리 칸(levelStep)을 고르고 그 칸의 프로필·노력으로 다시 고른다.
+  // lift 로 오른 칸이 바로 앞 칸과 같은 모델·노력이면 한 칸 더(끝이면 그대로). on 이면 그 결과로 돌고, shadow 면 원래대로 돌고 무엇을 골랐을지(would)만 남긴다.
+  // → { use?: 실제로 쓸 고른 값(on 이고 원래와 다를 때), why: 이유 코드(on 이고 원래와 다를 때만), note: 알림 뒤 괄호, level: 배정 기록에 싣는 값 }
+  #levelRoute(agent, card, pick, base) {
+    const mode = LEVEL_MODES.includes(this.store.settings.levelRoute) ? this.store.settings.levelRoute : 'shadow';
+    if (!card || mode === 'off') return null;
+    const profile = PROFILES.includes(agent.routingProfile) ? agent.routingProfile : 'balanced';
+    const lv = levelOf(card);
+    const lift = Math.max(0, Math.floor(Number(card.lift) || 0));
+    const at = (st) => pick({ ...agent, routingProfile: st.profile }, { effortUp: st.effortUp });
+    const same = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model && a.effort === b.effort;
+    let step = levelStep(profile, lv.level, lift);
+    let got = at(step);
+    if (lift > 0 && !step.top && same(got, at(levelStep(profile, lv.level, lift - 1)))) {
+      step = levelStep(profile, lv.level, lift + 1);
+      got = at(step) || got;
+    }
+    const level = { mode, asked: lv.asked, level: lv.level, why: lv.why, lift, profile: step.profile, effortUp: step.effortUp };
+    const moved = !!got && !same(got, base);
+    // 끝날 때 요약(쉬운 카드를 한 단계 아래로 시작한 장 수)에 세려고 카드에 그때 모드를 표시한다(켰으면 그렇게 했을 shadow 도. 요약은 이 값으로 문구를 고른다)
+    if (moved && lv.level === 'easy' && !lift) card.easyDown = mode;
+    if (mode === 'shadow') return { level: got ? { ...level, would: { model: got.model, modelLabel: got.modelLabel, effort: got.effort } } : level, why: [], note: '' };
+    if (!moved) return { level, why: [], note: '' };
+    const why = [...(lv.level === 'easy' ? ['level-easy'] : []), ...(lv.level === 'hard' ? ['level-hard'] : []), ...(lift > 0 ? ['level-lift'] : [])];
+    const note = lift > 0 ? tr('(판정에서 이 카드 탓으로 떨어져 한 단계 올림)') : lv.level === 'easy' ? tr('(쉬운 카드라 한 단계 아래로 시작)') : lv.level === 'hard' ? tr('(어려운 카드라 노력을 한 단계 올림)') : '';
+    return { use: got, why, note, level };
   }
 
   // 직접 정한 AI의 한도가 곧 풀리면 그 시각(ms), 아니면 0. 설정이 꺼져 있거나, 예약 실행이거나, 하루 몫도 다 썼거나,
@@ -5825,8 +5910,12 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const gone = !!base && /^codex-[a-z0-9]+$/.test(base.provider || '') && !PROVIDERS[base.provider];
     if (gone) base = { ...base, provider: 'codex' };
     // 다시 만드는 기준 판정(결정 0039, given.routed)은 앞 실행의 라우팅 결과를 그대로 쓴다(한도를 다시 기다리지 않고 배정 기록·기다린 알림도 그대로). 에이전트 설정은 새로 고친 base 에 고른 AI 만 얹는다
+    // 일 카드 난이도 맞춤(결정 0052): 이 차례의 일 카드(아래 myCard 와 같은 식. 한 번 실행에는 없다)를 라우팅에 넘긴다
+    const levelSt = run.stages[si()];
+    // 윗등급에게 넘긴 카드(결정 0027)는 대상이 아니다(levelTarget: 넘겨받은 사람의 등급 그대로 돌게)
+    const levelCard = !once && levelSt?.mission === 'cards' && ctx.mission?.cards ? levelTarget(ctx.mission.cards.find((c) => (levelSt.cardIds || []).includes(c.id) && c.ownerId === String(agentId))) : null;
     const routed = given?.routed ? { ...given.routed, agent: base && given.routed.agent ? { ...base, provider: given.routed.agent.provider, model: given.routed.agent.model, effort: given.routed.agent.effort } : base }
-      : await this.#route(ctx, stageIdx, base, once?.phase || null);
+      : await this.#route(ctx, stageIdx, base, once?.phase || null, levelCard);
     // 라우팅(모델 목록 읽기·한도가 풀리길 기다리기)을 기다리는 사이에 중지됐으면 시작하지 않는다. 회의 끝내기·건너뛰기로 기다림이 끝났으면 이 차례를 건너뛴다
     if (ctx.stopped || routed.cut) {
       ctx.skipped.delete(agentId);
@@ -5846,7 +5935,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const cc = !once ? this.#convCard(ctx, si(), agentId) : null;
     const conv = cc ? (raised || cc.conv?.agentId !== String(agentId) ? (cc.conv = { agentId: String(agentId) }) : cc.conv) : null;
     // 배정 기록(결정 0022): 에이전트 설정이 요청한 AI(자동 라우팅이면 auto), 실제로 돈 AI, 코드가 한 일의 이유 코드. 이어받으면 고친다(돌지 못한 답에는 없다)
-    const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])] } : null;
+    const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])], ...(routed.level ? { level: routed.level } : {}) } : null;
     // 웹 브라우저 쓰기(결정 0029): 이번 실행에 내장 커넥터를 붙이는가. 이어받는 AI 가 못 받으면 prepare 가 그 AI 에는 붙이지 않는다
     const browse = !!agent && !!prov && browserUse({ agent, prov, settings: this.store.settings, once, override: !!s.agentOverride });
     // 브라우저 방식(결정 0034): 진짜 브라우저(앱 전용 프로필)·빈 브라우저·Aside. 여기서는 미리 보기만 한다(답의 browserMode 와 첫 준비).

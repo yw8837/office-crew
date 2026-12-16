@@ -121,6 +121,7 @@ export function RoutingPage() {
     </div>
 
     <${FailoverCard} />
+    <${LevelRouteCard} />
     <${LimitCapCard} />
     <${TransientCard} />
     <${BudgetCard} />
@@ -302,6 +303,18 @@ function BudgetCard() {
     ${on && spent.length > 0 && html`<div class="row wrap" style="gap:6px;width:100%">
       ${spent.map(([id, n]) => html`<span class=${`chip${n >= pct ? ' warn' : ''}`}>${PROVIDER_SHORT[id] || id} · ${t('오늘 {n}% / {pct}%', { n, pct })}</span>`)}
     </div>`}
+  </div>`;
+}
+
+// 일 카드 난이도 맞춤(결정 0052): 끄기 / 기록만(기본) / 켜기. 자동 라우팅 에이전트의 일 카드에만
+function LevelRouteCard() {
+  const mode = ['off', 'shadow', 'on'].includes(state.settings.levelRoute) ? state.settings.levelRoute : 'shadow';
+  const save = (v) => put('/api/settings', { levelRoute: v }).catch((e) => toast(e.message, 'error'));
+  return html`<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:240px"><b>🎚 ${t('일 카드 난이도 맞춤')}</b>
+      <div class="hint" id="level-route-hint">${t('쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.')}</div></div>
+    <select class="select sm" value=${mode} aria-label=${t('일 카드 난이도 맞춤')} aria-describedby="level-route-hint" onChange=${(e) => save(e.target.value)}>
+      <option value="off">${t('끄기')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
   </div>`;
 }
 

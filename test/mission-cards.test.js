@@ -139,6 +139,10 @@ test('1. 순수 함수: 계획 다듬기·읽기, 담당 대조, 못 쓰는 팀,
     ['k3', '글 하나', '', 'write', [], [], ''],
   ], '두 번째(제목 없음)는 빠지고, k2 의 needs 에서 빠진 카드(2)·자기(3)·뒤·없는 번호는 버린다');
   assert.equal(cleanPlan({ cards: Array.from({ length: 9 }, (_, k) => ({ title: `c${k}` })) }).length, CARD_COUNT);
+  // 난이도(결정 0052): 소문자로 읽어 세 값 중 하나, 아니면 normal(없을 때도). 계획 블록 예시와 프롬프트 칸 설명에도 있다
+  assert.deepEqual(cleanPlan({ cards: [{ title: 'a', level: ' EASY ' }, { title: 'b', level: 'hard' }, { title: 'c', level: 'trivial' }, { title: 'd' }] }).map((c) => c.level), ['easy', 'hard', 'normal', 'normal']);
+  assert.ok(planBlock().includes('"level":"easy|normal|hard"') && planBlock().includes('"level":"normal"'));
+  assert.ok(planPrompt({ roster: [{ name: '가', role: '빌드' }] }).includes('- level: easy(파일 한두 개를 고치는 작은 일·완료 기준이 분명함)·normal(보통)·hard(여러 파일·설계 판단·까다로운 버그) 중 하나. 모르겠으면 normal.'));
   assert.equal(cleanPlan({ cards: [{ title: '가'.repeat(300) }] })[0].title.length, TITLE_MAX);
   // 읽기: 맨 끝 블록만
   const blk = (o) => `계획이야.\n\n\`\`\`oc-cards\n${typeof o === 'string' ? o : JSON.stringify(o)}\n\`\`\``;

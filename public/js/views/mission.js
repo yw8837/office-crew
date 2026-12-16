@@ -13,6 +13,7 @@ import { forkDigest } from '../fork-hash.js'; // 두 갈래 카드의 본 것 �
 import { cardWarn, rolePreset, presetName, roleKind } from '../role-presets.js'; // 역할 틀(결정 0043): 카드 배정이 틀·권한과 어긋나면 경고만
 import { agentLayer } from '../layers.js'; // 층 표(결정 0046)
 import { showHidden } from '../hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(서버 outsideLine 과 같은 함수, 결정 0038)
+import { levelOf } from '../card-level.js'; // 일 카드 난이도(서버 라우팅과 같은 규칙, 결정 0052)
 
 const CRIT_COUNT = 7; // 서버와 같은 상한(server/mission.js)
 const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
@@ -254,6 +255,16 @@ const workWhy = (why) => ({
 // 카드 상태 칩: [글, 칩 모양]. 기다리는 카드는 하는 중으로 세지 않는다
 export const cardChip = (status) => ({ waiting: [t('기다림'), ''], running: [t('하는 중'), ' accent'], done: [t('끝'), ' ok'], blocked: [t('막힘'), ' err'], skipped: [t('건너뜀'), ' warn'], hole: [t('구멍'), ' warn'] }[status] || [status, '']);
 const KIND = () => ({ research: t('조사'), write: t('글'), build: t('만들기'), check: t('확인') });
+// 일 카드 난이도 이름표(결정 0052): 진행자가 쉬움이라 했는데 코드가 보통으로 적용했으면 "쉬움 → 보통"과 까닭 툴팁. 난이도 칸이 없는 옛 계획 카드는 이름표 없음
+const LEVEL = () => ({ easy: t('쉬움'), normal: t('보통'), hard: t('어려움') });
+const LEVEL_WHY = () => ({ files: t('파일이 0개거나 3개 이상'), done: t('완료 기준이 없어'), needs: t('앞 카드가 둘 이상'), kind: t('확인 카드라'), sensitive: t('민감한 곳이라') });
+function LevelChip({ c }) {
+  if (!c?.level) return null;
+  const lv = levelOf(c);
+  const L = LEVEL();
+  const tip = lv.why ? t('쉬운 카드로 보지 않은 까닭: {why}', { why: LEVEL_WHY()[lv.why] || lv.why }) : t('난이도: {level}', { level: L[lv.level] });
+  return html` <span class="chip" title=${tip}>${lv.asked !== lv.level ? `${L[lv.asked]} → ${L[lv.level]}` : L[lv.level]}</span>`;
+}
 // 윗등급에게 넘긴 카드(결정 0027): "↑ 앞 담당 → 새 담당"(여러 번 넘겼으면 차례대로)
 const raisedChain = (c) => (c?.raised?.length ? `↑ ${[c.raised[0].from, ...c.raised.map((r) => r.to)].map((id) => agentById(id)?.name || id).join(' → ')}` : '');
 // 진행자에게 질문 중인 카드(결정 0031). 질문 글은 카드 담당이 쓴 것이라 툴팁에 글로만. 물은 횟수는 끝난 뒤에도 작게
@@ -516,7 +527,7 @@ export function PlanCard({ m }) {
       const [label, cls] = now ? cardChip(now.status) : ['', ''];
       const own = now && !now.raised?.length ? { id: now.ownerId, why: now.planOwner ? t('사용자가 바꿈') : now.why } : { id: c.ownerId, why: c.why }; // 사용자가 바꾼 담당(결정 0047)
       return html`<li>
-        <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span>${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
+        <div><b>${c.id}</b> · ${c.title} <span class="muted">— ${KIND()[c.kind] || c.kind}</span><${LevelChip} c=${c} />${now && html` <span class=${`chip${cls}`}>${label}</span>`}<${RaisedChip} c=${now} /><${LeadChip} c=${now} /></div>
         <div class="small">${now?.outside ? t('담당: 바깥 {name} · 원래 담당 {from}', { name: now.outside.name, from: agentById(now.outside.from)?.name || c.owner || '?' }) : ownerLine(t, agentById(own.id)?.name || c.owner, own.why)}</div>
         <${FitWarn} c=${c} now=${now} />
         <${OutsideInfo} s=${s} c=${now} />

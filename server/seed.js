@@ -27,6 +27,7 @@ export function defaultSettings() {
     acpAgents: [],              // ACP 표준 에이전트 [{id, name, command, args[], env{}}] (설정에서 프리셋 추가)
     failover: true,             // 사용량 한도에 걸리면 여유 있는 다른 AI가 이어받기
     failoverThreshold: 95,      // 한도 사용률이 이 % 이상이면 실행 전에 미리 피함
+    levelRoute: 'shadow',       // 일 카드 난이도 맞춤 off|shadow(기록만)|on: 자동 라우팅 에이전트의 쉬운 카드는 한 단계 아래로 시작, 판정에서 걸리면 한 단계 위로(결정 0052)
     waitForResetMin: 0,         // 직접 정한 AI의 한도가 이 분 안에 풀리면 다른 AI로 넘기지 않고 기다린다(0이면 끔, 최대 30)
     limitCap: 90,               // 구독 한도 % 상한: 목표가 새 일을 시작하기 전에 그 일을 돌 AI의 한도 창이 이 % 이상이면 묻는다(0이면 끔. 결정 0026)
     savings: 'normal',          // 넘겨주는 글의 양: normal(지금대로) | lean(절약: 앞 대화 절반·조사 노트는 파일과 요약·앞 단계 결과는 바로 앞만 전문. 결정 0026)

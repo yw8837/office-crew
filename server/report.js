@@ -188,7 +188,8 @@ export function exportRun({ s, m, nameOf = (id) => id, body = false, secrets = [
     research: m.research ? { questions: (m.research.questions || []).map((q) => ({ id: q.id, text: q.text, status: q.status, agent: who(q.agentId) })), ...(m.research.fallback ? { fallback: true } : {}) } : null,
     cards: (m.cards || []).map((c) => ({
       // why: 계획에서 진행자가 쓴 담당 이유(없으면 칸 없음, 결정 0036). left: 꼬리의 "남은 것"(꼬리처럼 body 일 때만)
-      id: c.id, title: c.title, owner: who(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, needs: [...(c.needs || [])], files: [...(c.files || [])], done: c.done || '', not: c.not || '',
+      // level: 진행자가 본 난이도, lift: 판정 뒤 올린 횟수(결정 0052. 없는 옛 카드는 칸 없음)
+      id: c.id, title: c.title, owner: who(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, ...(c.level ? { level: c.level } : {}), ...(c.lift ? { lift: c.lift } : {}), needs: [...(c.needs || [])], files: [...(c.files || [])], done: c.done || '', not: c.not || '',
       status: c.status, ...(c.by ? { by: c.by } : {}), ...(c.reason ? { reason: c.reason } : {}), starts: c.starts || 0, cap: c.cap || 0,
       ...(c.raised?.length ? { raised: c.raised.map((r) => ({ from: who(r.from), to: who(r.to), at: r.at, why: r.why, ...(r.later ? { later: true } : {}) })) } : {}),
       // 꼬리와 남은 것은 끝난 카드 것만(끝나지 않은 카드에 앞 회차의 꼬리가 남은 옛 기록도 내보내지 않는다)

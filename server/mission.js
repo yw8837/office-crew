@@ -19,8 +19,8 @@ import { redact, FAIL_LINE_MAX } from './memory.js'; // 반복 실패 줄의 비
 import { BROWSER_KEY } from './browser.js'; // 브라우저 MCP 도구 이름의 앞머리(결정 0029)
 import { quote, jsonLine, cutSafe, dropCutTail } from './quote.js'; // 바깥 카드의 과제 본문·보고 한 줄(방과 같은 함수, 결정 0038)
 import { showHidden } from '../public/js/hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(화면과 같은 함수, 결정 0038)
-import { CARD_LEVELS, levelOf } from '../public/js/card-level.js'; // 일 카드 난이도(화면 계획 카드와 같은 규칙, 결정 0052)
-export { CARD_LEVELS, levelOf };
+import { CARD_LEVELS, levelOf, levelTally, tallyOnce, BIG_LINES, BIG_BYTES } from '../public/js/card-level.js'; // 일 카드 난이도(화면 계획 카드와 같은 규칙, 결정 0052)
+export { CARD_LEVELS, levelOf, levelTally, tallyOnce, BIG_LINES, BIG_BYTES };
 
 // 판정 뒤 올리기(결정 0052)의 카드 귀속: 걸린 기준의 글·근거(failText)에서 그 카드 탓인 카드를 고른다(cards: 다시 돌 물결의 카드 전부).
 // - 카드 id 가 낱말로 나오면(k1 은 k10 에 걸리지 않는다)

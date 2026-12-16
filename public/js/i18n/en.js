@@ -4225,4 +4225,10 @@ export default {
   "쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.": "Easy cards start one step cheaper, and if the review fails because of a card, it runs a step higher. Record only changes nothing and just notes what it would have picked. Applies only to auto-routing agents.",
   "기록만": "Record only",
   "{id}: 기록만: 켰다면 다음엔 한 단계 올렸을 거야({from} → {to})": "{id}: record only: if it were on, the next run would be a step higher ({from} → {to})",
+  "큰 파일이라": "a big file",
+  "기록만으로 본 카드 {n}장: 쉬움 인정 {easy}장(진행자 쉬움 {asked}장), 아래로 시작했을 {lower}장, 판정에서 탓으로 잡힌 카드 {blamed}장(그중 쉬운 카드 {blamedEasy}장), 올렸을 {raised}장 · {since}부터": "Record only saw {n} cards: {easy} accepted as easy (lead said easy for {asked}), {lower} would have started lower, {blamed} blamed by a review ({blamedEasy} of them easy), {raised} would have been raised · since {since}",
+  "켜고 돈 카드 {n}장: 쉬움 인정 {easy}장(진행자 쉬움 {asked}장), 아래로 시작 {lower}장, 판정에서 탓으로 잡힌 카드 {blamed}장(그중 쉬운 카드 {blamedEasy}장), 판정 뒤 올림 {raised}장 · {since}부터": "Ran {n} cards with it on: {easy} accepted as easy (lead said easy for {asked}), {lower} started lower, {blamed} blamed by a review ({blamedEasy} of them easy), {raised} raised after review · since {since}",
+  "{why} {n}장": "{why}: {n}",
+  "쉬움을 깎은 까닭: {list}": "Why easy was lowered: {list}",
+  "기록만에서는 쉬운 카드를 실제로 싼 설정으로 돌리지 않아서, 싼 설정에서 통과할지는 이 숫자로 알 수 없어.": "Record only doesn't actually run easy cards on the cheaper setting, so these numbers can't tell whether they would pass there.",
 };

@@ -2,6 +2,12 @@
 // 서버(server/mission.js 가 다시 내보낸다. 자동 라우팅의 시작 단계)와 화면(계획 카드의 난이도 이름표)이 같은 규칙을 쓴다. DOM 도 번역도 없다
 
 export const CARD_LEVELS = ['easy', 'normal', 'hard'];
+// 큰 파일 기준(결정 0052): 쉬운 카드가 맡은 파일 중 하나라도 이만큼이면 쉬운 카드로 보지 않는다(c.big). 근거가 약한 초기값이라 기록만 통계를 보고 고친다.
+// 서버가 계획을 저장할 때 한 번만 잰다(server/files.js 의 fileSize). 이 모듈은 파일을 읽지 않고 c.big 만 본다
+export const BIG_LINES = 500;
+export const BIG_BYTES = 40 * 1024;
+// 쉬운 카드로 보지 않은 까닭 코드(levelOf 가 보는 순서 그대로)
+export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big'];
 
 // 쉬운 카드로 보지 않는 민감한 곳(제목·끝 기준·건드리면 안 되는 것·맡을 파일을 합친 글에서 대소문자 무시로 찾는다)
 // lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다),
@@ -10,7 +16,7 @@ const SENSITIVE = /auth(?!or(?:s|ed|ing)?\b)|login|password|secret|token|credent
 
 // card → { asked: 진행자가 적은 난이도(없거나 이상하면 normal), level: 적용 난이도, why: 낮춰 적용한 까닭 코드(없으면 '') }.
 // easy 는 아래를 모두 채울 때만 인정하고, 하나라도 어기면 normal 로 낮춘다(처음 어긴 까닭 하나):
-// files 1~2개('files') · done 이 있음('done') · needs 1개 이하('needs') · 확인 카드가 아님('kind') · 민감한 곳이 아님('sensitive'). hard·normal 은 그대로
+// files 1~2개('files') · done 이 있음('done') · needs 1개 이하('needs') · 확인 카드가 아님('kind') · 민감한 곳이 아님('sensitive') · 맡은 파일이 크지 않음('big': 서버가 잰 c.big). hard·normal 은 그대로
 export function levelOf(card) {
   const c = card && typeof card === 'object' ? card : {};
   const raw = String(c.level ?? '').trim().toLowerCase();
@@ -23,6 +29,35 @@ export function levelOf(card) {
     : !String(c.done ?? '').trim() ? 'done'
       : needs.length > 1 ? 'needs'
         : c.kind === 'check' ? 'kind'
-          : SENSITIVE.test(text) ? 'sensitive' : '';
+          : SENSITIVE.test(text) ? 'sensitive'
+            : c.big ? 'big' : '';
   return why ? { asked, level: 'normal', why } : { asked, level: 'easy', why: '' };
+}
+
+// 난이도 맞춤 통계(결정 0052): 목표 하나의 카드 중 그 모드(shadow·on)로 #levelRoute 를 거친 카드(c.lvSeen === mode)만 센 숫자. 카드 제목·경로는 넣지 않는다.
+// seen 대상 장 수 · askedEasy 진행자가 easy 로 적은 장 · easy 코드가 easy 로 인정한 장 · down 깎은 까닭별 장 ·
+// lower 한 단계 아래로 시작한(기록만이면 시작했을) 장 · blamed 판정에서 걸린 장(lift>0) · blamedEasy 그중 쉬운 카드 · raised 사다리 칸이 실제로 오른(기록만이면 올랐을) 장
+export function levelTally(cards, mode) {
+  const out = { seen: 0, askedEasy: 0, easy: 0, down: Object.fromEntries(LEVEL_WHYS.map((k) => [k, 0])), lower: 0, blamed: 0, blamedEasy: 0, raised: 0 };
+  for (const c of Array.isArray(cards) ? cards : []) {
+    if (!c || c.lvSeen !== mode) continue;
+    const lv = levelOf(c);
+    out.seen++;
+    if (lv.asked === 'easy') out.askedEasy++;
+    if (lv.level === 'easy') out.easy++;
+    if (lv.why in out.down) out.down[lv.why]++;
+    if (c.easyDown === mode) out.lower++;
+    if (Number(c.lift) > 0) { out.blamed++; if (lv.level === 'easy') out.blamedEasy++; }
+    if (c.liftUp === mode) out.raised++;
+  }
+  return out;
+}
+
+// 목표가 끝날 때 한 번만 센다: 이미 셌으면(m.lvTallied) null, 아니면 표시를 세우고 { shadow?, on? }(대상 카드가 있는 모드만)
+export function tallyOnce(m) {
+  if (!m || m.lvTallied) return null;
+  m.lvTallied = true;
+  const out = {};
+  for (const mode of ['shadow', 'on']) { const t = levelTally(m.cards, mode); if (t.seen) out[mode] = t; }
+  return out;
 }

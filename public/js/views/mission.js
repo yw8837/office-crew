@@ -257,7 +257,7 @@ export const cardChip = (status) => ({ waiting: [t('기다림'), ''], running: [
 const KIND = () => ({ research: t('조사'), write: t('글'), build: t('만들기'), check: t('확인') });
 // 일 카드 난이도 이름표(결정 0052): 진행자가 쉬움이라 했는데 코드가 보통으로 적용했으면 "쉬움 → 보통"과 까닭 툴팁. 난이도 칸이 없는 옛 계획 카드는 이름표 없음
 const LEVEL = () => ({ easy: t('쉬움'), normal: t('보통'), hard: t('어려움') });
-const LEVEL_WHY = () => ({ files: t('파일이 0개거나 3개 이상'), done: t('완료 기준이 없어'), needs: t('앞 카드가 둘 이상'), kind: t('확인 카드라'), sensitive: t('민감한 곳이라') });
+const LEVEL_WHY = () => ({ files: t('파일이 0개거나 3개 이상'), done: t('완료 기준이 없어'), needs: t('앞 카드가 둘 이상'), kind: t('확인 카드라'), sensitive: t('민감한 곳이라'), big: t('큰 파일이라') });
 function LevelChip({ c }) {
   if (!c?.level) return null;
   const lv = levelOf(c);

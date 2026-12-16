@@ -10,7 +10,9 @@ import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
 import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
 import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep } from './routing.js';
-import { levelOf, blameCards, levelTarget } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속(결정 0052)
+import { levelOf, blameCards, levelTarget, tallyOnce, BIG_LINES, BIG_BYTES } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속·통계(결정 0052)
+import { fileSize, realRoot, guardOf as fileGuard } from './files.js'; // 쉬운 카드가 맡은 파일의 크기(결정 0052)
+import { unsafeWorkdir } from './config.js';
 import { Cooldown, isQuotaError, isTransientError, isLoginError, nearLimit, avoidUntil, resetTime, resetFromText, limitResetAt, availableCatalog, pickFallback, continuationPrompt, handoffFacts } from './failover.js';
 import { nextMidnight, lowerEffort } from './budget.js';
 import { settleClaude, settleCodex, tokenSum, versionAtLeast } from './usage.js';
@@ -1179,6 +1181,9 @@ export class Orchestrator {
       const onLift = lvCount('liftUp', 'on');
       if (shadowEasy) logLine(m, 'level', tr('난이도 맞춤(기록만): 쉬운 카드 {n}장이 켰다면 한 단계 아래로 시작했을 거야.', { n: shadowEasy }));
       if (onEasy || onLift) logLine(m, 'level', tr('난이도 맞춤: 쉬운 카드 {n}장을 한 단계 아래로 시작, {m}장을 판정 뒤 올렸어.', { n: onEasy, m: onLift }));
+      // 난이도 맞춤 통계(결정 0052): 모드별 센 숫자만 사용량 기록에 더한다(어림 토큰·비용은 넣지 않는다). 목표마다 한 번(m.lvTallied: 이어 하기·다시 불러오기에도 두 번 안 센다)
+      const lvTally = tallyOnce(m);
+      if (lvTally) for (const [mode, tl] of Object.entries(lvTally)) this.usage?.levelAdd(mode, tl);
       if (end === 'done') {
         m.status = 'done';
         logLine(m, 'done', tr('기준 {n}개 중 {n}개 통과. 목표를 끝냈어.', { n: t.total }));
@@ -2656,6 +2661,7 @@ export class Orchestrator {
     }) : [{ id: 'k1', title: tr('목표를 이루는 일'), owner: '', ownerId: fallbackOwner('build', roster, lead), kind: 'build', needs: [], done: tr('확정된 합격 기준을 채운다'), files: [], not: '' }];
     // why: 진행자가 쓴 담당 이유(결정 0036. 담당을 대신 맡긴 카드·카드 하나로 일할 때는 진행자의 이유가 그 담당에 맞지 않아 비운다)
     m.cards = cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, ...(c.why && !reassigned.some((x) => x.id === c.id) ? { why: c.why } : {}), kind: c.kind, level: c.level || 'normal', needs: c.needs, done: c.done, files: c.files, not: c.not, status: 'waiting', starts: 0, cap: cardCap(team), msgId: null })); // 사다리 팀은 escalateAfter(결정 0027)
+    try { this.#markBig(s, m); } catch { /* 크기 신호를 못 재도 계획은 그대로(결정 0052) */ }
     const waves = planWaves(m.cards);
     // 빈 일 단계 자리를 카드 단계들로 바꾼다(되돌릴 곳은 마지막 일 단계)
     const fresh = waveStages(m.cards, waves).map((x) => ({ ...x, status: 'pending' }));
@@ -2668,7 +2674,7 @@ export class Orchestrator {
     const est = planEstimate(m, (id) => !!this.store.get('agents', id));
     const card = {
       id: newId('m'), role: 'proposal', kind: 'plan', status: 'done', text: '', missionId: m.id, leadId: lead, draftMsgId: lastMsg?.id || null, createdAt: Date.now(),
-      cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, level: c.level, needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
+      cards: m.cards.map((c) => ({ id: c.id, title: c.title, ownerId: c.ownerId, owner: name(c.ownerId), ...(c.why ? { why: c.why } : {}), kind: c.kind, level: c.level, ...(c.big ? { big: true } : {}), needs: c.needs, done: c.done, files: c.files, not: c.not, solo: soloCard(c) })),
       waves, wavesText: wavesLine(waves), estimate: { min: est.min, max: est.max, returns: est.returns, sum: est.sum, cards: est.cards, outside: est.outside, used: m.calls?.used ?? 0, cap: m.calls?.cap ?? 0 },
       ...(got ? {} : { fallback: true }), ...(reassigned.length ? { reassigned } : {}),
     };
@@ -5755,6 +5761,27 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     }
   }
 
+  // 큰 파일 신호(결정 0052): 계획을 저장할 때 한 번만, 설정이 끄기가 아니고 코드가 쉬운 카드로 인정한 카드만 맡은 파일을 잰다.
+  // 하나라도 BIG_BYTES 이상이거나 BIG_LINES 줄 이상이면 c.big(쉬운 카드로 보지 않는다). 모르면(새 파일·밖·폴더·오류) 신호 없음.
+  // 작업 폴더가 맡기기 위험한 폴더(홈·드라이브 맨 위·앱 데이터)면 재지 않는다. 앞 카드가 나중에 키운 파일은 보지 못한다
+  #markBig(s, m) {
+    const mode = LEVEL_MODES.includes(this.store.settings.levelRoute) ? this.store.settings.levelRoute : 'shadow';
+    if (mode === 'off') return;
+    const easy = (m.cards || []).filter((c) => levelOf(c).level === 'easy');
+    if (!easy.length) return;
+    const appHome = this.dirs?.home || '';
+    let root = null;
+    try { root = realRoot(m.cwd || this.cwdOf(s)); } catch { root = null; }
+    if (!root || unsafeWorkdir(root, appHome)) return;
+    const guard = fileGuard({ appHome });
+    for (const c of easy) {
+      for (const f of c.files || []) {
+        const z = fileSize(root, String(f ?? ''), { guard });
+        if (z && (z.size >= BIG_BYTES || (z.lines ?? 0) >= BIG_LINES)) { c.big = true; break; }
+      }
+    }
+  }
+
   // 판정 뒤 올리기(결정 0052): 되돌림으로 다시 돌 물결 i(와 같이 다시 도는 미룬 단계)의 카드 중 담당이 자동 라우팅 에이전트인 카드만 본다(없으면 아무 줄도 없다).
   // 걸린 기준(불합격)의 글·근거로 그 카드 탓인지 정하고(blameCards: 카드 id 낱말·맡을 파일 경로), 탓인 카드의 lift 를 하나 올린다(같은 되돌림에서 두 번은 안 오른다: liftAt).
   // 실제로 사다리 칸이 오른 카드만 liftUp(그때 모드)으로 표시해 끝 요약에서 센다(맨 위 단계 카드는 lift 만 오르고 칸은 그대로).
@@ -5801,6 +5828,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
   #levelRoute(agent, card, pick, base) {
     const mode = LEVEL_MODES.includes(this.store.settings.levelRoute) ? this.store.settings.levelRoute : 'shadow';
     if (!card || mode === 'off') return null;
+    card.lvSeen = mode; // 난이도 맞춤 통계(levelTally)의 대상 카드 표시(그때 모드)
     const profile = PROFILES.includes(agent.routingProfile) ? agent.routingProfile : 'balanced';
     const lv = levelOf(card);
     const lift = Math.max(0, Math.floor(Number(card.lift) || 0));

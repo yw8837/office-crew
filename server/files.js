@@ -8,6 +8,7 @@ import path from 'node:path';
 import { tr } from './i18n.js';
 import { unsafeWorkdir } from './config.js';
 import { isSecretFile, SECRET_DIR, cliHomes } from './secret-name.js';
+import { BIG_BYTES } from '../public/js/card-level.js'; // 큰 파일 기준(결정 0052)
 
 export { isSecretFile };
 export const TEXT_MAX = 256 * 1024; // 글 미리보기는 앞 256KB 만
@@ -80,7 +81,8 @@ const secretPath = (parts, reals, guard) => {
 function openIn(rootReal, rel) {
   const { real, parts } = resolveIn(rootReal, rel);
   let fd;
-  try { fd = fs.openSync(real, 'r'); } catch { throw fail(403, tr('그 파일을 읽을 수 없어.')); }
+  // O_NONBLOCK: 그 사이 FIFO 로 바뀌어도 여는 데서 멈추지 않는다(리눅스·맥. 윈도우엔 없어 0). 보통 파일 읽기엔 영향 없고, 아래 fstat 이 보통 파일인지 본다
+  try { fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); } catch { throw fail(403, tr('그 파일을 읽을 수 없어.')); }
   try {
     const st = fs.fstatSync(fd, { bigint: true });
     const again = realOr(path.join(rootReal, ...parts));
@@ -175,6 +177,31 @@ export function preview(rootReal, rel, { guard = guardOf() } = {}) {
     if (truncated) text = text.replace(/�+$/, ''); // 자른 자리에서 깨진 글자
     return { ...base, kind: MARKDOWN.has(ext) && size <= MD_MAX ? 'markdown' : 'text', text, ...(truncated ? { truncated: true } : {}) };
   } finally { fs.closeSync(fd); }
+}
+
+// 파일 크기 신호(결정 0052, 일 카드 난이도): 작업 폴더 안 파일 하나의 { size, lines } 또는 모르면 null(없음·밖·폴더·링크가 밖·오류).
+// 내용은 보여 주지 않고 줄 수만 센다. 먼저 stat 으로 보통 파일인지 본 뒤에만 연다(FIFO·장치 파일을 열다 서버가 멈추지 않게).
+// 막은 곳(앱 데이터·CLI 설정 폴더) 안이면 재지도 않고 null. readMax 바이트 이상이거나 비밀로 보이는 파일(preview 와 같은 규칙)은 열지 않고 stat 크기만
+export function fileSize(rootReal, rel, { guard = guardOf(), readMax = BIG_BYTES } = {}) {
+  try {
+    const { real, parts } = resolveIn(rootReal, rel);
+    if (guard.blocked(real)) return null;
+    const st0 = fs.statSync(real);
+    if (!st0.isFile()) return null;
+    if (st0.size >= readMax || secretPath(parts, [real], guard)) return { size: Number(st0.size) };
+    const { fd, st, real: r1, again } = openIn(rootReal, rel);
+    try {
+      if (!st.isFile() || guard.blocked(r1) || guard.blocked(again)) return null;
+      const size = Number(st.size);
+      if (size >= readMax || secretPath(parts, [r1, again], guard)) return { size };
+      const buf = Buffer.alloc(size);
+      const got = size ? fs.readSync(fd, buf, 0, size, 0) : 0;
+      let lines = 0;
+      for (let i = 0; i < got; i++) if (buf[i] === 10) lines++;
+      if (got && buf[got - 1] !== 10) lines++; // 끝에 줄바꿈이 없는 마지막 줄
+      return { size, lines };
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
 }
 
 // 그림 파일: { fd, size, mime }(연 fd 를 넘긴다. 받는 쪽이 닫는다). 그림 확장자·비밀 아님·IMAGE_MAX 이하만

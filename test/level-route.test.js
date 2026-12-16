@@ -3,7 +3,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bindLang } from '../server/i18n.js';
-import { levelOf, CARD_LEVELS, blameCards, levelTarget } from '../server/mission.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { levelOf, CARD_LEVELS, blameCards, levelTarget, levelTally, tallyOnce, BIG_LINES, BIG_BYTES } from '../server/mission.js';
+import { fileSize, realRoot } from '../server/files.js';
 import { levelStep, raiseEffort, resolveRoute, LEVEL_MODES, PROFILES } from '../server/routing.js';
 import { routeTip } from '../public/js/chat-tools.js';
 import { startTestApp } from './helpers.js';
@@ -102,6 +106,72 @@ test('4-1. blameCards: 카드 id 낱말(k1 은 k10 아님), 확장자 있는 파
   assert.equal(levelTarget(null), null);
 });
 
+test('4-2. levelOf 큰 파일(c.big): 다른 까닭을 다 채운 쉬운 카드만 big, 앞 까닭이 먼저. 보통·어려움은 그대로. 기준값은 500줄·40KB', () => {
+  assert.equal(BIG_LINES, 500);
+  assert.equal(BIG_BYTES, 40 * 1024);
+  const ok = { level: 'easy', title: '버튼 글자 고치기', kind: 'build', files: ['src/button.js'], needs: [], done: '버튼 글자가 바뀐다', not: '' };
+  assert.deepEqual(levelOf({ ...ok, big: true }), { asked: 'easy', level: 'normal', why: 'big' });
+  assert.equal(levelOf({ ...ok, big: true, files: [] }).why, 'files', '앞 까닭이 먼저');
+  assert.equal(levelOf({ ...ok, big: true, files: ['src/secret.js'] }).why, 'sensitive');
+  assert.deepEqual(levelOf({ ...ok, level: 'normal', big: true }), { asked: 'normal', level: 'normal', why: '' });
+  assert.equal(levelOf({ ...ok, big: false }).level, 'easy');
+});
+
+test('4-3. fileSize: 줄 수, 40KB 이상은 읽지 않고 크기만, 비밀 파일은 크기만, 없는 파일·..·절대 경로·폴더·밖을 가리키는 링크는 null', (tc) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-size-'));
+  try {
+    const dir = path.join(base, 'work');
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'long.js'), 'x\n'.repeat(600));
+    fs.writeFileSync(path.join(dir, 'src', 'tail.js'), 'a\nb'); // 끝 줄바꿈 없음
+    fs.writeFileSync(path.join(dir, 'src', 'empty.js'), '');
+    fs.writeFileSync(path.join(dir, 'big.json'), 'y'.repeat(BIG_BYTES + 10));
+    fs.writeFileSync(path.join(dir, '.env'), 'K=1\n');
+    const out = path.join(base, 'out');
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'far.js'), 'z\n'.repeat(700));
+    const root = realRoot(dir);
+    assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: 600 });
+    assert.deepEqual(fileSize(root, 'src\\tail.js'), { size: 3, lines: 2 }, '역슬래시 경로도');
+    assert.deepEqual(fileSize(root, 'src/empty.js'), { size: 0, lines: 0 });
+    assert.deepEqual(fileSize(root, 'big.json'), { size: BIG_BYTES + 10 }, '읽지 않고 크기만');
+    assert.deepEqual(fileSize(root, '.env'), { size: 4 }, '비밀 파일은 읽지 않는다');
+    assert.equal(fileSize(root, 'src/none.js'), null);
+    assert.equal(fileSize(root, '../out/far.js'), null);
+    assert.equal(fileSize(root, path.join(out, 'far.js')), null, '절대 경로');
+    assert.equal(fileSize(root, 'src'), null, '폴더');
+    assert.equal(fileSize(root, ''), null);
+    assert.equal(fileSize(root, 'src/long.js', { guard: { blocked: () => true } }), null, '막은 곳(앱 데이터·CLI 폴더) 안이면 재지 않는다');
+    assert.equal(fileSize(root, '.env', { guard: { blocked: () => true } }), null, '막은 곳의 비밀 파일도 크기조차 안 준다');
+    let linked = 0;
+    try { fs.symlinkSync(path.join(out, 'far.js'), path.join(dir, 'far.js'), 'file'); linked++; assert.equal(fileSize(root, 'far.js'), null, '밖을 가리키는 파일 링크'); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
+    try { fs.symlinkSync(out, path.join(dir, 'jx'), 'junction'); linked++; assert.equal(fileSize(root, 'jx/far.js'), null, '밖을 가리키는 폴더 링크(정션)'); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
+    if (!linked) tc.diagnostic('링크를 만들 수 없어 밖 링크 검사는 건너뜀');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('4-4. levelTally·tallyOnce: 그 모드로 거친 카드만 센다(깎은 까닭별·아래로 시작·걸림·올림). 목표마다 한 번만, 대상이 없는 모드는 빠진다', () => {
+  const ok = { level: 'easy', title: '버튼', kind: 'build', files: ['src/b.js'], needs: [], done: '된다', not: '' };
+  const cards = [
+    { ...ok, id: 'k1', lvSeen: 'shadow', easyDown: 'shadow' },
+    { ...ok, id: 'k2', lvSeen: 'shadow', big: true, lift: 1, liftUp: 'shadow' },
+    { ...ok, id: 'k3', lvSeen: 'shadow', files: [] },
+    { ...ok, id: 'k4', lvSeen: 'shadow', level: 'hard', lift: 2 },
+    { ...ok, id: 'k5', lvSeen: 'shadow', lift: 1 },
+    { ...ok, id: 'k6' }, // 자동 라우팅을 안 거친 카드
+    { ...ok, id: 'k7', lvSeen: 'on', easyDown: 'on', lift: 1, liftUp: 'on' },
+  ];
+  assert.deepEqual(levelTally(cards, 'shadow'), { seen: 5, askedEasy: 4, easy: 2, down: { files: 1, done: 0, needs: 0, kind: 0, sensitive: 0, big: 1 }, lower: 1, blamed: 3, blamedEasy: 1, raised: 1 });
+  assert.deepEqual(levelTally(cards, 'on'), { seen: 1, askedEasy: 1, easy: 1, down: { files: 0, done: 0, needs: 0, kind: 0, sensitive: 0, big: 0 }, lower: 1, blamed: 1, blamedEasy: 1, raised: 1 });
+  assert.equal(levelTally(null, 'shadow').seen, 0);
+  const m = { cards };
+  assert.deepEqual(Object.keys(tallyOnce(m)), ['shadow', 'on']);
+  assert.equal(m.lvTallied, true);
+  assert.equal(tallyOnce(m), null, '두 번은 안 센다');
+  assert.deepEqual(tallyOnce({ cards: [{ ...ok, id: 'k1' }] }), {}, '대상 카드가 없으면 빈 묶음');
+  assert.equal(JSON.stringify(levelTally(cards, 'shadow')).includes('버튼'), false, '제목·경로는 넣지 않는다');
+});
+
 // ── 앱 수준(가짜 CLI) ──
 let t = null;
 before(async () => {
@@ -142,9 +212,10 @@ async function team3(tag) {
   const tm = await mkTeam(`${tag}팀`, [{ label: '조사', agentIds: [r.id] }, { label: '빌드', agentIds: [b1.id, b2.id] }, { label: '검수', agentIds: [v.id] }]);
   return { r, b1, b2, v, tm };
 }
-// 요청 → 목표 카드 → 확인(일 카드로, 조사·회의 없이). signal: 목표 문장을 신호어가 든 것으로 고친다
-async function goal(teamId, signal) {
+// 요청 → 목표 카드 → 확인(일 카드로, 조사·회의 없이). signal: 목표 문장을 신호어가 든 것으로 고친다. seed(작업 폴더): 계획 전에 작업 폴더에 파일을 둔다
+async function goal(teamId, signal, seed = null) {
   const s = (await t.api('POST', '/api/sessions', { teamId })).json;
+  if (seed) seed(t.app.orch.cwdOf(S(s.id)));
   assert.equal((await t.api('PATCH', `/api/sessions/${s.id}`, { goalMode: true })).status, 200);
   await t.api('POST', `/api/sessions/${s.id}/messages`, { text: '정리해 줘' });
   await t.waitFor(() => S(s.id).mission?.status === 'draft' && idle(s.id), 20000, '목표 카드');
@@ -161,6 +232,8 @@ const routeNote = (msg) => msg.blocks.find((x) => x.kind === 'notice' && x.text.
 test('5. 기록만(기본): 실제 배정·알림은 끄기와 같고 route.level.would 만 남는다. 끄기는 route.level 도 요약도 없다. 고정 에이전트 카드는 route.level 없음', async () => {
   assert.equal(t.app.store.settings.levelRoute, 'shadow', '기본값은 기록만');
   const { tm } = await team('난도기록');
+  const stats = () => structuredClone(t.app.store.usage.levelStats || {});
+  const before = stats();
   // 같은 팀을 끄기로 먼저 한 번
   t.app.store.settings.levelRoute = 'off';
   let off;
@@ -171,6 +244,8 @@ test('5. 기록만(기본): 실제 배정·알림은 끄기와 같고 route.leve
     assert.equal(off.route.level, undefined, '끄기는 난도 기록 없음');
     assert.deepEqual(off.route.why, ['auto']);
     assert.ok(!S(sid0).mission.log.some((x) => x.kind === 'level'), '끄기는 요약 없음');
+    assert.deepEqual(stats(), before, '끄기는 통계를 늘리지 않는다');
+    assert.equal(S(sid0).mission.lvTallied, true);
   } finally { t.app.store.settings.levelRoute = 'shadow'; }
   const sid = await goal(tm.id, 'PLANLEVEL');
   await done(sid);
@@ -188,7 +263,59 @@ test('5. 기록만(기본): 실제 배정·알림은 끄기와 같고 route.leve
   assert.deepEqual(k2.route.ran, off.route.ran, '실제로 돈 AI 는 끄기와 같다');
   assert.ok(routeNote(off) && routeNote(k2) === routeNote(off), `알림도 끄기와 같다: ${routeNote(k2)} / ${routeNote(off)}`);
   assert.equal(cardMsgs(s, 'k1')[0].route.level, undefined, '고정 에이전트 카드는 난이도 기록 없음');
-  assert.ok(s.mission.log.some((x) => x.kind === 'level' && x.text === '난이도 맞춤(기록만): 쉬운 카드 1장이 켰다면 한 단계 아래로 시작했을 거야.'), JSON.stringify(s.mission.log.map((x) => x.text)));
+  const end = s.mission.log.find((x) => x.kind === 'level');
+  assert.equal(end?.text, '난이도 맞춤(기록만): 쉬운 카드 1장이 켰다면 한 단계 아래로 시작했을 거야.', JSON.stringify(s.mission.log.map((x) => x.text)));
+  // 통계(결정 0052): 목표 끝 줄과 같은 수가 기록만 몫에 더해진다(고정 에이전트 카드 k1 은 대상 아님)
+  const now = stats();
+  const d = (k) => (now.shadow?.[k] || 0) - (before.shadow?.[k] || 0);
+  assert.equal(d('lower'), Number(/(\d+)장/.exec(end.text)[1]), '끝 줄의 장 수와 같다');
+  assert.deepEqual([d('goals'), d('seen'), d('askedEasy'), d('easy'), d('blamed'), d('raised')], [1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(now.on, before.on, '켜기 몫은 그대로');
+  assert.match(now.shadow.since, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(s.mission.lvTallied, true);
+  assert.equal(tallyOnce(s.mission), null, '이미 센 목표는 다시 세지 않는다');
+  const snap = (await t.api('GET', '/api/usage')).json;
+  assert.deepEqual(snap.levelStats.shadow, now.shadow, '사용량 스냅숏에도 실린다');
+  assert.ok(!JSON.stringify(now).includes('src/'), '경로는 저장하지 않는다');
+});
+
+test('5-1. 큰 파일: 작업 폴더의 600줄 파일을 맡는 쉬운 카드는 계획 카드·진행 카드에 big, 배정 기록 why 는 big 이고 보통으로 돈다. 끄기면 재지 않는다', async () => {
+  const { tm } = await team('난도큰파일');
+  const put600 = (cwd) => { fs.mkdirSync(path.join(cwd, 'src'), { recursive: true }); fs.writeFileSync(path.join(cwd, 'src', 'app.js'), 'line\n'.repeat(600)); };
+  const bigOf = (mode) => Number(t.app.store.usage.levelStats?.[mode]?.down?.big) || 0;
+  const big0 = bigOf('shadow');
+  const sid = await goal(tm.id, 'PLANLEVEL', put600);
+  await done(sid);
+  const s = S(sid);
+  assert.equal(bigOf('shadow'), big0 + 1, '기록만 통계에 큰 파일로 깎인 카드가 1장 더해진다');
+  const plan = s.messages.findLast((m) => m.role === 'proposal' && m.kind === 'plan');
+  const pk2 = plan.cards.find((c) => c.id === 'k2');
+  assert.deepEqual([pk2.files, pk2.level, pk2.big], [['src/app.js'], 'easy', true], JSON.stringify(pk2));
+  assert.equal(plan.cards.find((c) => c.id === 'k1').big, undefined, '쉬운 카드가 아니면 재지 않는다');
+  assert.equal(s.mission.cards.find((c) => c.id === 'k2').big, true);
+  const lv = cardMsgs(s, 'k2')[0].route.level;
+  assert.deepEqual([lv.asked, lv.level, lv.why, lv.profile], ['easy', 'normal', 'big', 'balanced'], JSON.stringify(lv));
+  assert.ok(!s.mission.log.some((x) => x.kind === 'level'), '아래로 시작한 카드가 없으면 요약 없음');
+  // 끄기: 같은 파일이 있어도 재지 않는다
+  t.app.store.settings.levelRoute = 'off';
+  try {
+    const sid2 = await goal(tm.id, 'PLANLEVEL', put600);
+    await done(sid2);
+    assert.equal(S(sid2).mission.cards.find((c) => c.id === 'k2').big, undefined);
+  } finally { t.app.store.settings.levelRoute = 'shadow'; }
+  // 켜기: 큰 파일 카드는 실제로도 아래로 내려가지 않는다(why 에 level-easy 없음), 켜기 통계에 big 이 더해진다
+  t.app.store.settings.levelRoute = 'on';
+  try {
+    const on0 = bigOf('on');
+    const sid3 = await goal(tm.id, 'PLANLEVEL', put600);
+    await done(sid3);
+    const s3 = S(sid3);
+    assert.equal(s3.mission.cards.find((c) => c.id === 'k2').big, true);
+    const r3 = cardMsgs(s3, 'k2')[0].route;
+    assert.ok(!r3.why.includes('level-easy'), JSON.stringify(r3.why));
+    assert.deepEqual([r3.level.mode, r3.level.level, r3.level.why], ['on', 'normal', 'big'], JSON.stringify(r3.level));
+    assert.equal(bigOf('on'), on0 + 1, '켜기 통계에 큰 파일로 깎인 카드가 1장 더해진다');
+  } finally { t.app.store.settings.levelRoute = 'shadow'; }
 });
 
 test('6. 켜기: 자동 라우팅 에이전트의 쉬운 카드가 한 단계 아래 프로필로 돌고 why 에 level-easy, 알림에 까닭', async () => {

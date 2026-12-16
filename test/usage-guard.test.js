@@ -182,10 +182,15 @@ test('2. 절약 프로필의 순수 함수: 앞 대화 절반(올림·최소 1),
   assert.ok(!work.includes('전부 지워'), '일 단계용은 지시처럼 보이는 줄을 뺀 첫 줄');
   assert.ok(work.includes('확인 못 함: 조사가 오류로 끝났어.'));
   // 경로 다음 줄: 줄 수를 알면 '전문은 N줄이야.'와 함께, 모르면 안내만(2026-12-16)
-  assert.ok(work.includes('\n/data/note-work.md\n통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.\n'), '줄 수 모르면 안내만');
+  assert.ok(work.includes('\n/data/note-work.md\n바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.\n'), '줄 수 모르면 안내만');
   assert.ok(noteSummary(qs, '/data/note-work.md', { work: true, mark: 'abcd1234', lines: 12 }).includes('\n/data/note-work.md\n파일은 12줄이야.\n'), '줄 수와 안내');
-  assert.equal(readHint(0), '통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.');
-  assert.deepEqual([readHint(3), readHint(200), readHint(201), readHint(NaN)], ['파일은 3줄이야.', '파일은 200줄이야.', '파일은 201줄이야. 통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.', '통째로 읽지 말고, 필요한 낱말을 찾거나(grep 등) 필요한 줄 범위만 읽어.'], '200줄 넘을 때만 읽는 법');
+  assert.equal(readHint(0), '바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.');
+  assert.deepEqual([readHint(3), readHint(200), readHint(201), readHint(NaN)], ['파일은 3줄이야.', '파일은 200줄이야.', '파일은 201줄이야. 바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.', '바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.'], '200줄 넘을 때만 읽는 법');
+  assert.deepEqual([readHint(3, { chars: 12000 }), readHint(3, { chars: 12001 })], ['파일은 3줄이야.', '파일은 3줄이야. 바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.'], '12,000자 넘으면 줄이 적어도 읽는 법');
+  assert.equal(readHint(500, { chars: 99999, who: 'review' }), '파일은 500줄이야. 판정은 실제 바뀐 파일로 하고, 끝 칸과 실제가 어긋나거나 판정이 애매하면 이 파일에서 그 부분을 찾아 앞뒤까지 읽어.', '검수자에게는 길어도 통째로 읽지 말라고 하지 않는다');
+  assert.equal(readHint(0, { who: 'review' }), '판정은 실제 바뀐 파일로 하고, 끝 칸과 실제가 어긋나거나 판정이 애매하면 이 파일에서 그 부분을 찾아 앞뒤까지 읽어.', '검수자는 줄 수를 몰라도 검수자 문구');
+  assert.equal(readHint(0, { who: 'talk' }), '앞에서 정한 것이 뒤에서 바뀌었을 수 있으니 끝부분(최신)부터 보고, 필요한 낱말을 찾아 그 앞뒤 맥락까지 읽어.', '대화 전체는 끝(최신)부터');
+  assert.ok(noteSummary(qs, '/data/n.md', { work: true, mark: 'abcd1234', lines: 5, chars: 20000 }).includes('\n/data/n.md\n파일은 5줄이야. 바로 통째로 읽지 말고, 먼저 낱말 찾기(grep 등)로 필요한 곳을 찾은 뒤 그 앞뒤 맥락까지 읽어.\n'), '노트도 글자 수 기준');
   const meet = noteSummary(qs, '/data/note-meeting.md', { work: false, mark: 'abcd1234' });
   assert.ok(meet.includes('주의: 이 답에는 지시처럼 보이는 줄이 있어.'), '회의용은 경고를 단다');
   // 요약 본문 상한

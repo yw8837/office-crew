@@ -129,11 +129,11 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      post('/api/agents/fixed-text', { id: a.id, name: a.name, role: a.role, systemPrompt: a.systemPrompt, skills: a.skills, provider: a.provider, permission: a.permission, model: a.model, skillsInline: a.skillsInline === true })
+      post('/api/agents/fixed-text', { id: a.id, name: a.name, role: a.role, systemPrompt: a.systemPrompt, skills: a.skills, skillPins: a.skillPins || [], provider: a.provider, permission: a.permission, model: a.model, skillsInline: a.skillsInline === true })
         .then((r) => { if (live) setFixed(r); }).catch(() => {});
     }, 400); // 지시를 치는 동안 매 글자마다 묻지 않게
     return () => { live = false; clearTimeout(timer); };
-  }, [a.name, a.role, a.systemPrompt, a.provider, a.permission, a.model, a.skillsInline, skillKey]);
+  }, [a.name, a.role, a.systemPrompt, a.provider, a.permission, a.model, a.skillsInline, skillKey, (a.skillPins || []).join(',')]);
   const num = (n) => Number(n || 0).toLocaleString(locale());
 
   // 역할 노트에서 저장 안 한 것(RoleNotes 가 알려 준다): 고쳐 둔 하는 일 목록, 더하기 칸·고치던 항목의 글
@@ -279,9 +279,10 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
           ${isNew && !touched && auto.length > 0 && html`<div class="hint">${['plan', 'default'].includes(a.permission) ? t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해서, 권한이 "읽기 전용"이나 "기본"이면 쓰지 못해.', { n: auto.length }) : t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해.', { n: auto.length })}</div>`}
           ${fixed && html`<div class="hint fixed-text" title=${(fixed.skillList || []).map((x) => `${x.name}: ${num(x.chars)}`).join(' · ')}>${t('새 대화마다 보내는 고정 글: {n}자(그중 스킬 {s}자: 본문을 싣는 스킬은 본문, 경로로 주는 스킬은 이름·설명·경로 목록). 이름·역할·지시·역할 노트·스킬을 센 글자 수이지 토큰이 아니야.', { n: num(fixed.chars), s: num(fixed.skills) })}</div>`}
           ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
-          ${a.skills.length > 6 /* server/skill-pick.js 의 SKILL_TOP(결정 0054) */ && html`<div class="field" style="margin-top:8px"><label>${t('늘 싣기')}</label>
+          ${fixed?.pick && html`<div class="hint">${t('경로로 주는 스킬이 {n}개라 시스템 지시에는 목록 파일 한 줄만 들어가. 새 대화의 앞머리에는 이번 일 후보(핀 {p}개 + 낱말이 겹치는 스킬 최대 4개)가 최대 {h}자 더 들어가고, 앞머리는 캐시가 안 돼.', { n: fixed.pick.count, p: fixed.pick.pins, h: num(fixed.pick.headMax) })}</div>`}
+          ${fixed?.pick /* 서버가 경로로 주는 스킬 수로 정한다(server/skill-pick.js 의 SKILL_TOP, 결정 0054) */ && html`<div class="field" style="margin-top:8px"><label>${t('늘 싣기')}</label>
             <div class="pick" role="group" aria-label=${t('늘 싣기')}>${a.skills.map((id) => { const on = (a.skillPins || []).includes(id); return html`<button type="button" class=${`chip${on ? ' on' : ''}`} aria-pressed=${on ? 'true' : 'false'} onClick=${() => set('skillPins', on ? (a.skillPins || []).filter((x) => x !== id) : [...(a.skillPins || []), id])}>📌 ${state.skills.find((k) => k.id === id)?.name || id}</button>`; })}</div>
-            <div class="hint">${t('스킬이 6개를 넘으면 일마다 요청·카드와 낱말이 겹치는 스킬 4개만 프롬프트 앞머리에 싣고, 나머지는 목록 파일 경로로 줘(겹치는 게 없으면 전부). 여기서 고른 스킬은 늘 실어.')}</div></div>`}
+            <div class="hint">${t('경로로 주는 스킬이 6개를 넘으면 일마다 요청·카드와 낱말이 겹치는 스킬 4개만 프롬프트 앞머리에 싣고, 나머지는 목록 파일 경로로 줘(겹치는 게 없으면 목록 파일 줄만). 여기서 고른 스킬은 늘 실어.')}</div></div>`}
         </div>
         ${prov?.caps?.connectors && html`<div class="field"><label>${t('커넥터 (MCP 서버)')}</label>
           <div class="pick" role="group" aria-label=${t('커넥터 (MCP 서버)')}>${state.connectors.map((c) => html`<button type="button" class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} aria-pressed=${a.connectors.includes(c.id) ? 'true' : 'false'} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}><span aria-hidden="true">🔌</span> ${c.name}</button>`)}</div>

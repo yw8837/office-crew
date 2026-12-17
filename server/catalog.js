@@ -150,27 +150,30 @@ export class Catalog {
     return out;
   }
 
-  // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim): Claude 스킬 폴더(~/.claude/skills)에 있는 스킬마다 이 에이전트에 붙였으면 "on", 아니면 "name-only".
-  // 붙였는지는 이름으로 본다(다른 폴더의 같은 이름 스킬을 붙였어도 on). 키는 SKILL.md 머리말의 name(없으면 폴더 이름). 이미 훑은 목록을 읽기만 한다
+  // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim): Claude 스킬 폴더(~/.claude/skills)에 있는 스킬 가운데 이 에이전트에 안 붙인 것만 "name-only".
+  // 붙인 스킬은 키를 쓰지 않는다(사용자가 자기 설정에서 off 로 해 둔 값을 덮지 않게). 붙였는지는 이름으로 본다(다른 폴더의 같은 이름 스킬을 붙였어도 안 줄인다).
+  // 키는 SKILL.md 머리말의 name(없으면 폴더 이름). 이미 훑은 목록을 읽기만 한다
   claudeSkillOverrides(attached = []) {
     const all = this.extSkills || this.scanExternalSkills();
     const mine = new Set(attached.map((id) => all.find((s) => s.id === id)?.name || this.store.get('skills', id)?.name).filter(Boolean));
     const out = {};
-    for (const s of all) if (s.source === 'claude' && s.name) out[s.name] = mine.has(s.name) ? 'on' : 'name-only';
+    for (const s of all) if (s.source === 'claude' && s.name && !mine.has(s.name)) out[s.name] = 'name-only';
     return out;
   }
 
+  // 한글 설명(descKo)도 skills() 와 같은 기준으로 붙인다: 붙은 스킬이 많을 때 후보 점수(결정 0054)가 한국어 요청과 영어 설명을 잇게
   skillContent(id) {
+    const withKo = (s) => { const k = !hasHangul(s.description) && this.#koMap()[descKey(s.description)]; return k ? { ...s, descKo: k } : s; };
     if (id.startsWith('ext:')) {
       const s = (this.extSkills || this.scanExternalSkills()).find((x) => x.id === id);
       if (!s) return null;
-      try { return { ...s, content: parseFrontmatter(fs.readFileSync(s.path, 'utf8')).body }; } catch { return null; }
+      try { return withKo({ ...s, content: parseFrontmatter(fs.readFileSync(s.path, 'utf8')).body }); } catch { return null; }
     }
     const s = this.store.get('skills', id);
     if (!s) return null;
     let content = '';
     try { content = fs.readFileSync(path.join(this.dirs.skills, id, 'SKILL.md'), 'utf8'); } catch { /* 비었음 */ }
-    return { ...s, content: parseFrontmatter(content).body };
+    return withKo({ ...s, content: parseFrontmatter(content).body });
   }
 
   // 스킬의 SKILL.md 절대 경로(없으면 null). 폴더를 CLI 에 열어 줄 수 있는 것만: 스킬 폴더(…/skills/<이름>) 안의 파일이고 실제 파일일 때(로그인 파일이 있는 CLI 설정 폴더 자체는 열지 않는다)

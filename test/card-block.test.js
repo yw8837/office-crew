@@ -18,12 +18,17 @@ const app = async () => (t ||= await startTestApp());
 // CLI 를 띄우는 그 순간의 프롬프트·시스템 지시·이어 가는 대화 번호
 const runs = [];
 const keep = {};
+// moveTo(opts): 고른 호출의 답을 다른 대화 번호로 끝난 것처럼 바꾼다(이어 갔는데 대화 번호가 바뀐 경우, 결정 0054)
+let moveTo = null;
 for (const id of ['claude']) {
   const p = PROVIDERS[id];
   keep[id] = p.run;
   p.run = (opts, emit) => {
-    runs.push({ resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])], extra: [...(opts.extraDirs || [])] });
-    return keep[id].call(p, opts, emit);
+    runs.push({ provider: opts.agent?.provider, resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])], extra: [...(opts.extraDirs || [])] });
+    const h = keep[id].call(p, opts, emit);
+    const to = moveTo?.(opts);
+    if (to) h.done = h.done.then((r) => (r && !r.error ? { ...r, providerSessionId: to } : r));
+    return h;
   };
 }
 after(async () => {
@@ -306,4 +311,43 @@ test('6. 이어 가는 카드 대화는 막힘 규칙·배운 것 규칙의 고�
   assert.ok(a1.resumeId === conv && full(a1), 'BLOCKS_AGAIN 번째에는 규칙을 모두');
   const [a3] = again.card('k3');
   assert.ok(a3.resumeId && !a3.prompt.includes(blockedRule()) && a3.prompt.includes(RULES), '그다음 이어 가는 호출은 다시 알림만');
+});
+
+test('7. 이어 갔는데 다른 대화 번호로 끝났고 그 호출이 규칙·블록을 뺀 것이면, 새 대화는 아무것도 못 받은 것으로 적어 다음 호출이 모두 받는다(결정 0054)', async () => {
+  await app();
+  const { tm } = await team();
+  const RULES = '[규칙은 이 대화에서 앞에 받은 그대로야: ';
+  const full = (x) => x.prompt.includes(blockedRule()) && x.prompt.includes(learnedRuleBody()) && !x.prompt.includes(RULES);
+  const fixOf = (x) => x.card('k3').filter((y) => y.resumeId && y.prompt.includes('[지난 검수에서 걸린 것'));
+  let moved = null;
+  // k3 의 첫 호출(k2 의 대화를 이어 가며 규칙·블록을 뺀 것)만 새 번호로 끝난 것처럼
+  moveTo = (opts) => (!moved && opts.resumeId && /^\[일 카드 k3\]$/m.test(opts.prompt) && !opts.prompt.includes('[지난 검수에서 걸린 것') ? (moved = `claude-sess-moved-${Date.now()}`) : null);
+  try {
+    const g = await goal(tm, `${CHAIN} REVIEWFAIL`);
+    const [k3] = g.card('k3');
+    assert.ok(moved && k3.resumeId && !k3.prompt.includes(blockedRule()) && k3.prompt.includes(RULES), 'k3 첫 호출은 줄인 프롬프트');
+    const [f1] = fixOf(g);
+    assert.ok(f1 && f1.resumeId === moved, `고치기 호출은 바뀐 번호를 이어 간다: ${f1?.resumeId}`);
+    assert.ok(full(f1), '바뀐 대화는 규칙을 못 받았으니 모두 다시 받는다');
+  } finally { moveTo = null; }
+});
+
+test('8. 규칙 한 번만 보내기는 압축 신호가 있는 Claude 에만: 압축을 알 수 없는 AI 는 이어 가는 대화에도 규칙을 모두 받는다(결정 0054)', async () => {
+  await app();
+  // Codex 로 도는 빌드 담당. 실행은 가짜 Claude CLI 가 대신한다(가짜 Codex 는 일 카드 흐름이 없다). 앱은 그 에이전트를 Codex 로 본다
+  const codex = PROVIDERS.codex;
+  const keepCodex = codex.run;
+  codex.run = (opts, emit) => PROVIDERS.claude.run(opts, emit);
+  try {
+    const n = ++seq;
+    const r = await mk(`블록조사${n}`, '조사');
+    const b = await mk(`블록빌드${n}`, '빌드', { provider: 'codex', model: 'gpt-5.5' });
+    const v = await mk(`블록검수${n}`, '검수');
+    const tm = (await t.api('POST', '/api/teams', { name: `블록팀${n}`, stages: [{ label: '조사', agentIds: [r.id] }, { label: '빌드', agentIds: [b.id] }, { label: '검수', agentIds: [v.id] }] })).json;
+    const g = await goal(tm, CHAIN);
+    const [k3] = g.card('k3');
+    assert.equal(k3?.provider, 'codex');
+    assert.ok(k3.resumeId, 'k3 은 k2 의 대화를 이어 간다');
+    assert.ok(k3.prompt.includes(blockedRule()) && k3.prompt.includes(learnedRuleBody()) && !k3.prompt.includes('[규칙은 이 대화에서 앞에 받은 그대로야: '), '압축을 알 수 없으니 규칙을 모두');
+  } finally { codex.run = keepCodex; }
 });

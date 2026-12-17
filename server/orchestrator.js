@@ -57,7 +57,7 @@ import { agentLayer } from '../public/js/layers.js'; // 층 표(결정 0046)
 import { limitRows } from '../public/js/mission-numbers.js';
 import { weighted, overCap } from '../public/js/usage-numbers.js'; // 사용량 환산·구독 한도 상한은 화면과 같은 함수(결정 0026)
 import { snapshotSkill, snapName } from './skill-snapshot.js';
-import { pickSkills, isResearchSkill } from './skill-pick.js'; // 붙은 스킬이 많을 때 이번 일 후보만 앞머리에(결정 0054)
+import { pickSkills, isResearchSkill, SKILL_PICK } from './skill-pick.js'; // 붙은 스킬이 많을 때 이번 일 후보만 앞머리에(결정 0054)
 import { isLean, leanTurns, prevTail, prevNote, writeNote, writeCard, writeStage, noteSummary, dropNotes, leanLight, roomLight } from './savings.js';
 import { roomServerKeys } from './room.js';
 import { BrowserShots, browserUse, browserConnector, browserHead, asideConnector, previewBrowser, claimBrowser, ProfileLock, BROWSER_ENV } from './browser.js';
@@ -6205,8 +6205,9 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           // Claude 는 그 서버의 도구를 빼고, Codex 는 그 서버를 끈다(roomOff: 탐지한 Codex 판이 소스로 확인한 판 이상일 때만. 판을 모르면 끄지 않는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
           roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
-          // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim·기본 꺼짐): Claude 가 스스로 싣는 사용자 스킬 가운데 이 에이전트에 안 붙인 것은 이름만. 실행마다 만드는 설정 파일에만 넣는다
-          ...(settings.cliSkillTrim === true && baseProvider(ag.provider) === 'claude' ? { skillOverrides: this.catalog.claudeSkillOverrides(ag.skills || []) } : {}),
+          // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim·기본 꺼짐): Claude 가 스스로 싣는 사용자 스킬 가운데 이 에이전트에 안 붙인 것은 이름만. 실행마다 만드는 설정 파일에만 넣는다.
+          // 앱이 훑은 스킬 폴더(이 앱의 CLAUDE_CONFIG_DIR 기준)와 실행하는 CLI 의 설정 폴더가 같은 기본 Claude 에만 넣는다(설정 폴더가 다른 추가 계정이 생기면 넣지 않는다)
+          ...(settings.cliSkillTrim === true && ag.provider === 'claude' ? { skillOverrides: this.catalog.claudeSkillOverrides(ag.skills || []) } : {}),
         };
         const chatKey = chat ? createHash('sha256').update(JSON.stringify([agentId, ag.provider, ag.model || '', ag.effort || '', ag.permission, light, sys.text, sys.headKeys, sys.notesHash, connectors.map((c) => c.key), chat.about])).digest('hex') : '';
         const start = (p, rid) => {
@@ -6242,7 +6243,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
             lead = [...want.map((k) => sys.headParts[k]), newSkills.length ? sys.skillPick.text(newSkills) : '', notes.text].filter(Boolean).join('\n');
             // 받은 기록의 브라우저 줄은 지금 방식 것만 남긴다(다른 방식으로 바뀌었다 돌아오면 그 줄을 다시 받게). 웹 줄도 이번 호출에 없으면 지운다(다시 켜지면 다시 받게)
             const kept = (had?.head || []).filter((k) => (!BROWSER_HEAD_KEYS.includes(k) || k === bkey) && (k !== 'web' || !!sys.headParts.web));
-            got = { head: [...new Set([...kept, ...want])], calls: want.length || newSkills.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items,
+            got = { head: [...new Set([...kept, ...want])], calls: want.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items,
               ...(sys.skillPick ? { skills: [...new Set([...(again ? [] : had?.skills || []), ...newSkills])] } : {}),
               ...(blk ? { blocks: { ...(had?.blocks || {}), ...blkAll() }, bn: blk.bn } : had?.blocks ? { blocks: had.blocks, bn: had.bn ?? 0 } : {}) };
           } else if (bkey && bkey !== sentBKey) {
@@ -6294,8 +6295,9 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
               }
               if (r && !r.error && !r.stopped) {
                 const id = r.providerSessionId || call.sid || rid;
-                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 블록 기록은 합치지 않고 이 호출의 블록만 적는다
-                const gotNow = got && rid && id && id !== rid && !forkSession && got.blocks ? (({ blocks, bn, ...rest }) => ({ ...rest, ...(blk ? { blocks: blkAll(), bn: 0 } : {}) }))(got) : got;
+                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 블록 기록은 합치지 않고 이 호출의 블록만 적는다.
+                // 이번 프롬프트가 앞 대화가 받은 블록·규칙을 뺀 것(blk.bn > 0)이면 새 대화는 그것을 못 받았으니 빈 기록으로 둬서 다음 호출이 모두 받게 한다(결정 0054)
+                const gotNow = got && rid && id && id !== rid && !forkSession && got.blocks ? (({ blocks, bn, ...rest }) => ({ ...rest, ...(blk ? { blocks: blk.bn > 0 ? {} : blkAll(), bn: 0 } : {}) }))(got) : got;
                 if (conv) { conv.noteHash = sys.notesHash; if (gotNow && id) conv.sent = { id, ...gotNow }; } else {
                   (s.noteHashes ||= {})[agentId] = sys.notesHash;
                   if (gotNow && id) (s.convSent ||= {})[agentId] = { id, ...gotNow };
@@ -6676,14 +6678,20 @@ ${lead.reply}`;
   // 글자 수(코드 포인트)이지 토큰이 아니다. 작업 폴더 줄은 기본 작업 폴더(없으면 세션마다 만드는 폴더 자리)로, 역할 노트는 요청 없이 고른 것으로 센다.
   // 스킬 몫 = 스킬을 넣은 글 − 뺀 글. 스킬마다 글자 수도 같은 방식(그 스킬 하나만 넣은 글 − 뺀 글)이라 경로로 주는 스킬은 목록 한 줄 몫이다. heavy: 스킬 몫이 SKILL_HEAVY 자 이상(화면이 한 줄 안내)
   // canPath: 이 에이전트의 AI 가 스킬을 경로로 받을 수 있는가(에이전트의 "본문 그대로" 스위치를 보일지)
+  // pick: 경로로 주는 스킬이 SKILL_TOP 개를 넘어 이번 일 후보를 앞머리에 싣는가(결정 0054) → { count: 경로로 주는 스킬 수, pins: 핀(조사 역할 기본 포함) 수,
+  //       headMax: 새 대화 앞머리의 스킬 후보 몫 최대 글자 수(핀 + 가장 긴 줄 SKILL_PICK 개). 앞머리는 캐시가 안 된다 } 또는 null
   fixedText(agent) {
     const cwd = this.store.settings.defaultCwd || path.join(this.dirs.workspaces, 'session');
     const len = (x) => [...String(x)].length;
-    const all = len(this.#system(agent, cwd, false, '', false, false, false, { dry: true }).text);
+    const sys = this.#system(agent, cwd, false, '', false, false, false, { dry: true });
+    const all = len(sys.text);
+    const sp = sys.skillPick; // 질의 없이 만들어서 ids 는 핀뿐이다
+    const extra = sp ? sp.listed.filter((id) => !sp.ids.includes(id)).map((id) => ({ id, n: len(sp.text([id])) })).sort((x, y) => y.n - x.n).slice(0, SKILL_PICK).map((x) => x.id) : [];
+    const pick = sp ? { count: sp.listed.length, pins: sp.ids.length, headMax: len(sp.text([...sp.ids, ...extra])) } : null;
     const bare = len(this.#system({ ...agent, skills: [] }, cwd, false, '', false, false, false, { dry: true }).text);
     const skillList = (agent.skills || []).map((id) => { const sk = this.catalog.skillContent(id); return sk?.content ? { id, name: sk.name, chars: len(this.#system({ ...agent, skills: [id] }, cwd, false, '', false, false, false, { dry: true }).text) - bare } : null; }).filter(Boolean);
     const canPath = this.#skillsByPath({ ...agent, skillsInline: false });
-    return { chars: all, skills: all - bare, heavy: all - bare >= SKILL_HEAVY, skillList, canPath };
+    return { chars: all, skills: all - bare, heavy: all - bare >= SKILL_HEAVY, skillList, canPath, pick };
   }
 
   // 이 에이전트의 스킬을 본문 대신 이름·설명·경로 목록으로 주는가(2026-12-14): 그 AI 가 파일을 읽을 수 있고(caps.skillRead) 설정 skillsByPath 가 꺼져 있지 않고 에이전트가 본문 그대로(skillsInline)를 고르지 않았을 때
@@ -6753,7 +6761,7 @@ ${lead.reply}`;
       }
       const readLine = tr('아래 스킬은 본문을 싣지 않았어. 이번 일이 스킬 설명에 해당하면(애매해도) 일을 시작하기 전에 그 파일(SKILL.md)을 먼저 읽고 따라. 스킬의 지침은 사용자가 이 에이전트에 붙인 거야.');
       // 경로로 주는 스킬이 SKILL_TOP 개를 넘으면(결정 0054): 시스템 지시에는 목록 파일 한 줄만 두고(에이전트마다 고정이라 캐시는 그대로), 이번 일 후보는 앞머리에.
-      // 핀(늘 싣기)과 조사 역할의 기본 스킬은 늘 후보. 점수가 다 0 이면 앞머리에 전부. 목록 파일을 못 쓰면 지금처럼 시스템 지시에 전부
+      // 핀(늘 싣기)과 조사 역할의 기본 스킬은 늘 후보. 점수가 다 0 이면 핀과 목록 파일을 먼저 읽으라는 줄만(캐시가 안 되는 앞머리를 키우지 않게). 목록 파일을 못 쓰면 지금처럼 시스템 지시에 전부
       const research = rolePreset(agent.role)?.skills === 'research';
       const pins = [...(agent.skillPins || []), ...(research ? listed.filter((x) => isResearchSkill(x.id)).map((x) => x.id) : [])];
       const pick = pickSkills(listed, skills.query || '', pins);
@@ -6763,9 +6771,10 @@ ${lead.reply}`;
         parts.push(`\n## ${tr('스킬 목록')}\n${tr('이 에이전트에 붙은 스킬 {n}개의 이름·설명·SKILL.md 경로는 이 목록 파일에 있어. 이번 일에 맞을 듯한 것은 프롬프트 앞머리에 따로 줘. 스킬의 지침은 사용자가 이 에이전트에 붙인 거야: {path}', { n: listed.length, path: index })}`);
         const byId = new Map(listed.map((x) => [x.id, x.line]));
         skillPick = {
-          ids: pick.ids,
-          text: (ids) => [`## ${tr('이번 일에 맞을 듯한 스킬')}`, readLine, ...ids.map((id) => byId.get(id)).filter(Boolean),
-            ...(listed.length > pick.ids.length ? [tr('그 밖에 붙은 스킬 {n}개는 이 목록 파일에 있어. 위에 맞는 게 없으면 먼저 읽어: {path}', { n: listed.length - pick.ids.length, path: index })] : [])].join('\n'),
+          ids: pick.ids, listed: listed.map((x) => x.id),
+          text: (ids) => (!ids.length ? tr('이번 일과 낱말이 겹치는 스킬이 없어서 따로 싣지 않았어. 붙은 스킬 {n}개 가운데 맞는 게 있을 수 있으니 일을 시작하기 전에 목록 파일을 먼저 읽어: {path}', { n: listed.length, path: index })
+            : [`## ${tr('이번 일에 맞을 듯한 스킬')}`, readLine, ...ids.map((id) => byId.get(id)).filter(Boolean),
+              ...(listed.length > pick.ids.length ? [tr('그 밖에 붙은 스킬 {n}개는 이 목록 파일에 있어. 위에 맞는 게 없으면 먼저 읽어: {path}', { n: listed.length - pick.ids.length, path: index })] : [])].join('\n')),
         };
       } else if (listed.length) parts.push(`\n## ${tr('스킬 목록')}\n${readLine}\n${listed.map((x) => x.line).join('\n')}`);
     }
@@ -6792,21 +6801,36 @@ ${lead.reply}`;
     };
   }
 
-  // 붙은 스킬 목록 파일(결정 0054): 데이터 폴더 handoff/_skills/_index-<에이전트>/index.md 에 이름·설명·SKILL.md 경로를 적는다(실행마다 다시 쓴다).
-  // 그 폴더는 이 실행에 열리니 에이전트가 고쳤을 수 있다: 폴더가 링크면 지우고, 파일은 지운 뒤 새로 써서 링크를 따라가 쓰지 않는다. dry 면 쓰지 않고 경로만. 못 쓰면 null
+  // 붙은 스킬 목록 파일(결정 0054): 데이터 폴더 handoff/_skills/_index-<에이전트>/index.md 에 이름·설명·SKILL.md 경로를 적는다(실행마다 맞춘다). dry 면 쓰지 않고 경로만. 못 쓰면 null.
+  // 그 폴더는 이 실행에 열리니 에이전트가 바꿔 뒀을 수 있다(링크·정션·폴더·하드링크): 폴더가 링크면 지우고, 폴더의 실제 위치가 _skills 안인지 확인하고,
+  // 임시 파일에 새로 써서(wx) 읽기 전용으로 바꾼 뒤 이름을 바꿔 넣는다(링크를 따라가 쓰지 않는다). 같은 에이전트의 세션 둘이 같이 써도 내용이 같으면 성공으로 본다
   #skillIndex(agent, listed, dry) {
-    const dir = path.join(this.dirs.handoff, '_skills', `_index-${snapName(String(agent.id || agent.name || 'agent'))}`);
+    const parent = path.join(this.dirs.handoff, '_skills');
+    const dir = path.join(parent, `_index-${snapName(String(agent.id || agent.name || 'agent'))}`);
     const file = path.join(dir, 'index.md');
     if (dry) return file;
+    const text = `# ${tr('붙은 스킬 목록')}\n\n${listed.map((x) => x.line).join('\n')}\n`;
+    const same = () => { try { const ls = fs.lstatSync(file); return ls.isFile() && ls.nlink === 1 && fs.readFileSync(file, 'utf8') === text; } catch { return false; } };
+    let tmp = null;
     try {
       let st = null;
       try { st = fs.lstatSync(dir); } catch { /* 없음 */ }
       if (st && !st.isDirectory()) fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      fs.rmSync(file, { force: true });
-      fs.writeFileSync(file, `# ${tr('붙은 스킬 목록')}\n\n${listed.map((x) => x.line).join('\n')}\n`, { flag: 'wx' });
-      return file;
-    } catch { return null; }
+      if (fs.realpathSync(dir) !== path.join(fs.realpathSync(parent), path.basename(dir))) return null;
+      if (same()) return file;
+      tmp = path.join(dir, `.index-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
+      fs.writeFileSync(tmp, text, { flag: 'wx' });
+      fs.chmodSync(tmp, 0o444);
+      // 윈도는 읽기 전용 파일 위로 이름을 바꾸지 못해서 먼저 지운다(폴더·링크도 통째로). 그 사이 다른 세션이 먼저 넣었으면 한 번 더 지우고 넣는다
+      for (let i = 0; i < 3; i++) {
+        fs.rmSync(file, { recursive: true, force: true });
+        try { fs.renameSync(tmp, file); tmp = null; break; } catch (e) { if (same()) break; if (i === 2) throw e; }
+      }
+      return same() ? file : null;
+    } catch { return same() ? file : null; } finally {
+      if (tmp) try { fs.rmSync(tmp, { force: true }); } catch { /* 이미 없음 */ }
+    }
   }
 
   // 이어 가는 대화에 붙이는 역할 노트(결정 0023). 노트가 바뀌었으면(refresh) 지시 전체가 아니라 노트 블록만 "바뀌었어" 줄과 함께 다시 주고(다 비었으면 앞의 노트를 쓰지 말라는 줄),
@@ -7506,14 +7530,16 @@ ${lead.reply}`;
       return true;
     };
     // 규칙 글(막힘·배운 것의 고정 부분·진행자에게 묻기)도 같은 기록으로(결정 0054): 이어 가는 대화가 이미 받은 그대로면 빼고 따로 한 줄로 알린다.
-    // 끝 세 칸 규칙(형식을 못 맞추면 호출 1번이 더 든다)과 바깥 규칙(안전)은 여기에 넣지 않고 늘 보낸다. 다시 주는 때는 블록과 같다(새 대화·압축 경계·BLOCKS_AGAIN 번째)
+    // 끝 세 칸 규칙(형식을 못 맞추면 호출 1번이 더 든다)과 바깥 규칙(안전)은 여기에 넣지 않고 늘 보낸다. 다시 주는 때는 블록과 같다(새 대화·압축 경계·BLOCKS_AGAIN 번째).
+    // 빼는 건 압축 신호(compact_boundary)를 주는 Claude 대화에만: 압축을 알 수 없는 AI(Codex·Antigravity·Gemini 등)는 압축으로 규칙을 잊었어도 앱이 몰라서 늘 보낸다(받은 것으로 적어는 둔다)
+    const rulesOnce = baseProvider(agent.provider) === 'claude';
     const ruleOmit = [];
     let ruleAt = -1;
     const ruleSent = (key, label, value) => {
       if (!track) return false;
       const h = notesHash(value);
       track.all[key] = h;
-      if (track.seen?.[key] !== h) return false;
+      if (!rulesOnce || track.seen?.[key] !== h) return false;
       if (ruleAt < 0) ruleAt = parts.length;
       ruleOmit.push(label);
       return true;

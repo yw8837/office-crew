@@ -461,6 +461,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       skills: Array.isArray(b.skills) ? b.skills.filter((x) => typeof x === 'string').slice(0, 100) : [],
       model: str(b.model, 200) || saved?.model || '', skillsInline: typeof b.skillsInline === 'boolean' ? b.skillsInline : saved?.skillsInline === true,
     };
+    // 늘 싣기 핀(결정 0054): 저장 전에 고친 값으로(붙은 스킬 안의 것만)
+    if (Array.isArray(b.skillPins)) agent.skillPins = [...new Set(b.skillPins.filter((x) => typeof x === 'string' && agent.skills.includes(x)))];
     return orch.fixedText(agent);
   });
 

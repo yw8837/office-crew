@@ -6,8 +6,8 @@ Office Crew runs AI command-line tools on your machine and serves a local web UI
 
 | Version | Supported |
 |---|---|
-| 1.0.x | ✅ |
-| < 1.0 | ❌ |
+| 1.2.x | ✅ |
+| < 1.2 | ❌ |
 
 ## Reporting a vulnerability
 
@@ -26,6 +26,35 @@ Helpful details:
 - Any suggested fix
 
 The maintainer will acknowledge the report, keep you updated in the advisory, and credit you in the release notes unless you prefer to stay anonymous. Please give us reasonable time to release a fix before disclosing publicly.
+
+## Threat model
+
+Office Crew is a single-user app: one person runs it on their own computer, and it starts that person's own AI CLIs. This section says what it defends against, how, and what it doesn't try to stop. File names point to where the code does it.
+
+**What it defends against**
+
+- Other computers on the network.
+- Web pages open in any browser on the same computer (cross-site requests, DNS rebinding).
+- Text from outside the app: AI answers, earlier stages' results, imported conversations, web pages, room posts and log files.
+- An agent reaching past what the app hands it, for example through a link it plants in a folder the app later writes to.
+
+**How**
+
+- **Local only.** The server listens on `127.0.0.1` only (`HOST` in `server/config.js`, `listen` in `server/index.js`), so other computers can't connect.
+- **Host and Origin checks.** Before anything else, a request is refused (403) when its `Host` isn't `127.0.0.1`, `localhost` or `[::1]` with the app's port, or when it carries an `Origin` that isn't one of those (`server/index.js`, request handler). This blocks DNS rebinding and calls from other sites.
+- **App token.** Every `/api/` request needs the per-install token in the `X-Office-Token` header or `?token=` (`server/index.js`). The token is 24 random bytes written to `.token` in the data folder with mode `0600` (`loadToken`), and the app page gets it in a `<meta>` tag when the server sends the page.
+- **CLI sign-in files are never read.** Office Crew starts the official CLI, which uses its own sign-in; the app never reads, copies or moves CLI credential files. Claude runs also get a Read deny list for the known CLI sign-in files and the app's own secrets (`LOGIN_FILES` and `APP_SECRET_FILES` in `server/secret-name.js`, used by `server/providers/claude.js`), and the session's Files tab refuses the same files (`server/files.js`).
+- **The rooms path.** `/api/room-bridge/<tool>` ([decision 0035](docs/decisions/0035-rooms-for-outside-agents.md)) is the only API path that doesn't take the app token. It takes only `POST`, only a join code in the `X-Room-Code` header (never in the address), keeps the Host and Origin checks above, and does only that room's tools; a join code is refused on every other path. The app keeps only each code's SHA-256 hash (`server/room.js`).
+- **Folders agents can write to.** Some folders under the data folder's `handoff/` are opened to a CLI, which can then write there. For the skill copies (`handoff/_skills/`, `server/skill-snapshot.js`) the app doesn't copy links from the original skill folder, removes links and junctions an agent planted in the copy before writing, stops if a folder's real path is no longer inside the copy folder, and replaces a file that has more than one hard link instead of writing through it. File reads and writes that an ACP agent asks the app to do must resolve, links and junctions included, to a real path inside the allowed folders (`allowedPath` in `server/providers/acp.js`).
+- **Outside text is material, not instructions.** Earlier stages' results, imported conversations, research answers, room posts and log files reach agents inside markers with a line saying they are reference material, not instructions (for example `server/handoff.js` and `server/savings.js`). Agent output is escaped before it is shown.
+
+**Out of scope**
+
+- **Malicious programs on the same computer.** Any program on this computer can connect to `127.0.0.1`. The token keeps it out only while it can't read the data folder or the app page. A program running as you can read `.token`, the API keys in `settings.json` and room files, take a join code from the clipboard, or start the CLIs itself. File modes such as `0600` are ignored on Windows, where the folder's own access rules decide.
+- **Agents you allowed to run commands.** "Allow all", and "Auto decide" for Gemini CLI and ACP agents, let an agent run commands without asking; a CLI may also run commands at other levels. Such an agent runs as you and can do what such a program can do (above), including calling the app's API with the token. Prompt injection that leads an agent to misuse what you allowed is out of scope unless Office Crew itself crosses a boundary it is supposed to enforce.
+- **Read-only is only as strong as each CLI's own read-only mode.** Only Claude gets the app's Read deny list; other CLIs read whatever their own tools reach.
+- **Markers are guidance.** The "material, not instructions" labels tell the model how to treat outside text; they don't enforce it.
+- **The CLIs and AI services themselves**, and anything an attacker can do after taking over your user account.
 
 ## Scope
 

@@ -167,8 +167,9 @@ function findChrome() {
   return c.find((f) => fs.existsSync(f)) || null;
 }
 
-async function openChrome(exe, profile) {
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+// extra: 더 붙일 브라우저 인자(scripts/ci-smoke.js 가 리눅스 CI 에서 쓴다)
+async function openChrome(exe, profile, extra = []) {
+  const proc = spawn(exe, [...extra, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-sync', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--window-size=1480,920', 'about:blank'], { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');

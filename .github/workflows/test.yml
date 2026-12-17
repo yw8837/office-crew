@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new push to a pull request cancels that pull request's older run (fewer queued macOS jobs). Pushes to main are never cancelled,
+# so every merge commit keeps its result
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
@@ -18,3 +23,22 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+  # Quick checks that npm test doesn't cover. No AI CLI runs: the smoke check starts the server with fake CLIs only (OFFICE_CREW_FAKE_ONLY)
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check every server, UI, bin and script file
+        run: |
+          fail=0
+          while IFS= read -r -d '' f; do
+            node --check "$f" || { echo "::error file=$f::node --check failed for $f"; fail=1; }
+          done < <(find server public/js bin scripts -name '*.js' -print0)
+          exit $fail
+      - name: Files that go into the npm package
+        run: node scripts/ci-pack-check.js
+      - name: First screen in headless Chrome has no console errors
+        run: node scripts/ci-smoke.js

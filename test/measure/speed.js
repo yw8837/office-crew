@@ -173,10 +173,20 @@ async function openChrome(exe, profile, extra = []) {
     '--disable-background-networking', '--disable-sync', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--window-size=1480,920', 'about:blank'], { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
-  const lines = await waitFor(() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } }, { timeout: 30000, what: '브라우저 시작' });
+  let lines;
+  let list;
+  let cdp;
+  try {
+    lines = await waitFor(() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } }, { timeout: 30000, what: '브라우저 시작' });
+    const port = Number(lines[0]);
+    list = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
+    cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
+  } catch (e) {
+    // 시작을 기다리다 시간이 넘거나 연결을 못 하면 띄운 브라우저를 끄고 알린다(남은 프로세스가 임시 프로필을 잡고 있지 않게)
+    if (proc.exitCode === null) proc.kill();
+    throw e;
+  }
   const port = Number(lines[0]);
-  const list = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
-  const cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
   const browserWs = `ws://127.0.0.1:${port}${lines[1].trim()}`;
   return {
     cdp,

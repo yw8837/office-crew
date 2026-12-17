@@ -4,10 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-# A new push to a pull request cancels that pull request's older run (fewer queued macOS jobs). Pushes to main are never cancelled,
-# so every merge commit keeps its result
+# A new push to a pull request cancels that pull request's older run (fewer queued macOS jobs). Other runs get a group per commit
+# (github.sha): a group runs one run and keeps at most one waiting, cancelling an older waiting one, so a shared main group would
+# drop merge commits' runs. Two runs of the same commit still share a group
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
@@ -31,12 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax check every server, UI, bin and script file
+      - name: Syntax check every server, UI (vendored Preact and htm included), bin and script file
         run: |
           fail=0
           while IFS= read -r -d '' f; do
             node --check "$f" || { echo "::error file=$f::node --check failed for $f"; fail=1; }
-          done < <(find server public/js bin scripts -name '*.js' -print0)
+          done < <(find server public bin scripts \( -name '*.js' -o -name '*.mjs' \) -print0)
           exit $fail
       - name: Files that go into the npm package
         run: node scripts/ci-pack-check.js

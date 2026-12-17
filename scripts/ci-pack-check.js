@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // CI 묶음 확인(.github/workflows/test.yml 의 checks 작업): `npm pack --dry-run --json` 이 고른 파일 목록을 본다. 아무것도 만들거나 올리지 않는다.
 // - 들어가면 안 되는 것: package.json 의 files 에 없는 경로, 테스트·스크립트·CI 설정·에이전트 안내·결정 기록·개인 문서(docs/REQUIREMENTS.md) 같은 것
-// - 꼭 들어가야 하는 것: files 에 적은 파일, bin 이 가리키는 파일, files 에 적은 폴더 안의 git 이 추적하는 파일 전부(예: 내장 Preact·htm)
+// - 꼭 들어가야 하는 것: 아래 MUST(files 와 따로 고정한 목록. files 에서 항목이 빠져도 잡는다), files 에 적은 파일, bin 이 가리키는 파일,
+//   MUST·files 에 적은 폴더 안의 git 이 추적하는 파일 전부(예: 내장 Preact·htm)
 // 사용: node scripts/ci-pack-check.js   끝 코드: 0 = 통과, 1 = 목록이 틀림, 2 = 확인을 못 함
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,9 @@ const matcher = (e) => {
   return (p) => p === e;
 };
 const allowed = [...entries.map(matcher), (p) => p === 'package.json'];
+
+// 앱이 돌려면 꼭 있어야 하는 것: package.json 의 files 와 따로 고정한다(files 에서 public 같은 항목을 실수로 빼도 여기서 잡힌다). 끝이 / 면 폴더(그 아래 git 이 추적하는 파일 전부)
+const MUST = ['bin/', 'server/', 'public/', 'package.json', 'README.md', 'LICENSE', 'COMMERCIAL-LICENSE.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md', 'SECURITY.md', 'docs/DESIGN.md'];
 
 // 들어가면 안 되는 것(이유와 함께). files 밖의 경로는 아래 "files 에 없음" 으로도 잡히지만, 흔한 실수는 이유를 따로 적는다
 const FORBIDDEN = [
@@ -78,6 +82,12 @@ try {
 for (const e of entries.filter((x) => !x.includes('*') && isDir(x))) {
   const under = tracked.filter((p) => p.startsWith(`${e}/`));
   if (!under.length) problems.push(`files 의 폴더 ${e}/ 에 git 이 추적하는 파일이 없음`);
+  under.forEach((p) => need.add(p));
+}
+for (const m of MUST) {
+  if (!m.endsWith('/')) { need.add(m); continue; }
+  const under = tracked.filter((p) => p.startsWith(m));
+  if (!under.length) problems.push(`꼭 들어가야 할 폴더 ${m} 에 git 이 추적하는 파일이 없음`);
   under.forEach((p) => need.add(p));
 }
 for (const p of need) if (!set.has(p)) problems.push(`빠짐: ${p}`);

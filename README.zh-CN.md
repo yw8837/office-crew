@@ -88,9 +88,9 @@ Office Crew 是一个在本地同时运行多个 AI 智能体的工作台。它�
 - **会话动态：** 把所有会话的结束、提问和受阻（包括已经打开过的）放在一个列表里。正在运行的会话固定在上方，下面按时间从新到旧列出标题、发生了什么、最新消息的开头和时间。 → [说明](docs/guide/README.zh-CN.md#feed)
 - **基于证据的审查：** 审查智能体会被要求只根据自己确认过的证据（文件、命令与测试输出）作出判定，并单独列出没能确认的项目。如果由做出结果的同一个 AI 来审查，会标明这比交叉验证弱。 → [说明](docs/guide/README.zh-CN.md#teams)
 - **会议：** 有两个或更多智能体的阶段可以按会议方式进行。大家先同时写出意见，然后从反方开始逐一回应，最后由主持人写出结论，只有这份结论会传给下一阶段。 → [说明](docs/guide/README.zh-CN.md#teams)
-- **停滞的会议和由你决定的事：** 三轮会议中发言者的立场不变时，跳过判定直接得出结论（可以用开关关闭）；遇到只有你能决定的事，主持人会提出一个带选项的问题。 → [说明](docs/guide/README.zh-CN.md#teams)
+- **停滞的会议和由你决定的事：** 三轮会议中，除主持人和反方外轮流发言的人有两个以上且他们的立场不变时，跳过判定直接得出结论（可以用开关关闭）；遇到只有你能决定的事，主持人会提出一个带选项的问题。 → [说明](docs/guide/README.zh-CN.md#teams)
 - **在聊天中招募：** 发送“再招募一个调研智能体”这样的短句时，不会开始运行，而是显示一张提议卡片，点击“招募”之后才会创建智能体。请求是靠词语规则而不是 AI 识别的。 → [说明](docs/guide/README.zh-CN.md#hire)
-- **根据文档组建团队：** 附上写明什么工作用哪个 AI、模型和推理强度的文本文档并请求组建团队，就会显示团队提议卡片。选好权限并点击“创建”后才会创建，权限不会从文档里读取。 → [说明](docs/guide/README.zh-CN.md#teamdoc)
+- **根据文档组建团队：** 附上写明什么工作用哪个 AI、模型和推理强度的文本文档并请求组建团队（请求靠词语规则识别：消息要以“组建团队”这类请求结尾），就会显示团队提议卡片。选好权限并点击“创建”后才会创建，权限不会从文档里读取。 → [说明](docs/guide/README.zh-CN.md#teamdoc)
 - **阶梯团队：** 给智能体设置 1~4 的等级后，目标的任务卡失败两次（或你设定的次数）而停下时，会出现交给上一级团队成员的选项。不会自动升级。 → [说明](docs/guide/README.zh-CN.md#teams)
 - **直到目标：** 打开这个开关后，主持人会先把请求整理成带有可检查标准的目标卡片，你确认或修改之后团队才开始工作。最后由另一位团队成员逐条判定标准。先调研和开会、交叉审核、拆成任务卡、超过 40 次 AI 调用前的确认、等待用量上限重置和报告卡片，见说明。 → [说明](docs/guide/README.zh-CN.md#goal)
 
@@ -102,7 +102,7 @@ Office Crew 是一个在本地同时运行多个 AI 智能体的工作台。它�
 ### 不中断，连接更多
 
 - **自动接力：** 某个 AI 在任务中途达到用量上限时，由仍有余量的其他 AI 以相同角色接手，从中断处继续完成，并收到服务器从工具记录中提取的交接单。 → [说明](docs/guide/README.zh-CN.md#usage)
-- **按 AI 选择计费方式：** Claude Code 和 Codex 可以使用你的订阅，也可以使用官方 API 密钥（按用量计费）。在订阅模式下会忽略环境变量中的 API 密钥，避免意外计费。 → [说明](docs/guide/README.zh-CN.md#login)
+- **按 AI 选择计费方式：** Claude Code 和 Codex 可以使用你的订阅，也可以使用官方 API 密钥（按用量计费）。在订阅模式下会忽略环境变量中的 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`（Claude）和 `CODEX_API_KEY`，避免意外计费。 → [说明](docs/guide/README.zh-CN.md#login)
 - **多个 ChatGPT 账号：** 在 设置 → AI 账号 中添加更多 ChatGPT 账号。每个账号使用单独的 Codex 文件夹登录，作为拥有独立用量上限的 AI 运行；一个账号达到上限时，自动接力会转到下一个账号。 → [说明](docs/guide/README.zh-CN.md#login)
 - **ACP 智能体：** 直接接入支持 [Agent Client Protocol](https://agentclientprotocol.com) 的智能体，例如 Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code。智能体请 Office Crew 代为读写的文件限于工作文件夹内。 → [说明](docs/guide/README.zh-CN.md#login)
 - **使用网页浏览器：** Claude 或 Codex 代理可以通过 Microsoft 的 Playwright MCP 服务器打开页面、点击、输入并截图，可选电脑上 Chrome 或 Edge 的应用专用配置文件、一次性浏览器或 Aside AI 浏览器。已在 Windows 上用真实浏览器确认 Claude Code 和 Codex；Edge、macOS、Linux 等在[决定 0034](docs/decisions/0034-browser-modes-real-profile-and-aside.md)里列为未确认。 → [说明](docs/guide/README.zh-CN.md#browser)
@@ -134,7 +134,7 @@ Office Crew 是一个在本地同时运行多个 AI 智能体的工作台。它�
 - **聊天上方：流程舞台。** 默认视图把团队的阶段从左到右排开，显示谁拿着任务卡、每个智能体在做什么，以及运行等你时的黄色关口。船员小镇在**放大办公室**视图里铺满屏幕。 → [说明](docs/guide/README.zh-CN.md#skins)
 - 不用游戏引擎、只用 SVG 绘制的等距小镇。空闲的智能体待在家里，开始工作时去**公司**上班，并根据所用工具去**图书馆**、**瞭望塔**、**工坊**或**广场**。 → [说明](docs/guide/README.zh-CN.md#skins)
 - 需要审批时会举手，出错时会冒冷汗，把结果交给下一阶段时会拿着文件走过去，智能体分派任务时会出现子智能体助手。Claude 智能体的子智能体工作时，名牌和流程舞台上会显示数量（“↳2”）。 → [说明](docs/guide/README.zh-CN.md#skins)
-- **缩小后也看得清：** 画面太小时会放大到智能体工作的地方，状态标记除了颜色还用形状区分。 → [说明](docs/guide/README.zh-CN.md#skins)
+- **缩小后也看得清：** 当画面太矮、无法以可辨认的大小显示整个村庄时，会放大到智能体工作的地方，状态标记除了颜色还用形状区分。 → [说明](docs/guide/README.zh-CN.md#skins)
 - **按自己的喜好装饰：** 每个智能体可以是人物、原创生物或自己的图片（小像素画也保持清晰），房子也可以换成自己的图片。图片只保存在你的电脑上。办公室皮肤（现代、温馨、夜景）和用自己的平面图做的皮肤也仍可使用。 → [说明](docs/guide/README.zh-CN.md#skins)
 - **画质档位：** 为低配电脑提供 `full`、`lite`、`static`。 → [说明](docs/guide/README.zh-CN.md#skins)
 

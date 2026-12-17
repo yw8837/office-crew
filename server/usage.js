@@ -125,6 +125,7 @@ export class Usage {
     u.limits ||= {};
     u.dayBase ||= {}; // 하루 예산: AI별 오늘 처음 본 주간 사용률
     u.limitHist ||= {}; // 한도 소진 예측(결정 0050): AI별·창별 앱이 본 사용률 변화
+    u.levelStats ||= {}; // 일 카드 난이도 맞춤 통계(결정 0052): 모드별 누적(옛 데이터는 0부터)
   }
 
   init() {
@@ -151,6 +152,21 @@ export class Usage {
     // 오래된 날짜는 60일만 보관
     const days = Object.keys(u.byDay).sort();
     while (days.length > 60) delete u.byDay[days.shift()];
+    this.#changed();
+  }
+
+  // 일 카드 난이도 맞춤 통계(결정 0052): 목표 하나의 센 숫자(levelTally)를 모드(shadow·on)별로 더한다. since: 처음 센 날, goals: 더한 목표 수.
+  // 숫자만 둔다(카드 제목·경로·어림 토큰 없음)
+  levelAdd(mode, tally) {
+    if (!['shadow', 'on'].includes(mode) || !tally || typeof tally !== 'object') return;
+    const all = (this.store.usage.levelStats ||= {});
+    const b = (all[mode] ||= { since: day(), goals: 0, down: {} });
+    b.down ||= {};
+    b.goals = (Number(b.goals) || 0) + 1;
+    for (const [k, v] of Object.entries(tally)) {
+      if (k === 'down' && v && typeof v === 'object') { for (const [w, n] of Object.entries(v)) b.down[w] = (Number(b.down[w]) || 0) + (Number(n) || 0); }
+      else if (typeof v === 'number' && Number.isFinite(v)) b[k] = (Number(b[k]) || 0) + v;
+    }
     this.#changed();
   }
 
@@ -206,7 +222,7 @@ export class Usage {
       const b = dayBudget(base, base.week, 100);
       if (b) spent[p] = b.spent;
     }
-    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day(), limitHist: u.limitHist };
+    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day(), limitHist: u.limitHist, levelStats: u.levelStats };
   }
 
   close() { clearTimeout(this.timer); }

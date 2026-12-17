@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand } from './util.js';
+import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand, settleWithin, KILL_WAIT_MS } from './util.js';
 import { VERSION } from '../config.js';
 import { tr } from '../i18n.js';
 import { SECRET_DIR, SECRET_FILE } from '../secret-name.js'; // 비밀 폴더·파일 이름 규칙(파일 보기와 같이 쓴다, 결정 0051)
@@ -492,7 +492,15 @@ export default {
         stopped = true;
         // 표준 취소: session/cancel 알림(권한 요청은 받는 즉시 답하므로 대기 중인 건 없다)
         if (sessionId) send({ method: 'session/cancel', params: { sessionId } });
-        setTimeout(() => { if (!finished) { killTree(child); finish(null); } }, 2500).unref?.();
+        // 2.5초 안에 안 끝나면 끈다. 끄기가 끝나길(짧은 상한) 기다린 뒤에 끝난 것으로 친다(다시 시도가 옛 프로세스와 겹치지 않게).
+        // 돌려주는 Promise 는 스스로 끝났거나 그 끄기가 끝나면 풀린다(앱을 끌 때 기다린다. 그래서 이 타이머는 unref 하지 않는다)
+        const killed = new Promise((resolve) => {
+          setTimeout(() => {
+            if (finished) { resolve(); return; }
+            settleWithin(killTree(child), KILL_WAIT_MS).then(() => { finish(null); resolve(); });
+          }, 2500);
+        });
+        return Promise.race([h.done.then(() => {}, () => {}), killed]);
       },
     };
   },

@@ -356,11 +356,11 @@ test('7b. 찾기 도중: 보통 말(늦은 추가 지시)은 묶음을 멈추고
   assert.equal(chainCard(S(s2)).stop.text, '목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.');
   // 끄기: 돌던 찾기를 건너뛰고(그 답은 쓰이지 않음) 목표는 통과로 끝, 까닭은 끄기
   const from3 = mark();
-  const s3 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
+  const s3 = await goal(H(), tm.id, { signal: 'FINDHOLD', auto: { on: true, goals: 3, calls: 100 } });
   await findingNow(H(), s3);
-  // 기다리지 않았다는 근거는 시계가 아니라 기록 순서: 늦은 찾기 프로세스는 3초 잔 뒤에 끝 줄(findDone)을 남긴다.
-  // 앱은 끄기 요청 안에서 그 프로세스를 끈다(윈도우는 taskkill 을 끝까지 기다림). 부하가 크면 끄기가 3초를 넘겨 그 사이에 끝 줄이 생길 수 있어서,
-  // 끄기 요청이 끝난 뒤부터 묶음이 끝날 때까지 끝 줄이 새로 생기지 않았는지를 본다(찾기가 저절로 끝나길 기다렸으면 그 사이에 생긴다)
+  // 기다리지 않았다는 근거는 시계가 아니라 기록 순서: 늦은 찾기 프로세스(FINDHOLD)는 60초 머문 뒤에야 끝 줄(findDone)을 남긴다.
+  // 앱은 끄기 요청에서 그 프로세스 트리를 끄라고 하고(윈도 taskkill 은 기다리지 않는다) 그 프로세스가 끝나면 묶음을 끝낸다.
+  // 끄기 요청이 끝난 때도, 묶음이 끝난 때도 끝 줄이 없어야 한다(찾기가 저절로 끝나길 기다렸으면 생긴다). 부하로 taskkill 이 몇 초 걸려도 60초보다 짧다
   const findDone = () => {
     const lg = t.fakeLog().slice(from3);
     const pids = lg.filter((l) => l.cli === 'claude' && l.text !== undefined && FIND_HEAD.test(promptBody(l.text))).map((l) => l.pid);
@@ -368,10 +368,13 @@ test('7b. 찾기 도중: 보통 말(늦은 추가 지시)은 묶음을 멈추고
   };
   assert.equal((await t.api('POST', `/api/sessions/${s3}/mission/auto-off`, {})).status, 200);
   const atOff = findDone();
+  assert.equal(atOff.done, 0, '끄기 전에 찾기가 이미 끝나 판정 불가');
   await chainEnded(H(), s3);
   const atEnd = findDone();
   assert.equal(atEnd.pids.length, 1, '늦은 찾기 프로세스 하나');
-  assert.equal(atEnd.done, atOff.done, '3초 늦게 끝나는 찾기를 기다리지 않았다');
+  assert.equal(atEnd.done, atOff.done, '늦게 끝나는 찾기를 기다리지 않았다');
+  // 그 찾기 프로세스는 꺼져서 사라진다(남지 않는다)
+  await t.waitFor(() => { try { process.kill(atEnd.pids[0], 0); return false; } catch (e) { return e.code !== 'EPERM'; } }, 20000, '찾기 프로세스가 사라짐');
   const m3 = S(s3).mission;
   assert.deepEqual([m3.status, S(s3).autoChain.stop.why, m3.autoFind.status], ['done', 'off', 'fail'], chainWhy(S(s3)));
   assert.ok(m3.log.some((x) => x.kind === 'auto' && x.text.startsWith('돌던 다음 목표 찾기를 건너뛰었어')));

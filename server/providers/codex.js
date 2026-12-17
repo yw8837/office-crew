@@ -331,7 +331,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
       // errorFrom: 오류를 error·turn.failed 이벤트가 아니라 stderr 끝줄에서 만들었다(로그인 판정을 CLI 고유 문구로 좁힌다, failover.js 의 isLoginError)
       h.resolve({ text, providerSessionId: threadId, error: err, stopped, ...(err && !errorMsg && tail ? { errorFrom: 'stderr' } : {}) });
     });
-    return { done: h.done, stop: () => { stopped = true; killTree(child); } };
+    return { done: h.done, stop: () => { stopped = true; return killTree(child); } };
   },
   };
 }

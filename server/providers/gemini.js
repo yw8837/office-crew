@@ -73,6 +73,6 @@ export default {
       const err = stopped ? null : (errorMsg || (code !== 0 ? (tail || tr('종료 코드 {code}', { code })) : null));
       h.resolve({ text, providerSessionId: sid, error: err, stopped });
     });
-    return { done: h.done, stop: () => { stopped = true; killTree(child); } };
+    return { done: h.done, stop: () => { stopped = true; return killTree(child); } };
   },
 };

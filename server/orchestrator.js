@@ -8,7 +8,7 @@ import { PROVIDERS } from './providers/index.js';
 import { guardCheck } from './usage-guard.js'; // 요금 가드(결정 0050)
 import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
-import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
+import { toolCategory, resolveCommand, guessTier, settleWithin, KILL_WAIT_MS } from './providers/util.js';
 import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep } from './routing.js';
 import { levelOf, blameCards, levelTarget, tallyOnce, BIG_LINES, BIG_BYTES } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속·통계(결정 0052)
 import { fileSize, realRoot, guardOf as fileGuard } from './files.js'; // 쉬운 카드가 맡은 파일의 크기(결정 0052)
@@ -7369,8 +7369,9 @@ ${lead.reply}`;
           ctx.looped = true;
           onLoop?.();
           clearInterval(timer);
-          h.stop();
-          setTimeout(() => force({ text: '' }), FORCE_END_MS).unref?.();
+          const killed = h.stop();
+          // 강제로 끝난 것으로 치기 전에 끄기(taskkill)가 끝나길 짧은 상한으로 기다린다: "다시 시도"가 옛 CLI 가 살아 있는 채로 새 CLI 를 띄우지 않게
+          setTimeout(() => settleWithin(killed, KILL_WAIT_MS).then(() => force({ text: '' })), FORCE_END_MS).unref?.();
         };
         if (timed) timer = setInterval(() => {
           if (looped) return;
@@ -7379,9 +7380,9 @@ ${lead.reply}`;
           ctx.stalled = true;
           idle = Math.max(1, Math.round((Date.now() - last) / 60000));
           clearInterval(timer);
-          h.stop();
-          // 손자 프로세스가 출력을 잡고 있거나 종료 신호를 무시하면 끝나지 않으니 잠시 뒤 강제로 끝낸다
-          setTimeout(() => force({ text: '' }), FORCE_END_MS).unref?.();
+          const killed = h.stop();
+          // 손자 프로세스가 출력을 잡고 있거나 종료 신호를 무시하면 끝나지 않으니 잠시 뒤 강제로 끝낸다(끄기가 끝나길 짧은 상한으로 기다린 뒤)
+          setTimeout(() => settleWithin(killed, KILL_WAIT_MS).then(() => force({ text: '' })), FORCE_END_MS).unref?.();
         }, Math.min(30000, Math.max(20, minutes * 15000)));
         timer?.unref?.();
         const done = Promise.race([h.done, forced]).then((r) => (stalled ? { ...r, stopped: false, halted: true, error: tr('{n}분 동안 아무 출력이 없어서 멈춘 걸로 보고 껐어. 다시 시도하거나 건너뛰어줘.', { n: idle }) }
@@ -8145,12 +8146,14 @@ ${tr('원래 오류: {msg}', { msg: error })}`;
 
   // 앱을 끌 때. 끄는 중 표시(closing)를 두어, 이때 끝나는 목표 실행은 목표 상태를 바꾸지 않는다(#missionEnd):
   // 도는 목표는 도는 상태로 남아 다시 켤 때 끊김(cut)이 되고 이어서 할 수 있다. 저장 순서와 상관없다(결정 0016)
+  // 돌려주는 Promise 는 끈 CLI 들의 끄기(윈도 taskkill)가 다 끝나면 풀린다: 앱은 이것을 기다린 뒤에 프로세스를 끝낸다(먼저 끝내면 손자 프로세스가 남는다)
   stopAll() {
     this.closing = true;
+    const stops = [];
     this.browserLive.closeAll(); // 실시간 화면의 연결과 보는 쪽 응답을 닫는다(결정 0040)
     for (const ctx of this.ctx.values()) {
       ctx.stopped = true;
-      for (const { handle } of ctx.handles.values()) { try { handle.stop(); } catch { /* 무시 */ } }
+      for (const { handle } of ctx.handles.values()) { try { stops.push(handle.stop()); } catch { /* 무시 */ } }
       for (const w of [...ctx.asks.values()]) w.done({ stop: true });
       this.#wake(ctx);
       this.#outsideWake(ctx); // 방의 바깥 과제는 취소하지 않는다(이어서 할 때 같은 과제에 다시 붙는다, 결정 0038)
@@ -8160,5 +8163,6 @@ ${tr('원래 오류: {msg}', { msg: error })}`;
       if (ctx.missionTurn === 'work') this.#rememberNotes(ctx.s, ctx.mission); // 목표 실행 중에 온 추가 지시도
       this.store.saveSession(ctx.s, 0);
     }
+    return Promise.allSettled(stops);
   }
 }

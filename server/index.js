@@ -23,7 +23,7 @@ import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, I
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS } from './providers/acp.js';
 import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
-import { resolveCommand, fakeOnlyError } from './providers/util.js';
+import { resolveCommand, fakeOnlyError, killsSettled } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
@@ -1472,12 +1472,15 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     async close() {
       scheduler.stop();
       watch.stop();
-      orch.stopAll();
+      const stopping = orch.stopAll(); // 돌던 CLI 를 끈다(끄기가 끝나면 풀린다)
       providers.stop();
       usage.close();
       store.close();
       await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다
       await memory.close();
+      // 끈 CLI 의 끄기(윈도 taskkill)가 끝날 때까지 기다린다(각각 상한 15초). 먼저 프로세스가 끝나면 taskkill 과 직계 자식이 같이 끝나 손자 CLI 가 남는다
+      await stopping;
+      await killsSettled();
       bus.close();
       await new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },

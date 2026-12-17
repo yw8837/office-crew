@@ -23,7 +23,7 @@ export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big']
 // 남은 오탐: loginfo·loginterval·logindex·AnalogIn·dialogIn·write-log-in-file. 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐과 login 의 대가 말고는 다 잡는다.
 // lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다). 키 파일(id_rsa·privkey·.pem·.key·.pfx·.p12·.jks)·access key·passwd·jwt 도 본다
 const AUTH = /auth(?!or(?:s|ed|ing)?\b)/i;
-const LOGIN_RAW = /(?<![a-z])(?:[Rr]e|[Aa]uto|[Uu]ser|[Aa]dmin|[Ss]so)?login|Login|[lL]ogIns?(?![a-z])|(?<![A-Za-z_-])[lL]og[-_][iI]ns?(?![a-z])|(?<![A-Za-z])(?:RE|AUTO|USER|ADMIN|SSO)?LOGIN(?!FO(?!RM))|(?<![A-Za-z_-])LOG[ _-]INS?(?![A-Za-z])/;
+const LOGIN_RAW = /(?<![a-z])(?:[Rr]e|[Aa]uto|[Uu]ser|[Aa]dmin|[Ss]so)?login|Login|[lL]ogIns?(?![a-z])|(?<![A-Za-z_-])[lL]og[-_][iI]ns?(?![a-z])|(?<![A-Za-z])(?:RE|AUTO|USER|ADMIN|SSO)?LOGIN(?!FO(?!RM))|(?<![A-Za-z_-])(?:RE|AUTO|USER|ADMIN|SSO)?LOG[ _-]INS?(?![A-Za-z])/;
 const LOGIN_WORDS = /\blog[-_]?in\b/i;
 const SENSITIVE = /\bsign[ -]?in\b|password|pass[ -]?word|passwd|secret(?!ar)|token(?!iz)|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|jwt|id[ _]?rsa|privkey|access[ _-]?key|\.pem\b|\.key\b|\.(?:pfx|p12|jks)\b|\.github\/workflows|\.npmrc|(?<!process)\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/i;
 // camelCase(accessToken → access Token)와 대문자 줄임말 뒤(JWTSecret → JWT Secret), snake_case 를 띄운다

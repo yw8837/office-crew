@@ -232,6 +232,7 @@ function handle(type, d) {
       break;
     }
     case 'usage': state.usage = d; break;
+    case 'modelScores': state.modelScores = d; break; // 공개 모델 점수 받기가 끝났거나 모드가 바뀌었다(결정 0053). 라우팅 화면의 카드가 다시 읽는다
     case 'providers': state.providers = d; setAccountNames(d); break;
     case 'agents': state.agents = d; break;
     case 'notes': state.noteDrafts = { ...state.noteDrafts, [d.agentId]: d.drafts || 0 }; break;

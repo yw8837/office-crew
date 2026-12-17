@@ -126,6 +126,7 @@ export class Usage {
     u.dayBase ||= {}; // 하루 예산: AI별 오늘 처음 본 주간 사용률
     u.limitHist ||= {}; // 한도 소진 예측(결정 0050): AI별·창별 앱이 본 사용률 변화
     u.levelStats ||= {}; // 일 카드 난이도 맞춤 통계(결정 0052): 모드별 누적(옛 데이터는 0부터)
+    u.byModel ||= {}; // 모델별 호출 수·토큰·환산(결정 0053): '프로바이더|모델' 열쇠, 숫자만(옛 데이터는 0부터)
   }
 
   init() {
@@ -133,7 +134,8 @@ export class Usage {
     if (lim) this.setLimits(lim, false);
   }
 
-  record(providerId, agentId, ev) {
+  // model: 그 호출을 돈 모델 이름(에이전트 설정값. 비면 CLI 기본). 모델별 묶음(byModel)에도 더한다(결정 0053)
+  record(providerId, agentId, ev, model = '') {
     const u = this.store.usage;
     const today = day();
     u.byDay[today] ||= {};
@@ -148,6 +150,13 @@ export class Usage {
       bucket.cacheWrite += ev.cacheWrite || 0;
       bucket.cost += ev.cost || 0;
       bucket.calls += 1;
+    }
+    const mk = `${providerId}|${String(model || '').slice(0, 120)}`;
+    if (u.byModel[mk] || Object.keys(u.byModel).length < 300) {
+      const b = (u.byModel[mk] ||= { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, w: 0 });
+      for (const k of ['input', 'output', 'cacheRead', 'cacheWrite']) b[k] += ev[k] || 0;
+      b.w += weighted(ev); // 화면의 환산과 같은 값(결정 0026)
+      b.calls += 1;
     }
     // 오래된 날짜는 60일만 보관
     const days = Object.keys(u.byDay).sort();
@@ -167,6 +176,14 @@ export class Usage {
       if (k === 'down' && v && typeof v === 'object') { for (const [w, n] of Object.entries(v)) b.down[w] = (Number(b.down[w]) || 0) + (Number(n) || 0); }
       else if (typeof v === 'number' && Number.isFinite(v)) b[k] = (Number(b[k]) || 0) + v;
     }
+    this.#changed();
+  }
+
+  // 공개 모델 점수 기록만 비교(결정 0053): 자동 배정 한 번마다 제안 표였다면 다른 모델·노력이었을지(same 이 거짓) 센다. 숫자만
+  benchAdd(same) {
+    const b = (this.store.usage.benchStats ||= { since: day(), seen: 0, differ: 0 });
+    b.seen = (Number(b.seen) || 0) + 1;
+    if (!same) b.differ = (Number(b.differ) || 0) + 1;
     this.#changed();
   }
 
@@ -228,7 +245,7 @@ export class Usage {
       const b = dayBudget(base, base.week, 100);
       if (b) spent[p] = b.spent;
     }
-    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day(), limitHist: u.limitHist, levelStats: u.levelStats };
+    return { byProvider: u.byProvider, byAgent: u.byAgent, today: u.byDay[day()] || {}, limits: u.limits, daySpent: spent, spentDay: day(), limitHist: u.limitHist, levelStats: u.levelStats, benchStats: u.benchStats || null };
   }
 
   close() { clearTimeout(this.timer); }

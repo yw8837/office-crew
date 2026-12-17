@@ -5642,12 +5642,34 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     return { cooldown: this.cooldown, limits: this.store.usage.limits || {}, threshold: Number(st.failoverThreshold) || 95, overBudget: this.usage.overBudget(), ...extra };
   }
 
+  // 계정 한도 하나를 넣는 한 길: 실행 중인 CLI 가 알린 한도(case 'limits')와 한도 다시 읽기(server/limit-watch.js: Codex 기록·안티그래비티 할당량·확인 단추)가 같이 쓴다.
+  // 저장된 값과 같거나 옛 관측(observedAt)은 넣지 않는다(앱 밖 기록에서 읽은 더 새 값을 앱 안 실행의 옛 값으로 덮지 않게, 반대도). 넣었으면 true.
+  // 쉬는(피하는) 여부나 끝나는 시각(분 단위)이 바뀌었을 때만 쉬는 목록을 다시 알린다(초기화 시각 없는 거절 기록은 "관측 뒤 30분"이라 ms 단위로 바뀌므로 분으로 비교).
+  // 목표 카드의 "상한 넘음" 칩(결정 0026)도 새 기록으로 다시 센다: s 를 주면 그 세션, 없으면 칩을 보낸 적 있는 목표 세션 모두
+  applyLimits(lim, s = null) {
+    if (!lim?.provider) return false;
+    const had = this.store.usage.limits?.[lim.provider]?.observedAt || 0;
+    if (Number.isFinite(lim.observedAt) && lim.observedAt <= had) {
+      // 한도는 그대로 두지만, 날이 바뀐 뒤 처음 읽은 거면 하루 예산 기준점은 잡는다(같은 기록을 다시 읽는 경우)
+      if (!lim.display && this.usage.noteDay(lim.provider, lim.windows?.seven_day)) this.store.saveUsage();
+      return false;
+    }
+    const restMin = () => Math.floor((this.restingList()[lim.provider]?.until || 0) / 60000);
+    const was = restMin();
+    this.usage.setLimits(lim);
+    if (was !== restMin()) this.bus.emit('cooldown', this.restingList());
+    const sessions = s ? [s] : [...this.capAskSeen.keys()].map((id) => this.store.getSession(id)).filter(Boolean);
+    for (const x of sessions) if (x.mission) this.#capAskRefresh(x);
+    return true;
+  }
+
   // 화면에 보여줄 "쉬는 AI": 한도 오류로 쉬는 중 + 한도 임박이라 실행 전에 피하는 중(near)
   // 쉬는 중이어도 한도 기록상 더 늦게까지 피하면 그 시각을 보여준다(실행 전 회피도 둘 중 늦은 쪽까지 이어진다)
   restingList() {
     const out = this.cooldown.list();
     const { limits, threshold, overBudget } = this.#foOpts();
     for (const [p, l] of Object.entries(limits)) {
+      if (l?.display) continue; // 화면 표시용 한도(안티그래비티 할당량)로는 피하지 않는다
       const until = avoidUntil(l, threshold);
       if (until <= Date.now()) continue;
       if (!out[p]) out[p] = { until, reason: 'near-limit', near: true };
@@ -7766,16 +7788,9 @@ ${lead.reply}`;
         this.bus.emit('messageUsage', { sessionId: s.id, messageId: msg.id, usage: msg.usage });
         break;
       }
-      case 'limits': {
-        // 쉬는(피하는) 여부나 끝나는 시각(분 단위)이 바뀌었을 때만 쉬는 목록을 다시 알린다
-        // (초기화 시각 없는 거절 기록은 "관측 뒤 30분"이라 이벤트마다 ms 단위로 바뀌므로 분으로 비교)
-        const restMin = () => Math.floor((this.restingList()[ev.provider]?.until || 0) / 60000);
-        const was = restMin();
-        this.usage.setLimits(ev);
-        if (was !== restMin()) this.bus.emit('cooldown', this.restingList());
-        if (ctx.s.mission) this.#capAskRefresh(ctx.s); // 목표 카드의 "상한 넘음" 칩(결정 0026)도 새 기록으로
+      case 'limits':
+        this.applyLimits(ev, ctx.s); // 쉬는 목록 알림·목표 카드의 상한 칩까지 한 길로(옛 관측은 넣지 않는다)
         break;
-      }
       case 'context':
         // 대화 맥락 %(결정 0050): 마지막 API 호출의 입력 토큰(캐시 포함)과 CLI 가 알린 맥락 창 크기. 화면은 실행이 끝난 메시지에서 읽는다
         if (ev.tokens > 0 || ev.window > 0) msg.context = { ...msg.context, ...(ev.tokens > 0 ? { tokens: ev.tokens } : {}), ...(ev.window > 0 ? { window: ev.window } : {}) };

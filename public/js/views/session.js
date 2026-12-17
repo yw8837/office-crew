@@ -1231,8 +1231,9 @@ export function RightPanel({ s }) {
           <div class="stat"><span>${t('비용(추정, API 환산)')}</span><span>${fmtCost(u.cost) || '$0'}</span></div>
         </div>
         <${UseBreakdown} s=${s} />
-        <div class="card"><h4>🔋 ${t('계정 한도')} <span class="small muted">${t('(실행할 때마다 갱신)')}</span></h4>
+        <div class="card"><h4>🔋 ${t('계정 한도')}</h4>
           <${Limits} lim=${lim} />
+          ${howUpdated(lim) && html`<div class="small muted">${howUpdated(lim)}</div>`}
           <${ForecastLines} />
         </div>
         <div class="card"><h4>📅 ${t('오늘 (모든 세션)')}</h4>
@@ -1259,6 +1260,16 @@ export function agoWords(min) {
   if (a.unit === 'min') return a.n < 1 ? t('방금') : t('{n}분 전', { n: a.n });
   return a.unit === 'hour' ? t('{n}시간 전', { n: a.n }) : t('{n}일 전', { n: a.n });
 }
+// 한도 줄이 있는 AI 만 어떻게 갱신되는지 한 줄씩(줄이 없으면 아무것도)
+export function howUpdated(lim) {
+  const ids = Object.keys(lim || {});
+  return [
+    ids.some((p) => p === 'codex' || p.startsWith('codex-')) && t('GPT는 Codex 기록이 바뀌면 1분 안에 갱신돼.'),
+    ids.some((p) => p.startsWith('antigravity')) && t('Antigravity는 실행이 끝난 뒤와 확인 단추로 갱신돼.'),
+    ids.includes('claude') && t('Claude는 앱에서 Claude가 돌 때만 갱신돼.'),
+  ].filter(Boolean).join(' ');
+}
+
 // 지난 창(초기화 시각이 지났거나, 시각을 모르는 창이 받은 지 30분이 넘음)은 지금 값이 아니다: 막대를 비우고 "—", 밑줄에 마지막으로 본 값과 나이
 export function Limits({ lim }) {
   const entries = Object.entries(lim || {});

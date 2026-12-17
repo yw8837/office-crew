@@ -33,9 +33,11 @@ export function syncCodexAccounts(accounts = [], dataHome) {
 }
 
 export function providerInfo(p, detected) {
+  // 로그인 안내는 보낼 때 그때 언어로 번역한다(탐지가 정한 로그인(ACP 의 agy)은 원문 키로 두어 언어를 바꾸면 바로 바뀌게)
+  const login = detected?.login || p.login;
   return {
     id: p.id, label: p.label, sub: p.sub, kind: p.kind, color: p.color, base: p.base || p.id, accountName: p.account || '',
-    efforts: p.efforts, caps: p.caps, login: p.login && { ...p.login, hint: tr(p.login.hint) }, ...(detected || {}),
+    efforts: p.efforts, caps: p.caps, ...(detected || {}), login: login && { ...login, hint: tr(login.hint) },
     // 추가 계정 이름(탐지 결과의 account = 로그인 표시와 섞이지 않게 따로)
     ...(p.account ? { accountName: p.account } : {}),
   };
@@ -66,13 +68,29 @@ export class ProviderRegistry {
 
   get(id) { return PROVIDERS[id] || null; }
 
-  async refresh(only) {
+  // timer: 30분 자동 다시 확인이면 true(탐지가 따로 부르는 명령을 줄일 수 있게 넘긴다. 안티그래비티 할당량은 이때 묻지 않는다)
+  // background: 앱 시작 탐지. 오래 걸리는 확인(안티그래비티 할당량)은 기다리지 않고, 탐지가 later 로 알려 주면 끝난 뒤
+  // 그 결과로(cached) 그 프로바이더만 다시 탐지해 onChange 로 알린다
+  async refresh(only, { timer = false, cached = false, background = false } = {}) {
     if (this.pending && !only) return this.pending;
     const ids = only ? [only] : Object.keys(PROVIDERS);
     const job = Promise.all(ids.map(async (id) => {
       const before = this.detected[id]?.version;
-      try { this.detected[id] = await PROVIDERS[id].detect(this.store.settings); }
-      catch (e) { this.detected[id] = { installed: false, note: tr('탐지 실패: {msg}', { msg: e.message }) }; }
+      try {
+        const d = await PROVIDERS[id].detect(this.store.settings, { timer, cached, background });
+        if (d?.later) {
+          const later = d.later;
+          delete d.later;
+          later.then(() => this.refresh(id, { cached: true })).then((list) => this.onChange?.(list)).catch(() => {});
+        }
+        // 탐지가 알려 준 한도(안티그래비티 할당량)는 사용량 추적기로 넘기고 화면에 보내는 탐지 결과에서는 뺀다
+        if (d && (d.limits || d.dropLimits)) {
+          const { limits = [], dropLimits = [] } = d;
+          delete d.limits; delete d.dropLimits;
+          try { this.onLimits?.(limits, dropLimits); } catch { /* 한도 저장이 실패해도 탐지 결과는 쓴다 */ }
+        }
+        this.detected[id] = d;
+      } catch (e) { this.detected[id] = { installed: false, note: tr('탐지 실패: {msg}', { msg: e.message }) }; }
       // CLI 가 업데이트되면(버전 변경) 모델 목록을 바로 다시 읽게 캐시를 비운다
       const after = this.detected[id]?.version;
       if (before && after && before !== after) { this.detected[id].updatedFrom = before; delete this.modelCache[id]; }
@@ -106,7 +124,7 @@ export class ProviderRegistry {
   // 30분마다 설치·로그인·버전을 다시 확인(업데이트 자동 반영)
   startAutoRefresh(onChange, ms = 30 * 60 * 1000) {
     clearInterval(this.timer);
-    this.timer = setInterval(() => { this.refresh().then(onChange).catch(() => {}); }, ms);
+    this.timer = setInterval(() => { this.refresh(undefined, { timer: true }).then(onChange).catch(() => {}); }, ms);
     this.timer.unref?.();
   }
 

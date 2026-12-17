@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand } from './util.js';
+import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, resolveCommand, runQuick } from './util.js';
 import { VERSION } from '../config.js';
 import { tr } from '../i18n.js';
 import { SECRET_DIR, SECRET_FILE } from '../secret-name.js'; // 비밀 폴더·파일 이름 규칙(파일 보기와 같이 쓴다, 결정 0051)
@@ -224,19 +224,223 @@ export function listBlock(cwd, list) {
   ].join('\n');
 }
 
+// ── 안티그래비티 로그인 확인·할당량(공식 `agy usage --json`, agy 1.5.22 이상) ──
+// 모델을 부르지 않는 공식 명령이다(문서: 스크립트용 --json, agy -p "/usage" 와 같은 출력). Gemini API 키로 로그인하면 이 명령을 쓸 수 없다.
+// 탐지(앱 시작·다시 확인·설정 변경), agy 실행이 끝난 뒤, 사용량 창의 확인 단추에서 부르고, 30분 자동 다시 확인(timer)에서는 부르지 않고 마지막 결과를 쓴다(주기적으로 묻지 않는다).
+// 부르기 전에 `agy --version` 으로 1.5.22 이상인지 본다(옛 버전에 usage 를 넘기지 않는다)
+// 실제로 명령을 부르는 항목: 명령 이름이 agy 인 것만(프리셋 id 만 같고 명령이 다른 것은 그 명령에 usage 인자를 넘기지 않는다)
+const isAgyCommand = (entry) => /^agy(\.exe|\.cmd)?$/i.test(path.basename(String(entry?.command || '')));
+// 오류 글의 첫 줄을 120자로. 메일 주소, 이 PC 의 경로(사용자 이름이 들 수 있다), 토큰처럼 보이는 긴 글자 덩어리는 '…'로 가린다.
+// 홈 폴더(역슬래시·슬래시 꼴 모두)와 사용자 이름을 글자 그대로(대소문자 무시) 먼저 지운다: 이름에 띄어쓰기가 있어도 일부가 남지 않게.
+// 그다음 드라이브·UNC·홈 경로를 따옴표, ': '(콜론 뒤 공백), ')' 또는 줄 끝까지 통째로 가린다(경로 안 띄어쓰기도 같이)
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const localWords = () => {
+  const out = [];
+  try { const h = os.homedir(); if (h && h.length > 3) out.push(h, h.replace(/\\/g, '/'), h.replace(/\//g, '\\')); } catch { /* 홈을 모르면 경로 꼴로만 가린다 */ }
+  try { const u = os.userInfo().username; if (u && u.length >= 3) out.push(u); } catch { /* 사용자 이름을 모르는 환경 */ }
+  return [...new Set(out)].sort((a, b) => b.length - a.length);
+};
+const briefLine = (s) => {
+  let line = String(s || '').split(/\r?\n/).map((x) => x.trim()).find(Boolean) || '';
+  for (const w of localWords()) line = line.replace(new RegExp(escRe(w), 'gi'), '…');
+  const clean = line.replace(/\S+@\S+\.\S+/g, '…')
+    .replace(/(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\|~[\\/]|\/(?:Users|home|root)\/)[^'"`)\n]*?(?=['"`)]|:\s|$)/g, '…')
+    .replace(/(?:[\\/][^\s\\/'"`]+){2,}/g, '…')
+    .replace(/[A-Za-z0-9._~+/=\\:-]{24,}/g, '…')
+    .replace(/…{2,}/g, '…');
+  return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean;
+};
+// 로그인 안 됨·만료로 보는 말: 로그인하라는 분명한 문구만(실제 안 된 상태의 출력은 보지 못했다).
+// auth·credential 같은 낱말만으로는 보지 않는다: TLS 인증서 오류나 인증 파일을 못 연 오류까지 로그아웃으로 잘못 보게 된다
+const LOGIN_WORDS = /not (logged|signed) in|(log|sign) ?in (is )?required|please (log|sign) ?in|unauthenticated|(login|session) (has )?expired/i;
+// 네트워크·TLS 오류: 로그인 문구가 섞여 있어도 로그인 안 됨으로 보지 않는다(알 수 없음, 사용 가능)
+const NET_WORDS = /handshake|x509|certificate|dial tcp|timeout|timed out|network|ECONN|ENOTFOUND|lookup|proxy/i;
+// usage 명령을 모르는 옛 버전
+const OLD_WORDS = /unknown (command|subcommand|flag)|unrecognized (command|argument|option)|no such (command|option)|invalid (command|choice)|not a valid command|flag provided but not defined/i;
+// API 키 로그인이라 이 명령을 쓸 수 없음(문서의 설명. 실제 문구는 보지 못했다)
+const APIKEY_WORDS = /api[ _-]?key/i;
+const UNAVAILABLE_WORDS = /not (available|supported)|unavailable|isn't available|is not available/i;
+
+// agy usage --json 결과({ code, out, err }) → { state: 'ok'|'old'|'apikey'|'login'|'unknown', groups?, detail? }
+// ok: 종료 코드 0 이고 JSON 의 status 가 SUCCESS 이며 command.data.groups 가 배열. detail: 화면 알림에 넣을 오류 첫 줄(가린 것)
+export function parseAgyUsage({ code, out = '', err = '' } = {}) {
+  const s = String(out || '').trim();
+  let j = null;
+  try { j = JSON.parse(s); } catch {
+    const a = s.indexOf('{'), b = s.lastIndexOf('}'); // 앞뒤에 다른 줄이 섞였으면 첫 { 부터 마지막 } 까지
+    if (a >= 0 && b > a) { try { j = JSON.parse(s.slice(a, b + 1)); } catch { j = null; } }
+  }
+  if (j && typeof j !== 'object') j = null;
+  const groups = j?.command?.data?.groups;
+  if (code === 0 && j?.status === 'SUCCESS' && Array.isArray(groups)) return { state: 'ok', groups };
+  const msgs = [typeof j?.error === 'string' ? j.error : j?.error?.message, j?.response, j?.message, err, j ? '' : s]
+    .filter((x) => typeof x === 'string' && x.trim());
+  const text = msgs.join('\n');
+  const detail = briefLine(msgs[0] || '');
+  if (OLD_WORDS.test(text)) return { state: 'old', detail };
+  if (NET_WORDS.test(text)) return { state: 'unknown', detail };
+  if (APIKEY_WORDS.test(text) && UNAVAILABLE_WORDS.test(text)) return { state: 'apikey', detail };
+  if (LOGIN_WORDS.test(text)) return { state: 'login', detail };
+  return { state: 'unknown', detail };
+}
+
+// 버킷 → 한도 창 이름. id 끝(-weekly·-5h) 또는 window 값(weekly, 5h·five 가 든 것)으로 맞춘다
+const windowKey = (b) => {
+  const id = String(b?.id || '').toLowerCase(), w = String(b?.window || '').toLowerCase();
+  if (/-weekly$/.test(id) || /week/.test(w)) return 'seven_day';
+  if (/-5h$/.test(id) || /5h|five/.test(w)) return 'five_hour';
+  return null;
+};
+// 초기화 시각 → 유닉스 초. 1970-01-01(창이 아직 시작되지 않음)이나 못 읽는 값은 0
+const resetSec = (v) => { const t = Date.parse(String(v || '')); return Number.isFinite(t) && t > 0 ? Math.floor(t / 1000) : 0; };
+
+// groups → 사용량 추적기에 넣을 한도 [{ provider, windows: { five_hour, seven_day: { pct(쓴 %), resetsAt? } }, observedAt, display: true }]
+// Gemini 묶음은 'antigravity', "Claude and GPT models" 묶음은 쓴 적이 있을 때(초기화 시각이 하나라도 있음)만 'antigravity-cg'.
+// 'acp' 로 넣지 않는다: 이어받기·요금 가드가 limits[에이전트의 프로바이더]를 봐서 다른 ACP 에이전트까지 막게 된다. 화면 표시용(display)
+export function agyLimits(groups, observedAt = Date.now()) {
+  const out = [];
+  for (const g of Array.isArray(groups) ? groups : []) {
+    const name = String(g?.name || '');
+    const provider = /gemini/i.test(name) ? 'antigravity' : /claude|gpt/i.test(name) ? 'antigravity-cg' : null;
+    if (!provider || out.some((o) => o.provider === provider)) continue;
+    const windows = {};
+    let used = false;
+    for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
+      const key = windowKey(b), f = b?.remaining_fraction;
+      if (!key || windows[key] || typeof f !== 'number' || !Number.isFinite(f)) continue;
+      const at = resetSec(b.reset_time);
+      if (at) used = true;
+      windows[key] = { pct: Math.max(0, Math.min(100, Math.round((1 - f) * 100))), ...(at ? { resetsAt: at } : {}) };
+    }
+    if (!Object.keys(windows).length || (provider === 'antigravity-cg' && !used)) continue;
+    out.push({ provider, windows, observedAt, display: true });
+  }
+  return out;
+}
+
+// usage 명령이 있는 첫 버전. 그보다 옛 agy 는 usage 를 프롬프트로 알아듣고 모델을 돌릴 수 있어, 버전을 먼저 보고 이 버전 이상일 때만 부른다
+export const AGY_USAGE_MIN = '1.5.22';
+// `agy --version` 출력에서 처음 나오는 x.y.z. 못 찾으면 null
+export function parseAgyVersion(text) {
+  const m = String(text || '').match(/(\d+)\.(\d+)\.(\d+)/);
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+export const versionAtLeast = (v, min = AGY_USAGE_MIN) => {
+  const want = parseAgyVersion(min);
+  if (!v || !want) return false;
+  for (let i = 0; i < 3; i++) if (v[i] !== want[i]) return v[i] > want[i];
+  return true;
+};
+// 명령이 실제로 띄우는 대상: npm 래퍼(.cmd)는 node 와 스크립트로 풀리니 스크립트 경로(없으면 실행 파일). 못 찾으면 null
+const targetOf = (command) => {
+  const r = resolveCommand(command);
+  return r ? (r.prefixArgs?.length ? r.prefixArgs[r.prefixArgs.length - 1] : r.file) : null;
+};
+// 버전 기억: 대상 경로·수정 시각·항목 환경변수가 같으면 다시 묻지 않는다(업데이트하면 수정 시각이 바뀌어 다시 묻는다). 실행 자체가 실패한 결과는 남기지 않는다
+const agyVer = new Map();
+async function agyVersion(entry) {
+  const file = targetOf(entry.command) || entry.command;
+  let mt = 0;
+  try { mt = fs.statSync(file).mtimeMs; } catch { /* 못 보면 0 으로(그래도 경로로 구분) */ }
+  const key = `${file}\0${mt}\0${JSON.stringify(entry.env || {})}`;
+  if (agyVer.has(key)) return agyVer.get(key);
+  const r = await runQuick(entry.command, ['--version'], 5000, { env: entry.env || {} });
+  const got = r.code === 0 ? { version: parseAgyVersion(`${r.out}\n${r.err}`) } : { version: null, failed: r };
+  if (r.code === 0) agyVer.set(key, got);
+  return got;
+}
+
+// 항목마다 마지막 확인 결과(30분 자동 다시 확인은 명령을 부르지 않고 이걸 쓴다)
+const agyLast = new Map();
+const agyKey = (e) => `${e.id}\0${e.command}`;
+// 버전이 1.5.22 이상일 때만 usage 를 부른다. 옛 버전이면 old, 버전을 못 읽으면 unknown(사용 가능, 알림). at: 확인한 시각(한도의 관측 시각)
+async function checkAgy(entry) {
+  const at = Date.now();
+  const v = await agyVersion(entry);
+  if (!v.version) {
+    const f = v.failed;
+    const detail = f ? (f.code === -2 ? tr('시간 초과') : briefLine(f.err || f.out) || tr('버전을 확인하지 못해 할당량을 묻지 않았어')) : tr('버전을 확인하지 못해 할당량을 묻지 않았어');
+    return { state: 'unknown', detail, at };
+  }
+  if (!versionAtLeast(v.version)) return { state: 'old', detail: v.version.join('.'), at };
+  const r = await runQuick(entry.command, ['usage', '--json'], 20000, { env: entry.env || {} });
+  const parsed = parseAgyUsage(r);
+  if (parsed.state !== 'ok' && r.code === -2) parsed.detail = tr('시간 초과');
+  return { ...parsed, at };
+}
+
+// 로그인 단추의 안내(번역하지 않은 원문 키를 탐지 결과에 두고, 화면에 보낼 때 providerInfo·로그인 경로가 그때 언어로 번역한다)
+export const AGY_LOGIN_HINT = '열린 터미널에서 안내에 따라 Google 계정으로 로그인해 줘. 끝나면 창을 닫고 다시 확인을 눌러 줘.';
+// 명령을 전체 경로로 적었고 그 agy 가 PATH 의 agy 와 다를 때: 터미널에 설정의 경로를 넘기지 않고, 그 agy 를 직접 실행하라고 안내만 한다
+export const AGY_MANUAL_HINT = '명령을 전체 경로로 적은 Antigravity CLI는 앱이 터미널을 열어 주지 않아. ACP 에이전트 목록에 적은 그 경로의 agy를 터미널에서 직접 실행해 로그인하고, 끝나면 다시 확인을 눌러 줘.';
+const manualLogin = (e) => {
+  const cmd = String(e?.command || '');
+  if (!/[\\/]/.test(cmd)) return false;
+  const byName = targetOf('agy');
+  const norm = (f) => (process.platform === 'win32' ? path.resolve(f).toLowerCase() : path.resolve(f));
+  return !byName || norm(byName) !== norm(targetOf(cmd) || cmd);
+};
+
+// 한도 다시 확인(server/limit-watch.js: 사용량 창의 확인 단추, 안티그래비티 실행이 끝난 뒤): 안티그래비티 항목(명령이 agy 이고 찾을 수 있는 것) 첫 하나로
+// 탐지와 같은 usage 명령을 한 번 부른다. 항목이 없으면 null, 있으면 { state, limits }(ok 가 아니면 limits 는 빈 배열). 결과는 30분 자동 다시 확인도 쓰게 남긴다
+export async function agyQuota(settings) {
+  const e = listOf(settings).find((x) => writesOutside(x) && isAgyCommand(x) && resolveCommand(x.command));
+  if (!e) return null;
+  const c = await checkAgy(e);
+  agyLast.set(agyKey(e), c);
+  return { state: c.state, limits: c.state === 'ok' ? agyLimits(c.groups, c.at) : [] };
+}
+// 명령이 agy 인 ACP 실행이 끝날 때마다 부를 함수(server/index.js 가 묶어 부르기·60초 간격을 지키는 다시 확인을 단다).
+// ifCurrent 를 주면 지금 단 함수가 그것일 때만 바꾼다(한 프로세스에 앱이 둘일 때 닫는 쪽이 다른 앱의 함수를 떼지 않게)
+let agyRunHook = null;
+export const setAgyRunHook = (fn, ifCurrent) => { if (ifCurrent === undefined || agyRunHook === ifCurrent) agyRunHook = fn; };
+
 export default {
   id: 'acp', get label() { return tr('ACP 에이전트'); }, get sub() { return tr('Agent Client Protocol 표준 · Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose 등'); }, kind: 'cli', color: '#14b8a6',
   efforts: [],
   caps: { images: true, steer: false, resume: false, tools: true, connectors: true, permissions: true },
 
-  async detect(settings) {
+  // timer: 30분 자동 다시 확인이면 true(안티그래비티 할당량 명령을 부르지 않는다)
+  // cached: 방금 끝난 뒤늦은 확인의 결과(agyLast)로 다시 만든다(명령을 부르지 않고 한도도 넘긴다)
+  // background: 앱 시작 탐지. 안티그래비티 확인(최대 20초)을 기다리지 않고 later 로 돌려준다(레지스트리가 끝나면 cached 로 다시 탐지해 알린다)
+  async detect(settings, { timer = false, cached = false, background = false } = {}) {
     const list = listOf(settings);
-    if (!list.length) return { installed: false, note: tr('설정 → API 키·로컬 모델 → ACP 에이전트에서 추가해줘') };
+    const drop = ['antigravity', 'antigravity-cg']; // 안티그래비티 항목이 없으면 남은 할당량 표시를 지운다
+    if (!list.length) return { installed: false, note: tr('설정 → API 키·로컬 모델 → ACP 에이전트에서 추가해줘'), limits: [], dropLimits: drop };
     const ok = list.filter((e) => resolveCommand(e.command));
+    const agyEntries = list.filter(writesOutside);
+    const later = [];
+    // 안티그래비티 항목: 명령이 agy 이고 찾을 수 있으면 공식 usage 명령으로 로그인·할당량을 본다
+    const checks = await Promise.all(ok.map(async (e) => {
+      if (!writesOutside(e) || !isAgyCommand(e)) return [e, null];
+      if (timer || cached) return [e, agyLast.get(agyKey(e)) || null];
+      const job = checkAgy(e).then((c) => { agyLast.set(agyKey(e), c); return c; });
+      if (background) { later.push(job); return [e, agyLast.get(agyKey(e)) || { state: 'checking' }]; }
+      return [e, await job];
+    }));
+    const notes = [], limits = [];
+    const usable = [];
+    for (const [e, c] of checks) {
+      if (c?.state !== 'login') usable.push(e);
+      if (!c) continue;
+      if (c.state === 'ok' && !timer && !limits.length) limits.push(...agyLimits(c.groups, c.at));
+      else if (c.state === 'checking') notes.push(tr('{name}: 로그인·할당량 확인 중…', { name: e.name }));
+      else if (c.state === 'login') notes.push(tr('{name}: 로그인 필요 — 로그인 단추를 눌러 터미널에서 로그인해 줘', { name: e.name }));
+      else if (c.state === 'old') notes.push(tr('{name}: 이 버전은 할당량을 알려 주지 않아 — Antigravity CLI를 1.5.22 이상으로 업데이트해 줘', { name: e.name }));
+      else if (c.state === 'apikey') notes.push(tr('{name}: Gemini API 키로 로그인하면 할당량을 볼 수 없어', { name: e.name }));
+      else if (c.state === 'unknown') notes.push(c.detail ? tr('{name}: 로그인 상태를 확인하지 못했어 ({msg})', { name: e.name, msg: c.detail }) : tr('{name}: 로그인 상태를 확인하지 못했어', { name: e.name }));
+    }
+    if (!ok.length) notes.unshift(tr('추가한 ACP 에이전트 명령을 찾을 수 없어. 설치했는지 확인해줘.'));
+    // 로그인 단추: 터미널에서 agy 를 띄운다(명령은 설정값이 아니라 고정). 전체 경로로 적은 agy 는 터미널을 열지 않고 안내만(manual)
+    const manual = agyEntries.length > 0 && agyEntries.every(manualLogin);
     return {
-      installed: ok.length > 0, loggedIn: ok.length > 0,
-      account: ok.map((e) => e.name).join(' · '),
-      note: ok.length ? '' : tr('추가한 ACP 에이전트 명령을 찾을 수 없어. 설치했는지 확인해줘.'),
+      installed: ok.length > 0, loggedIn: usable.length > 0,
+      account: usable.map((e) => e.name).join(' · '),
+      note: notes.join(' · '),
+      ...(agyEntries.length ? { login: manual ? { manual: true, hint: AGY_MANUAL_HINT } : { command: 'agy', hint: AGY_LOGIN_HINT } } : {}),
+      // 사용량 추적기로 넘길 한도(레지스트리가 떼어 내서 화면에 보내지 않는다)
+      limits, ...(agyEntries.length ? {} : { dropLimits: drop }),
+      ...(later.length ? { later: Promise.all(later) } : {}),
     };
   },
 
@@ -264,6 +468,8 @@ export default {
       return { done: h.done, stop() {} };
     }
     const child = spawnCli(entry.command, entry.args || [], { cwd, env: entry.env || {} });
+    // 안티그래비티 실행이 끝나면(성공·실패·멈춤 모두) 할당량을 다시 볼 수 있게 알린다
+    if (isAgyCommand(entry)) { const ended = () => { try { agyRunHook?.(); } catch { /* 다시 확인을 못 걸어도 실행 결과는 그대로 */ } }; h.done.then(ended, ended); }
     const pending = new Map(); // 우리가 보낸 요청 id → {resolve, reject, ok}
     let nextId = 1, text = '', sessionId = null, stopped = false, finished = false, stderr = '';
     // 모드 맞추기(ACP session modes): 읽기 전용 권한, 묻지 않고 돌아도 되는 권한(auto·full), 안티그래비티로 판별됐는지,

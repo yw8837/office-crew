@@ -170,19 +170,25 @@ export class Usage {
     this.#changed();
   }
 
-  setLimits({ provider, windows, plan, status, observedAt }, announce = true) {
+  // display: 화면 표시용 한도(안티그래비티 할당량). 에이전트의 프로바이더 id 가 아니라 이어받기·요금 가드·쉬는 AI 목록에 쓰이지 않고, 하루 예산 기록(dayBase)도 남기지 않는다
+  setLimits({ provider, windows, plan, status, observedAt, display = false }, announce = true) {
     if (!provider || !windows || !Object.keys(windows).length) return;
-    this.store.usage.limits[provider] = { windows, plan: plan || '', status: status || '', observedAt: observedAt || Date.now() };
+    this.store.usage.limits[provider] = { windows, plan: plan || '', status: status || '', observedAt: observedAt || Date.now(), ...(display ? { display: true } : {}) };
     const hist = (this.store.usage.limitHist[provider] ||= {});
     for (const [k, w] of Object.entries(windows)) if (typeof w?.pct === 'number') hist[k] = pushSample(hist[k], w, observedAt || Date.now());
     // 주간 창이 빠진 이벤트(5시간 창만 온 경우)가 와도 예산이 풀리지 않게 마지막 주간 값을 따로 둔다
-    const week = windows.seven_day;
-    if (typeof week?.pct === 'number') {
-      const base = noteWeekly(this.store.usage.dayBase[provider], week);
-      this.store.usage.dayBase[provider] = { ...base, week: { pct: week.pct, resetsAt: week.resetsAt || 0 } };
-    }
+    if (!display) this.noteDay(provider, windows.seven_day);
     if (announce) this.#changed();
     else this.store.saveUsage();
+  }
+
+  // 하루 예산의 오늘 기준점(처음 본 주간 사용률)을 잡는다. 저장된 것보다 새롭지 않은 관측이라 한도는 그대로 둘 때도
+  // 날이 바뀐 뒤 처음 읽은 거면 기준점은 잡아야 해서 따로 둔다(orchestrator.applyLimits)
+  noteDay(provider, week) {
+    if (!provider || typeof week?.pct !== 'number') return false;
+    const base = noteWeekly(this.store.usage.dayBase[provider], week);
+    this.store.usage.dayBase[provider] = { ...base, week: { pct: week.pct, resetsAt: week.resetsAt || 0 } };
+    return true;
   }
 
   // 사용자가 "지금 다시 쓰기"를 누르면 지금까지의 한도 기록으로는 피하지 않는다(새 기록이 오면 다시 따름)

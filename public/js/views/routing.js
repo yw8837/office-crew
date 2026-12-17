@@ -271,7 +271,7 @@ function LimitCapCard() {
       <div class="hint">${t('목표가 새 일(조사·회의·계획·단계·카드·판정)을 시작하기 전에, 그 일을 돌 AI 의 한도 창 중 하나라도 이 % 이상이면 시작하지 않고 물어(계속 · 초기화 뒤 이어서 · 그만). 위의 "미리 피하는 기준"이 다른 AI 로 넘길 수 있으면 그게 먼저야. 사용률을 알려 주는 AI(지금은 Claude·Codex)만 보고, 목표가 아닌 보통 실행은 묻지 않아.')}</div></div>
     <label class="row small" style="gap:6px">${t('상한')}
       <select class="select sm" value=${String(cap)} onChange=${(e) => save({ limitCap: Number(e.target.value) })}>
-        ${[...new Set([0, 70, 80, 90, 95, 100, cap])].sort((a, b) => a - b).map((x) => html`<option value=${String(x)}>${x === 0 ? t('끄기') : t('사용률 {n}% 이상', { n: x })}</option>`)}</select></label>
+        ${[...new Set([0, 70, 80, 90, 95, 100, cap])].sort((a, b) => a - b).map((x) => html`<option value=${String(x)}>${x === 0 ? t('꺼짐') : t('사용률 {n}% 이상', { n: x })}</option>`)}</select></label>
   </div>`;
 }
 
@@ -336,7 +336,7 @@ function LevelRouteCard() {
       <div class="hint" id="level-route-hint">${t('쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.')}</div>
       <${LevelStats} /></div>
     <select class="select sm" value=${mode} aria-label=${t('일 카드 난이도 맞춤')} aria-describedby="level-route-hint" onChange=${(e) => save(e.target.value)}>
-      <option value="off">${t('끄기')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
+      <option value="off">${t('꺼짐')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
   </div>`;
 }
 
@@ -410,7 +410,7 @@ function ModelScoresCard() {
   const shown = mode !== 'off';
   return html`<div class="card model-scores" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
     <div style="flex:1;min-width:240px"><b>📈 ${t('공개 모델 점수·가격')}</b>
-      <div class="hint" id="bench-hint">${t('켜면 OpenRouter 의 모델 목록·가격과 LMArena 순위표(허깅페이스)를 받아, 모델 옆 표시와 층 표 제안에만 써. 받기만 하고 보내는 건 없어(요청에 키·쿠키를 안 붙여). 프롬프트에는 넣지 않고 자동 라우팅도 바꾸지 않아. 기본은 꺼짐.')}</div></div>
+      <div class="hint" id="bench-hint">${t('켜면 OpenRouter 의 모델 목록·가격과 LMArena 순위표(허깅페이스)를 받아, 모델 옆 표시와 층 표 제안에만 써. 받기만 하고 보내는 건 없어(요청에 키·쿠키를 안 붙여). 다만 받을 때 이 PC 의 IP 주소와 시각은 상대에게 남아. 프롬프트에는 넣지 않고, 제안을 받아들이기 전까지는 자동 라우팅을 바꾸지 않아. 기본은 꺼짐.')}</div></div>
     <select class="select sm" value=${mode} aria-label=${t('공개 모델 점수·가격 받기')} aria-describedby="bench-hint" onChange=${(e) => save({ benchFetch: e.target.value })}>
       <option value="off">${t('끄기(받지 않음)')}</option><option value="key">${t('OpenRouter 키가 있을 때만')}</option><option value="daily">${t('하루 한 번 받기')}</option></select>
     ${shown && html`<div style="width:100%" class="bench-body">
@@ -427,20 +427,21 @@ function ModelScoresCard() {
       <div class="hint" id="bench-use-hint">${t('기록만 비교: 자동 라우팅은 그대로 두고, 제안을 받아들였다면 어떤 모델이었을지만 배정 기록에 남겨(층 표가 저장돼 있을 때만).')}</div>
       ${stats?.seen > 0 && html`<div class="hint bench-stats">${t('기록만 비교로 본 자동 배정 {n}번 중 제안대로였다면 다른 모델·노력이었을 {m}번 · {since}부터', { n: stats.seen, m: stats.differ || 0, since: stats.since || '' })}</div>`}
     </div>`}
-    ${rows.length > 0 && html`<div style="width:100%;overflow-x:auto"><table class="bench-table small" style="width:100%;border-collapse:collapse">
+    ${shown && rows.length > 0 && html`<div style="width:100%;overflow-x:auto"><table class="bench-table small" style="width:100%;border-collapse:collapse">
       <thead><tr><th style="text-align:left">AI</th><th style="text-align:left">${t('모델')}</th><th style="text-align:left">${t('맞춘 이름')}</th><th style="text-align:left">${t('100만 토큰당 입력/출력')}</th><th style="text-align:left">${t('같은 AI 안 값')}</th><th style="text-align:left">${t('순위표 전체')}</th><th style="text-align:left">${t('순위표 코딩')}</th><th style="text-align:left">${t('내 사용')}</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr key=${`${r.provider}|${r.model}`}>
         <td>${PROVIDER_SHORT[r.provider] || r.provider}</td><td>${r.label}</td>
         <td class="mono">${[r.price?.id, r.arena?.overall?.name || r.arena?.coding?.name].filter(Boolean).join(' · ') || html`<span class="muted">${t('모름')}</span>`}</td>
         <td>${r.price ? `${money(r.price.prompt)} / ${money(r.price.completion)}` : html`<span class="muted">${t('모름')}</span>`}</td>
-        <td>${r.price?.ratio ? `×${r.price.ratio}` : html`<span class="muted">${t('모름')}</span>`}</td>
+        <td>${r.price?.ratio == null ? html`<span class="muted">${t('모름')}</span>` : `×${r.price.ratio}`}</td>
         <td>${arenaCell(r.arena?.overall)}</td><td>${arenaCell(r.arena?.coding)}</td>
         <td>${r.mine ? `${t('{n}번 · 호출당 {k}', { n: r.mine.calls, k: fmtTok(r.mine.perCall) })}${r.mine.small ? ` ${t('(표본 적음)')}` : ''}` : html`<span class="muted">${t('기록 없음')}</span>`}</td>
       </tr>`)}</tbody></table>
       <div class="hint">${t('맞춘 이름: 이름을 정리해 정확히 같은 것만 짝지어(비슷한 이름은 짐작하지 않아). 순위표 점수 옆 노력은 순위표 이름의 괄호야. 내 사용: 이 앱이 그 모델로 돌린 호출 수와 호출당 환산 토큰(사용량 화면과 같은 환산)이고, 이 기능을 넣은 뒤부터 세. 한도 % 로는 아직 바꾸지 못해.')}</div></div>`}
     ${shown && sug && html`<div style="width:100%" class="bench-suggest"><b>💡 ${t('가성비 제안')}</b>
       ${sug.from === 'suggested' && html`<div class="hint">${t('저장된 층 표가 없어서 제안 값 표에서 시작했어. 받아들이면 표가 저장돼.')}</div>`}
-      ${sug.changes.length ? html`<ul class="small" style="margin:4px 0 6px 18px">${sug.changes.map((c) => html`<li key=${`${c.layerId}|${c.provider}`}>${t('{layer} 층 · {ai}: {from} → {to} ({why}, 값 ×{r})', { layer: c.layer, ai: PROVIDER_SHORT[c.provider] || c.provider, from: `${c.from.label} ${c.from.rating}`, to: `${c.to.label} ${c.to.rating}`, why: WHY[c.why] || c.why, r: c.ratio })}</li>`)}</ul>
+      ${sug.changes.length ? html`<ul class="small" style="margin:4px 0 6px 18px">${sug.changes.map((c) => { const w = { layer: c.layer, ai: PROVIDER_SHORT[c.provider] || c.provider, from: `${c.from.label} ${c.from.rating}`, to: `${c.to.label} ${c.to.rating}`, why: WHY[c.why] || c.why, r: c.ratio };
+          return html`<li key=${`${c.layerId}|${c.provider}`}>${c.ratio == null ? t('{layer} 층 · {ai}: {from} → {to} ({why}, 지금 모델이 무료라 값 비율 없음)', w) : t('{layer} 층 · {ai}: {from} → {to} ({why}, 값 ×{r})', w)}</li>`; })}</ul>
         <button class="btn sm primary" onClick=${accept}>${t('층 표에 받아들이기')}</button>`
       : html`<div class="hint">${t('지금 자료로는 바꿀 제안이 없어.')}</div>`}
     </div>`}

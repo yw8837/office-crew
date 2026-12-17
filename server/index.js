@@ -24,7 +24,7 @@ import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, I
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS, setAgyRunHook } from './providers/acp.js';
 import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
-import { resolveCommand, fakeOnlyError } from './providers/util.js';
+import { resolveCommand, fakeOnlyError, fakeOnlyDir } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
@@ -221,8 +221,10 @@ function openFolder(dir) {
 // schedule: 예약 작업 시계(테스트는 끄고 tick 을 직접 부른다). onQuit: 앱 화면의 "끄기"를 눌렀을 때(실행기가 넘김)
 // browserEnv: 브라우저 방식(결정 0034)의 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(시험용. 없으면 server/browser.js 의 BROWSER_ENV)
 // watchLimits: Codex 기록을 1분마다 보는 한도 다시 읽기 타이머를 켤지(시험 앱은 기본으로 끈다. 환경변수 OFFICE_CREW_NO_LIMIT_WATCH=1 로도 끈다)
-// scoresFetch: 공개 모델 점수 받기(결정 0053)가 쓰는 fetch(시험이 가짜를 끼운다. 바깥 접속 0). 하루 한 번 보는 타이머는 detect 일 때만 켠다
-export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1', scoresFetch = (...a) => fetch(...a) } = {}) {
+// scoresFetch: 공개 모델 점수 받기(결정 0053)가 쓰는 fetch(시험이 가짜를 끼운다. 바깥 접속 0). 하루 한 번 보는 타이머는 detect 일 때만 켠다.
+// 가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)에서는 기본값이 부르면 실패하는 함수라, startTestApp 밖에서 createApp 을 불러도 바깥에 나가지 않는다
+const noOutsideFetch = () => { throw new Error(tr('가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이라 바깥 주소를 부르지 않았어.')); };
+export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1', scoresFetch = fakeOnlyDir() !== null ? noOutsideFetch : (...a) => fetch(...a) } = {}) {
   const dirs = dataDirs(home);
   ensureDirs(dirs);
   // 지난번에 앱이 비정상으로 꺼졌으면 그때 띄운 CLI가 남아 사용량을 쓰지 않게 끈다
@@ -1180,7 +1182,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (b.browserLive === false) orch.browserLive.dropViewers();
     bus.emit('settings', publicSettings());
     // 하루 한 번 받기를 켜면 지금 한 번(마지막 시도에서 24시간이 지났을 때만). 기다리지 않는다
-    if ('benchFetch' in b && b.benchFetch !== cur.benchFetch) { if (b.benchFetch === 'daily') scores.maybeRefresh().catch(() => {}); bus.emit('modelScores', scores.view()); }
+    // 하루 한 번 받기를 끄면 받던 요청을 멈춘다(남은 요청을 보내지 않고 파일도 쓰지 않는다)
+    if ('benchFetch' in b && b.benchFetch !== cur.benchFetch) { if (b.benchFetch === 'daily') scores.maybeRefresh().catch(() => {}); else scores.cancel(); bus.emit('modelScores', scores.view()); }
     if ('dailyBudget' in b || 'dailyBudgetPercent' in b) bus.emit('cooldown', orch.restingList());
     if (acpChanged) { delete providers.modelCache.acp; providers.refresh('acp').then(() => bus.emit('providers', providers.list())).catch(() => {}); }
     if (authChanged && detect && !langChanged) Promise.all(['claude', 'codex'].map((p) => providers.refresh(p))).then(() => bus.emit('providers', providers.list())).catch(() => {});

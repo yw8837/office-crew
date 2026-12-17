@@ -8,9 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindLang } from '../server/i18n.js';
-import { matchKey, cleanOpenRouter, cleanArenaRows, priceIndex, arenaIndex, arenaPick, scoreLayers, ModelScores, DAY_MS, STALE_MS, OPENROUTER_MODELS, ARENA_FILTER, shortName } from '../server/benchmarks.js';
+import { matchKey, cleanOpenRouter, cleanArenaRows, priceIndex, arenaIndex, arenaPick, scoreLayers, ModelScores, DAY_MS, STALE_MS, OPENROUTER_MODELS, ARENA_FILTER, shortName, getJson } from '../server/benchmarks.js';
+import { createApp } from '../server/index.js';
 import openai from '../server/providers/openai.js';
-import { startTestApp } from './helpers.js';
+import { startTestApp, freePort } from './helpers.js';
 
 bindLang(() => 'ko');
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,12 +39,12 @@ const ARENA_ROWS = [
 const page = (offset) => ({ features: [], rows: (offset === 0 ? [...ARENA_ROWS, ...Array.from({ length: 93 }, (_, i) => row(`Filler ${i}`, 1000, 5, 300 + i))] : Array.from({ length: 50 }, (_, i) => row(`Filler B${i}`, 900, 5, 400 + i))), num_rows_total: 150 });
 const json = (o, status = 200, headers = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-// 세는 가짜 fetch. fail(url, n): 그 호출을 실패시키려면 Response·throw 를 돌려준다
+// 세는 가짜 fetch. fail(url, n, init): 그 호출을 바꾸려면 Response·Error·Promise 를 돌려준다
 function fakeFetch(fail = () => null) {
   const calls = [];
   const fn = async (url, init) => {
     calls.push({ url: String(url), init });
-    const f = fail(String(url), calls.length);
+    const f = fail(String(url), calls.length, init);
     if (f instanceof Error) throw f;
     if (f) return f;
     const u = new URL(url);
@@ -52,6 +53,13 @@ function fakeFetch(fail = () => null) {
     return json({ error: 'unknown' }, 404);
   };
   return { fn, calls };
+}
+
+// 끝나지 않는 요청: 멈추라는 신호(signal)가 오면 그때 실패한다. aborted 에 센다
+function hanging() {
+  const seen = { aborted: 0 };
+  const fail = (url, n, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => { seen.aborted++; rej(init.signal.reason); }, { once: true }));
+  return { seen, fail };
 }
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-bench-'));
@@ -359,4 +367,84 @@ test('10. 서버 코드에 박힌 바깥 주소는 정해진 곳뿐(새 바깥 �
     }
   }
   assert.deepEqual(found, []);
+});
+
+test('11. 받는 도중 끄면(설정 PUT) 받던 요청을 멈추고, 남은 요청 0, 받은 자료 파일을 안 쓴다', async () => {
+  const h = hanging();
+  const f = fakeFetch(h.fail);
+  const t = await startTestApp({ scoresFetch: f.fn });
+  try {
+    await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
+    await t.waitFor(() => f.calls.length === 1 && !!t.app.scores.running, 5000, '첫 요청'); // running 은 Promise 라 그대로 돌려주면 waitFor 가 기다린다
+    const run = t.app.scores.running;
+    await t.api('PUT', '/api/settings', { benchFetch: 'off' });
+    assert.equal(await run, null, '끝까지 가지 않고 멈춤');
+    assert.equal(h.seen.aborted, 1, '받던 요청이 멈췄다');
+    assert.equal(f.calls.length, 1, '남은 요청 0');
+    const dir = path.join(t.app.dirs.home, 'benchmarks');
+    assert.equal(fs.existsSync(path.join(dir, 'openrouter.json')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'arena.json')), false);
+  } finally { await t.close(); }
+});
+
+test('12. 순위표를 받는 도중 하루 한 번 받기가 꺼지면 다음 쪽을 요청하지 않고 순위표 파일을 안 쓴다', async () => {
+  let store = null;
+  const { ms, f, dir, store: st } = unit({ benchFetch: 'daily' }, (url) => {
+    if (url.includes('offset=0') && url.includes('overall')) store.settings.benchFetch = 'key'; // 첫 쪽 응답이 오는 사이에 꺼짐
+    return null;
+  });
+  store = st;
+  assert.equal(await ms.refresh(), null);
+  assert.equal(f.calls.length, 2, 'OpenRouter 1번 + 순위표 첫 쪽 1번, 그 뒤로는 없음');
+  assert.equal(fs.existsSync(path.join(dir, 'arena.json')), false);
+});
+
+test('13. 앱을 닫으면 받던 요청을 멈추고, 닫은 뒤 늦게 온 응답으로 임시 폴더를 다시 만들지 않는다', async () => {
+  let release = null;
+  const f = fakeFetch(() => new Promise((res) => { release = () => res(json(OR)); })); // 멈추라는 신호를 무시하는 느린 응답
+  const t = await startTestApp({ scoresFetch: f.fn });
+  await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
+  await t.waitFor(() => f.calls.length === 1 && release, 5000, '첫 요청');
+  const run = t.app.scores.running;
+  const signal = f.calls[0].init.signal;
+  const home = t.app.dirs.home;
+  await t.close();
+  assert.equal(signal.aborted, true, '닫을 때 멈춤 신호');
+  release();
+  assert.equal(await run, null);
+  assert.equal(fs.existsSync(home), false, '닫은 뒤 데이터 폴더를 다시 만들지 않는다');
+  assert.equal(f.calls.length, 1);
+});
+
+test('14. 가짜 CLI만 허용된 실행이면 createApp 의 기본 fetch 도 바깥에 나가지 않는다(startTestApp 밖에서 불러도)', async () => {
+  const t = await startTestApp(); // OFFICE_CREW_FAKE_ONLY 를 켠다
+  const home = tmp();
+  dirs.push(home);
+  const app = createApp({ home, port: 0, detect: false });
+  try {
+    await app.listen(await freePort());
+    assert.throws(() => app.scores.fetchFn(OPENROUTER_MODELS), /OFFICE_CREW_FAKE_ONLY/);
+    app.store.settings.benchFetch = 'daily';
+    await app.scores.refresh();
+    assert.equal(app.scores.view().openrouter.error, 'net', '받기는 조용히 실패');
+  } finally { await app.close(); await t.close(); }
+});
+
+test('15. 시간 초과 코드는 net, __proto__ 같은 키는 건너뜀, 지금 모델이 무료면 비율 없음, 받은 자료 읽기는 새로 쓸 때까지 메모리', async () => {
+  // 본문을 읽다가 시간 초과(DOMException code 23)가 나도 저장되는 코드는 net
+  const body = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); c.error(new DOMException('timed out', 'TimeoutError')); } });
+  await assert.rejects(getJson(async () => new Response(body, { status: 200 }), OPENROUTER_MODELS, { max: 1000, timeout: 1000 }), (e) => e.code === 'net');
+  const items = cleanOpenRouter(JSON.parse('{"data":[{"id":"v/m","benchmarks":{"__proto__":{"a":1},"constructor":{"b":2},"prototype":3,"ok":4}}]}'));
+  assert.deepEqual(Object.keys(items[0].bench), ['ok']);
+  assert.equal(Object.getPrototypeOf(items[0].bench), Object.prototype);
+  const idx = { price: priceIndex([{ id: 'v/m-a', prompt: 0, completion: 0 }, { id: 'v/m-b', prompt: 0, completion: 0 }]), arena: arenaIndex({ overall: { items: [{ name: 'm-a', rating: 1400, lower: 1395, upper: 1405 }, { name: 'm-b', rating: 1500, lower: 1495, upper: 1505 }] } }) };
+  const r = scoreLayers([{ id: 'l', name: 'l', kinds: [], picks: { p: { model: 'm-a', effort: '' } } }], { models: { p: [{ id: 'm-a' }, { id: 'm-b' }] } }, idx);
+  assert.deepEqual([r.changes[0].to.model, r.changes[0].why, r.changes[0].ratio], ['m-b', 'better', null]);
+  const { ms } = unit({ benchFetch: 'daily' });
+  await ms.refresh();
+  const a = ms.openrouter();
+  assert.equal(ms.openrouter(), a, '같은 자료면 파일을 다시 읽지 않는다');
+  ms.takeKeyed('https://openrouter.ai/api/v1', OR);
+  assert.notEqual(ms.openrouter(), a, '새로 쓰면 비운다');
+  assert.equal(ms.openrouter().source, 'key');
 });

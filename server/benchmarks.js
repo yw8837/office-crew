@@ -47,6 +47,7 @@ function perMillion(v) {
   return Math.round(n * 1e6 * 10000) / 10000;
 }
 // 점수 묶음(benchmarks): 숫자와 짧은 낱말만, 깊이 3·칸 30개까지
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 function numbersOnly(v, depth = 0) {
   if (num(v) !== null) return v;
   if (typeof v === 'string') return v.length <= 40 && /^[\p{L}\p{N} ._-]+$/u.test(v) ? v : null;
@@ -54,7 +55,7 @@ function numbersOnly(v, depth = 0) {
   if (Array.isArray(v)) { const a = v.slice(0, 20).map((x) => numbersOnly(x, depth + 1)).filter((x) => x !== null); return a.length ? a : null; }
   const o = {};
   for (const [k, x] of Object.entries(v).slice(0, 30)) {
-    if (!/^[\w-]{1,40}$/.test(k)) continue;
+    if (!/^[\w-]{1,40}$/.test(k) || BAD_KEYS.has(k)) continue; // __proto__ 같은 이름은 건너뛴다(객체 모양을 바꾸지 않게)
     const c = numbersOnly(x, depth + 1);
     if (c !== null) o[k] = c;
   }
@@ -107,11 +108,24 @@ export function cleanArenaRows(j) {
   return out;
 }
 
-// 받기: 인증 헤더·쿠키 없이, 다른 곳으로 넘기면 실패, 시간 제한, 크기 상한(Content-Length 와 실제로 받은 양 둘 다). 실패는 code 가 붙은 오류
-export async function getJson(fetchFn, url, { max, timeout }) {
+// AbortSignal.any 는 Node 20.3 부터 있다. 그 앞 버전(package.json 은 >=20)에서는 둘 중 먼저 멈춘 쪽을 따르는 신호를 직접 만든다
+function anySignal(list) {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+  const c = new AbortController();
+  for (const s of list) {
+    if (s.aborted) { c.abort(s.reason); break; }
+    s.addEventListener('abort', () => c.abort(s.reason), { once: true });
+  }
+  return c.signal;
+}
+
+// 받기: 인증 헤더·쿠키 없이, 다른 곳으로 넘기면 실패, 시간 제한, 크기 상한(Content-Length 와 실제로 받은 양 둘 다). 실패는 code 가 붙은 오류.
+// signal: 끄거나 앱을 닫으면 받던 요청을 멈춘다(시간 제한과 묶는다)
+export async function getJson(fetchFn, url, { max, timeout, signal = null }) {
   let r;
+  const sig = signal ? anySignal([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
   try {
-    r = await fetchFn(url, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(timeout) });
+    r = await fetchFn(url, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal: sig });
   } catch { throw Object.assign(new Error('net'), { code: 'net' }); }
   if (!r?.ok) throw Object.assign(new Error('http'), { code: `http ${Number(r?.status) || 0}` });
   const big = () => Object.assign(new Error('size'), { code: 'size' });
@@ -126,7 +140,7 @@ export async function getJson(fetchFn, url, { max, timeout }) {
         if (n > max) throw big();
         parts.push(Buffer.from(c));
       }
-    } catch (e) { throw e.code ? e : Object.assign(new Error('net'), { code: 'net' }); }
+    } catch (e) { throw typeof e?.code === 'string' ? e : Object.assign(new Error('net'), { code: 'net' }); } // 시간 초과(DOMException code 23)는 net
     text = Buffer.concat(parts).toString('utf8');
   } else {
     text = await r.text();
@@ -225,7 +239,7 @@ export function scoreLayers(layers, catalog, idx) {
       const effort = pick.effort ? near(pick.effort, better.m.efforts) : '';
       L.picks[pid] = { model: better.m.id, effort };
       const side = (x) => ({ model: x.m.id, label: x.m.label || x.m.id, rating: x.a.rating, rank: x.a.rank, price: x.p });
-      changes.push({ layerId: L.id, layer: L.name, provider: pid, from: side(cur), to: side(better), why: better.why, ratio: Math.round((better.p / cur.p) * 100) / 100 });
+      changes.push({ layerId: L.id, layer: L.name, provider: pid, from: side(cur), to: side(better), why: better.why, ratio: cur.p > 0 ? Math.round((better.p / cur.p) * 100) / 100 : null }); // 지금 모델이 무료면 비율 없음
     }
   }
   return { layers: out, changes };
@@ -238,17 +252,21 @@ export class ModelScores {
   constructor({ store, dir, usage = null, fetchFn = (...a) => fetch(...a), now = () => Date.now(), onChange = () => {} }) {
     Object.assign(this, { store, dir, usage, fetchFn, now, onChange });
     this.running = null;
+    this.ctl = null; // 받는 중인 요청을 멈추는 손잡이(stop·cancel)
     this.timer = null;
     this.manualAt = 0;
+    this.cache = new Map(); // 받은 자료 파일(openrouter·arena)을 읽은 값. 새로 쓸 때 비운다
+    this.idx = new Map(); // 쓰는 자료의 fetchedAt 들 → 색인. 새로 쓸 때 비운다
   }
 
   mode() { const m = this.store.settings?.benchFetch; return BENCH_MODES.includes(m) ? m : 'off'; }
   use() { const u = this.store.settings?.benchUse; return BENCH_USES.includes(u) ? u : 'show'; }
   #file(n) { return path.join(this.dir, `${n}.json`); }
-  #write(n, v) { fs.mkdirSync(this.dir, { recursive: true }); writeAtomic(this.#file(n), JSON.stringify(v)); }
+  #write(n, v) { fs.mkdirSync(this.dir, { recursive: true }); writeAtomic(this.#file(n), JSON.stringify(v)); this.cache.delete(n); this.idx.clear(); }
+  #cached(n) { if (!this.cache.has(n)) this.cache.set(n, readJson(this.#file(n))); return this.cache.get(n); }
   state() { return readJson(this.#file('state')) || { lastTry: 0, errors: {} }; }
-  openrouter() { return readJson(this.#file('openrouter')); }
-  arena() { return readJson(this.#file('arena')); }
+  openrouter() { return this.#cached('openrouter'); }
+  arena() { return this.#cached('arena'); }
 
   // 앱을 켤 때 한 번, 그 뒤 한 시간마다 "24시간 지났나"만 본다(시험 앱은 켜지 않는다: createApp 의 detect)
   start() {
@@ -257,7 +275,9 @@ export class ModelScores {
     this.timer = setInterval(() => { this.maybeRefresh().catch(() => {}); }, CHECK_MS);
     this.timer.unref?.();
   }
-  stop() { clearInterval(this.timer); this.timer = null; }
+  stop() { clearInterval(this.timer); this.timer = null; this.cancel(); }
+  // 받는 중이면 멈춘다(남은 요청을 보내지 않고 파일도 쓰지 않는다). 끌 때(설정 PUT)와 앱을 닫을 때
+  cancel() { this.ctl?.abort(); }
 
   // daily 이고 마지막 시도에서 24시간이 지났을 때만 받는다(실패한 시도도 하루에 한 번으로 센다)
   async maybeRefresh() {
@@ -279,21 +299,27 @@ export class ModelScores {
   refresh() {
     if (this.mode() !== 'daily') return Promise.resolve(null); // 꺼져 있으면(off·key) 바깥 접속 0
     if (this.running) return this.running;
-    this.running = this.#refresh().finally(() => { this.running = null; });
+    const ctl = new AbortController();
+    this.ctl = ctl;
+    this.running = this.#refresh(ctl.signal).finally(() => { this.running = null; if (this.ctl === ctl) this.ctl = null; });
     return this.running;
   }
 
-  async #refresh() {
+  // 멈췄거나(signal) 하루 한 번 받기가 꺼졌으면 남은 요청을 보내지 않고 아무 파일도 더 쓰지 않는다
+  async #refresh(signal) {
+    const gone = () => signal.aborted || this.mode() !== 'daily';
     const at = this.now();
     const st = this.state();
     st.lastTry = at;
     st.errors ||= {};
     this.#write('state', st); // 중간에 앱이 꺼져도 하루 한 번 셈이 맞게 먼저 적는다
+    let fresh = null;
     try {
-      const items = cleanOpenRouter(await getJson(this.fetchFn, OPENROUTER_MODELS, { max: OR_MAX, timeout: OR_TIMEOUT }));
-      this.#write('openrouter', { fetchedAt: at, source: 'daily', items });
+      fresh = cleanOpenRouter(await getJson(this.fetchFn, OPENROUTER_MODELS, { max: OR_MAX, timeout: OR_TIMEOUT, signal }));
       st.errors.openrouter = '';
     } catch (e) { st.errors.openrouter = String(e.code || 'net'); } // 지난 자료는 그대로 둔다
+    if (gone()) return null;
+    if (fresh) this.#write('openrouter', { fetchedAt: at, source: 'daily', items: fresh });
     const old = this.arena() || { sets: {} };
     const sets = { ...(old.sets || {}) };
     const errs = [];
@@ -301,13 +327,15 @@ export class ModelScores {
       try {
         const items = [];
         for (let page = 0, total = Infinity; page < ARENA_PAGES && page * ARENA_PAGE < total; page++) {
-          const j = await getJson(this.fetchFn, arenaUrl(set, page * ARENA_PAGE), { max: ARENA_MAX, timeout: ARENA_TIMEOUT });
+          if (gone()) return null;
+          const j = await getJson(this.fetchFn, arenaUrl(set, page * ARENA_PAGE), { max: ARENA_MAX, timeout: ARENA_TIMEOUT, signal });
           items.push(...cleanArenaRows(j));
           total = num(j?.num_rows_total) ?? 0;
         }
         sets[set.key] = { fetchedAt: at, items }; // 한 쪽이라도 실패하면 그 셋은 지난 자료 그대로(부분 갱신 없음)
-      } catch (e) { errs.push(String(e.code || 'net')); }
+      } catch (e) { if (gone()) return null; errs.push(String(e.code || 'net')); }
     }
+    if (gone()) return null;
     if (errs.length < ARENA_SETS.length) this.#write('arena', { fetchedAt: at, sets });
     st.errors.arena = errs[0] || '';
     this.#write('state', st);
@@ -335,7 +363,11 @@ export class ModelScores {
     const or = this.openrouter();
     const ar = this.arena();
     const sets = Object.fromEntries(Object.entries(ar?.sets || {}).filter(([, s]) => ok(s?.fetchedAt)));
-    return { price: priceIndex(or && ok(or.fetchedAt) ? or.items : []), arena: arenaIndex(sets) };
+    const orOk = !!or && ok(or.fetchedAt);
+    // 색인은 쓰는 자료의 fetchedAt 이 같으면 다시 만들지 않는다(자동 배정마다 부른다)
+    const key = JSON.stringify([orOk ? [or.source, or.fetchedAt] : 0, Object.entries(sets).map(([k, s]) => [k, s?.fetchedAt])]);
+    if (!this.idx.has(key)) this.idx.set(key, { price: priceIndex(orOk ? or.items : []), arena: arenaIndex(sets) });
+    return this.idx.get(key);
   }
 
   // 화면 머리: 모드·마지막으로 받은 때·오류(코드만)·오래됨

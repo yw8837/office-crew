@@ -164,6 +164,14 @@ export class Catalog {
     return { ...s, content: parseFrontmatter(content).body };
   }
 
+  // 스킬의 SKILL.md 절대 경로(없으면 null). 폴더를 CLI 에 열어 줄 수 있는 것만: 스킬 폴더(…/skills/<이름>) 안의 파일이고 실제 파일일 때(로그인 파일이 있는 CLI 설정 폴더 자체는 열지 않는다)
+  skillFile(id) {
+    const file = id.startsWith('ext:') ? (this.extSkills || this.scanExternalSkills()).find((x) => x.id === id)?.path
+      : /^[\w-]{1,60}$/.test(id) ? path.join(this.dirs.skills, id, 'SKILL.md') : null;
+    if (!file || !path.isAbsolute(file) || path.basename(path.dirname(path.dirname(file))) !== 'skills') return null;
+    try { return fs.statSync(file).isFile() ? file : null; } catch { return null; }
+  }
+
   saveSkill({ id, name, description, content, pluginId }) {
     // id 는 폴더 이름이 되므로 서버가 만든 형식만 허용(경로 조작 방지)
     if (id !== undefined && !/^[\w-]{1,60}$/.test(String(id))) throw new Error(tr('잘못된 스킬 id'));

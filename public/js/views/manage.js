@@ -129,11 +129,11 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      post('/api/agents/fixed-text', { id: a.id, name: a.name, role: a.role, systemPrompt: a.systemPrompt, skills: a.skills, provider: a.provider, permission: a.permission })
+      post('/api/agents/fixed-text', { id: a.id, name: a.name, role: a.role, systemPrompt: a.systemPrompt, skills: a.skills, provider: a.provider, permission: a.permission, model: a.model, skillsInline: a.skillsInline === true })
         .then((r) => { if (live) setFixed(r); }).catch(() => {});
     }, 400); // 지시를 치는 동안 매 글자마다 묻지 않게
     return () => { live = false; clearTimeout(timer); };
-  }, [a.name, a.role, a.systemPrompt, a.provider, a.permission, skillKey]);
+  }, [a.name, a.role, a.systemPrompt, a.provider, a.permission, a.model, a.skillsInline, skillKey]);
   const num = (n) => Number(n || 0).toLocaleString(locale());
 
   // 역할 노트에서 저장 안 한 것(RoleNotes 가 알려 준다): 고쳐 둔 하는 일 목록, 더하기 칸·고치던 항목의 글
@@ -277,13 +277,14 @@ export function AgentEditor({ agent, onClose, focusNotes = false }) {
         <div class="field"><label>${t('스킬 (항상 적용)')} ${a.skills.length > 0 && html`<span class="chip accent">${t('{n}개 선택', { n: a.skills.length })}</span>`}</label>
           <${SkillPicker} agent=${a} onChange=${(ids) => { setTouched(true); set('skills', ids); }} />
           ${isNew && !touched && auto.length > 0 && html`<div class="hint">${['plan', 'default'].includes(a.permission) ? t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해서, 권한이 "읽기 전용"이나 "기본"이면 쓰지 못해.', { n: auto.length }) : t('조사 역할이라 조사 스킬 {n}개를 기본으로 켰어. 이 스킬은 명령을 실행해야 동작해.', { n: auto.length })}</div>`}
-          ${fixed && html`<div class="hint fixed-text" title=${(fixed.skillList || []).map((x) => `${x.name}: ${num(x.chars)}`).join(' · ')}>${t('새 대화마다 보내는 고정 글: {n}자(그중 스킬 본문 {s}자). 이름·역할·지시·역할 노트·스킬을 센 글자 수이지 토큰이 아니야.', { n: num(fixed.chars), s: num(fixed.skills) })}</div>`}
-          ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 본문 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
+          ${fixed && html`<div class="hint fixed-text" title=${(fixed.skillList || []).map((x) => `${x.name}: ${num(x.chars)}`).join(' · ')}>${t('새 대화마다 보내는 고정 글: {n}자(그중 스킬 {s}자: 본문을 싣는 스킬은 본문, 경로로 주는 스킬은 이름·설명·경로 목록). 이름·역할·지시·역할 노트·스킬을 센 글자 수이지 토큰이 아니야.', { n: num(fixed.chars), s: num(fixed.skills) })}</div>`}
+          ${fixed?.heavy && html`<div class="warnbox" role="note" style="margin-top:4px">${t('스킬 {n}자가 새 대화마다 들어가. 자주 안 쓰는 스킬은 빼 두면 덜 보내.', { n: num(fixed.skills) })}</div>`}
         </div>
         ${prov?.caps?.connectors && html`<div class="field"><label>${t('커넥터 (MCP 서버)')}</label>
           <div class="pick" role="group" aria-label=${t('커넥터 (MCP 서버)')}>${state.connectors.map((c) => html`<button type="button" class=${`chip${a.connectors.includes(c.id) ? ' on' : ''}`} aria-pressed=${a.connectors.includes(c.id) ? 'true' : 'false'} onClick=${() => set('connectors', a.connectors.includes(c.id) ? a.connectors.filter((x) => x !== c.id) : [...a.connectors, c.id])}><span aria-hidden="true">🔌</span> ${c.name}</button>`)}</div>
           <div class="hint">${state.connectors.length ? t('CLI에 이미 등록된 커넥터는 자동으로 같이 쓰여.') : t('앱 커넥터가 없어 — 커넥터 메뉴에서 추가해. (CLI에 이미 등록된 커넥터는 자동 사용)')}</div></div>`}
         ${['claude', 'codex'].includes(prov?.base || a.provider) && html`<div class="field"><div class="row"><${Toggle} checked=${a.light} title=${t('가벼운 모드')} onChange=${(v) => set('light', v)} /><div><b>${t('가벼운 모드')}</b><div class="hint">${a.provider === 'claude' ? t('CLI의 개인 설정·플러그인·훅·CLAUDE.md를 끄고 실행(--safe-mode). 빠르고 토큰을 덜 써.') : t('로그인·모델 설정은 그대로 두고 플러그인·앱·브라우저·컴퓨터 사용·이미지 생성 등 무거운 기능만 꺼서 실행. 매번 붙는 설명이 줄어 토큰을 크게 아껴.')}</div></div></div></div>`}
+        ${(fixed ? fixed.canPath : prov?.caps?.skillRead) && a.skills.length > 0 && html`<div class="field"><div class="row"><${Toggle} checked=${a.skillsInline === true} title=${t('스킬 본문을 그대로 싣기')} onChange=${(v) => set('skillsInline', v)} /><div><b>${t('스킬 본문을 그대로 싣기')}</b><div class="hint">${t('보통은 스킬 이름·설명·파일 경로만 보내고 에이전트가 필요할 때 그 파일을 읽어. 이 에이전트가 파일을 못 읽거나 스킬을 놓치면 켜서 본문을 그대로 실어.')}</div></div></div></div>`}
         <${BrowserSwitch} a=${a} set=${set} />
       </div>
       <div>

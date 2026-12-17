@@ -89,7 +89,7 @@ function encode(text, images) {
 export default {
   id: 'claude', label: 'Claude', get sub() { return tr('Claude Code CLI · 구독 로그인'); }, kind: 'cli', color: '#d97757',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, browser: true }, // browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다(결정 0029)
+  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, browser: true, skillRead: true }, // browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다(결정 0029)
   login: { command: 'claude', get hint() { return tr('열린 터미널에서 /login 을 입력해 로그인해줘.'); } },
 
   async detect(settings) {
@@ -185,7 +185,7 @@ export default {
     const child = spawnCli('claude', args, { cwd, env: auth.env, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
     const feeder = new TurnFeeder(child, encode);
     const tools = new Map();
-    let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false;
+    let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false, compacted = false;
     let mainModel = ''; // 대화 맥락 %(결정 0050): 결과의 모델별 사용량에서 주 모델의 맥락 창 크기를 찾는다
 
     onLines(child.stdout, (line) => {
@@ -213,7 +213,8 @@ export default {
               observedModels[agent.model] = ev.model;
               onObserve?.(agent.model, ev.model);
             }
-          } else if (ev.subtype === 'api_retry') emit({ type: 'notice', text: tr('API 재시도 중… ({n}/{max})', { n: ev.attempt ?? '', max: ev.max_retries ?? '' }) });
+          } else if (ev.subtype === 'compact_boundary') compacted = true; // 대화가 압축됐다: 앱이 앞서 보낸 블록 기록이 더는 맞지 않는다(Claude 만 이 이벤트를 낸다)
+          else if (ev.subtype === 'api_retry') emit({ type: 'notice', text: tr('API 재시도 중… ({n}/{max})', { n: ev.attempt ?? '', max: ev.max_retries ?? '' }) });
           break;
         case 'stream_event': {
           const e = ev.event;
@@ -273,7 +274,7 @@ export default {
       fs.rmSync(settingsFile, { force: true });
       const err = stopped ? null : (errorMsg || (code !== 0 ? (stderr.trim().split('\n').slice(-3).join(' ') || tr('종료 코드 {code}', { code })) : null));
       // errorFrom: 오류를 결과 이벤트가 아니라 stderr 끝줄에서 만들었다(로그인 판정을 CLI 고유 문구로 좁힌다, failover.js 의 isLoginError)
-      h.resolve({ text, providerSessionId: sessionId, error: err, stopped, ...(err && !errorMsg && stderr.trim() ? { errorFrom: 'stderr' } : {}) });
+      h.resolve({ text, providerSessionId: sessionId, error: err, stopped, ...(compacted ? { compacted: true } : {}), ...(err && !errorMsg && stderr.trim() ? { errorFrom: 'stderr' } : {}) });
     });
 
     // 이어 간 대화는 첫 요청 때 기록한 시스템 지시를 압축 전까지 그대로 쓴다(Claude Code CLI 문서 "System prompt flags in resumed conversations").

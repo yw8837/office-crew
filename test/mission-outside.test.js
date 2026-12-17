@@ -1182,7 +1182,8 @@ test('27. 켜짐(담당 바꾸기 양식): 뒤 카드(끝 세 칸 다시 요청 
   // 끝 세 칸 다시 요청(K3NOTAIL1): 카드 프롬프트를 다시 만들어도 보고 글 대신 빼 두었다는 줄만
   const tailP = procs(n0).filter((p) => p.texts.some((x) => x.includes('[끝의 세 칸 다시 쓰기]') && /^\[일 카드 k3\]$/m.test(promptBody(x))));
   assert.equal(tailP.length, 1, '끝 세 칸 다시 요청이 한 번 돌았다');
-  assert.ok(tailP[0].texts.some((x) => promptBody(x).includes(`### k1\n${HELD}\n`)) && !tailP[0].texts.some((x) => x.includes('GUARDON') || x.includes('deadbeef')), '끝 세 칸 다시 요청에도 보고 글이 없다');
+  // 이어 가는 대화는 앞 호출에서 이미 받은 "빼 두었어" 줄을 다시 싣지 않고 한 줄로 알린다(결정 0023 개정)
+  assert.ok(tailP[0].texts.some((x) => promptBody(x).includes(`### k1\n${HELD}\n`) || promptBody(x).includes('앞 카드 k1 결과')) && !tailP[0].texts.some((x) => x.includes('GUARDON') || x.includes('deadbeef')), '끝 세 칸 다시 요청에도 보고 글이 없다');
   // 검수자: 보고 글을 표식 안 JSON 한 줄로 받고, 그 실행만 plan(저장된 권한은 edit 그대로). 프롬프트 앞머리와 검수 프롬프트가 읽기 전용이라고 말한다.
   // 판정 블록이 깨져 새 일회용 값으로 다시 요청한 실행(REVIEWBAD1)도 같다
   const rv = reviewProcs(n0);

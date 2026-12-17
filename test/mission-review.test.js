@@ -311,7 +311,7 @@ test('6. 되돌림: 첫 검수에서 불합격 → 마지막 일 단계를 걸�
     ['done', '기준 2개 중 2개 통과. 목표를 끝냈어.', null],
   ]);
   // 되돌린 단계(분석)만 다시: 그 프롬프트에 지난 검수의 걸린 기준이 표식 안에. "사용자 피드백" 자리는 쓰지 않는다
-  const work = prompts(from).filter((p) => p.startsWith('[확정된 목표'));
+  const work = prompts(from).filter((p) => /^\[(확정된 목표|이 대화가 앞에서)/.test(p));
   const again = work.filter((p) => p.includes('"분석"를 네가 맡았어'));
   assert.deepEqual([work.filter((p) => p.includes('"정리"를 네가 맡았어')).length, again.length], [1, 2]);
   assert.ok(!again[0].includes('[지난 검수에서 걸린 것'));
@@ -531,7 +531,7 @@ test('11. 안 쓴 추가 지시가 있으면 판정 뒤에 묻는다: 반영해�
   const m = S(sid).mission;
   assert.deepEqual([m.status, m.returns, m.returnCap, m.notes.map((x) => x.used)], ['done', 1, 1, [true]], '한 번 더 = returns + 1');
   assert.ok(m.log.some((x) => x.text === '되돌림 1번째: "분석" 단계를 추가 지시와 함께 다시 해.'));
-  const again = prompts(from).filter((p) => p.startsWith('[확정된 목표') && p.includes('"분석"를 네가 맡았어'));
+  const again = prompts(from).filter((p) => /^\[(확정된 목표|이 대화가 앞에서)/.test(p) && p.includes('"분석"를 네가 맡았어'));
   assert.equal(again.length, 2);
   assert.ok(again[1].includes('[사용자 추가 지시]\n- 결론에 표를 넣어 줘') && !again[1].includes('[지난 검수에서 걸린 것'), '걸린 기준이 없으면 되돌림 블록은 없다');
   assert.ok(reviews(from).every((p) => !p.includes('결론에 표를 넣어 줘')), '검수자에게는 주지 않는다');
@@ -645,7 +645,7 @@ test('15. 되돌린 단계 뒤에 남긴 검수 단계는 다시 돌지 않으�
   assert.equal(rs[0].match(/--- 결과 [0-9a-f]{8} 시작 ---/g).length, 3, '첫 검수에는 세 단계 답');
   assert.equal(rs[1].match(/--- 결과 [0-9a-f]{8} 시작 ---/g).length, 2, '두 번째 검수에는 다시 돌지 않은 교차 검수의 옛 답을 뺀다');
   assert.ok(rs[1].includes(`### 3. 교차 검수 — ${r.name}\n(되돌림 뒤에 다시 돌지 않은 단계라 그 옛 답은 넣지 않았어. 작업 폴더에서 직접 확인해)`));
-  const fix = prompts(from).filter((p) => p.startsWith('[확정된 목표') && p.includes('"분석"를 네가 맡았어'));
+  const fix = prompts(from).filter((p) => /^\[(확정된 목표|이 대화가 앞에서)/.test(p) && p.includes('"분석"를 네가 맡았어'));
   assert.equal(fix.length, 2);
   const firstB = S(sid).messages.find((x) => x.role === 'agent' && x.agentId === b.id && x.stageIndex === 1);
   assert.match(fix[1], /\[이 단계의 직전 결과 — 참고 자료\]\n아래 "직전 ([0-9a-f]{8})" 표시 사이는[^\n]*\n### 낡음분석\n--- 직전 \1 시작 ---\n/);

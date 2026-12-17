@@ -610,8 +610,8 @@ test('12. 같은 물결에서 두 카드를 차례로 넘김: 나중에 미룬 �
   const at2 = rp.indexOf('일 1/1 ↑k2 · k2');
   const at1 = rp.indexOf('일 1/1 ↑k1 · k1');
   assert.ok(at2 >= 0 && at1 > at2, '검수 자료의 미룬 단계 순서');
-  assert.ok(rp.slice(at2, at1).includes('CARDANSWER-k2') && !rp.slice(at2, at1).includes('CARDANSWER-k1'), 'k2 자리에는 k2 의 답');
-  assert.ok(rp.slice(at1).includes('CARDANSWER-k1'), 'k1 자리에는 k1 의 답');
+  assert.ok(rp.slice(at2, at1).includes('k2 꼬리 메모') && !rp.slice(at2, at1).includes('k1 꼬리 메모'), 'k2 자리에는 k2 의 끝 칸');
+  assert.ok(rp.slice(at1).includes('k1 꼬리 메모'), 'k1 자리에는 k1 의 끝 칸');
 });
 
 test('13. 막힘 질문에서 넘기면서 미루기, 막힘 질문에서 끊김(호출 없이 같은 질문), 넘기기 앞 호출 상한 질문에서 끊겨도 그 단계에서 끝낸 답을 지키고 막힘 질문을 다시', async () => {

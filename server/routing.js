@@ -3,6 +3,30 @@
 
 export const PROFILES = ['economy', 'balanced', 'best'];
 export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+// 일 카드 난이도 맞춤(결정 0052): off(끔) · shadow(기록만, 기본) · on(켬)
+export const LEVEL_MODES = ['off', 'shadow', 'on'];
+
+// 난이도 사다리(결정 0052): 프로필 P 의 앞뒤 한 칸(P-1, P, P+1 중 PROFILES 에 있는 것만. 없는 칸은 만들지 않는다).
+// 시작: easy → P-1(없으면 P), normal → P, hard → P 에 노력 한 칸 위(effortUp 1). 판정 뒤 올리기(lift) n 번이면 시작 칸에서 n 칸 위
+// (hard 는 첫 번째에 P+1 로 가면서 effortUp 0). P+1(사다리 끝)보다 위로는 안 가고, 끝이면 top. → { profile, effortUp, top }
+export function levelStep(profile, level, lift = 0) {
+  const p = PROFILES.indexOf(PROFILES.includes(profile) ? profile : 'balanced');
+  const at = (i) => PROFILES[i];
+  const steps = level === 'easy' ? [p - 1, p, p + 1].filter((i) => at(i)).map((i) => ({ profile: at(i), effortUp: 0 }))
+    : level === 'hard' ? [{ profile: at(p), effortUp: 1 }, ...(at(p + 1) ? [{ profile: at(p + 1), effortUp: 0 }] : [])]
+      : [p, p + 1].filter((i) => at(i)).map((i) => ({ profile: at(i), effortUp: 0 }));
+  const k = Math.min(Math.max(0, Math.floor(Number(lift) || 0)), steps.length - 1);
+  return { ...steps[k], top: k === steps.length - 1 };
+}
+
+// 노력을 EFFORT_ORDER 에서 n 칸 올리고, 그 모델이 받는 단계(supported) 중 그 이상인 가장 가까운 값(없으면 받는 가장 높은 값).
+// 받는 단계 목록이 없거나 지금 노력이 단계 이름이 아니면 그대로(보내지 않는 노력은 보내지 않는다)
+export function raiseEffort(effort, supported, n = 1) {
+  const i = EFFORT_ORDER.indexOf(effort);
+  const known = (supported || []).filter((e) => EFFORT_ORDER.includes(e)).sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
+  if (i < 0 || !(n > 0) || !known.length) return effort;
+  return known.find((e) => EFFORT_ORDER.indexOf(e) >= i + n) || known.at(-1);
+}
 
 // 같은 AI 판단 기준: CLI 는 한 회사 AI라 프로바이더가 같으면 같은 AI(모델이 달라도).
 // API 키 모델·ACP·로컬은 한 프로바이더에 여러 회사 모델이 섞이니 프로필·에이전트·모델까지 같아야 같은 AI
@@ -99,10 +123,20 @@ function layerRoute(agent, ctx, { profile, kind, ordered, ready, allow }) {
 /**
  * 자동 라우팅 계산
  * @param agent { role, routingProfile, layer? }
- * @param ctx { providers: [{id, loggedIn, efforts}], models: { [providerId]: [{id,label,tier,efforts,hidden,legacy}] }, avoid?: providerId | providerId[], layers?: 층 표(결정 0046) }
+ * @param ctx { providers: [{id, loggedIn, efforts}], models: { [providerId]: [{id,label,tier,efforts,hidden,legacy}] }, avoid?: providerId | providerId[], layers?: 층 표(결정 0046),
+ *   effortUp?: 고른 뒤 노력을 몇 칸 올릴지(일 카드 난이도의 어려운 카드, 결정 0052) }
  * @returns { provider, model, modelLabel, effort, reason, layer? } | null
  */
 export function resolveRoute(agent, ctx) {
+  const r = pickRoute(agent, ctx);
+  const up = Number(ctx.effortUp) || 0;
+  if (!r || up <= 0) return r;
+  const m = (ctx.models?.[r.provider] || []).find((x) => x.id === r.model);
+  const prov = (ctx.providers || []).find((p) => p.id === r.provider);
+  return { ...r, effort: raiseEffort(r.effort, m?.efforts?.length ? m.efforts : (prov?.efforts || []), up) };
+}
+
+function pickRoute(agent, ctx) {
   const profile = PROFILES.includes(agent.routingProfile) ? agent.routingProfile : 'balanced';
   const kind = roleKind(agent.role);
   const ready = new Set((ctx.providers || []).filter((p) => p.loggedIn).map((p) => p.id));

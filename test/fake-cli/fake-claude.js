@@ -231,6 +231,10 @@ async function pump() {
     // REVIEWSAME: 늘 c1 불합격이고 근거도 회차마다 같다(공백·전각만 다르게. 진전 없음, 결정 0028)
     if (has('REVIEWSAME')) set('c1', 'fail', round % 2 ? '가짜: 같은 이유로  걸림 (src/app.js:3)' : '가짜: 같은 이유로 걸림 （src/app.js:3）');
     if (has('REVIEWUNK')) set('c1', 'unknown', '가짜: 확인하지 못했어');
+    // REVIEWFILE1: 1회차에 c1 불합격이고 근거에 파일 이름(src/app.js)이 나온다(2회차부터 통과. 판정 뒤 올리기의 카드 귀속, 결정 0052)
+    if (has('REVIEWFILE1') && round === 1) set('c1', 'fail', '가짜: src/app.js 결과가 비어 있어');
+    // REVIEWFILEK2: 1회차에 c1 불합격이고 근거에 src/k2.js 만 나온다(PLAN3 의 k2 카드 파일. 같은 물결의 k3 는 근거에 없다)
+    if (has('REVIEWFILEK2') && round === 1) set('c1', 'fail', '가짜: src/k2.js 결과가 비어 있어');
     if (has('REVIEWNOEVID')) set('c1', 'pass', '');
     if (has('REVIEWDUP')) results.push({ id: 'c1', verdict: 'FAIL', evidence: '가짜: 두 번째 판정' });
     // REVIEWEXTRA: 기준 밖에서 본 문제(남은 일) 둘. REVIEWKEEP: 바뀌면 안 되는 것을 어김. REVIEWFAILNOEV: c1 불합격인데 근거가 없음(확인 못 함으로 읽혀야 한다)
@@ -327,6 +331,8 @@ async function pump() {
     }
     if (g('PLANBUILD1')) cards[0] = { ...cards[0], kind: 'build', files: ['src/k1.js'] };
     if (g('PLANWHY')) cards[0] = { ...cards[0], why: `가짜 이유: ${cards[0].owner}이(가) 자료 조사를 잘해` };
+    // PLANLEVEL: 카드 난이도(결정 0052). k1 은 normal, k2(src/app.js 하나를 맡는 만들기)는 easy
+    if (g('PLANLEVEL')) cards = cards.map((c, k) => ({ ...c, level: k === 1 ? 'easy' : 'normal' }));
     // PLANGUARD: 계획 블록과 카드마다 outsideGuard·outsideAuto 를 켜 둔다(진행자 답으로는 켜지지 않는지 보려고, 결정 0039)
     if (g('PLANGUARD')) return ['PLANANSWER 계획을 세웠어.\n\n', '```oc-cards\n' + JSON.stringify({ cards: cards.map((c) => ({ ...c, outsideGuard: true, outsideAuto: true })), outsideGuard: true, outsideAuto: true }) + '\n```'];
     return ['PLANANSWER 계획을 세웠어.\n\n', '```oc-cards\n' + JSON.stringify({ cards }) + '\n```'];

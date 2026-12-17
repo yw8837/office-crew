@@ -19,6 +19,33 @@ import { redact, FAIL_LINE_MAX } from './memory.js'; // 반복 실패 줄의 비
 import { BROWSER_KEY } from './browser.js'; // 브라우저 MCP 도구 이름의 앞머리(결정 0029)
 import { quote, jsonLine, cutSafe, dropCutTail } from './quote.js'; // 바깥 카드의 과제 본문·보고 한 줄(방과 같은 함수, 결정 0038)
 import { showHidden } from '../public/js/hidden-chars.js'; // 바깥 보고의 보이지 않는 글자 드러내기(화면과 같은 함수, 결정 0038)
+import { CARD_LEVELS, levelOf, levelTally, tallyOnce, BIG_LINES, BIG_BYTES } from '../public/js/card-level.js'; // 일 카드 난이도(화면 계획 카드와 같은 규칙, 결정 0052)
+export { CARD_LEVELS, levelOf, levelTally, tallyOnce, BIG_LINES, BIG_BYTES };
+
+// 판정 뒤 올리기(결정 0052)의 카드 귀속: 걸린 기준의 글·근거(failText)에서 그 카드 탓인 카드를 고른다(cards: 다시 돌 물결의 카드 전부).
+// - 카드 id 가 낱말로 나오면(k1 은 k10 에 걸리지 않는다)
+// - 맡을 파일 중 확장자가 있는 것(폴더·'test' 같은 이름은 파일로 보지 않는다)의 전체 경로가 경계 있게 나오면(앞: 시작·공백·따옴표·괄호·/·\, 뒤: 낱말 글자·'-'·'.'+영숫자가 아님)
+// - 전체 경로가 없으면 마지막 조각(3자 이상)이 같은 경계로 나오면. 단 같은 마지막 조각을 물결의 다른 카드도 맡았으면 전체 경로 일치만 인정한다
+const reEsc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const slashes = (x) => String(x ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+const hasFile = (text, name) => new RegExp(`(?:^|[\\s'"\`(\\[{/])${reEsc(name)}(?![\\w-]|\\.[a-z0-9])`, 'i').test(text);
+export function blameCards(cards = [], failText = '') {
+  const text = slashes(failText);
+  const fileList = (c) => (Array.isArray(c?.files) ? c.files : []).map(slashes).filter((f) => /\.[a-z0-9]+$/i.test(f.split('/').pop() || ''));
+  const baseOf = (f) => (f.split('/').pop() || '').toLowerCase();
+  const owners = new Map(); // 마지막 조각 → 그 조각을 맡은 카드 id 들
+  for (const c of cards) for (const f of fileList(c)) (owners.get(baseOf(f)) || owners.set(baseOf(f), new Set()).get(baseOf(f))).add(c.id);
+  return cards.filter((c) => {
+    if (c?.id && new RegExp(`\\b${reEsc(c.id)}\\b`, 'i').test(text)) return true;
+    return fileList(c).some((f) => {
+      if (hasFile(text, f)) return true;
+      const b = baseOf(f);
+      return b.length >= 3 && owners.get(b).size === 1 && hasFile(text, b);
+    });
+  });
+}
+// 난이도 맞춤의 대상인 일 카드인가: 윗등급에게 넘긴 카드(결정 0027)는 넘겨받은 사람의 등급으로 돌아야 해서 빼고 null
+export const levelTarget = (card) => (card && !card.raised?.length ? card : null);
 
 export const GOAL_MAX = 200; // 목표 한 줄 최대 글자
 export const CRIT_MAX = 300; // 합격 기준 하나 최대 글자
@@ -1140,7 +1167,8 @@ const PLAN_LAST = /^```oc-cards[ \t]*\r?\n([\s\S]*?)```\s*$/; // 글의 맨 끝�
 // 계획 다듬기: 제목이 없는 카드는 빼고 CARD_COUNT 장까지, 코드가 적힌 순서대로 k1… 를 붙인다(모델이 id 를 정하지 않는다).
 // needs 는 모델이 적은 순서의 "k숫자"를 가리키고 앞 카드만 받는다(자기·뒤·없는·빠진 카드는 버린다 → 돌고 도는 순서가 생길 수 없다).
 // kind 는 네 값 중 하나(아니면 write), files 는 8개·하나에 200자, not·done 은 200자, owner 는 이름 그대로(대조는 matchOwners),
-// why 는 그 담당에게 맡긴 까닭 한 줄(WHY_MAX 자, 없으면 빈 값. 담당 대조에는 쓰지 않는다)
+// why 는 그 담당에게 맡긴 까닭 한 줄(WHY_MAX 자, 없으면 빈 값. 담당 대조에는 쓰지 않는다),
+// level 은 진행자가 본 난이도(easy·normal·hard 중 하나, 아니면 normal. 적용 난이도는 levelOf 가 다시 정한다, 결정 0052)
 export function cleanPlan(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const src = Array.isArray(r.cards) ? r.cards : [];
@@ -1155,7 +1183,8 @@ export function cleanPlan(raw) {
     const raw2 = Array.isArray(c.needs) ? c.needs : typeof c.needs === 'string' ? c.needs.split(/[\s,]+/) : [];
     const needs = [...new Set(raw2.map((v) => Number(String(v ?? '').trim().toLowerCase().match(/^k?(\d+)$/)?.[1])).filter((n) => n >= 1 && n <= k && idOf.has(n)).map((n) => idOf.get(n)))];
     const kind = String(c.kind ?? '').trim().toLowerCase();
-    cards.push({ id, title, owner: one(c.owner, 60), why: one(c.why, WHY_MAX), kind: CARD_KINDS.includes(kind) ? kind : 'write', needs, done: one(c.done, DONE_MAX), files: list(c.files, FILES_COUNT, FILE_MAX), not: one(c.not, DONE_MAX) });
+    const level = String(c.level ?? '').trim().toLowerCase();
+    cards.push({ id, title, owner: one(c.owner, 60), why: one(c.why, WHY_MAX), kind: CARD_KINDS.includes(kind) ? kind : 'write', level: CARD_LEVELS.includes(level) ? level : 'normal', needs, done: one(c.done, DONE_MAX), files: list(c.files, FILES_COUNT, FILE_MAX), not: one(c.not, DONE_MAX) });
     idOf.set(k + 1, id);
   });
   return cards;
@@ -1177,8 +1206,8 @@ export function parsePlan(text) {
   return { cards, from, to };
 }
 export const planBlock = () => `\`\`\`oc-cards\n${JSON.stringify({ cards: [
-  { title: tr('할 일 한 줄'), owner: tr('팀 명단의 이름'), why: tr('그 담당에게 맡긴 까닭'), kind: 'research|write|build|check', needs: [], files: [tr('맡을 파일이나 폴더')], not: tr('건드리면 안 되는 것'), done: tr('끝났다고 볼 기준') },
-  { title: tr('할 일 한 줄'), owner: tr('팀 명단의 이름'), kind: 'build', needs: ['k1'], files: [tr('맡을 파일이나 폴더')], not: '', done: tr('끝났다고 볼 기준') },
+  { title: tr('할 일 한 줄'), owner: tr('팀 명단의 이름'), why: tr('그 담당에게 맡긴 까닭'), kind: 'research|write|build|check', level: 'easy|normal|hard', needs: [], files: [tr('맡을 파일이나 폴더')], not: tr('건드리면 안 되는 것'), done: tr('끝났다고 볼 기준') },
+  { title: tr('할 일 한 줄'), owner: tr('팀 명단의 이름'), kind: 'build', level: 'normal', needs: ['k1'], files: [tr('맡을 파일이나 폴더')], not: '', done: tr('끝났다고 볼 기준') },
 ] })}\n\`\`\``;
 
 // 일 카드를 맡길 팀 명단: 팀 단계에 적힌 순서, 같은 사람은 한 번, 검수 역할과 검수자는 뺀다(검수는 기준 판정이 한다). → [{ id, name, role, kind }]
@@ -1491,6 +1520,7 @@ export function planPrompt({ roster = [], refs = [], retry = '', missing = [], m
       `- ${tr('title: 할 일 한 줄({n}자 안). done: 끝났다고 볼 기준({d}자 안). kind: research(조사)·write(글)·build(만들기)·check(확인) 중 하나.', { n: TITLE_MAX, d: DONE_MAX })}`,
       `- ${tr('owner: 위 명단의 이름 그대로. 한 사람에게 여러 장을 줘도 되지만 같은 사람의 카드는 차례로 돌아.')}`,
       `- ${tr('why: 그 담당에게 맡긴 까닭 한 줄({n}자 안, 없으면 빈 칸).', { n: WHY_MAX })}`,
+      `- ${tr('level: easy(파일 한두 개를 고치는 작은 일·완료 기준이 분명함)·normal(보통)·hard(여러 파일·설계 판단·까다로운 버그) 중 하나. 모르겠으면 normal.')}`,
       `- ${tr('needs: 앞 카드의 결과물이 있어야 시작할 수 있을 때만 그 카드를 "k번호"로 적어(앞 번호만). 이름·형식만 맞추면 되면 그 약속을 두 카드의 title·done 에 적고 needs 없이 같이 돌려.')}`,
       `- ${tr('files: 그 카드가 만들거나 고칠 파일·폴더 경로({n}개까지). 읽기 위주 카드는 동시에, 같은 곳을 쓰는 카드는 나눠: 같은 파일을 쓰는 카드는 코드가 다른 단계로 미뤄. 만들기·글 카드에 files 를 안 적으면 혼자 도는 단계가 돼.', { n: FILES_COUNT })}`,
       `- ${tr('not: 그 카드가 건드리면 안 되는 것({n}자 안).', { n: DONE_MAX })}`,

@@ -121,6 +121,7 @@ export function RoutingPage() {
     </div>
 
     <${FailoverCard} />
+    <${LevelRouteCard} />
     <${LimitCapCard} />
     <${TransientCard} />
     <${BudgetCard} />
@@ -302,6 +303,39 @@ function BudgetCard() {
     ${on && spent.length > 0 && html`<div class="row wrap" style="gap:6px;width:100%">
       ${spent.map(([id, n]) => html`<span class=${`chip${n >= pct ? ' warn' : ''}`}>${PROVIDER_SHORT[id] || id} · ${t('오늘 {n}% / {pct}%', { n, pct })}</span>`)}
     </div>`}
+  </div>`;
+}
+
+// 난이도 맞춤 통계(결정 0052)의 깎은 까닭 이름(계획 카드 이름표의 툴팁과 같은 말)
+const LEVEL_WHY_NAME = () => ({ files: t('파일이 0개거나 3개 이상'), done: t('완료 기준이 없어'), needs: t('앞 카드가 둘 이상'), kind: t('확인 카드라'), sensitive: t('민감한 곳이라'), big: t('큰 파일이라') });
+// 모드별 누적 한 줄과 깎은 까닭별 수(작은 글씨). 센 숫자만(서버 usage.levelStats)
+function LevelStats() {
+  const all = state.usage?.levelStats || {};
+  const n = (b, k) => Number(b?.[k]) || 0;
+  const rows = ['shadow', 'on'].filter((m) => n(all[m], 'seen') > 0);
+  if (!rows.length) return null;
+  const W = LEVEL_WHY_NAME();
+  const line = (m) => {
+    const b = all[m];
+    const words = { n: n(b, 'seen'), easy: n(b, 'easy'), asked: n(b, 'askedEasy'), lower: n(b, 'lower'), blamed: n(b, 'blamed'), blamedEasy: n(b, 'blamedEasy'), raised: n(b, 'raised'), since: String(b.since || '') };
+    return m === 'shadow' ? t('기록만으로 본 카드 {n}장: 쉬움 인정 {easy}장(진행자 쉬움 {asked}장), 아래로 시작했을 {lower}장, 판정에서 탓으로 잡힌 카드 {blamed}장(그중 쉬운 카드 {blamedEasy}장), 올렸을 {raised}장 · {since}부터', words)
+      : t('켜고 돈 카드 {n}장: 쉬움 인정 {easy}장(진행자 쉬움 {asked}장), 아래로 시작 {lower}장, 판정에서 탓으로 잡힌 카드 {blamed}장(그중 쉬운 카드 {blamedEasy}장), 판정 뒤 올림 {raised}장 · {since}부터', words);
+  };
+  const down = (m) => Object.entries(all[m]?.down || {}).filter(([, v]) => Number(v) > 0).map(([k, v]) => t('{why} {n}장', { why: W[k] || k, n: Number(v) })).join(' · ');
+  return html`<div class="level-stats" style="margin-top:6px">${rows.map((m) => html`<div class="hint" data-mode=${m}>${line(m)}${down(m) ? html`<div class="muted" style="font-size:11px">${t('쉬움을 깎은 까닭: {list}', { list: down(m) })}</div>` : null}</div>`)}
+    ${rows.includes('shadow') ? html`<div class="hint">⚠ ${t('기록만에서는 쉬운 카드를 실제로 싼 설정으로 돌리지 않아서, 싼 설정에서 통과할지는 이 숫자로 알 수 없어.')}</div>` : null}</div>`;
+}
+
+// 일 카드 난이도 맞춤(결정 0052): 끄기 / 기록만(기본) / 켜기. 자동 라우팅 에이전트의 일 카드에만
+function LevelRouteCard() {
+  const mode = ['off', 'shadow', 'on'].includes(state.settings.levelRoute) ? state.settings.levelRoute : 'shadow';
+  const save = (v) => put('/api/settings', { levelRoute: v }).catch((e) => toast(e.message, 'error'));
+  return html`<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:240px"><b>🎚 ${t('일 카드 난이도 맞춤')}</b>
+      <div class="hint" id="level-route-hint">${t('쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.')}</div>
+      <${LevelStats} /></div>
+    <select class="select sm" value=${mode} aria-label=${t('일 카드 난이도 맞춤')} aria-describedby="level-route-hint" onChange=${(e) => save(e.target.value)}>
+      <option value="off">${t('끄기')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
   </div>`;
 }
 

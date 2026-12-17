@@ -10,6 +10,8 @@ import path from 'node:path';
 import { writeAtomic } from './store.js';
 import { EFFORT_ORDER } from './routing.js';
 import { suggestLayers } from '../public/js/layers.js';
+import { fakeOnlyDir } from './providers/util.js';
+import { tr } from './i18n.js';
 
 export const BENCH_MODES = ['off', 'key', 'daily'];
 export const BENCH_USES = ['show', 'shadow'];
@@ -108,28 +110,44 @@ export function cleanArenaRows(j) {
   return out;
 }
 
-// AbortSignal.any 는 Node 20.3 부터 있다. 그 앞 버전(package.json 은 >=20)에서는 둘 중 먼저 멈춘 쪽을 따르는 신호를 직접 만든다
-function anySignal(list) {
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+// 이 모듈이 만든 오류(code 가 net·http N·size·format·fake-only). 그 밖의 오류는 받는 쪽에서 net 으로 바꾼다
+const OWN = Symbol('benchmarks');
+const fail = (code, msg = code) => Object.assign(new Error(msg), { code, [OWN]: true });
+
+// 기본 fetch: 가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이면 부를 때마다 막는다(시험이 fetchFn 을 안 넘겨도 바깥에 나가지 않게)
+export function defaultFetch(...a) {
+  if (fakeOnlyDir() !== null) throw fail('fake-only', tr('가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이라 바깥 주소를 부르지 않았어.'));
+  return fetch(...a);
+}
+
+// AbortSignal.any 는 Node 20.3 부터 있다. 그 앞 버전(package.json 은 >=20)에서는 둘 중 먼저 멈춘 쪽을 따르는 신호를 직접 만들고,
+// 요청이 끝나면 done() 으로 붙인 리스너를 뗀다(받기 한 번에 요청이 여러 번이라 멈춤 신호에 리스너가 쌓이지 않게)
+export function anySignal(list) {
+  if (typeof AbortSignal.any === 'function') return { signal: AbortSignal.any(list), done: () => {} };
   const c = new AbortController();
+  const offs = [];
   for (const s of list) {
     if (s.aborted) { c.abort(s.reason); break; }
-    s.addEventListener('abort', () => c.abort(s.reason), { once: true });
+    const on = () => c.abort(s.reason);
+    s.addEventListener('abort', on, { once: true });
+    offs.push(() => s.removeEventListener('abort', on));
   }
-  return c.signal;
+  return { signal: c.signal, done: () => { for (const off of offs) off(); } };
 }
 
 // 받기: 인증 헤더·쿠키 없이, 다른 곳으로 넘기면 실패, 시간 제한, 크기 상한(Content-Length 와 실제로 받은 양 둘 다). 실패는 code 가 붙은 오류.
 // signal: 끄거나 앱을 닫으면 받던 요청을 멈춘다(시간 제한과 묶는다)
 export async function getJson(fetchFn, url, { max, timeout, signal = null }) {
+  const sig = signal ? anySignal([signal, AbortSignal.timeout(timeout)]) : { signal: AbortSignal.timeout(timeout), done: () => {} };
+  try { return await fetchBody(fetchFn, url, max, sig.signal); } finally { sig.done(); }
+}
+async function fetchBody(fetchFn, url, max, signal) {
   let r;
-  const sig = signal ? anySignal([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
   try {
-    r = await fetchFn(url, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal: sig });
-  } catch { throw Object.assign(new Error('net'), { code: 'net' }); }
-  if (!r?.ok) throw Object.assign(new Error('http'), { code: `http ${Number(r?.status) || 0}` });
-  const big = () => Object.assign(new Error('size'), { code: 'size' });
-  if (Number(r.headers?.get?.('content-length')) > max) throw big();
+    r = await fetchFn(url, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal });
+  } catch (e) { throw e?.[OWN] ? e : fail('net'); } // fake-only 는 그대로, 그 밖은 net
+  if (!r?.ok) throw fail(`http ${Number(r?.status) || 0}`);
+  if (Number(r.headers?.get?.('content-length')) > max) throw fail('size');
   let text;
   if (r.body && typeof r.body[Symbol.asyncIterator] === 'function') {
     const parts = [];
@@ -137,16 +155,16 @@ export async function getJson(fetchFn, url, { max, timeout, signal = null }) {
     try {
       for await (const c of r.body) {
         n += c.byteLength;
-        if (n > max) throw big();
+        if (n > max) throw fail('size');
         parts.push(Buffer.from(c));
       }
-    } catch (e) { throw typeof e?.code === 'string' ? e : Object.assign(new Error('net'), { code: 'net' }); } // 시간 초과(DOMException code 23)는 net
+    } catch (e) { throw e?.[OWN] ? e : fail('net'); } // 이 함수가 만든 size 만 그대로, 시간 초과(DOMException code 23)·ECONNRESET 같은 것은 net
     text = Buffer.concat(parts).toString('utf8');
   } else {
     text = await r.text();
-    if (Buffer.byteLength(text) > max) throw big();
+    if (Buffer.byteLength(text) > max) throw fail('size');
   }
-  try { return JSON.parse(text); } catch { throw Object.assign(new Error('format'), { code: 'format' }); }
+  try { return JSON.parse(text); } catch { throw fail('format'); }
 }
 
 export function arenaUrl(set, offset) {
@@ -249,7 +267,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 
 export class ModelScores {
   // fetchFn: 시험이 가짜를 끼운다(바깥 접속 0). now: 시험이 시계를 바꾼다. onChange(view): 받기가 끝나면 화면에 알린다
-  constructor({ store, dir, usage = null, fetchFn = (...a) => fetch(...a), now = () => Date.now(), onChange = () => {} }) {
+  constructor({ store, dir, usage = null, fetchFn = defaultFetch, now = () => Date.now(), onChange = () => {} }) {
     Object.assign(this, { store, dir, usage, fetchFn, now, onChange });
     this.running = null;
     this.ctl = null; // 받는 중인 요청을 멈추는 손잡이(stop·cancel)
@@ -257,6 +275,8 @@ export class ModelScores {
     this.manualAt = 0;
     this.cache = new Map(); // 받은 자료 파일(openrouter·arena)을 읽은 값. 새로 쓸 때 비운다
     this.idx = new Map(); // 쓰는 자료의 fetchedAt 들 → 색인. 새로 쓸 때 비운다
+    this.cancelledAt = null; // 멈춘 시도의 lastTry(메모리만). 그 시도는 하루 한 번 셈에 넣지 않는다
+    this.closed = false; // stop() 뒤에는 새로 받지 않는다
   }
 
   mode() { const m = this.store.settings?.benchFetch; return BENCH_MODES.includes(m) ? m : 'off'; }
@@ -275,21 +295,23 @@ export class ModelScores {
     this.timer = setInterval(() => { this.maybeRefresh().catch(() => {}); }, CHECK_MS);
     this.timer.unref?.();
   }
-  stop() { clearInterval(this.timer); this.timer = null; this.cancel(); }
+  stop() { clearInterval(this.timer); this.timer = null; this.closed = true; this.cancel(); }
   // 받는 중이면 멈춘다(남은 요청을 보내지 않고 파일도 쓰지 않는다). 끌 때(설정 PUT)와 앱을 닫을 때
   cancel() { this.ctl?.abort(); }
 
-  // daily 이고 마지막 시도에서 24시간이 지났을 때만 받는다(실패한 시도도 하루에 한 번으로 센다)
+  // daily 이고 마지막 시도에서 24시간이 지났을 때만 받는다(실패한 시도도 하루에 한 번으로 센다. 끄거나 닫아서 멈춘 시도는 세지 않는다)
   async maybeRefresh() {
+    if (this.closed) return null;
     if (this.mode() !== 'daily' || this.running) return this.running || null;
-    if (this.now() - (Number(this.state().lastTry) || 0) < DAY_MS) return null;
+    const last = Number(this.state().lastTry) || 0;
+    if (last !== this.cancelledAt && this.now() - last < DAY_MS) return null;
     return this.refresh();
   }
 
   // "지금 받기" 단추: daily 일 때만, 15초 간격
   async refreshNow() {
     if (this.mode() !== 'daily') return { ok: false, reason: 'mode' };
-    if (this.running) { await this.running; return { ok: true }; }
+    if (this.running) return (await this.running) ? { ok: true } : { ok: false, reason: 'cancelled' }; // 멈춘 받기가 아직 정리 중이면 새로 받지 않는다
     if (this.now() - this.manualAt < MANUAL_GAP_MS) return { ok: false, reason: 'gap' };
     this.manualAt = this.now();
     await this.refresh();
@@ -297,7 +319,7 @@ export class ModelScores {
   }
 
   refresh() {
-    if (this.mode() !== 'daily') return Promise.resolve(null); // 꺼져 있으면(off·key) 바깥 접속 0
+    if (this.closed || this.mode() !== 'daily') return Promise.resolve(null); // 꺼져 있으면(off·key) 바깥 접속 0
     if (this.running) return this.running;
     const ctl = new AbortController();
     this.ctl = ctl;
@@ -309,6 +331,8 @@ export class ModelScores {
   async #refresh(signal) {
     const gone = () => signal.aborted || this.mode() !== 'daily';
     const at = this.now();
+    const quit = () => { this.cancelledAt = at; return null; }; // 멈춘 뒤로는 파일을 쓰지 않는다
+    this.cancelledAt = null; // 새 시도가 시작되면 지난 멈춤 표시는 지운다(같은 시각의 시도를 멈춘 것으로 보지 않게)
     const st = this.state();
     st.lastTry = at;
     st.errors ||= {};
@@ -318,8 +342,8 @@ export class ModelScores {
       fresh = cleanOpenRouter(await getJson(this.fetchFn, OPENROUTER_MODELS, { max: OR_MAX, timeout: OR_TIMEOUT, signal }));
       st.errors.openrouter = '';
     } catch (e) { st.errors.openrouter = String(e.code || 'net'); } // 지난 자료는 그대로 둔다
-    if (gone()) return null;
-    if (fresh) this.#write('openrouter', { fetchedAt: at, source: 'daily', items: fresh });
+    if (gone()) return quit();
+    if (fresh) { this.#write('openrouter', { fetchedAt: at, source: 'daily', items: fresh }); this.#write('state', st); } // 지난 OpenRouter 오류 줄도 같이 지운다
     const old = this.arena() || { sets: {} };
     const sets = { ...(old.sets || {}) };
     const errs = [];
@@ -327,15 +351,15 @@ export class ModelScores {
       try {
         const items = [];
         for (let page = 0, total = Infinity; page < ARENA_PAGES && page * ARENA_PAGE < total; page++) {
-          if (gone()) return null;
+          if (gone()) return quit();
           const j = await getJson(this.fetchFn, arenaUrl(set, page * ARENA_PAGE), { max: ARENA_MAX, timeout: ARENA_TIMEOUT, signal });
           items.push(...cleanArenaRows(j));
           total = num(j?.num_rows_total) ?? 0;
         }
         sets[set.key] = { fetchedAt: at, items }; // 한 쪽이라도 실패하면 그 셋은 지난 자료 그대로(부분 갱신 없음)
-      } catch (e) { if (gone()) return null; errs.push(String(e.code || 'net')); }
+      } catch (e) { if (gone()) return quit(); errs.push(String(e.code || 'net')); }
     }
-    if (gone()) return null;
+    if (gone()) return quit();
     if (errs.length < ARENA_SETS.length) this.#write('arena', { fetchedAt: at, sets });
     st.errors.arena = errs[0] || '';
     this.#write('state', st);

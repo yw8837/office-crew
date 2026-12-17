@@ -4,11 +4,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { getEventListeners } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindLang } from '../server/i18n.js';
-import { matchKey, cleanOpenRouter, cleanArenaRows, priceIndex, arenaIndex, arenaPick, scoreLayers, ModelScores, DAY_MS, STALE_MS, OPENROUTER_MODELS, ARENA_FILTER, shortName, getJson } from '../server/benchmarks.js';
+import { matchKey, cleanOpenRouter, cleanArenaRows, priceIndex, arenaIndex, arenaPick, scoreLayers, ModelScores, DAY_MS, STALE_MS, OPENROUTER_MODELS, ARENA_FILTER, shortName, getJson, anySignal, defaultFetch } from '../server/benchmarks.js';
 import { createApp } from '../server/index.js';
 import openai from '../server/providers/openai.js';
 import { startTestApp, freePort } from './helpers.js';
@@ -426,7 +427,7 @@ test('14. 가짜 CLI만 허용된 실행이면 createApp 의 기본 fetch 도 �
     assert.throws(() => app.scores.fetchFn(OPENROUTER_MODELS), /OFFICE_CREW_FAKE_ONLY/);
     app.store.settings.benchFetch = 'daily';
     await app.scores.refresh();
-    assert.equal(app.scores.view().openrouter.error, 'net', '받기는 조용히 실패');
+    assert.equal(app.scores.view().openrouter.error, 'fake-only', '받기는 조용히 실패(막힌 까닭 코드)');
   } finally { await app.close(); await t.close(); }
 });
 
@@ -447,4 +448,116 @@ test('15. 시간 초과 코드는 net, __proto__ 같은 키는 건너뜀, 지금
   ms.takeKeyed('https://openrouter.ai/api/v1', OR);
   assert.notEqual(ms.openrouter(), a, '새로 쓰면 비운다');
   assert.equal(ms.openrouter().source, 'key');
+});
+
+test('16. 끄거나 멈춘 시도는 하루 한 번에 세지 않는다: 다시 켜면 24시간 안이어도 받고, 멈춘 뒤로는 파일을 안 쓴다', async () => {
+  const h = hanging();
+  let hang = true;
+  const { ms, f, dir, store } = unit({ benchFetch: 'daily' }, (url, n, init) => (hang ? h.fail(url, n, init) : null));
+  const run = ms.maybeRefresh();
+  await Promise.resolve();
+  const stateBefore = fs.readFileSync(path.join(dir, 'state.json'), 'utf8');
+  store.settings.benchFetch = 'off';
+  ms.cancel();
+  assert.equal(await run, null);
+  assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), stateBefore, '멈춘 뒤 state 도 안 씀');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['state.json'], '받은 자료 파일 없음');
+  hang = false;
+  store.settings.benchFetch = 'daily';
+  await ms.maybeRefresh();
+  assert.equal(f.calls.length, 6, '멈춘 1번 + 다시 켠 뒤 5번(24시간 안이어도)');
+  assert.equal(ms.view().openrouter.count, 7);
+  await ms.maybeRefresh();
+  assert.equal(f.calls.length, 6, '끝까지 간 시도는 하루 한 번으로 센다');
+});
+
+test('17. stop() 뒤에는 refresh·maybeRefresh 가 새로 받지 않는다(바깥 접속 0, 파일 0)', async () => {
+  const { ms, f, dir } = unit({ benchFetch: 'daily' });
+  ms.stop();
+  assert.equal(await ms.refresh(), null);
+  assert.equal(await ms.maybeRefresh(), null);
+  assert.equal(f.calls.length, 0);
+  assert.equal(fs.existsSync(path.join(dir, 'state.json')), false);
+});
+
+test('18. OpenRouter 를 새로 쓴 뒤 순위표에서 멈추면 지난 OpenRouter 오류 줄이 지워져 있다', async () => {
+  let step = 'or504';
+  let store = null;
+  const { ms, clock, dir, store: st } = unit({ benchFetch: 'daily' }, (url) => {
+    if (step === 'or504' && url === OPENROUTER_MODELS) return new Response('busy', { status: 504 });
+    if (step === 'stop' && url.includes('offset=0') && url.includes('overall')) store.settings.benchFetch = 'key';
+    return null;
+  });
+  store = st;
+  await ms.refresh();
+  assert.equal(ms.view().openrouter.error, 'http 504');
+  const arenaBefore = fs.readFileSync(path.join(dir, 'arena.json'), 'utf8');
+  step = 'stop';
+  clock.t += DAY_MS + 1;
+  assert.equal(await ms.refresh(), null);
+  store.settings.benchFetch = 'daily';
+  const v = ms.view();
+  assert.equal(v.openrouter.error, '', '지난 오류 줄이 남지 않는다');
+  assert.equal(v.openrouter.fetchedAt, clock.t);
+  assert.equal(fs.readFileSync(path.join(dir, 'arena.json'), 'utf8'), arenaBefore, '순위표는 지난 자료 그대로');
+});
+
+test('19. 멈춘 받기가 정리되기 전에 "지금 받기"를 누르면 ok 가 아니라 cancelled', async () => {
+  const h = hanging();
+  const { ms, f } = unit({ benchFetch: 'daily' }, h.fail);
+  const run = ms.refresh();
+  ms.cancel();
+  assert.deepEqual(await ms.refreshNow(), { ok: false, reason: 'cancelled' });
+  assert.equal(await run, null);
+  assert.equal(f.calls.length, 1);
+});
+
+test('20. getJson 은 자기가 만든 코드만 그대로 두고, 그 밖의 오류 code(ECONNRESET 등)는 net', async () => {
+  const body = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); c.error(Object.assign(new Error('reset'), { code: 'ECONNRESET' })); } });
+  await assert.rejects(getJson(async () => new Response(body, { status: 200 }), OPENROUTER_MODELS, { max: 1000, timeout: 1000 }), (e) => e.code === 'net');
+  await assert.rejects(getJson(async () => { throw Object.assign(new Error('x'), { code: 'size' }); }, OPENROUTER_MODELS, { max: 1000, timeout: 1000 }), (e) => e.code === 'net', '바깥에서 온 size 는 net');
+  const big = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(2000)); c.close(); } });
+  await assert.rejects(getJson(async () => new Response(big, { status: 200 }), OPENROUTER_MODELS, { max: 1000, timeout: 1000 }), (e) => e.code === 'size');
+});
+
+test('21. fetchFn 없이 만든 ModelScores 도 OFFICE_CREW_FAKE_ONLY 면 바깥에 안 나가고(code fake-only), 부를 때마다 다시 본다', async () => {
+  const realFetch = globalThis.fetch;
+  const prev = process.env.OFFICE_CREW_FAKE_ONLY;
+  const seen = [];
+  globalThis.fetch = async (url) => { seen.push(String(url)); throw new Error('가짜 전역 fetch'); }; // 혹시 불려도 바깥에 안 나간다
+  try {
+    process.env.OFFICE_CREW_FAKE_ONLY = '1';
+    const dir = tmp();
+    dirs.push(dir);
+    const ms = new ModelScores({ store: { settings: { benchFetch: 'daily' }, usage: {} }, dir });
+    assert.equal(ms.fetchFn, defaultFetch);
+    await ms.refresh();
+    assert.deepEqual(seen, [], '전역 fetch 를 한 번도 안 부름');
+    assert.deepEqual([ms.view().openrouter.error, ms.view().arena.error], ['fake-only', 'fake-only']);
+    delete process.env.OFFICE_CREW_FAKE_ONLY; // 부를 때마다 보는지: 변수가 없으면 전역 fetch(여기선 가짜)로 간다
+    await assert.rejects(defaultFetch(OPENROUTER_MODELS), /가짜 전역 fetch/);
+    assert.deepEqual(seen, [OPENROUTER_MODELS]);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (prev === undefined) delete process.env.OFFICE_CREW_FAKE_ONLY; else process.env.OFFICE_CREW_FAKE_ONLY = prev;
+  }
+});
+
+test('22. AbortSignal.any 가 없을 때의 대체 신호: 멈춤은 전해지고, 요청이 끝나면 붙인 리스너를 뗀다', async () => {
+  const orig = AbortSignal.any;
+  AbortSignal.any = undefined;
+  try {
+    const ctl = new AbortController();
+    for (let i = 0; i < 15; i++) await getJson(async () => json({ ok: i }), OPENROUTER_MODELS, { max: 1000, timeout: 1000, signal: ctl.signal });
+    assert.equal(getEventListeners(ctl.signal, 'abort').length, 0, '15번 받아도 리스너가 쌓이지 않는다');
+    const h = hanging();
+    const p = getJson((url, init) => h.fail(url, 1, init), OPENROUTER_MODELS, { max: 1000, timeout: 60000, signal: ctl.signal });
+    assert.equal(getEventListeners(ctl.signal, 'abort').length, 1);
+    ctl.abort();
+    await assert.rejects(p, (e) => e.code === 'net');
+    assert.equal(h.seen.aborted, 1);
+    assert.equal(getEventListeners(ctl.signal, 'abort').length, 0);
+    const s = anySignal([AbortSignal.abort('x'), new AbortController().signal]);
+    assert.equal(s.signal.aborted, true, '이미 멈춘 신호는 바로');
+  } finally { AbortSignal.any = orig; }
 });

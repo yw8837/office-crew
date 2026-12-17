@@ -336,7 +336,7 @@ function LevelRouteCard() {
       <div class="hint" id="level-route-hint">${t('쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.')}</div>
       <${LevelStats} /></div>
     <select class="select sm" value=${mode} aria-label=${t('일 카드 난이도 맞춤')} aria-describedby="level-route-hint" onChange=${(e) => save(e.target.value)}>
-      <option value="off">${t('꺼짐')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
+      <option value="off">${t('꺼짐')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜짐')}</option></select>
   </div>`;
 }
 
@@ -373,7 +373,7 @@ function FailoverCard() {
 }
 
 // 공개 모델 점수·가격(결정 0053): 켜야만 받고(기본 꺼짐), 화면 표시·층 표 제안·기록만 비교에만 쓴다. 제안은 "층 표에 받아들이기"를 눌러야 저장된다
-const SCORE_ERR = () => ({ net: t('연결 안 됨'), size: t('너무 큼'), format: t('형식 다름') });
+const SCORE_ERR = () => ({ net: t('연결 안 됨'), size: t('너무 큼'), format: t('형식 다름'), 'fake-only': t('시험 실행이라 받지 않음') });
 const errText = (c) => (String(c).startsWith('http ') ? `HTTP ${String(c).slice(5)}` : SCORE_ERR()[c] || String(c));
 const money = (v) => (v === null || v === undefined ? '?' : `$${v < 1 ? Number(v.toFixed(3)) : Number(v.toFixed(2))}`);
 function ModelScoresCard() {

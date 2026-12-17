@@ -3,6 +3,7 @@ export default {
   // ── 공개 모델 점수·가격(결정 0053) ──
   "연결 안 됨": "no connection",
   "너무 큼": "too large",
+  "시험 실행이라 받지 않음": "not downloaded in a test run",
   "형식 다름": "unexpected format",
   "방금 받았어. 잠깐 뒤에 다시 눌러 줘.": "Just downloaded. Try again in a moment.",
   "층 표를 제안대로 바꿀까? 자동 라우팅이 바로 이 표를 써.": "Change the layer table as suggested? Auto routing uses it right away.",

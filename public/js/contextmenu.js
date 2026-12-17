@@ -5,20 +5,26 @@ import { t } from './i18n/index.js';
 import { post } from './api.js';
 import { cutChars } from './views/rolenotes.js';
 import { isOut, setOut } from './village-out.js';
-import { tidyItems } from './tidy-actions.js';
+import { rowItems } from './tidy-actions.js';
 
 let menu = null;
 let restore = null; // 메뉴를 닫을 때 초점을 돌려줄 곳
 
-function close() {
+let backTo = null; // 고르기 화면(미루기…)이면 Esc·뒤로가 돌아갈 원래 메뉴
+let anchor = null; // 메뉴를 연 자리의 요소: 그 요소를 품은 칸이 스크롤될 때만 닫는다(답이 흘러드는 대화 칸의 자동 스크롤로 닫히지 않게)
+const onScroll = (e) => { if (e.target === document || !anchor?.isConnected || e.target.contains?.(anchor)) close(); };
+const onLeave = () => close();
+function close(keepFocus = false) {
   if (!menu) return;
   menu.remove();
   menu = null;
   removeEventListener('pointerdown', onOutside, true);
   removeEventListener('keydown', onKey, true);
-  removeEventListener('scroll', close, true);
-  removeEventListener('resize', close);
-  removeEventListener('blur', close);
+  removeEventListener('scroll', onScroll, true);
+  removeEventListener('resize', onLeave);
+  removeEventListener('blur', onLeave);
+  if (keepFocus === true) return; // 같은 자리에서 메뉴를 바꿀 때: 원래 요소로 초점을 돌렸다 오지 않는다
+  backTo = null; anchor = null;
   try { restore?.focus?.({ preventScroll: true }); } catch { /* 사라진 요소 */ }
   restore = null;
 }
@@ -28,7 +34,7 @@ function onKey(e) {
   const items = [...menu.querySelectorAll('button')];
   const i = items.indexOf(document.activeElement);
   // Esc 는 메뉴만 닫는다(창·사이드바·패널의 Esc 처리기까지 가지 않게 전파를 막는다)
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (backTo) backTo(); else close(); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
   else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
@@ -107,29 +113,42 @@ export function itemsFor(target) {
     }
   }
 
-  // 사이드바의 세션 줄: 끝냄·미루기·보관(결정 0049)
-  const row = target.closest?.('[data-sid]');
+  // 사이드바의 세션 줄: 이름 바꾸기·고정·끝냄·미루기·보관(결정 0049)·삭제. 더보기 메뉴와 같은 항목
+  const row = !target.closest?.('.popup') && target.closest?.('[data-sid]');
   const rs = row && state.sessions.find((x) => x.id === row.getAttribute('data-sid'));
-  if (rs) { if (items.length) items.push(null); items.push(...tidyItems(rs)); }
+  if (rs) { if (items.length) items.push(null); items.push(...rowItems(rs)); }
 
   if (items.length) items.push(null);
   items.push({ label: t('새로 고침'), run: () => location.reload() });
   return items;
 }
 
-function open(x, y, items) {
-  close();
-  restore = document.activeElement;
+function open(x, y, items, { focus = 0, swap = false, label = '' } = {}) {
+  if (swap) close(true);
+  else { close(); restore = document.activeElement; backTo = null; anchor = document.elementFromPoint(x, y); }
   menu = document.createElement('div');
   menu.className = 'ctx-menu';
   menu.setAttribute('role', 'menu');
+  if (label) menu.setAttribute('aria-label', label);
   for (const it of items) {
     if (!it) { const hr = document.createElement('div'); hr.className = 'ctx-sep'; hr.setAttribute('role', 'separator'); menu.append(hr); continue; }
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.textContent = it.label;
-    b.addEventListener('click', () => { close(); it.run(); });
+    if (it.danger) b.style.color = 'var(--err)';
+    // sub 가 있는 항목(미루기…)은 같은 자리에서 그 고르기로 바꾼다. 맨 위 "뒤로"는 원래 메뉴로
+    if (it.back) b.setAttribute('aria-label', t('뒤로'));
+    b.addEventListener('click', () => {
+      if (it.sub) {
+        const at = items.indexOf(it), home = () => { backTo = null; open(x, y, items, { focus: at, swap: true }); };
+        open(x, y, [{ label: `← ${t('뒤로')}`, back: true, run: home }, null, ...it.sub], { swap: true, label: it.label });
+        backTo = home;
+        return;
+      }
+      if (it.back) { it.run(); return; }
+      close(); it.run();
+    });
     menu.append(b);
   }
   document.body.append(menu);
@@ -137,12 +156,12 @@ function open(x, y, items) {
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-  menu.querySelector('button')?.focus({ preventScroll: true });
+  (menu.querySelectorAll('button')[items.slice(0, focus).filter(Boolean).length] || menu.querySelector('button'))?.focus({ preventScroll: true });
   addEventListener('pointerdown', onOutside, true);
   addEventListener('keydown', onKey, true);
-  addEventListener('scroll', close, true);
-  addEventListener('resize', close);
-  addEventListener('blur', close);
+  addEventListener('scroll', onScroll, true);
+  addEventListener('resize', onLeave);
+  addEventListener('blur', onLeave);
 }
 
 const editable = (el) => !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]');

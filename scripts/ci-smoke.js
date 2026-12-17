@@ -97,8 +97,10 @@ async function main() {
     say(`통과: 콘솔 오류 0, 예외 0, 실패한 요청 0 (다 받은 뒤 ${LATE_MS / 1000}초 더 지켜봄)`);
     return 0;
   } finally {
+    const at = step; // 실패했을 때 알릴 단계는 정리 전 단계다
     step = '정리';
     await cleanup();
+    step = at;
   }
 }
 

@@ -36,7 +36,9 @@ const matcher = (e) => {
 const allowed = [...entries.map(matcher), (p) => p === 'package.json'];
 
 // 앱이 돌려면 꼭 있어야 하는 것: package.json 의 files 와 따로 고정한다(files 에서 public 같은 항목을 실수로 빼도 여기서 잡힌다). 끝이 / 면 폴더(그 아래 git 이 추적하는 파일 전부)
-const MUST = ['bin/', 'server/', 'public/', 'package.json', 'README.md', 'LICENSE', 'COMMERCIAL-LICENSE.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md', 'SECURITY.md', 'docs/DESIGN.md'];
+const MUST = ['bin/', 'server/', 'public/', 'package.json', 'docs/DESIGN.md', 'README.md', 'README.ko.md', 'README.ja.md', 'README.zh-CN.md',
+  'LICENSE', 'COMMERCIAL-LICENSE.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'SECURITY.md',
+  '오피스크루 실행.cmd', '오피스크루 실행 (창 없이).vbs']; // 윈도에서 두 번 눌러 여는 실행 파일(README 가 안내한다)
 
 // 들어가면 안 되는 것(이유와 함께). files 밖의 경로는 아래 "files 에 없음" 으로도 잡히지만, 흔한 실수는 이유를 따로 적는다
 const FORBIDDEN = [
@@ -85,7 +87,7 @@ for (const e of entries.filter((x) => !x.includes('*') && isDir(x))) {
   under.forEach((p) => need.add(p));
 }
 for (const m of MUST) {
-  if (!m.endsWith('/')) { need.add(m); continue; }
+  if (!m.endsWith('/')) { need.add(nfc(m)); continue; }
   const under = tracked.filter((p) => p.startsWith(m));
   if (!under.length) problems.push(`꼭 들어가야 할 폴더 ${m} 에 git 이 추적하는 파일이 없음`);
   under.forEach((p) => need.add(p));

@@ -2,7 +2,7 @@ name: rerun unacquired jobs
 # When GitHub's hosted runners run short (most often macOS), a test job ends as cancelled without running a single step
 # ("The job was not acquired by Runner") and the whole run fails. This re-runs such a run once, only when every failed or
 # cancelled job ran no step and got no runner. A run with any real test failure, a cancelled run (someone may have cancelled
-# it), a second attempt, or a pull request run that a newer run replaced is left as it is. The decision is in scripts/rerun-unacquired.js (test/rerun-unacquired.test.js).
+# it), a second attempt, or a pull request run when a newer one exists on the same branch (checked again right before the re-run) is left as it is. The decision is in scripts/rerun-unacquired.js (test/rerun-unacquired.test.js).
 on:
   workflow_run:
     workflows: [test]
@@ -23,13 +23,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - id: decide
-        run: node scripts/rerun-unacquired.js
+      # Decides, fetches the run again and decides once more right before `gh run rerun <id> --failed`, which it calls at most once
+      - run: node scripts/rerun-unacquired.js --rerun
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-      - if: ${{ steps.decide.outputs.rerun == 'true' }}
-        run: gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
-        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}

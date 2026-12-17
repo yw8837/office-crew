@@ -172,18 +172,26 @@ async function openChrome(exe, profile, extra = []) {
   const proc = spawn(exe, [...extra, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-sync', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--window-size=1480,920', 'about:blank'], { stdio: 'ignore' });
+  // 실행 파일이 없거나 띄우지 못하면 spawn 이 'error' 를 낸다: 받아 두고 기다림을 바로 실패로 끝낸다(받지 않으면 프로세스가 통째로 죽는다)
+  let spawnErr = null;
+  proc.once('error', (e) => { spawnErr = e; });
+  const failed = () => (spawnErr ? { failed: spawnErr } : null);
   const portFile = path.join(profile, 'DevToolsActivePort');
   let lines;
   let list;
   let cdp;
   try {
-    lines = await waitFor(() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } }, { timeout: 30000, what: '브라우저 시작' });
+    lines = await waitFor(() => failed() || (() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } })(), { timeout: 30000, what: '브라우저 시작' });
+    if (lines.failed) throw new Error(`브라우저를 띄우지 못했어(${exe}): ${lines.failed.message}`);
     const port = Number(lines[0]);
-    list = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
+    list = await waitFor(async () => failed() || (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
+    if (list.failed) throw new Error(`브라우저가 중간에 실패했어: ${list.failed.message}`);
     cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
   } catch (e) {
-    // 시작을 기다리다 시간이 넘거나 연결을 못 하면 띄운 브라우저를 끄고 알린다(남은 프로세스가 임시 프로필을 잡고 있지 않게)
-    if (proc.exitCode === null) proc.kill();
+    // 시작을 기다리다 시간이 넘거나 띄우지 못하면 브라우저를 끄고 임시 프로필을 지운 뒤 알린다(남은 프로세스·폴더가 없게)
+    if (proc.exitCode === null && !spawnErr) proc.kill();
+    if (proc.exitCode === null && !spawnErr) await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 5000).unref())]);
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 남으면 부른 쪽이 다시 지운다 */ }
     throw e;
   }
   const port = Number(lines[0]);

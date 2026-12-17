@@ -1475,8 +1475,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     pipeFile(file, res);
   }
 
+  // 끌 때 세션·기억 저장이 다 끝나면 풀린다. 실행기가 두 번째 Ctrl+C 로 바로 끝낼 때 이것만은 짧게 기다린다
+  let markSaved;
+  const saved = new Promise((r) => { markSaved = r; });
   return {
     server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
+    saved: () => saved,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -1507,8 +1511,10 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       setAgyRunHook(null, agyHook);
       usage.close();
       store.close();
-      await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다
-      await memory.close();
+      try {
+        await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다
+        await memory.close();
+      } finally { markSaved(); }
       // 끈 CLI 의 끄기(윈도 taskkill)가 끝날 때까지 기다린다. 끄기는 동시에 돌고 각각 상한 15초라 최대 약 15초(ACP 는 취소 뒤 2.5초 기다렸다 끄므로 약 17.5초).
       // 먼저 프로세스가 끝나면 taskkill 과 직계 자식이 같이 끝나 손자 CLI 가 남는다
       await stopping;

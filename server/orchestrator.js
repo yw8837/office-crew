@@ -215,7 +215,7 @@ export class Orchestrator {
   // detect: 영입해 달라는 말이면 제안 카드를 낸다. 사람이 채팅에서 보낸 말에만 켠다(예약 작업·칸반 카드는 언제나 그대로 실행)
   // titled: 세션 제목을 이 말에서 만들었다(칸반 카드). 이 말이 내 PC 모델만 받은 말이면 제목도 같이 가린다
   send(sessionId, { text = '', attachments = [], mention = null, mode = 'queue', detect = false, titled = false, handoff = false, auto = false, restart = false }) {
-    if (this.closing) throw Object.assign(new Error(tr('앱을 끄는 중이라 새 요청을 받지 않아.')), { status: 503 }); // 앱을 끄는 중: 새 실행을 받지 않는다
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     text = String(text);
@@ -526,7 +526,11 @@ export class Orchestrator {
 
   // 목표 카드 확인(본 것과 저장된 것이 같아야 확정한다). 확정하면 팀 단계표로 실행 하나를 시작한다.
   // body: { missionId, expected: 화면이 보여 주던 카드 전체, edited?: 사용자가 고친 값, auto?: { on, goals, calls }(스스로 이어 가기 스위치와 두 상한, 결정 0045) }
-  confirmMission(sessionId, body = {}) { return this.#confirm(sessionId, body, null); }
+  confirmMission(sessionId, body = {}) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
+    return this.#confirm(sessionId, body, null);
+  }
+  #closingError() { return Object.assign(new Error(tr('앱을 끄는 중이라 새 요청을 받지 않아.')), { status: 503 }); }
 
   // 확인의 몸통. auto: 스스로 이어 가기가 사용자 확인 없이 시작할 때만 코드가 넣는다({ n, max }. HTTP 요청 몸으로는 못 넣는다).
   // 그때는 사용자가 고른 줄(by: 'user')을 남기지 않고 코드 줄로 적는다(완주 보고의 "사용자가 고른 것"에 들어가지 않게)
@@ -959,6 +963,7 @@ export class Orchestrator {
   // 끊긴 단계에서 이미 끝낸 사람의 답은 그대로 쓰고, CLI 를 띄운 채 끊긴 사람만 새 대화로 다시 돈다(회의 단계는 1바퀴부터 다시 하고, 회의 차례는 늘 새 대화라 참석자의 저장된 대화는 그대로 둔다).
   // 대기(승인·오류·판정 뒤 묻기·호출 상한)에서 끊겼으면 CLI 호출 없이 같은 질문을 다시 띄운다. 호출 수·되돌림 수·추가 지시는 저장된 값에서 이어 간다
   resumeMission(sessionId, body = {}) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
     const fail = (status, msg) => Object.assign(new Error(msg), { status });
     const s = this.store.getSession(sessionId);
     if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
@@ -1409,6 +1414,7 @@ export class Orchestrator {
   // 세션에는 방 글이 든 프롬프트 대신 짧은 요청 줄(label)만 남긴다. → Promise<{ text, error, stopped, provider }>
   // kind 'study': 역할 노트의 공부하기(결정 0044, server/learn.js). 같은 한 번 실행 틀로 돌고, #runAgentBody 가 조사 차례처럼 읽기 전용·웹 허용으로 돌린다
   roomRun(sessionId, { agentId, prompt, label, kind = 'room' }) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     const study = kind === 'study';
@@ -1421,10 +1427,10 @@ export class Orchestrator {
       this.bus.emit('message', { sessionId: s.id, message: userMsg });
       this.bus.emit('session', this.store.sessionMeta(s));
       this.#start(s, userMsg);
-      // 계획을 못 세웠으면(에이전트가 지워짐) 실행이 없다: 그 이유는 세션에 한 줄로 남았다
+      // 계획을 못 세웠으면(에이전트가 지워짐) 실행이 없다: 그 이유는 세션에 한 줄로 남았다. 앱을 끄는 중이라 시작하지 않았으면 그 이유로
       if (this.roomJobs.has(userMsg.id) && !this.ctx.has(s.id)) {
         this.roomJobs.delete(userMsg.id);
-        resolve({ error: tr('에이전트가 삭제됐어.') });
+        resolve({ error: this.closing ? tr('앱을 끄는 중이라 새 요청을 받지 않아.') : tr('에이전트가 삭제됐어.') });
       }
     });
   }

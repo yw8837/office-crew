@@ -9,4 +9,5 @@ if errorlevel 1 (
   exit /b 1
 )
 node bin\office-crew.js %*
-if errorlevel 1 pause
+rem 오류로 끝났으면 창을 멈춰 메시지를 보이게 한다. 두 번째 Ctrl+C 로 일부러 끈 것(130)은 멈추지 않는다
+if errorlevel 1 if not "%errorlevel%"=="130" pause

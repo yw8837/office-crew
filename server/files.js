@@ -81,7 +81,7 @@ const secretPath = (parts, reals, guard) => {
 function openIn(rootReal, rel) {
   const { real, parts } = resolveIn(rootReal, rel);
   let fd;
-  // O_NONBLOCK: 그 사이 FIFO 로 바뀌어도 여는 데서 멈추지 않는다(리눅스·맥. 윈도우엔 없어 0). 보통 파일 읽기엔 영향 없고, 아래 fstat 이 보통 파일인지 본다
+  // O_NONBLOCK: 그 사이 FIFO 로 바뀌어도 여는 데서 멈추지 않는다(리눅스·맥. 윈도우엔 없어 0). 보통 파일 읽기엔 영향 없다. 보통 파일인지는 여기서 보지 않고 부르는 쪽이 돌려준 st(fstat)로 본다
   try { fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); } catch { throw fail(403, tr('그 파일을 읽을 수 없어.')); }
   try {
     const st = fs.fstatSync(fd, { bigint: true });
@@ -179,7 +179,7 @@ export function preview(rootReal, rel, { guard = guardOf() } = {}) {
   } finally { fs.closeSync(fd); }
 }
 
-// 파일 크기 신호(결정 0052, 일 카드 난이도): 작업 폴더 안 파일 하나의 { size, lines } 또는 모르면 null(없음·밖·폴더·링크가 밖·오류).
+// 파일 크기 신호(결정 0052, 일 카드 난이도): 작업 폴더 안 파일 하나의 { size, lines } 또는 모르면 null(없음·밖·폴더·링크가 밖·오류). 읽는 사이 파일이 줄었으면 lines 는 null.
 // 내용은 보여 주지 않고 줄 수만 센다. 먼저 stat 으로 보통 파일인지 본 뒤에만 연다(FIFO·장치 파일을 열다 서버가 멈추지 않게).
 // 막은 곳(앱 데이터·CLI 설정 폴더) 안이면 재지도 않고 null. readMax 바이트 이상이거나 비밀로 보이는 파일(preview 와 같은 규칙)은 열지 않고 stat 크기만
 export function fileSize(rootReal, rel, { guard = guardOf(), readMax = BIG_BYTES } = {}) {
@@ -195,7 +195,10 @@ export function fileSize(rootReal, rel, { guard = guardOf(), readMax = BIG_BYTES
       const size = Number(st.size);
       if (size >= readMax || secretPath(parts, [r1, again], guard)) return { size };
       const buf = Buffer.alloc(size);
-      const got = size ? fs.readSync(fd, buf, 0, size, 0) : 0;
+      // 한 번에 다 안 올 수 있어 끝까지 읽는다. 그사이 파일이 줄어 size 만큼 못 읽었으면 줄 수는 모른다(null)
+      let got = 0;
+      for (let r = 1; got < size && r > 0; got += r) r = fs.readSync(fd, buf, got, size - got, got);
+      if (got < size) return { size, lines: null };
       let lines = 0;
       for (let i = 0; i < got; i++) if (buf[i] === 10) lines++;
       if (got && buf[got - 1] !== 10) lines++; // 끝에 줄바꿈이 없는 마지막 줄

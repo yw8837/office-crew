@@ -11,8 +11,12 @@ export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big']
 
 // 쉬운 카드로 보지 않는 민감한 곳(제목·끝 기준·건드리면 안 되는 것·맡을 파일을 합친 글에서 대소문자 무시로 찾는다)
 // lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다),
-// auth 는 author 낱말(author·authors·authored·authoring)만 빼고 다 본다(authorization·authorize·oauth 는 민감)
-const SENSITIVE = /auth(?!or(?:s|ed|ing)?\b)|login|password|secret|token|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|\.github\/workflows|\.npmrc|\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제/i;
+// auth 는 author 낱말(author·authors·authored·authoring)만 빼고 다 본다(authorization·authorize·oauth 는 민감).
+// sign-in·password·secret·token·credential·session·cookie 는 낱말로만 본다(tokenizer·passwordless·secretary 는 아니다). 낱말은 camelCase·snake_case 도 나눠 본다
+// (accessToken·refresh_token·sessionId 는 민감). 다만 lexer/token.js·session-list.css 처럼 그 낱말이 통째로 든 이름은 민감으로 본다(글자만으로는 못 가른다).
+// .env 는 파일 이름 자리(줄 처음·경로 구분·공백·따옴표 뒤)에서만(process.env 는 아니다)
+const SENSITIVE = /auth(?!or(?:s|ed|ing)?\b)|login|\bsign[ -]?in\b|\bpasswords?\b|\bsecrets?\b|\btokens?\b|\bcredentials?\b|permission|security|migration|schema|payment|billing|api[ -]?key|\bsessions?\b|\bcookies?\b|crypt|\.github\/workflows|\.npmrc|(?:^|[\s\\/'"`(])\.env\b|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/im;
+const words = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
 
 // card → { asked: 진행자가 적은 난이도(없거나 이상하면 normal), level: 적용 난이도, why: 낮춰 적용한 까닭 코드(없으면 '') }.
 // easy 는 아래를 모두 채울 때만 인정하고, 하나라도 어기면 normal 로 낮춘다(처음 어긴 까닭 하나):
@@ -29,7 +33,7 @@ export function levelOf(card) {
     : !String(c.done ?? '').trim() ? 'done'
       : needs.length > 1 ? 'needs'
         : c.kind === 'check' ? 'kind'
-          : SENSITIVE.test(text) ? 'sensitive'
+          : SENSITIVE.test(words(text)) ? 'sensitive'
             : c.big ? 'big' : '';
   return why ? { asked, level: 'normal', why } : { asked, level: 'easy', why: '' };
 }

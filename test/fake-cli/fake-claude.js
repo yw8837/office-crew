@@ -235,6 +235,8 @@ async function pump() {
     if (has('REVIEWFILE1') && round === 1) set('c1', 'fail', '가짜: src/app.js 결과가 비어 있어');
     // REVIEWFILEK2: 1회차에 c1 불합격이고 근거에 src/k2.js 만 나온다(PLAN3 의 k2 카드 파일. 같은 물결의 k3 는 근거에 없다)
     if (has('REVIEWFILEK2') && round === 1) set('c1', 'fail', '가짜: src/k2.js 결과가 비어 있어');
+    // REVIEWFILE2: 1·2회차에 c1 불합격이고 근거에 src/app.js(회차마다 근거가 달라 진전 없음으로 보지 않는다. 3회차부터 통과. 두 번째 되돌림의 올리기, 결정 0052)
+    if (has('REVIEWFILE2') && round <= 2) set('c1', 'fail', `가짜: src/app.js 결과가 비어 있어 (${round}회차)`);
     if (has('REVIEWNOEVID')) set('c1', 'pass', '');
     if (has('REVIEWDUP')) results.push({ id: 'c1', verdict: 'FAIL', evidence: '가짜: 두 번째 판정' });
     // REVIEWEXTRA: 기준 밖에서 본 문제(남은 일) 둘. REVIEWKEEP: 바뀌면 안 되는 것을 어김. REVIEWFAILNOEV: c1 불합격인데 근거가 없음(확인 못 함으로 읽혀야 한다)

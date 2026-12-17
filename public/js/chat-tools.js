@@ -155,10 +155,13 @@ export function routeTip(route, { t = (s) => s, label = (p) => p } = {}) {
   if (a.provider === r.provider && a.model === r.model && a.effort === r.effort && !why.length) return '';
   const ai = (x) => (x.provider === 'auto' ? t('자동 라우팅') : [label(x.provider), x.model, x.effort].filter(Boolean).join(' · '));
   const W = { auto: t('자동 라우팅'), 'near-limit': t('한도 임박'), 'daily-budget': t('하루 예산 다 씀'), 'daily-pace': t('하루 예산 속도'), takeover: t('이어받기'), 'wait-reset': t('한도 풀림 기다림'), 'account-gone': t('지운 계정'), raised: t('윗등급에게 넘김'), 'level-easy': t('쉬운 카드'), 'level-hard': t('어려운 카드'), 'level-lift': t('판정 뒤 한 단계 올림') };
-  // 일 카드 난이도 맞춤(결정 0052): 난이도 한 줄(기록만이면 실제로 적용한 게 아니라 '(적용)'을 안 붙인다), 기록만(shadow)이면 켰으면 골랐을 모델·노력 한 줄
+  // 일 카드 난이도 맞춤(결정 0052): 난이도 한 줄(기록만이면 실제로 적용한 게 아니라 '(적용)'을 안 붙인다), 기록만(shadow)이면 켰으면 골랐을 모델·노력 한 줄(지금과 같으면 "켜도 같아")
   const lv = route.level;
   const L = { easy: t('쉬움'), normal: t('보통'), hard: t('어려움') };
-  const level = lv ? [lv.mode === 'shadow' ? t('난이도: {level}', { level: L[lv.level] || lv.level }) : t('난이도: {level}(적용)', { level: L[lv.level] || lv.level }), ...(lv.mode === 'shadow' && lv.would ? [t('기록만: 켰으면 {model}', { model: [lv.would.modelLabel || lv.would.model, lv.would.effort].filter(Boolean).join(' · ') })] : [])] : [];
+  // 켰을 때 고를 모델·노력이 지금 돈 것과 같으면 "켜도 같아"(같은 이름을 두 번 보여 주지 않게)
+  const same = lv?.would && lv.would.model === r.model && (lv.would.effort || '') === (r.effort || '');
+  const would = lv?.mode === 'shadow' && lv.would ? [same ? t('기록만: 켜도 같아') : t('기록만: 켰으면 {model}', { model: [lv.would.modelLabel || lv.would.model, lv.would.effort].filter(Boolean).join(' · ') })] : [];
+  const level = lv ? [lv.mode === 'shadow' ? t('난이도: {level}', { level: L[lv.level] || lv.level }) : t('난이도: {level}(적용)', { level: L[lv.level] || lv.level }), ...would] : [];
   return [t('요청: {ai}', { ai: ai(a) }), t('이유: {why}', { why: why.length ? why.map((w) => W[w] || w).join(', ') : t('기록된 이유 없음') }), ...level].join('\n');
 }
 

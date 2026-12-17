@@ -5,7 +5,7 @@
 // - 실행마다 원본과 맞춘다: 달라진 파일은 다시 쓰고, 원본에 없는 파일(에이전트가 복사본에 만든 것)은 지운다. 에이전트가 복사본을 고쳐도 원본에는 닿지 않고 다음 실행에 되돌아온다
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isSecretFile, SECRET_DIR } from './secret-name.js';
 
 export const SKILL_SNAP_MAX = 2 * 1024 * 1024; // 스킬 하나의 복사 상한(바이트)
@@ -42,11 +42,17 @@ function collect(srcDir) {
 // 복사본 폴더 이름: 스킬 id 를 알아볼 수 있게 + 해시(다른 id 가 같은 이름으로 접히지 않게)
 export const snapName = (id) => `${String(id).replace(/[^\w-]+/g, '_').slice(0, 40)}-${createHash('sha256').update(String(id)).digest('hex').slice(0, 8)}`;
 
+// 링크·정션은 링크 자체만 지운다(가리키는 곳을 따라가거나 재귀로 지우지 않는다. 윈도의 폴더 링크·정션은 rmdir 로 지운다)
+function dropLink(p) {
+  try { fs.unlinkSync(p); } catch { try { fs.rmdirSync(p); } catch { /* 이미 없음 */ } }
+}
+
 // 쓸 수 있는 복사본 폴더인가(옛 복사본이 링크·파일로 바뀌어 있지 않은지)
 function clearPath(p) {
   let st = null;
   try { st = fs.lstatSync(p); } catch { return; }
-  fs.rmSync(p, { recursive: true, force: true });
+  if (st.isSymbolicLink()) dropLink(p);
+  else fs.rmSync(p, { recursive: true, force: true });
   return st;
 }
 
@@ -66,7 +72,7 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
     const unlink = (dir) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
-        if (e.isSymbolicLink()) clearPath(p);
+        if (e.isSymbolicLink()) dropLink(p);
         else if (e.isDirectory()) unlink(p);
       }
     };
@@ -90,17 +96,28 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
       // 지운 뒤 다시 바꿔치기한 경우까지: 쓸 폴더의 실제 위치가 복사본 폴더 안이 아니면 복사를 그만두고 본문으로 간다
       const real = fs.realpathSync(path.dirname(to));
       if (real !== root && !real.startsWith(root + path.sep)) return false;
-      fs.writeFileSync(to, want);
-      fs.chmodSync(to, 0o444);
+      // 확인과 쓰기 사이에 그 자리가 링크로 바뀌어도 따라가지 않게: 같은 폴더에 임시 파일을 새로(wx) 쓰고 rename 으로 바꿔친다(링크면 링크 자체가 바뀐다)
+      const tmp = path.join(real, `.${path.basename(to)}.${randomBytes(6).toString('hex')}.tmp`);
+      try {
+        fs.writeFileSync(tmp, want, { flag: 'wx', mode: 0o600 });
+        fs.chmodSync(tmp, 0o444);
+        fs.renameSync(tmp, path.join(real, path.basename(to)));
+      } catch (e) { try { fs.chmodSync(tmp, 0o644); fs.rmSync(tmp, { force: true }); } catch { /* 없음 */ } throw e; }
     }
-    // 원본에 없는 것(에이전트가 만든 파일·폴더·링크)을 지운다
+    // 원본에 없는 것(에이전트가 만든 파일·폴더·링크)을 지운다. readdir 뒤에 하위 폴더가 바깥 링크로 바뀔 수 있어 항목마다 lstat 으로 다시 보고,
+    // 링크·정션은 링크만 지우고(따라가지 않는다), 폴더는 실제 위치가 복사본 폴더 안일 때만 들어간다. 빈 폴더는 rmdir(재귀로 지우지 않는다)
+    const within = (p) => { try { return fs.realpathSync(p).startsWith(root + path.sep); } catch { return false; } };
     const sweep = (dir) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        const p = path.join(dir, e.name);
-        if (e.isDirectory() && !e.isSymbolicLink()) {
+      for (const n of fs.readdirSync(dir)) {
+        const p = path.join(dir, n);
+        let st;
+        try { st = fs.lstatSync(p); } catch { continue; }
+        if (st.isSymbolicLink()) dropLink(p);
+        else if (st.isDirectory()) {
+          if (!within(p)) { dropLink(p); continue; }
           sweep(p);
-          if (!fs.readdirSync(p).length) fs.rmSync(p, { recursive: true, force: true });
-        } else if (!keep.has(path.normalize(p))) fs.rmSync(p, { recursive: true, force: true });
+          try { if (!fs.readdirSync(p).length) fs.rmdirSync(p); } catch { /* 지우는 사이 바뀜 */ }
+        } else if (!keep.has(path.normalize(p))) fs.rmSync(p, { force: true });
       }
     };
     sweep(destDir);

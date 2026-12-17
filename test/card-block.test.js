@@ -17,12 +17,13 @@ const app = async () => (t ||= await startTestApp());
 // CLI 를 띄우는 그 순간의 프롬프트·시스템 지시·이어 가는 대화 번호
 const runs = [];
 const keep = {};
+let onOpts = null; // 시험이 CLI 에 넘기는 값을 바꾸는 자리(기록하는 프롬프트·대화 번호는 앱이 넘긴 그대로)
 for (const id of ['claude']) {
   const p = PROVIDERS[id];
   keep[id] = p.run;
   p.run = (opts, emit) => {
     runs.push({ resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])], extra: [...(opts.extraDirs || [])] });
-    return keep[id].call(p, opts, emit);
+    return keep[id].call(p, onOpts ? onOpts(opts) : opts, emit);
   };
 }
 after(async () => {
@@ -175,7 +176,9 @@ test('4. 새 대화가 되면 모두 준다: 이어 갈 대화가 사라져 실�
   const again = await goal(tm, CHAIN, seed({ conv, bn: 9 }));
   const [a1, a2] = mineOf(again);
   assert.ok(a1.resumeId === conv && a1.prompt.includes(GOAL) && !a1.prompt.includes('다시 싣지 않았어'), a1.prompt.slice(0, 300));
-  assert.ok(a2 === undefined || a2.prompt.includes('[일 카드 k2]'));
+  assert.equal(a2, undefined, 'k2 차례는 통째로 다시 준 그 호출 하나');
+  const [a3] = again.card('k3');
+  assert.ok(a3 && a3.resumeId === conv && a3.prompt.includes('### k1\n'), '그 대화를 이어 간 k3(아래 세기 1 은 이 호출)이 아직 못 받은 k1 결과를 받는다');
   assert.equal(S(again.sid).convSent[b.id].bn, 1, '통째로 다시 준 k2 뒤에 세기가 0 이 되고, 이어 간 k3 이 1 로 셌다');
   // (마) 다른 목표(합격 기준이 다름)면 블록의 값이 달라서 새로 준다
   const diff = await goal(tm, 'PLANCHAIN PLANCHAINSAME K1LONG 다른 목표 글', seed({ conv }));
@@ -223,6 +226,33 @@ test('5c. 압축 경계가 있었던 차례의 같은 차례 안 뒤 호출(진�
   assert.ok(bad.card('k3').length >= 1, 'k3 가 돌았다');
   assert.equal(S(bad.sid).convSent?.[b.id], undefined);
   assert.equal(S(bad.sid).noteHashes?.[b.id], undefined);
+});
+
+test('5d. 줄인 이어 가기 호출이 다른 대화 번호로 끝나면 그 새 대화의 받은 기록에는 실제로 넣은 블록·앞머리 줄·노트 항목만. 끝난 답의 앞 카드 결과 파일 수도 실제로 실은 것만', async () => {
+  await app();
+  const { b, tm } = await team();
+  const FIX = '[지난 검수에서 걸린 것';
+  const HEADLINE = '작업 폴더에 CLAUDE.md·AGENTS.md 같은 프로젝트 규칙 파일이 있으면 먼저 읽어.';
+  // k3 의 고치기 호출(이어 가는 대화라 k1 결과를 뺀 줄인 프롬프트)만 CLI 가 이어 가지 못하고 새 대화로 끝난 것처럼: 대화 번호 없이 띄운다(가짜 CLI 가 새 번호를 낸다)
+  onOpts = (opts) => (opts.resumeId && /^\[일 카드 k3\]$/m.test(String(opts.prompt)) && String(opts.prompt).includes(FIX) ? { ...opts, resumeId: null } : opts);
+  let g;
+  try { g = await goal(tm, `${CHAIN} REVIEWFAIL`); } finally { onOpts = null; }
+  assert.equal(g.m.status, 'done');
+  const fix = g.card('k3').filter((x) => x.resumeId && x.prompt.includes(FIX));
+  assert.equal(fix.length, 1);
+  assert.ok(fix[0].prompt.includes(OMIT('앞 카드 k1 결과')) && !fix[0].prompt.includes('### k1\n') && !fix[0].prompt.includes(HEADLINE), fix[0].prompt.slice(0, 600));
+  const rec = S(g.sid).convSent[b.id];
+  assert.ok(rec && rec.id !== fix[0].resumeId && rec.id === S(g.sid).providerSessions[b.id], JSON.stringify(rec));
+  assert.equal(rec.blocks['need:k1'], undefined, '줄인 호출이 뺀 블록(앞 카드 k1 결과)은 새 대화가 받은 것으로 적지 않는다');
+  assert.ok(rec.blocks.goal, '넣은 블록(목표)은 적는다');
+  assert.ok(!rec.head.includes('rules'), `이번 호출에 붙이지 않은 앞머리 줄은 적지 않는다: ${JSON.stringify(rec.head)}`);
+  assert.deepEqual([rec.calls, rec.bn], [0, 0]);
+  // 앞 카드 결과 파일 알림: k3 첫 차례는 k1 결과 파일 1개를 실었고, 고치기 차례는 k1 블록을 뺐으니 파일을 건네지 않았다(알림 없음)
+  const k3s = S(g.sid).messages.filter((m) => m.role === 'agent' && m.card?.id === 'k3' && !m.review);
+  const fileNote = (m) => m.blocks.filter((x) => x.kind === 'notice' && x.text.includes('앞 카드 결과 파일')).map((x) => x.text);
+  assert.equal(k3s.length, 2);
+  assert.deepEqual(fileNote(k3s[0]), ['📄 앞 카드 결과 파일 1개 가운데 0개를 열어 봤어.']);
+  assert.deepEqual(fileNote(k3s[1]), [], '실제로 보낸(줄인) 프롬프트에 없는 파일은 세지 않는다');
 });
 
 test('5. 절약 + 스킬 경로 + 이미 보낸 블록 빼기 + 이어받기가 한 목표에서 같이 돈다', async () => {

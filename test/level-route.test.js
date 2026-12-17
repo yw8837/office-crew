@@ -30,6 +30,17 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   for (const f of ['src/authorization.js', 'src/authorize.ts', 'pnpm-lock.yaml', 'bun.lockb', 'src/session.js', 'src/cookie.js', 'src/crypto.js', 'api_key.txt', '.github/workflows/ci.yml', '.npmrc']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   for (const f of ['docs/authors.md', 'src/authored.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: author 낱말은 민감하지 않다`);
   for (const f of ['src/block.js', 'docs/author.md', 'src/clock.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: 낱말 일부만 겹치는 건 민감하지 않다`);
+  // 낱말로만 보는 것(검사 뒤 고침): 더 긴 낱말의 일부는 아니다, process.env 는 파일 이름이 아니다
+  for (const f of ['src/tokenizer.js', 'docs/passwordless-ui.md', 'src/secretary.js', 'src/cookiecutter.js', 'src/AuthorName.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: 낱말의 일부`);
+  assert.equal(levelOf({ ...ok, title: 'process.env 값 출력 문구 고치기' }).level, 'easy', 'process.env 는 .env 파일이 아니다');
+  // camelCase·snake_case·띄어 쓴 낱말은 그대로 민감. sign-in 도(결정 0052 에 적힌 낱말)
+  for (const f of ['src/accessToken.js', 'src/refresh_token.py', 'src/sessionId.ts', 'src/jwt_secret.js', 'src/passwordHash.ts', 'src/apiKey.js', 'src/sign-in.tsx', 'src/signIn.tsx', 'src/signin.js', 'src/sign_in.py', '.env', 'config/.env.local', 'src/user-session.js', 'src/cookies.js', 'src/credentials.json']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  assert.equal(levelOf({ ...ok, files: ['src/signing.js'] }).level, 'easy', 'signing 은 sign-in 이 아니다');
+  assert.equal(levelOf({ ...ok, title: '`.env` 예시 추가' }).why, 'sensitive', '글 안에서도 파일 이름 자리의 .env');
+  // 그 낱말이 통째로 든 이름은 글자만으로 못 가려 민감으로 남긴다(일부러)
+  for (const f of ['lexer/token.js', 'src/session-list.css']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', `${f}: 낱말 전체라 민감으로 둔다`);
+  // 한국어 낱말: 영어 쪽과 같은 뜻(토큰·세션·쿠키·암호·API 키·자격 증명)
+  for (const t of ['토큰 갱신', '세션 정리', '쿠키 배너', '암호 바꾸기', 'API 키 넣기', 'API키 넣기', '자격 증명 저장', '자격증명 저장']) assert.equal(levelOf({ ...ok, title: t }).why, 'sensitive', t);
   assert.deepEqual(levelOf({ ...ok, level: 'trivial' }), { asked: 'normal', level: 'normal', why: '' });
   assert.deepEqual(levelOf({}), { asked: 'normal', level: 'normal', why: '' });
   assert.deepEqual(levelOf(null), { asked: 'normal', level: 'normal', why: '' });
@@ -84,6 +95,11 @@ test('4. routeTip: 난이도 이유 이름과 적용 난이도·기록만 줄', 
   const sh = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'easy', would: { model: 'sonnet', modelLabel: 'Sonnet', effort: 'low' } } });
   assert.ok(sh.includes('기록만: 켰으면 Sonnet · low') && sh.includes('난이도: 쉬움') && !sh.includes('(적용)'), `기록만은 적용했다고 하지 않는다: ${sh}`);
   assert.ok(tip({ ...base, why: ['auto', 'level-lift'] }).includes('판정 뒤 한 단계 올림'));
+  // 켰을 때 고를 모델·노력이 지금 돈 것과 같으면 "켜도 같아"(검사 뒤 고침)
+  const same = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'normal', would: { model: 'opus', modelLabel: 'Opus', effort: 'xhigh' } } });
+  assert.ok(same.includes('기록만: 켜도 같아') && !same.includes('켰으면'), same);
+  const effortOnly = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'hard', would: { model: 'opus', modelLabel: 'Opus', effort: 'max' } } });
+  assert.ok(effortOnly.includes('기록만: 켰으면 Opus · max'), `노력만 달라도 "켰으면": ${effortOnly}`);
 });
 
 test('4-1. blameCards: 카드 id 낱말(k1 은 k10 아님), 확장자 있는 파일만(폴더·test 아님), 경계 있는 일치(app.js 는 app.json 아님), 같은 이름 두 카드는 전체 경로만. levelTarget: 넘긴 카드는 대상 아님', () => {
@@ -134,6 +150,15 @@ test('4-3. fileSize: 줄 수, 40KB 이상은 읽지 않고 크기만, 비밀 파
     assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: 600 });
     assert.deepEqual(fileSize(root, 'src\\tail.js'), { size: 3, lines: 2 }, '역슬래시 경로도');
     assert.deepEqual(fileSize(root, 'src/empty.js'), { size: 0, lines: 0 });
+    // 한 번에 다 안 오는 읽기(검사 뒤 고침): 끝까지 읽어 줄 수를 맞게 센다. 그사이 파일이 줄어 끝까지 못 읽으면 줄 수는 모름(null)
+    const read0 = fs.readSync;
+    try {
+      fs.readSync = (fd, buf, off, len, pos) => read0(fd, buf, off, Math.min(len, 100), pos);
+      assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: 600 }, '100바이트씩 와도 끝까지');
+      let n = 0;
+      fs.readSync = (fd, buf, off, len, pos) => (n++ ? 0 : read0(fd, buf, off, Math.min(len, 100), pos));
+      assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: null }, '줄어서 못 읽으면 줄 수를 모른다');
+    } finally { fs.readSync = read0; }
     assert.deepEqual(fileSize(root, 'big.json'), { size: BIG_BYTES + 10 }, '읽지 않고 크기만');
     assert.deepEqual(fileSize(root, '.env'), { size: 4 }, '비밀 파일은 읽지 않는다');
     assert.equal(fileSize(root, 'src/none.js'), null);
@@ -380,6 +405,35 @@ test('7-1. 맨 위 단계(최고 프로필·보통 카드): 켜기에서 걸려�
     assert.ok(m.log.some((x) => x.kind === 'return' && x.text === 'k2: 이미 맨 위 단계라 같은 단계로 다시 해'), JSON.stringify(m.log.map((x) => x.text)));
     assert.ok(!m.log.some((x) => x.kind === 'level'), '쉬운 카드도 실제로 오른 카드도 없으면 요약 없음');
   } finally { t.app.store.settings.levelRoute = 'shadow'; }
+});
+
+test('7-2. 같은 모델이라 한 칸 더 건너뛰어 맨 위를 돈 카드가 두 번째로 떨어지면: 이름상 칸이 아니라 실제로 돈 칸에서 "이미 맨 위" 한 줄', async () => {
+  // 모델 하나·노력 하나뿐이라 어느 칸이든 같은 모델·노력 → 첫 올림(경제 → 균형)에서 균형이 경제와 같아 최고까지 한 칸 더 건너뛴다
+  const reg = t.app.providers;
+  const keep = reg.modelCache.claude;
+  reg.modelCache.claude = { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top', efforts: ['high'] }] };
+  t.app.store.settings.levelRoute = 'on';
+  try {
+    const { tm } = await team('난도건너뜀');
+    const sid = await goal(tm.id, 'PLANLEVEL REVIEWFILE2');
+    await waitHold(sid, 'mission', 'verdict'); // 2회차도 불합격(자동 되돌림 1번을 다 써서 묻는다)
+    const k2a = S(sid).mission.cards.find((c) => c.id === 'k2');
+    assert.deepEqual([k2a.level, k2a.lift, k2a.liftStep], ['easy', 1, 2], '첫 올림 뒤 실제로는 한 칸 더 건너뛴 칸(최고)을 돌았다');
+    const lv1 = cardMsgs(S(sid), 'k2').at(-1).route.level;
+    assert.deepEqual([lv1.lift, lv1.profile], [1, 'best'], JSON.stringify(lv1));
+    assert.equal((await ctl(sid, 'more')).json.ok, true); // 한 번 더(두 번째 되돌림)
+    await done(sid);
+    const m = S(sid).mission;
+    const logs = m.log.map((x) => x.text);
+    assert.ok(logs.includes('k2: 판정에서 이 카드 탓으로 떨어져 다음엔 한 단계 올려(경제 → 균형)'), JSON.stringify(logs));
+    assert.ok(logs.includes('k2: 이미 맨 위 단계라 같은 단계로 다시 해'), JSON.stringify(logs));
+    assert.ok(!logs.some((x) => x.includes('균형 → 최고')), '이름상 칸(균형 → 최고)으로 적지 않는다');
+    assert.equal(m.returns, 2);
+    assert.equal(m.cards.find((c) => c.id === 'k2').lift, 3, '실제 칸(2)에서 하나 더(사다리 끝이라 고르는 칸은 그대로 최고)');
+  } finally {
+    reg.modelCache.claude = keep;
+    t.app.store.settings.levelRoute = 'shadow';
+  }
 });
 
 test('8. 판정 뒤 올리기: 걸린 기준이 확인 못 함뿐이면 아무 카드도 안 올리고 줄도 없다', async () => {

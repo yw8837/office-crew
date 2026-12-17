@@ -5807,7 +5807,8 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
   // 실제로 사다리 칸이 오른 카드만 liftUp(그때 모드)으로 표시해 끝 요약에서 센다(맨 위 단계 카드는 lift 만 오르고 칸은 그대로).
   // 설정이 off 면 아무것도 안 한다. shadow 도 lift 는 올린다(켰으면 무엇을 골랐을지가 맞게 나오게. 실제 배정은 #levelRoute 가 바꾸지 않는다). 진행 기록 문구는 shadow 면 "켰다면"으로.
   // 불합격 기준이 없으면(전부 확인 못 함 등) 아무 카드도 안 올리고 줄도 남기지 않는다.
-  // 진행 기록의 "(from → to)"는 사다리의 이름상 칸이다(빈 칸 건너뛰기로 실제 고른 칸·모델은 다를 수 있고, 그건 다음 차례의 배정 기록 route.level 에 남는다)
+  // 진행 기록의 "(from → to)"에서 from 은 지난 차례에 실제로 돈 칸(같은 모델이라 한 칸 더 건너뛰었으면 그 칸, liftStep), to 는 사다리의 다음 칸 이름이다
+  // (다음 차례에 또 건너뛸 수 있고, 실제 고른 칸·모델은 다음 차례의 배정 기록 route.level 에 남는다)
   #liftCards(ctx, i, end) {
     const { run } = ctx;
     const m = ctx.mission;
@@ -5830,8 +5831,10 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       const a = agentOf(c);
       const profile = PROFILES.includes(a.routingProfile) ? a.routingProfile : 'balanced';
       const lv = levelOf(c);
-      const from = levelStep(profile, lv.level, c.lift || 0);
-      c.lift = (Number(c.lift) || 0) + 1;
+      // 같은 모델이라 한 칸 더 건너뛰어 돈 카드는 그 실제 칸(liftStep, #levelRoute)에서 올린다: 이미 맨 위를 돌았으면 "이미 맨 위"
+      const was = Math.max(Number(c.lift) || 0, Number(c.liftStep) || 0);
+      const from = levelStep(profile, lv.level, was);
+      c.lift = was + 1;
       c.liftAt = m.returns;
       if (from.top) { logLine(m, 'return', tr('{id}: 이미 맨 위 단계라 같은 단계로 다시 해', { id: c.id })); continue; }
       c.liftUp = mode;
@@ -5856,10 +5859,13 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const same = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model && a.effort === b.effort;
     let step = levelStep(profile, lv.level, lift);
     let got = at(step);
+    let k = lift;
     if (lift > 0 && !step.top && same(got, at(levelStep(profile, lv.level, lift - 1)))) {
-      step = levelStep(profile, lv.level, lift + 1);
-      got = at(step) || got;
+      const next = levelStep(profile, lv.level, lift + 1);
+      const g = at(next);
+      if (g) { step = next; got = g; k = lift + 1; }
     }
+    card.liftStep = k; // 실제로 고른 칸(한 칸 더 건너뛰었으면 lift + 1). 다시 떨어지면 #liftCards 가 이 칸에서 올린다
     const level = { mode, asked: lv.asked, level: lv.level, why: lv.why, lift, profile: step.profile, effortUp: step.effortUp };
     const moved = !!got && !same(got, base);
     // 끝날 때 요약(쉬운 카드를 한 단계 아래로 시작한 장 수)에 세려고 카드에 그때 모드를 표시한다(켰으면 그렇게 했을 shadow 도. 요약은 이 값으로 문구를 고른다)
@@ -6091,6 +6097,8 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     let blk = null; // 목표 일 호출의 블록 기록(결정 0023 개정): { all: 이번 프롬프트의 블록 해시 전부, bn: 블록을 통째로 다시 준 뒤 이어 간 호출 수 }. 이 호출을 끝까지 받은 대화가 그것을 받은 것으로 적는다
     let compactedSeen = false; // 이 차례의 어떤 호출이 압축 경계를 봤다(Claude). 그 뒤 같은 차례의 호출은 블록 기록을 적지 않아서 다음 차례에 블록을 모두 다시 받는다
     const blkAll = () => (compactedSeen ? {} : blk.all);
+    // 이 호출 프롬프트에 실제로 넣은 블록만(줄인 호출은 대화가 이미 받아서 뺀 블록 skip 을 뺀다). 다른 대화 번호로 끝난 호출의 기록에 쓴다
+    const blkSent = () => (compactedSeen ? {} : blk.skip ? Object.fromEntries(Object.entries(blk.all).filter(([k]) => !blk.skip.includes(k))) : blk.all);
     let sentBKey = null; // 이 답의 CLI 대화가 마지막으로 받은 브라우저 방식 줄의 열쇠(한 번 실행이 이어 가는 대화에서 방식이 바뀌었는지 볼 때)
     const cfgFiles = [];
     // 이어갈 대화 id 는 그 대화를 만든 AI 와 짝으로 기억한다(다른 AI 에 엉뚱한 id 를 넘기지 않게)
@@ -6199,6 +6207,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           // 한 번 실행이 같은 차례 안에서 이어 가는 대화(긴 세션 회의 차례의 추가 지시)에는 붙이지 않는다(그 대화가 이번 차례 앞머리를 받았다)
           let lead = '';
           let got = null; // 이 호출을 끝까지 받으면 그 대화에 적어 둘 것
+          let sentNow = null; // 이어 가는 호출이 이번에 실제로 붙인 앞머리 줄·노트 항목(다른 대화 번호로 끝나면 그 새 대화는 이것만 받았다)
           const bkey = BROWSER_HEAD_KEYS.find((k) => sys.headParts[k]) || null; // 이번 호출의 브라우저 방식 줄(결정 0034)
           if (!rid) {
             lead = sys.head;
@@ -6211,6 +6220,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
             const want = sys.headKeys.filter((k) => again || !had?.head?.includes(k));
             const notes = this.#notesFor(sys, refresh, had?.items || []);
             lead = [...want.map((k) => sys.headParts[k]), notes.text].filter(Boolean).join('\n');
+            sentNow = { head: want, items: refresh ? sys.notes.ids : notes.items.filter((x) => !(had?.items || []).includes(x)) };
             // 받은 기록의 브라우저 줄은 지금 방식 것만 남긴다(다른 방식으로 바뀌었다 돌아오면 그 줄을 다시 받게). 웹 줄도 이번 호출에 없으면 지운다(다시 켜지면 다시 받게)
             const kept = (had?.head || []).filter((k) => (!BROWSER_HEAD_KEYS.includes(k) || k === bkey) && (k !== 'web' || !!sys.headParts.web));
             got = { head: [...new Set([...kept, ...want])], calls: want.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items,
@@ -6264,8 +6274,9 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
               }
               if (r && !r.error && !r.stopped) {
                 const id = r.providerSessionId || call.sid || rid;
-                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 블록 기록은 합치지 않고 이 호출의 블록만 적는다
-                const gotNow = got && rid && id && id !== rid && !forkSession && got.blocks ? (({ blocks, bn, ...rest }) => ({ ...rest, ...(blk ? { blocks: blkAll(), bn: 0 } : {}) }))(got) : got;
+                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 기록은 합치지 않고 이 호출이 실제로 보낸 것만 적는다:
+                // 블록은 이 프롬프트에 넣은 것(줄인 호출이 뺀 블록은 빼고), 앞머리 줄·노트 항목도 이번에 붙인 것만
+                const gotNow = got && sentNow && rid && id && id !== rid && !forkSession ? { head: sentNow.head, calls: 0, items: sentNow.items, ...(blk ? { blocks: blkSent(), bn: 0 } : {}) } : got;
                 if (conv) { conv.noteHash = sys.notesHash; if (gotNow && id) conv.sent = { id, ...gotNow }; } else {
                   (s.noteHashes ||= {})[agentId] = sys.notesHash;
                   if (gotNow && id) (s.convSent ||= {})[agentId] = { id, ...gotNow };
@@ -6330,9 +6341,12 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       const had0 = resumeId && rec0 && rec0.id === resumeId ? rec0 : null;
       const fullTrack = !once && ctx.goalCard ? { seen: null, all: {} } : null;
       const full = once ? onceText(agent, prov) : this.#prompt(ctx, si(), agent, feedback, prov, false, false, fullTrack);
+      // full 을 만들 때 적힌 건넨 파일(앞 카드 결과·앞 단계 결과·조사 노트). 아래에서 줄인 프롬프트를 다시 만들면 그 프롬프트 것으로 바뀌고, 이어하기를 못 해 full 을 보낼 때 되돌린다
+      const fullOut = (({ cards, stages, note }) => ({ cards, stages, note }))(ctx.talkOut.get(agentId));
       const trimmed = fullTrack && !lean && had0?.blocks && (had0.bn ?? 0) + 1 < BLOCKS_AGAIN;
-      const prompt = lean ? this.#prompt(ctx, si(), agent, feedback, prov, true) : trimmed ? this.#prompt(ctx, si(), agent, feedback, prov, false, false, { seen: had0.blocks, all: {} }) : full;
-      blk = fullTrack ? { all: fullTrack.all, bn: trimmed ? (had0.bn ?? 0) + 1 : 0 } : null;
+      const trimTrack = trimmed ? { seen: had0.blocks, all: {} } : null;
+      const prompt = lean ? this.#prompt(ctx, si(), agent, feedback, prov, true) : trimmed ? this.#prompt(ctx, si(), agent, feedback, prov, false, false, trimTrack) : full;
+      blk = fullTrack ? { all: fullTrack.all, bn: trimmed ? (had0.bn ?? 0) + 1 : 0, ...(trimTrack ? { skip: trimTrack.skip || [] } : {}) } : null;
       // 이어갈 대화가 없으면(처음 맡음·AI 바뀜·불러온 세션) 이 세션의 앞 대화를 넣어 맥락을 잇는다(앞 대화가 없으면 그대로)
       // 이어가는 대화면 지난 턴 뒤에 다른 에이전트와 오간 대화만 덧붙인다(그 대화는 이 AI가 모른다)
       // 프로젝트 기억: 요청과 관련된 지난 대화 조각(이 AI가 이미 아는 것은 빼고). 넣은 만큼 [이전 대화]는 줄인다
@@ -6346,6 +6360,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else if (!chat) delete s.providerSessions[agentId];
         if (blk) blk = { all: blk.all, bn: 0 };
+        Object.assign(ctx.talkOut.get(agentId), fullOut);
         res = await callCli(chat ? full : recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
       }
       // 사용량 한도로 멈추면 여유 있는 다른 AI가 지금까지 쓴 내용을 이어받아 끝낸다
@@ -7439,6 +7454,7 @@ ${lead.reply}`;
       if (track.seen?.[key] !== h) return false;
       if (omitAt < 0) omitAt = parts.length;
       omit.push(label);
+      (track.skip ||= []).push(key); // 이 프롬프트에서 뺀 블록(대화가 이미 받음)
       return true;
     };
     // 목표 실행: 사용자가 확인한 목표와 합격 기준을 이 단계 지시의 맨 앞에 준다(사용자가 고른 값이라 표식으로 감싸지 않는다. 결정 0014).
@@ -7518,6 +7534,9 @@ ${lead.reply}`;
       const card = (m?.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === String(agent.id));
       const allNeeds = card ? this.#cardNeeds(ctx, agent, prov, card) : [];
       const needs = allNeeds.filter((n) => !sameAsSent(`need:${n.id}`, tr('앞 카드 {id} 결과', { id: n.id }), n));
+      // 끝난 답의 "앞 카드 결과 파일 n개 가운데 m개" 는 이 프롬프트에 실은 파일만 센다(이어 가는 대화라 뺀 블록·먼저 만든 다른 판의 프롬프트 것은 빼고)
+      const cOut = ctx.talkOut?.get(agent.id);
+      if (cOut) cOut.cards = new Set(needs.filter((n) => n.file).map((n) => n.file));
       if (card) parts.push(cardPrompt({ card, needs }));
       // 바깥 보고 글을 읽은 담당은 이 목표 동안 배운 것을 받지 않는다(#learnKey, 결정 0044 개정)
       if (allNeeds.some((n) => n.outside && !n.outside.held)) {
@@ -7539,6 +7558,7 @@ ${lead.reply}`;
     const canFile = !!prov?.caps.tools && !!stOut && !(stOut.resumes && baseProvider(agent.provider) === 'codex');
     const tailAll = new Set(isLean(this.store.settings) && canFile ? shown.slice(0, -1) : []);
     const stageFile = new Map(); // 단계 번호 → 전문 파일 { file, lines }
+    if (stOut) stOut.stages = new Set(); // 이 프롬프트에 실은 파일만(이어받은 AI 가 파일을 못 읽으면 앞 AI 프롬프트 것을 세지 않게)
     if (canFile) {
       for (const k of shown) {
         const outsK = (ctx.outputs[k] || []).filter((o) => o.text);
@@ -7548,7 +7568,7 @@ ${lead.reply}`;
         const w = writeStage(this.dirs.handoff, s.id, run.id, k, run.stages[k].label, outsK.map((o) => ({ name: o.agent?.name, text: o.text })));
         if (!w) { tailAll.delete(k); continue; }
         for (const d of [stOut.addDirs, stOut.extraDirs]) if (!d.includes(w.dir)) d.push(w.dir);
-        (stOut.stages ||= new Set()).add(w.file);
+        stOut.stages.add(w.file);
         stageFile.set(k, w);
       }
     }
@@ -7643,7 +7663,6 @@ ${lead.reply}`;
       const w = canFile && !local ? writeCard(this.dirs.handoff, ctx.s.id, mid, n, { always: more }) : null;
       if (!w) return more ? { ...n, inline: true } : n;
       for (const d of [out.addDirs, out.extraDirs]) if (!d.includes(w.dir)) d.push(w.dir);
-      (out.cards ||= new Set()).add(w.file);
       return { ...n, file: w.file, lines: w.lines, chars: w.chars };
     });
   }

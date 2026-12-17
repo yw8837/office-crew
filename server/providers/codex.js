@@ -128,7 +128,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
   // 모델마다 실제 단계는 models_cache.json 에서 읽고, 이건 목록이 없을 때 쓰는 기본값(Codex 캐시와 같은 단계)
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   // browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다. mcpCwd: MCP 서버의 작업 폴더를 정할 수 있다(mcp_servers.<키>.cwd, 결정 0029)
-  caps: { images: true, steer: false, resume: true, tools: true, connectors: true, permissions: true, browser: true, mcpCwd: true },
+  caps: { images: true, steer: false, resume: true, tools: true, connectors: true, permissions: true, browser: true, mcpCwd: true, skillRead: true },
   login: { command: 'codex login', env: home ? homeEnv : null, get hint() { return name ? tr('브라우저가 열리면 "{name}"으로 쓸 ChatGPT 계정으로 로그인해줘(다른 계정이면 먼저 로그아웃).', { name }) : tr('브라우저가 열리면 ChatGPT 계정으로 로그인해줘.'); } },
 
   async detect(settings) {

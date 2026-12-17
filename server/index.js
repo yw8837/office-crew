@@ -120,7 +120,7 @@ function cleanAgent(a, prev = {}) {
     permission: PERMS.has(x.permission) ? x.permission : 'default', systemPrompt: String(x.systemPrompt || '').slice(0, 20000),
     skills: Array.isArray(x.skills) ? x.skills.map(String) : [], connectors: Array.isArray(x.connectors) ? x.connectors.map(String) : [],
     routing, routingProfile: ['economy', 'balanced', 'best'].includes(x.routingProfile) ? x.routingProfile : 'balanced',
-    light: !!x.light, browser: x.browser === true, apiProfile: String(x.apiProfile || ''), avatar: cleanAvatar(x.avatar), // browser: 웹 브라우저 쓰기(결정 0029)
+    light: !!x.light, skillsInline: x.skillsInline === true, browser: x.browser === true, apiProfile: String(x.apiProfile || ''), avatar: cleanAvatar(x.avatar), // browser: 웹 브라우저 쓰기(결정 0029)
     ...(x.pluginId ? { pluginId: x.pluginId } : {}),
     // 사다리 등급 1~4(결정 0024·0027). 범위 밖은 가까운 끝으로, 비우거나 숫자가 아니면 없음(저장할 때 합쳐도 지워지게 undefined). 보내지 않으면 저장된 값(prev) 그대로
     tier: cleanTier(x.tier) ?? undefined,
@@ -457,6 +457,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       ...(saved || {}), name: str(b.name, 200), role: str(b.role, 200), systemPrompt: str(b.systemPrompt, 100000),
       provider: str(b.provider, 60) || saved?.provider || 'claude', permission: str(b.permission, 20) || saved?.permission || 'default',
       skills: Array.isArray(b.skills) ? b.skills.filter((x) => typeof x === 'string').slice(0, 100) : [],
+      model: str(b.model, 200) || saved?.model || '', skillsInline: typeof b.skillsInline === 'boolean' ? b.skillsInline : saved?.skillsInline === true,
     };
     return orch.fixedText(agent);
   });
@@ -1109,6 +1110,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     // 구독 한도 % 상한(0 = 끔, 숫자가 아니면 기본 90)과 절약 프로필(결정 0026)
     if ('limitCap' in b) { const n = Number(b.limitCap); b.limitCap = b.limitCap !== null && b.limitCap !== '' && Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 90; }
     if ('savings' in b) b.savings = b.savings === 'lean' ? 'lean' : 'normal';
+    if ('leanLight' in b) b.leanLight = b.leanLight === true;
+    if ('skillsByPath' in b) b.skillsByPath = b.skillsByPath !== false;
     if ('transientRetry' in b) b.transientRetry = b.transientRetry !== false; // 일시 장애 1번 자동 다시(결정 0030, 기본 켬)
     if ('autoHandoff' in b) b.autoHandoff = b.autoHandoff === true;
     if ('agentAsks' in b) b.agentAsks = b.agentAsks !== false;

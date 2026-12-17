@@ -39,7 +39,11 @@ const NO_ASK_MODE = /auto|accept|yolo|bypass/i;
 // 작업 폴더 밖 파일을 묻지 않고 쓰는 것이 확인된 CLI(결정 0033: agy 1.4.12 는 안쪽 파일만 권한을 묻는다).
 // "파일 편집 허용"의 약속(작업 폴더 안에서만)을 지킬 수 없어서 그 권한으로는 실행하지 않는다.
 // 띄우기 전에는 설정 항목(프리셋 id·명령 이름)으로 빨리 거르고, 띄운 뒤에는 initialize 응답(looksAntigravity)으로도 판별한다
-export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.exe|\.cmd)?$/i.test(path.basename(String(entry.command || '')));
+// 명령의 파일 이름: 윈도 경로(C:\tools\agy.exe)도 리눅스·맥에서 같게 자른다(path.basename 은 그 OS 의 구분자만 안다)
+const cmdName = (c) => String(c || '').split(/[\\/]/).pop();
+export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.exe|\.cmd)?$/i.test(cmdName(entry.command));
+// 이 모델 칸의 ACP 에이전트가 명령 이름이 agy 인 안티그래비티 CLI 인가. 스킬을 경로로 주는 것을 실제 CLI 로 확인한 ACP 는 이것뿐이다(2026-12-15. Gemini 등 다른 ACP 는 확인 전이라 본문)
+export const isAgyEntry = (settings, id) => { const e = entryOf(settings, id); return !!e && /^agy(\.exe|\.cmd)?$/i.test(cmdName(e.command)); };
 // initialize 응답이 안티그래비티로 보이는지: agentCapabilities._meta.antigravity 가 있거나 agentInfo.name 에 antigravity 가 들었다
 // (npx·cmd /c 로 감싸거나 실행 파일 이름을 바꿔 명령 이름으로는 알 수 없는 경우)
 const looksAntigravity = (init) => !!(init?.agentCapabilities?._meta?.antigravity || /antigravity/i.test(String(init?.agentInfo?.name || '')));

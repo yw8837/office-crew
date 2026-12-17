@@ -189,7 +189,19 @@ async function pump() {
   const redTurn = reviewTurn && text.includes('레드팀 검수자');
   // 목표 블록 머리: 사용자가 확인한 목표, 또는 스스로 이어 가기로 확인 없이 시작한 목표(결정 0045)
   const goalHead = text.includes('[확정된 목표와 합격 기준') || text.includes('[스스로 이어 가기로 잡은 목표와 합격 기준');
-  const goalLine = reviewTurn || goalHead ? text.match(/^목표: (.*)$/m)?.[1] || '' : '';
+  // 이어 가는 대화의 프롬프트는 이미 받은 목표 블록을 다시 싣지 않는다(결정 0023 개정). 신호어를 읽을 목표 줄은 그 대화 번호로 기억해 둔다(FAKE_LOG 옆 .goal.log)
+  const goalFile = process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.goal.log` : null;
+  // 카드들이 한꺼번에 도니까 한 줄씩 덧붙여 쓴다(통째로 고쳐 쓰면 동시에 쓴 줄이 사라진다)
+  const goalSaved = () => {
+    const o = {};
+    let raw = '';
+    try { raw = goalFile ? fs.readFileSync(goalFile, 'utf8') : ''; } catch { /* 파일 없음 */ }
+    for (const l of raw.split('\n')) { if (!l) continue; try { const j = JSON.parse(l); o[j.sid] = j.goalLine; } catch { /* 읽다 만 줄만 건너뛴다(뒤 줄은 계속 읽는다) */ } }
+    return o;
+  };
+  let goalLine = reviewTurn || goalHead ? text.match(/^목표: (.*)$/m)?.[1] || '' : '';
+  if (goalFile && !reviewTurn && goalHead && goalLine) fs.appendFileSync(goalFile, JSON.stringify({ sid, goalLine }) + '\n');
+  else if (goalFile && !reviewTurn && !goalHead && resume && (/^\[일 카드 k\d+\]$/m.test(text) || text.includes('를 네가 맡았어'))) goalLine = goalSaved()[resume] || '';
   const reviewChunks = !reviewTurn ? null : (() => {
     const has = (w) => goalLine.includes(w);
     const round = Number(text.match(/\[기준 판정 — (\d+)번째 검수\]/)?.[1] || 1);
@@ -653,6 +665,10 @@ async function pump() {
   } else if (cardId === 'k1' && goalLine.includes('FAILAB')) {
     // FAILAB(앞 시도와 같은 오류, 결정 0030 개정): k1 이 늘 오류. 프롬프트에 RETRYB(다시 시도할 때 덧붙인 지시)가 있으면 다른 오류 문구, 없으면 같은 문구(프로세스 번호만 다름)
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: text.includes('RETRYB') ? '가짜 실패 B: 권한이 없어' : `가짜 실패 A: 파일이 잠겼어 (pid ${process.pid})`, session_id: sid, usage: {} });
+  } else if (cardId && goalLine.includes(`COMPACTFAIL${cardId.toUpperCase()}`) && !tailRetry) {
+    // COMPACTFAIL<카드>: 압축 경계를 낸 뒤 오류로 끝난다(압축 뒤 오류·중지여도 앱이 받은 기록을 지우는지)
+    out({ type: 'system', subtype: 'compact_boundary', session_id: sid, compact_metadata: { trigger: 'auto', pre_tokens: 150000 } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '가짜 실패(압축 뒤)', session_id: sid, usage: {} });
   } else if (req.includes('FAILME') || forkBy('FORKFAIL') || (redTurn && goalLine.includes('REDERR')) || (reviewTurn && !redTurn && goalLine.includes('CHECKERR')) || (workTurn && myName && goalLine.includes(`MIXFAIL:${myName}`)) || (research && req.includes('RESEARCHFAIL')) || (rn === 1 && goalLine.includes('RFAIL')) || (cardId === 'k1' && goalLine.includes('CARDFAIL')) || (cardId === 'k1' && goalLine.includes('BACKFAIL') && text.includes('[지난 검수에서 걸린 것')) || by('FAILBY')) {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '가짜 실패', session_id: sid, usage: {} });
   } else if (req.includes('ZEROCRASH')) {
@@ -669,6 +685,8 @@ async function pump() {
     }
     out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 50 }, ...treeUsage(req) });
   } else {
+    // COMPACT<카드>(확정 목표 줄, 예: COMPACTK3): 그 카드 차례가 끝나기 전에 CLI 가 대화를 압축했다는 경계 줄을 낸다(Claude Code stream-json 의 system/compact_boundary)
+    if (cardId && goalLine.includes(`COMPACT${cardId.toUpperCase()}`) && !tailRetry) out({ type: 'system', subtype: 'compact_boundary', session_id: sid, compact_metadata: { trigger: 'auto', pre_tokens: 150000 } });
     // NEARLIMIT(확정 목표 줄): 정상으로 끝나되 5시간 창이 97%(이어받기 기준 95% 이상, 한도 임박)라고 알린다(결정 0022)
     const nearPct = goalLine.includes('NEARLIMIT') ? 0.97 : 0.25;
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: nearPct, resetsAt: nearPct > 0.9 ? Math.floor(Date.now() / 1000) + 3600 : 1793523600 }, seven_day: { utilization: 0.5, resetsAt: 1793685600 } } } });

@@ -1,7 +1,7 @@
 // CLI 실행 공통 도구: 셸 없이 실제 실행 파일을 찾아 띄우고, 줄 단위로 읽고, 프로세스 트리를 끈다
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tr } from '../i18n.js';
 import { trackChild } from './procs.js';
 
@@ -160,7 +160,12 @@ export function killTree(child) {
   if (!child?.pid) return;
   try {
     // 부모 CLI 가 이미 끝났어도 남은 하위 프로세스가 있을 수 있어 트리 전체를 끈다
-    if (isWin) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+    // 윈도: taskkill 을 기다리지 않는다(부하가 크면 몇 초 걸려 그동안 서버 전체가 멈췄다). 부르는 쪽은 결과를 쓰지 않는다
+    if (isWin) {
+      const k = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      k.on('error', () => { /* taskkill 을 못 띄움: 이미 종료된 것과 같게 둔다 */ });
+      k.unref();
+    }
     else { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); } }
   } catch { /* 이미 종료 */ }
 }

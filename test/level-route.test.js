@@ -36,6 +36,11 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   // 그 밖에는 낱말 일부여도 민감(옛 규칙이 잡던 것을 놓치지 않는다): passwordless·cookiecutter 도 일부러 민감으로 둔다
   for (const f of ['.envrc', 'config/app.env', 'prod.env', 'docker/.env.production', 'CSRFToken.ts', 'JWTSecret.ts', 'JSESSIONID', 'HTTPSession.java', 'accesstoken.js', 'sessionid.js', 'passwordhash.js', 'newpassword.ts', 'secretkey.txt', 'apitoken.js', 'setcookie.js', 'secret123.txt', 'token2.js', 'docs/passwordless-ui.md', 'src/cookiecutter.js']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   for (const t of ['env_file=.env 줄 고치기', 'files: [.env] 넣기']) assert.equal(levelOf({ ...ok, title: t }).why, 'sensitive', t);
+  // camelCase 로 띄워도 놓치지 않는다(logIn → log In, passWord → pass Word)
+  for (const f of ['logIn.tsx', 'LogInForm.jsx', 'userLogIn.ts', 'passWord.js', 'userPassWord.ts', 'PassWordReset.tsx', 'tsConfig.json', 'TsConfig.ts', 'PayMent.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  for (const f of ['src/catalog-index.js', 'src/blog-info.md']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  // 옛 규칙도 놓친 키 파일·접근 키
+  for (const f of ['privkey.txt', 'cert.pfx', 'keystore.jks', 'client.p12', 'access_key.txt', 'AWS_ACCESS_KEY_ID.md', 'accessKey.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   // 옛 규칙도 놓친 키 파일·passwd·jwt
   for (const f of ['id_rsa', '~/.ssh/id_rsa', '/etc/passwd', 'jwt.js', 'certs/private.pem', 'server.key']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   assert.equal(levelOf({ ...ok, files: ['src/keyboard.js'] }).level, 'easy', '.key 는 확장자 자리만');

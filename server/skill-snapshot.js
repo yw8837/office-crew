@@ -56,14 +56,16 @@ const sameDir = (p, id) => { const s = dirId(p); return !!s && s.ino === id.ino 
 const moved = () => new Error('skill copy folder changed while syncing');
 
 // 보통 파일이 want 와 같으면 읽기 전용으로 두고 true. 연 파일(fd) 기준으로 보고 바꾼다:
-// 확인 뒤 그 자리가 FIFO·장치로 바뀌어도 멈추지 않게 O_NONBLOCK, 링크면 열지 않게 O_NOFOLLOW(윈도에는 둘 다 없다. 윈도에는 FIFO 도 없다)
-function sameAs(p, want) {
+// 확인 뒤 그 자리가 FIFO·장치로 바뀌어도 멈추지 않게 O_NONBLOCK, 링크면 열지 않게 O_NOFOLLOW(윈도에는 둘 다 없다. 윈도에는 FIFO 도 없다).
+// 연 파일이 바로 앞에 lstat 으로 본 그 파일(ls: 같은 파일 번호)인지도 본다: 그사이 링크나 윗폴더 정션으로 바뀌어 다른 파일이 열렸으면 손대지 않는다(O_NOFOLLOW 가 없는 윈도 대비)
+function sameAs(p, want, ls) {
   const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
   let fd;
   try { fd = fs.openSync(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } catch { return false; }
   try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.size !== want.length) return false;
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (st.ino !== ls.ino || st.dev !== ls.dev) return false;
+    if (!st.isFile() || st.nlink !== 1n || st.size !== BigInt(want.length)) return false;
     const buf = Buffer.alloc(want.length);
     let got = 0;
     while (got < buf.length) { const n = fs.readSync(fd, buf, got, buf.length - got, got); if (!n) return false; got += n; }
@@ -73,12 +75,17 @@ function sameAs(p, want) {
   } catch { return false; } finally { fs.closeSync(fd); }
 }
 
-// 휴지 폴더(CLI 에 열지 않는 곳)로 옮긴 것을 지운다: 링크는 링크만, 폴더는 진짜 폴더일 때만 들어간다
+// 휴지 폴더(CLI 에 열지 않는 곳)로 옮긴 것을 지운다: 링크는 링크만, 폴더는 진짜 폴더일 때만 들어간다.
+// 던지지 않는다: 못 지운 것(권한·잠김)은 남겨 두고 다음 실행이 처음에 다시 치운다. 폴더는 먼저 주인 쓰기 권한을 준다(에이전트가 0o555 로 막아 둔 폴더)
 function empty(p) {
   let st;
   try { st = fs.lstatSync(p); } catch { return; }
   if (st.isSymbolicLink()) return dropLink(p);
-  if (!st.isDirectory()) return void fs.rmSync(p, { force: true });
+  if (!st.isDirectory()) {
+    try { fs.rmSync(p, { force: true }); } catch { try { fs.chmodSync(p, 0o600); fs.rmSync(p, { force: true }); } catch { /* 다음 실행에 */ } }
+    return;
+  }
+  try { fs.chmodSync(p, 0o700); } catch { /* 그대로 해 본다 */ }
   let names = [];
   try { names = fs.readdirSync(p); } catch { /* 없음 */ }
   for (const n of names) empty(path.join(p, n));
@@ -110,6 +117,8 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
     if (tst && !(tst.isDirectory() && !tst.isSymbolicLink())) { if (tst.isSymbolicLink()) dropLink(trash); else fs.rmSync(trash, { force: true }); }
     fs.mkdirSync(trash, { recursive: true });
     if (fs.realpathSync(trash) !== trash) return false;
+    // 앞 실행이 못 지우고 남긴 것부터 치운다(이 함수는 동기라 같은 앱의 다른 실행과 겹치지 않는다)
+    try { for (const n of fs.readdirSync(trash)) empty(path.join(trash, n)); } catch { /* 다음 실행에 */ }
     bin = path.join(trash, randomBytes(6).toString('hex'));
     fs.mkdirSync(bin);
     const binId = dirId(bin);
@@ -136,35 +145,51 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
     const keepDirs = new Set();
     for (const f of files) {
       const to = path.join(destDir, ...f.rel.split('/'));
+      const dir = path.dirname(to);
       keep.add(path.normalize(to));
-      for (let d = path.dirname(to); d.length > destDir.length; d = path.dirname(d)) keepDirs.add(path.normalize(d));
+      for (let d = dir; d.length > destDir.length; d = path.dirname(d)) keepDirs.add(path.normalize(d));
       const want = fs.readFileSync(f.abs);
-      let isFile = false;
-      try {
-        const ls = fs.lstatSync(to);
-        if (ls.isFile()) isFile = true;
-        else { const pid = dirId(path.dirname(to)); if (!pid) throw moved(); toBin(path.dirname(to), pid, to); }
-      } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      // 복사본은 읽기 전용으로 둔다(윈도는 읽기 전용 속성): 에이전트의 편집 도구가 고치려 해도 실패하게. 다시 쓸 때만 잠깐 푼다
-      if (isFile && sameAs(to, want)) continue;
-      // 그 자리에 덮어쓰지 않고 지운 뒤 새로 쓴다: 에이전트가 바깥 파일의 하드링크로 바꿔 뒀으면 링크만 끊기고 바깥 파일은 그대로다(같은 내용이어도 링크가 둘 이상이면 끊는다)
-      if (isFile) fs.rmSync(to, { force: true });
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      // 지운 뒤 다시 바꿔치기한 경우까지: 쓸 폴더의 실제 위치가 복사본 폴더 안이 아니면 복사를 그만두고 본문으로 간다
-      const real = fs.realpathSync(path.dirname(to));
-      if (real !== root && !real.startsWith(root + path.sep)) return false;
-      // 확인과 쓰기 사이에 그 자리가 링크로 바뀌어도 따라가지 않게: 같은 폴더에 임시 파일을 새로(wx) 쓰고 rename 으로 바꿔친다(링크면 링크 자체가 바뀐다)
+      // 쓸 폴더: 이미 있는 가장 가까운 윗폴더가 복사본 안일 때만 만든다. 만든 뒤 진짜 폴더이고 실제 위치가 복사본 안인지 보고,
+      // 그 파일 번호(pid)를 이 파일을 다루는 내내 기준으로 삼는다(아래 경로 작업마다 바로 앞에 다시 본다)
+      let up = dir;
+      while (!fs.existsSync(up) && up !== destDir && path.dirname(up) !== up) up = path.dirname(up);
+      if (up !== destDir && !within(up)) return false;
+      fs.mkdirSync(dir, { recursive: true });
+      const pid = dirId(dir);
+      const real = pid && fs.realpathSync(dir);
+      if (!pid || (real !== root && !real.startsWith(root + path.sep))) return false;
+      let ls = null;
+      try { ls = fs.lstatSync(to, { bigint: true }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      // 복사본은 읽기 전용으로 둔다(윈도는 읽기 전용 속성): 에이전트의 편집 도구가 고치려 해도 실패하게
+      if (ls?.isFile() && sameAs(to, want, ls)) continue;
+      // 그 자리에 덮어쓰거나 제자리에서 지우지 않고 휴지 폴더로 옮긴다: 바깥 파일의 하드링크였으면 링크만 끊기고(같은 내용이어도 링크가 둘 이상이면 끊는다),
+      // 확인 뒤 윗폴더가 바깥 정션으로 바뀌었으면 옮기기 전 확인(sameDir)에서 멈춘다
+      if (ls) toBin(dir, pid, to);
+      // 같은 폴더에 임시 파일을 새로(wx) 쓰고, rename 바로 앞에 폴더가 그대로인지(파일 번호·실제 위치) 다시 본 뒤 바꿔친다(링크면 링크 자체가 바뀐다)
       const tmp = path.join(real, `.${path.basename(to)}.${randomBytes(6).toString('hex')}.tmp`);
+      let fd;
       try {
-        fs.writeFileSync(tmp, want, { flag: 'wx', mode: 0o600 });
-        fs.chmodSync(tmp, 0o444);
+        fd = fs.openSync(tmp, 'wx', 0o600);
+        fs.writeSync(fd, want);
+        fs.fchmodSync(fd, 0o444);
+        fs.closeSync(fd);
+        fd = undefined;
+        if (!sameDir(dir, pid) || fs.realpathSync(dir) !== real) throw moved();
         fs.renameSync(tmp, path.join(real, path.basename(to)));
-      } catch (e) { try { fs.chmodSync(tmp, 0o644); fs.rmSync(tmp, { force: true }); } catch { /* 없음 */ } throw e; }
+      } catch (e) {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* 없음 */ } }
+        try { fs.chmodSync(tmp, 0o644); fs.rmSync(tmp, { force: true }); } catch { /* 없음 */ }
+        throw e;
+      }
     }
     // 원본에 없는 것(에이전트가 만든 파일·폴더·링크)은 그 자리에서 지우지 않고 휴지 폴더로 옮긴 뒤 거기서 지운다:
     // 확인과 지우기 사이에 하위 폴더가 바깥 정션으로 바뀌어도 바깥 파일을 지우지 않게. 들어가는 폴더는 원본에도 있는 폴더뿐이고,
     // 옮기기 바로 앞마다 그 폴더가 처음 본 폴더 그대로인지 다시 본다(남은 틈: 그 확인과 rename 사이. SECURITY.md)
     let ok = true;
+    // 윈도·맥은 보통 대소문자를 가리지 않는다: 원본 폴더·파일 이름의 대소문자만 바꾼 것(ref → REF)은 같은 자리라 위 쓰기 단계가 그대로 지나간다.
+    // 그런 항목은 휴지 폴더로 옮기고 이번 실행은 복사본을 쓰지 않는다(ok=false, 다음 실행이 원본 이름으로 다시 만든다)
+    const fold = process.platform === 'win32' || process.platform === 'darwin';
+    const low = fold ? new Set([...keep, ...keepDirs].map((k) => k.toLowerCase())) : null;
     const sweep = (dir, id) => {
       const names = fs.readdirSync(dir);
       if (!sameDir(dir, id)) throw moved();
@@ -177,12 +202,12 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
           if (!within(p)) throw moved();
           sweep(p, s);
         } else if (!(s.isFile() && keep.has(key))) {
-          if (keep.has(key) || keepDirs.has(key)) ok = false; // 원본 파일·폴더 자리가 다른 것으로 바뀜
+          if (keep.has(key) || keepDirs.has(key) || low?.has(key.toLowerCase())) ok = false; // 원본 파일·폴더 자리가 다른 것으로 바뀜
           toBin(dir, id, p);
         }
       }
     };
     sweep(destDir, rootId);
     return ok;
-  } catch { return false; } finally { if (bin) empty(bin); }
+  } catch { return false; } finally { if (bin) { try { empty(bin); } catch { /* 다음 실행이 처음에 치운다 */ } } }
 }

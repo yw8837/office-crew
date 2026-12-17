@@ -82,14 +82,17 @@ export function dropNotes(root, sessionId, missionId) {
 // - 다르면 같은 폴더에 임시 파일을 새로(wx, 0o600) 쓰고 rename 으로 바꿔친다: 그 자리가 링크였으면 링크 자체가 바뀌고 가리키던 바깥 파일은 그대로다
 // - rename 바로 앞에 폴더가 처음 본 그 폴더(같은 파일 번호, 실제 위치 그대로)인지 다시 본다: 확인 뒤 폴더가 바깥 정션으로 바뀌었으면 바꿔치지 않는다.
 //   남은 틈은 이 마지막 확인과 rename 사이뿐이다(SECURITY.md)
-// - rename 이 윈도에서 잠깐 막히면(다른 프로그램이 그 파일을 읽는 중: EPERM·EBUSY·EACCES) 짧게 몇 번 다시 하고, 끝내 못 하면 임시 파일을 지운다
+// - 윈도에서만 rename 이 잠깐 막히면(다른 프로그램이 그 파일을 열어 둠: EPERM·EBUSY·EACCES) 짧게 몇 번 다시 한다(모두 합쳐 최대 150ms 서버가 멈춘다).
+//   다시 할 때마다 바로 앞에 폴더를 다시 본다. 끝내 못 하면 임시 파일을 지운다. 리눅스·맥은 rename 이 이렇게 막히지 않아 바로 실패로 둔다
 // → true(같거나 썼음) / false(handoff 밖·쓰는 사이 폴더가 바뀜). 쓰기 실패는 throw
-const sameFile = (p, buf) => {
+// 연 파일이 바로 앞에 lstat 으로 본 그 파일(ls: 같은 파일 번호)일 때만 비교한다(O_NOFOLLOW 가 없는 윈도에서 그사이 링크로 바뀐 경우 대비)
+const sameFile = (p, buf, ls) => {
   let fd;
   try {
     fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.size !== buf.length) return false;
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (st.ino !== ls.ino || st.dev !== ls.dev) return false;
+    if (!st.isFile() || st.nlink !== 1n || st.size !== BigInt(buf.length)) return false;
     const got = Buffer.alloc(buf.length);
     let n = 0;
     for (let r = 1; n < got.length && r > 0; n += r) r = fs.readSync(fd, got, n, got.length - n, n);
@@ -100,6 +103,7 @@ const sameFile = (p, buf) => {
 const dirId = (p) => { try { const s = fs.lstatSync(p, { bigint: true }); return s.isDirectory() && !s.isSymbolicLink() ? s : null; } catch { return null; } };
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RETRIES = process.platform === 'win32' ? 3 : 0;
 function safeWrite(root, dir, file, text) {
   fs.mkdirSync(root, { recursive: true });
   const base = fs.realpathSync(root);
@@ -114,16 +118,16 @@ function safeWrite(root, dir, file, text) {
   const to = path.join(real, path.basename(file));
   const buf = Buffer.from(text, 'utf8');
   let st = null;
-  try { st = fs.lstatSync(to); } catch { /* 없음 */ }
-  if (st?.isFile() && st.nlink === 1 && st.size === buf.length && sameFile(to, buf)) return true;
+  try { st = fs.lstatSync(to, { bigint: true }); } catch { /* 없음 */ }
+  if (st?.isFile() && st.nlink === 1n && st.size === BigInt(buf.length) && sameFile(to, buf, st)) return true;
   const tmp = path.join(real, `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
   let done = false;
   try {
     fs.writeFileSync(tmp, buf, { flag: 'wx', mode: 0o600 });
-    const now = dirId(real);
-    if (!now || now.ino !== id.ino || now.dev !== id.dev || fs.realpathSync(real) !== real) return false;
     for (let i = 0; ; i++) {
-      try { fs.renameSync(tmp, to); done = true; return true; } catch (e) { if (i >= 3 || !BUSY.has(e.code)) throw e; }
+      const now = dirId(real);
+      if (!now || now.ino !== id.ino || now.dev !== id.dev || fs.realpathSync(real) !== real) return false;
+      try { fs.renameSync(tmp, to); done = true; return true; } catch (e) { if (i >= RETRIES || !BUSY.has(e.code)) throw e; }
       pause(25 * (i + 1));
     }
   } finally {

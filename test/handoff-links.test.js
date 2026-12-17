@@ -265,6 +265,41 @@ test('9. 스킬 복사본: 원본에도 있는 하위 폴더가 지우기 도중
     assert.equal(r, false);
     assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
   });
+  await t.test('쓰기 단계: 고쳐진 파일을 본(lstat) 바로 뒤에 바뀜(옛 파일을 제자리에서 지우지 않는다)', () => {
+    const { src, dest, outside } = snapSetup('snap-write-lstat');
+    const ref = path.join(dest, 'ref');
+    const to = path.join(ref, 'doc.md');
+    fs.chmodSync(to, 0o644);
+    fs.writeFileSync(to, '에이전트가 고친 글'); // 원본과 달라 다시 써야 하는 파일
+    const victim = path.join(outside, 'doc.md');
+    fs.writeFileSync(victim, 'ORIG');
+    let swapped = false;
+    const undo = wrapFs('lstatSync', (p) => { if (!swapped && p === path.resolve(to)) { swapped = true; swapToJunction(ref, outside); } });
+    let r;
+    try { r = snapshotSkill(src, dest); } finally { undo(); }
+    assert.ok(swapped, '바꿔치기가 일어났다');
+    assert.equal(r, false);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 지워지지도 바뀌지도 않는다');
+  });
+  await t.test('쓰기 단계: 임시 파일을 다 쓴 뒤(rename 앞) 바뀜(임시 파일을 바깥에 베껴 둬도 바깥에서 rename 하지 않는다)', () => {
+    const { src, dest, outside } = snapSetup('snap-write-rename');
+    fs.writeFileSync(path.join(src, 'ref', 'doc.md'), '참고 v2');
+    const ref = path.join(dest, 'ref');
+    const victim = path.join(outside, 'doc.md');
+    fs.writeFileSync(victim, 'ORIG');
+    let swapped = false;
+    // 임시 파일을 닫은 바로 뒤(임시 파일이 ref 에 생긴 첫 순간)에 바꿔치기
+    const undo = wrapFs('closeSync', () => {
+      const tmpName = !swapped && fs.existsSync(ref) && fs.readdirSync(ref).find((n) => n.endsWith('.tmp'));
+      if (tmpName) { swapped = true; fs.copyFileSync(path.join(ref, tmpName), path.join(outside, tmpName)); swapToJunction(ref, outside); }
+    });
+    let r;
+    try { r = snapshotSkill(src, dest); } finally { undo(); }
+    assert.ok(swapped, '바꿔치기가 일어났다');
+    assert.equal(r, false);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
+    assert.deepEqual(fs.readdirSync(outside), ['doc.md'], '바깥에 베낀 임시 파일도 지운다');
+  });
 });
 
 test('10. 스킬 복사본: 같은지 보려고 읽을 파일이 FIFO 로 바뀌어도 멈추지 않고 보통 파일로 다시 쓴다', { skip: posix ? false : 'FIFO 는 리눅스·맥에서만' }, () => {
@@ -306,7 +341,8 @@ test('11. 임시 파일을 쓴 뒤 폴더가 바깥 정션으로 바뀌면 바�
   }
 });
 
-test('12. rename 이 잠깐 막히면(EBUSY) 다시 하고, 끝내 막히면 임시 파일을 남기지 않는다', () => {
+test('12. rename 이 잠깐 막히면(EBUSY) 윈도에서만 다시 하고, 끝내 막히면 임시 파일을 남기지 않는다', () => {
+  const win = process.platform === 'win32';
   for (const [label, write] of writers) {
     const { root } = fresh(`busy-${label}`);
     const w = write(root, '첫 글');
@@ -314,14 +350,76 @@ test('12. rename 이 잠깐 막히면(EBUSY) 다시 하고, 끝내 막히면 임
     let fails = 2;
     let calls = 0;
     fs.renameSync = function (...a) { calls++; if (fails-- > 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return orig.apply(this, a); };
-    try { assert.ok(write(root, '둘째 글'), `${label}: 두 번 막혀도 쓴다`); } finally { fs.renameSync = orig; }
-    assert.equal(calls, 3, `${label}: 세 번째에 됐다`);
-    assert.ok(fs.readFileSync(w.file, 'utf8').includes('둘째 글'));
-    fs.renameSync = function () { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
     let r;
-    try { r = write(root, '셋째 글'); } finally { fs.renameSync = orig; }
-    assert.equal(r, null, `${label}: 끝내 막히면 못 쓴다`);
+    try { r = write(root, '둘째 글'); } finally { fs.renameSync = orig; }
+    if (win) {
+      assert.ok(r, `${label}: 두 번 막혀도 쓴다`);
+      assert.equal(calls, 3, `${label}: 세 번째에 됐다`);
+      assert.ok(fs.readFileSync(w.file, 'utf8').includes('둘째 글'));
+    } else {
+      assert.equal(r, null, `${label}: 리눅스·맥은 다시 하지 않는다(서버를 멈추지 않게)`);
+      assert.equal(calls, 1);
+    }
+    fs.renameSync = function () { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+    let r2;
+    try { r2 = write(root, '셋째 글'); } finally { fs.renameSync = orig; }
+    assert.equal(r2, null, `${label}: 끝내 막히면 못 쓴다`);
     assert.deepEqual(fs.readdirSync(w.dir).filter((n) => n.endsWith('.tmp')), [], `${label}: 임시 파일이 남지 않는다`);
-    assert.ok(fs.readFileSync(w.file, 'utf8').includes('둘째 글'), `${label}: 원래 파일은 그대로`);
+    assert.ok(!fs.readFileSync(w.file, 'utf8').includes('셋째 글'), `${label}: 원래 파일은 그대로`);
+  }
+});
+
+test('13. 스킬 복사본: 휴지 폴더를 못 비워도 복사는 성공하고, 남은 것은 다음 실행이 처음에 치운다', () => {
+  const { src, dest } = snapSetup('snap-trash');
+  const trash = path.join(path.dirname(dest), '.trash');
+  fs.writeFileSync(path.join(dest, 'junk.txt'), '에이전트가 만든 파일');
+  // 잠긴 폴더(리눅스·맥에선 0o555, 윈도에선 효과 없음): 휴지 폴더에서 지우기 전에 주인 쓰기 권한을 준다
+  fs.mkdirSync(path.join(dest, 'locked'));
+  fs.writeFileSync(path.join(dest, 'locked', 'x.md'), 'x');
+  fs.chmodSync(path.join(dest, 'locked'), 0o555);
+  const orig = fs.rmSync;
+  // 휴지 폴더 안 파일 지우기가 이번 실행 동안 계속 실패한다
+  fs.rmSync = function (p, ...rest) { if (String(p).includes('.trash') && fs.existsSync(p) && !fs.lstatSync(p).isDirectory()) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return orig.call(this, p, ...rest); };
+  let r;
+  try { r = snapshotSkill(src, dest); } finally { fs.rmSync = orig; }
+  assert.equal(r, true, '휴지 폴더를 못 비워도 복사본은 맞다');
+  assert.ok(fs.readdirSync(trash).length >= 1, '못 지운 것이 남는다');
+  assert.equal(snapshotSkill(src, dest), true);
+  assert.deepEqual(fs.readdirSync(trash), [], '다음 실행이 남은 것을 치운다');
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['SKILL.md', 'ref']);
+});
+
+test('14. 스킬 복사본: 원본 폴더 이름의 대소문자만 바꾸면(윈도·맥) 이번엔 복사본을 쓰지 않고 다음 실행이 원본 이름으로 다시 만든다', { skip: ['win32', 'darwin'].includes(process.platform) ? false : '대소문자를 가리는 파일 시스템' }, () => {
+  const { src, dest } = snapSetup('snap-case');
+  fs.renameSync(path.join(dest, 'ref'), path.join(dest, 'REF'));
+  assert.equal(snapshotSkill(src, dest), false, '원본 파일이 없어지는 실행은 복사본을 쓰지 않는다');
+  assert.equal(snapshotSkill(src, dest), true);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['SKILL.md', 'ref']);
+  assert.equal(fs.readFileSync(path.join(dest, 'ref', 'doc.md'), 'utf8'), '참고');
+});
+
+test('15. rename 이 막혀 다시 하기 전에 폴더가 바깥 정션으로 바뀌면 다시 하지 않는다(null). 바깥 파일은 그대로', { skip: process.platform === 'win32' ? false : '다시 하기는 윈도에서만' }, () => {
+  for (const [label, write] of writers) {
+    const { root, outside } = fresh(`busy-swap-${label}`);
+    const w = write(root, '첫 글');
+    const victim = path.join(outside, path.basename(w.file));
+    fs.writeFileSync(victim, 'ORIG');
+    const orig = fs.renameSync;
+    let n = 0;
+    // 첫 rename 이 막힌 사이 임시 파일을 바깥에 베끼고 파일 폴더를 바깥 정션으로
+    fs.renameSync = function (a, b) {
+      if (n++ === 0) {
+        fs.copyFileSync(a, path.join(outside, path.basename(a)));
+        fs.rmSync(w.dir, { recursive: true, force: true });
+        fs.symlinkSync(outside, w.dir, 'junction');
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      }
+      return orig.call(this, a, b);
+    };
+    let r;
+    try { r = write(root, '둘째 글'); } finally { fs.renameSync = orig; }
+    assert.equal(r, null, `${label}: 쓰지 않는다`);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', `${label}: 바깥 파일은 그대로`);
+    assert.deepEqual(fs.readdirSync(outside), [path.basename(w.file)], `${label}: 바깥에 임시 파일이 남지 않는다`);
   }
 });

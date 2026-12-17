@@ -15,7 +15,7 @@ import { uniqueName, STAGE_MAX } from './hire.js';
 import { resolveTeamProposal } from './teamdoc.js';
 import { ProviderRegistry, PROVIDERS, HIDDEN_PROVIDERS, syncCodexAccounts, accountProviderId, codexAccountHome } from './providers/index.js';
 import { defaultCodexHome } from './providers/codex.js';
-import { resolveRoute, isResearchRole, routeCandidates } from './routing.js';
+import { resolveRoute, isResearchRole, routeCandidates, LEVEL_MODES } from './routing.js';
 import { cleanLayers, suggestLayers } from '../public/js/layers.js';
 import { rolePreset } from '../public/js/role-presets.js'; // 역할 틀(결정 0043): 화면과 같은 표
 import { storageReport, cleanup } from './storage.js';
@@ -1087,6 +1087,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('defaultCwd' in b && b.defaultCwd && !fs.existsSync(b.defaultCwd)) throw new HttpError(400, tr('기본 작업 폴더가 없어.'));
     if ('defaultCwd' in b && b.defaultCwd && unsafeWorkdir(b.defaultCwd, dirs.home)) throw new HttpError(400, UNSAFE_CWD());
     if ('failoverThreshold' in b) b.failoverThreshold = Math.min(100, Math.max(50, Math.round(Number(b.failoverThreshold) || 95)));
+    if ('levelRoute' in b && !LEVEL_MODES.includes(b.levelRoute)) delete b.levelRoute; // 일 카드 난이도 맞춤(결정 0052): 세 값이 아니면 무시
     if ('failover' in b) b.failover = b.failover !== false;
     if ('waitForResetMin' in b) b.waitForResetMin = Math.min(30, Math.max(0, Math.round(Number(b.waitForResetMin) || 0)));
     // 구독 한도 % 상한(0 = 끔, 숫자가 아니면 기본 90)과 절약 프로필(결정 0026)

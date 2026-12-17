@@ -302,7 +302,11 @@ export class ModelScores {
   // daily 이고 마지막 시도에서 24시간이 지났을 때만 받는다(실패한 시도도 하루에 한 번으로 센다. 끄거나 닫아서 멈춘 시도는 세지 않는다)
   async maybeRefresh() {
     if (this.closed) return null;
-    if (this.mode() !== 'daily' || this.running) return this.running || null;
+    if (this.mode() !== 'daily') return this.running || null;
+    if (this.running) {
+      const v = await this.running;
+      if (v || this.closed || this.mode() !== 'daily') return v; // 멈춘 받기가 정리됐으면(null) 아래에서 한 번 더 본다(정리 중에 다시 켠 경우)
+    }
     const last = Number(this.state().lastTry) || 0;
     if (last !== this.cancelledAt && this.now() - last < DAY_MS) return null;
     return this.refresh();
@@ -310,6 +314,7 @@ export class ModelScores {
 
   // "지금 받기" 단추: daily 일 때만, 15초 간격
   async refreshNow() {
+    if (this.closed) return { ok: false, reason: 'closed' };
     if (this.mode() !== 'daily') return { ok: false, reason: 'mode' };
     if (this.running) return (await this.running) ? { ok: true } : { ok: false, reason: 'cancelled' }; // 멈춘 받기가 아직 정리 중이면 새로 받지 않는다
     if (this.now() - this.manualAt < MANUAL_GAP_MS) return { ok: false, reason: 'gap' };

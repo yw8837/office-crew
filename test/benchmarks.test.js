@@ -148,10 +148,6 @@ test('3. 꺼짐(기본)이면 바깥 접속 0번: 앱 수준에서 시작·받�
   const t = await startTestApp({ scoresFetch: f.fn });
   try {
     assert.equal(t.app.store.settings.benchFetch, undefined, '설정이 없으면 꺼짐');
-    t.app.scores.start(); // 앱을 켤 때와 같은 길(시험 앱은 detect 가 꺼져 직접 부른다)
-    t.app.scores.stop();
-    await t.app.scores.maybeRefresh();
-    await t.app.scores.refresh();
     const r = await t.api('POST', '/api/model-scores/refresh', {});
     assert.equal(r.status, 400);
     const g = await t.api('GET', '/api/model-scores');
@@ -161,6 +157,10 @@ test('3. 꺼짐(기본)이면 바깥 접속 0번: 앱 수준에서 시작·받�
     t.app.scores.takeKeyed('https://openrouter.ai/api/v1', OR);
     assert.equal(fs.existsSync(path.join(t.app.dirs.home, 'benchmarks', 'openrouter.json')), false, '꺼져 있으면 key 응답도 남기지 않는다');
     assert.equal((await t.api('PUT', '/api/settings', { benchFetch: 'weird', benchUse: 'nope' })).json.benchFetch, undefined, '모르는 값은 무시');
+    await t.app.scores.maybeRefresh();
+    await t.app.scores.refresh();
+    t.app.scores.start(); // 앱을 켤 때와 같은 길(시험 앱은 detect 가 꺼져 직접 부른다). stop() 은 닫힘이라 맨 끝에
+    t.app.scores.stop();
     assert.equal(f.calls.length, 0, JSON.stringify(f.calls.map((c) => c.url)));
   } finally { await t.close(); }
 });
@@ -560,4 +560,44 @@ test('22. AbortSignal.any 가 없을 때의 대체 신호: 멈춤은 전해지�
     const s = anySignal([AbortSignal.abort('x'), new AbortController().signal]);
     assert.equal(s.signal.aborted, true, '이미 멈춘 신호는 바로');
   } finally { AbortSignal.any = orig; }
+});
+
+test('23. 멈춘 받기가 정리되기 전에 다시 켜면, 정리가 끝난 뒤 새로 받는다(멈춤을 늦게 처리하는 가짜 fetch)', async () => {
+  let late = null; // 멈춤 신호를 받아 두고, 시험이 놓아 줄 때 실패한다
+  const { ms, f, store } = unit({ benchFetch: 'daily' }, (url, n, init) => (n === 1 ? new Promise((_, rej) => init.signal.addEventListener('abort', () => { late = () => rej(init.signal.reason); }, { once: true })) : null));
+  const run = ms.maybeRefresh();
+  assert.equal(f.calls.length, 1);
+  store.settings.benchFetch = 'off';
+  ms.cancel();
+  store.settings.benchFetch = 'daily';
+  const again = ms.maybeRefresh(); // 아직 정리 중(running 이 남아 있음)
+  assert.ok(ms.running, '정리 전');
+  late();
+  assert.equal(await run, null);
+  assert.ok(await again, '정리된 뒤 한 번 더 보고 새로 받음');
+  assert.equal(f.calls.length, 6, '멈춘 1번 + 새로 5번');
+  assert.equal(ms.view().arena.count, 300);
+});
+
+test('24. 닫은 뒤 "지금 받기"는 closed', async () => {
+  const { ms, f } = unit({ benchFetch: 'daily' });
+  ms.stop();
+  assert.deepEqual(await ms.refreshNow(), { ok: false, reason: 'closed' });
+  assert.equal(f.calls.length, 0);
+});
+
+test('25. 앱 수준: 켜기 → 받는 중 → 끄기 → 다시 켜기면 24시간 안이어도 다시 받는다', async () => {
+  const h = hanging();
+  const f = fakeFetch((url, n, init) => (n === 1 ? h.fail(url, n, init) : null));
+  const t = await startTestApp({ scoresFetch: f.fn });
+  try {
+    await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
+    await t.waitFor(() => f.calls.length === 1, 5000, '첫 요청');
+    await t.api('PUT', '/api/settings', { benchFetch: 'off' });
+    assert.equal(h.seen.aborted, 1, '끄면 받던 요청이 멈춤');
+    await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
+    await t.waitFor(() => !t.app.scores.running && t.app.scores.view().arena.count > 0, 10000, '다시 켠 뒤 받기');
+    assert.equal(f.calls.length, 6, '멈춘 1번 + 다시 켠 뒤 5번');
+    assert.equal(t.app.scores.view().openrouter.error, '');
+  } finally { await t.close(); }
 });

@@ -97,8 +97,10 @@ function empty(p) {
   }
   let names = [];
   try { names = fs.readdirSync(p); } catch { /* 없음 */ }
-  if (!sameDir(p, st)) { let s2 = null; try { s2 = fs.lstatSync(p); } catch { /* 없음 */ } if (s2?.isSymbolicLink()) dropLink(p); return; }
-  for (const n of names) empty(path.join(p, n));
+  // 항목마다 들어가기 바로 앞에 이 폴더가 처음 본 그 폴더인지 다시 본다(아니면 멈추고, 링크로 바뀌었으면 링크만 지운다)
+  const gone = () => { let s2 = null; try { s2 = fs.lstatSync(p); } catch { /* 없음 */ } if (s2?.isSymbolicLink()) dropLink(p); };
+  for (const n of names) { if (!sameDir(p, st)) return gone(); empty(path.join(p, n)); }
+  if (!sameDir(p, st)) return gone();
   try { fs.rmdirSync(p); } catch { /* 지우는 사이 바뀜 */ }
 }
 

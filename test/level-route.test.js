@@ -41,6 +41,12 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   for (const f of ['src/catalog-index.js', 'src/blog-info.md', 'src/logInfo.ts', 'src/dialogInput.tsx', 'src/catalogIndex.ts', 'docs/blogIndex.md']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
   assert.equal(levelOf({ ...ok, title: 'Print the log in JSON format' }).level, 'easy', '산문의 "the log in JSON" 은 log in 이 아니다');
   for (const f of ['src/useLogin.ts', 'src/loginForm.tsx', 'src/log_in.py', 'LOGIN_URL.md', 'src/LogIn.tsx', 'src/log-in.js']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  // 대문자·이어 쓴 이름: 글자 일부(LOG_INFO·catalog-in-stock·dialog_in)는 아니고, 낱말로 선 login(logins·loginpage·LOG IN)은 민감
+  for (const f of ['src/LOG_INFO.ts', 'src/LOG_INTERVAL.ts', 'docs/BLOG_INDEX.md', 'src/LOG_INPUT.ts', 'docs/catalog-in-stock.md', 'docs/changelog-in-progress.md', 'src/dialog_in.ts']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  assert.equal(levelOf({ ...ok, title: 'Set LOG_INFO level' }).level, 'easy', 'LOG_INFO 는 log in 이 아니다');
+  for (const f of ['src/logins.ts', 'src/Logins.tsx', 'public/loginpage.html', 'src/loginservice.js', 'src/loginhandler.js', 'src/relogin.js', 'src/autologin.ts', 'src/userlogin.py', 'USERLOGIN.md']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  assert.equal(levelOf({ ...ok, files: ['theme/bloginfo.php'] }).level, 'easy', 'bloginfo 는 log in 이 아니다');
+  for (const title of ['Fix logins', 'LOG IN', 'Fix the Log-in page']) assert.equal(levelOf({ ...ok, title }).why, 'sensitive', title);
   // 옛 규칙도 놓친 키 파일·접근 키
   for (const f of ['privkey.txt', 'cert.pfx', 'keystore.jks', 'client.p12', 'access_key.txt', 'AWS_ACCESS_KEY_ID.md', 'accessKey.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   // 옛 규칙도 놓친 키 파일·passwd·jwt

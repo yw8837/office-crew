@@ -49,7 +49,7 @@ server/quote.js             에이전트·바깥 글을 프롬프트에 한 줄�
 server/usage.js             토큰·비용 집계, 계정 한도
 server/limit-watch.js       계정 한도 다시 읽기(AI 호출 없음): Codex 홈마다 최근 rollout 파일 수정 시각을 1분마다 보고 바뀌면 한도를 다시 읽기(오케스트레이터의 applyLimits 한 길로 넣어 더 새 관측만 들어가고 쉬는 AI 목록·목표 카드 칩도 바뀐다. 시험 앱은 타이머를 끈다: createApp 의 watchLimits), 안티그래비티 실행이 끝난 뒤 할당량 다시 확인(묶어서 한 번, 60초 간격), 사용량 창의 확인 단추(POST /api/usage/refresh, 15초 간격)
 server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026): 앞 대화 절반(leanTurns), 앞 단계 결과 끝부분(prevTail), 조사 노트 파일(writeNote: 일 단계용 work/·회의용 meeting/ 하위 폴더)과 요약(noteSummary), 앞 카드의 긴 결과 파일(writeCard: cards/<카드>/), 앞 단계 결과 파일(writeStage: stages/), 이 셋은 safe-write.js 의 링크를 따라가지 않는 쓰기로 쓴다(safeWrite: 실제 위치가 handoff 안인지 보고, 같은 폴더에 임시 파일을 새로 써서 rename, rename 앞에 폴더가 그대로인지 다시 본다. 윈도에서만 rename 이 막히면 폴더를 다시 보고 세 번까지 다시 한다), 목표가 끝나면 노트 폴더 지우기(dropNotes), 줄였다는 알림 두 줄(prevNote·noteNote), 글만 쓰는 한 번 실행의 가벼운 모드(leanLight·LIGHT_KINDS, 결정 0026 개정)
-server/safe-write.js        handoff 안의 파일을 링크를 따라가지 않고 쓰고 지운다(safeWrite·safeRemove): 조사 노트·카드 결과·앞 단계 결과(savings.js)와 대화 전체 파일(conversation*.md, handoff.js)이 쓴다. 지난번에 나눠 쓴 대화 파일은 보통 파일이나 링크 자체일 때만 지운다
+server/safe-write.js        handoff 안의 파일을 링크를 따라가지 않고 쓰고 지운다(safeWrite·safeRemove): 조사 노트·카드 결과·앞 단계 결과(savings.js)와 대화 전체 파일(conversation*.md)·그 표지(local.stamp·cloud.stamp, handoff.js)가 쓴다. 기준은 그 세션 폴더라 다른 세션 폴더로 건 정션도 따라가지 않는다. 지난번에 나눠 쓴 대화 파일은 보통 파일이나 링크 자체일 때만 지운다
 server/catalog.js           스킬·커넥터·플러그인 목록
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/failover.js          자동 이어받기(한도 오류 판별, 쉬는 시간, 대체 AI 고르기, 이어받기 지시), 일시 장애 판별(isTransientError, 결정 0030)

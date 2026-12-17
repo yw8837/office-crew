@@ -525,6 +525,17 @@ test('18. 대화 파일(conversation*.md): 링크·하드링크·폴더 정션·
       fs.rmSync(w.dir, { force: true, recursive: false });
     }
   });
+  await t.test('같은 대화인데 파일 폴더가 바깥 정션이고 거기 conversation.md 사본이 있음 → 건너뛰지 않고 null(바깥 폴더를 열지 않는다)', () => {
+    const { root, outside } = fresh('conv-dir-copy');
+    const w = conv(root, '첫 글');
+    const copy = fs.readFileSync(w.files[0]);
+    fs.rmSync(w.dir, { recursive: true, force: true });
+    fs.writeFileSync(path.join(outside, 'conversation.md'), copy); // 보통 파일·링크 하나·지난번과 같은 대화
+    fs.symlinkSync(outside, w.dir, 'junction');
+    assert.equal(conv(root, '첫 글'), null, '같은 대화여도 폴더가 정션이면 파일을 주지 않는다');
+    assert.deepEqual(fs.readdirSync(outside), ['conversation.md']);
+    assert.ok(fs.readFileSync(path.join(outside, 'conversation.md')).equals(copy), '바깥 사본은 그대로');
+  });
   await t.test('임시 파일을 쓴 뒤 폴더가 바깥 정션으로 바뀜 → 쓰지 않는다(null)', () => {
     const { root, outside } = fresh('conv-late');
     const w = conv(root, '첫 글');
@@ -542,7 +553,8 @@ test('18. 대화 파일(conversation*.md): 링크·하드링크·폴더 정션·
     assert.equal(r, null);
     assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
   });
-  await t.test('지난번에 나눠 썼던 파일 자리가 링크·정션이면 링크 자체만 지운다', () => {
+  // 회귀 시험: 고치기 전 코드에서도 통과한다(Node 의 rmSync 가 링크·정션을 따라가지 않아서). 지우기를 바꿔도 그대로인지 본다
+  await t.test('지난번에 나눠 썼던 파일 자리가 링크·정션이면 링크 자체만 지운다(회귀 시험)', () => {
     const { root, outside } = fresh('conv-old');
     const w = conv(root, '첫 글');
     const victim = path.join(outside, 'victim.txt');
@@ -556,4 +568,57 @@ test('18. 대화 파일(conversation*.md): 링크·하드링크·폴더 정션·
     assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG');
     assert.equal(fs.readFileSync(path.join(outside, 'sub', 'keep.txt'), 'utf8'), 'KEEP', '정션을 따라가 지우지 않는다');
   });
+});
+
+test('19. 대화 파일의 표지(cloud.stamp): 바깥 파일의 하드링크·링크·FIFO 로 바꿔도 따라가지 않는다', async (t) => {
+  const conv = (root, v) => writeConversation(root, 's1', [{ who: '사용자', text: v }]);
+  const stampOf = (root) => path.join(root, 's1', 'cloud.stamp');
+  await t.test('하드링크', () => {
+    const { root, outside } = fresh('stamp-hard');
+    assert.ok(conv(root, '첫 글'));
+    const victim = path.join(outside, 'victim.txt');
+    fs.writeFileSync(victim, 'ORIG');
+    fs.rmSync(stampOf(root));
+    fs.linkSync(victim, stampOf(root));
+    assert.ok(conv(root, '둘째 글'));
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
+    assert.equal(fs.statSync(stampOf(root)).nlink, 1, '링크가 끊긴다');
+    assert.match(fs.readFileSync(stampOf(root), 'utf8'), /^v3:/);
+  });
+  await t.test('파일 링크', (tt) => {
+    const { root, outside } = fresh('stamp-sym');
+    assert.ok(conv(root, '첫 글'));
+    const victim = path.join(outside, 'victim.txt');
+    fs.writeFileSync(victim, 'ORIG');
+    fs.rmSync(stampOf(root));
+    if (!trySymlink(victim, stampOf(root), 'file')) { tt.skip('파일 심볼릭 링크를 못 만드는 환경(윈도 개발자 모드·관리자 아님)'); return; }
+    assert.ok(conv(root, '둘째 글'));
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
+    assert.ok(!fs.lstatSync(stampOf(root)).isSymbolicLink(), '링크 자체가 새 파일로 바뀐다');
+  });
+  await t.test('FIFO', { skip: posix ? false : 'FIFO 는 리눅스·맥에서만' }, () => {
+    const { root } = fresh('stamp-fifo');
+    assert.ok(conv(root, '첫 글'));
+    fs.rmSync(stampOf(root));
+    assert.equal(spawnSync('mkfifo', [stampOf(root)]).status, 0, 'mkfifo');
+    assert.ok(conv(root, '첫 글'), '멈추지 않고 다시 쓴다');
+    assert.ok(fs.lstatSync(stampOf(root)).isFile());
+  });
+});
+
+test('20. 다른 세션 폴더로 건 정션도 따라가지 않는다(쓰기 기준은 그 세션 폴더)', () => {
+  const { root } = fresh('cross-session');
+  const talk = (v) => [{ who: '사용자', text: v }];
+  // s2 의 파일들
+  const st2 = writeStage(root, 's2', 'run-a1', 0, '조사', outs('남의 글'));
+  const no2 = writeNote(root, 's2', 'm1', qs('남의 답'), { work: true });
+  const cv2 = writeConversation(root, 's2', talk('남의 대화'));
+  const before = [st2.file, no2.file, cv2.files[0]].map((f) => fs.readFileSync(f, 'utf8'));
+  // s1 의 stages·research·cloud 폴더를 s2 쪽 정션으로
+  fs.mkdirSync(path.join(root, 's1'), { recursive: true });
+  for (const n of ['stages', 'research', 'cloud']) fs.symlinkSync(path.join(root, 's2', n), path.join(root, 's1', n), 'junction');
+  assert.equal(writeStage(root, 's1', 'run-a1', 0, '조사', outs('내 글')), null, 'writeStage');
+  assert.equal(writeNote(root, 's1', 'm1', qs('내 답'), { work: true }), null, 'writeNote');
+  assert.equal(writeConversation(root, 's1', talk('내 대화')), null, 'writeConversation');
+  assert.deepEqual([st2.file, no2.file, cv2.files[0]].map((f) => fs.readFileSync(f, 'utf8')), before, '다른 세션의 파일은 그대로');
 });

@@ -38,7 +38,9 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   for (const t of ['env_file=.env 줄 고치기', 'files: [.env] 넣기']) assert.equal(levelOf({ ...ok, title: t }).why, 'sensitive', t);
   // camelCase 로 띄워도 놓치지 않는다(logIn → log In, passWord → pass Word)
   for (const f of ['logIn.tsx', 'LogInForm.jsx', 'userLogIn.ts', 'passWord.js', 'userPassWord.ts', 'PassWordReset.tsx', 'tsConfig.json', 'TsConfig.ts', 'PayMent.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
-  for (const f of ['src/catalog-index.js', 'src/blog-info.md']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  for (const f of ['src/catalog-index.js', 'src/blog-info.md', 'src/logInfo.ts', 'src/dialogInput.tsx', 'src/catalogIndex.ts', 'docs/blogIndex.md']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  assert.equal(levelOf({ ...ok, title: 'Print the log in JSON format' }).level, 'easy', '산문의 "the log in JSON" 은 log in 이 아니다');
+  for (const f of ['src/useLogin.ts', 'src/loginForm.tsx', 'src/log_in.py', 'LOGIN_URL.md', 'src/LogIn.tsx', 'src/log-in.js']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   // 옛 규칙도 놓친 키 파일·접근 키
   for (const f of ['privkey.txt', 'cert.pfx', 'keystore.jks', 'client.p12', 'access_key.txt', 'AWS_ACCESS_KEY_ID.md', 'accessKey.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   // 옛 규칙도 놓친 키 파일·passwd·jwt

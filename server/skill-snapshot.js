@@ -76,18 +76,28 @@ function sameAs(p, want, ls) {
 }
 
 // 휴지 폴더(CLI 에 열지 않는 곳)로 옮긴 것을 지운다: 링크는 링크만, 폴더는 진짜 폴더일 때만 들어간다.
-// 던지지 않는다: 못 지운 것(권한·잠김)은 남겨 두고 다음 실행이 처음에 다시 치운다. 폴더는 먼저 주인 쓰기 권한을 준다(에이전트가 0o555 로 막아 둔 폴더)
+// 던지지 않는다: 못 지운 것(권한·잠김)은 남겨 두고 다음 실행이 처음에 다시 치운다.
+// 파일은 권한을 바꾸지 않는다(바깥 파일의 하드링크면 그 속성은 바깥 파일과 같이 쓴다). 윈도의 읽기 전용 파일도 지우기는 된다
+// 폴더는 리눅스·맥에서 주인 쓰기 권한을 준다(에이전트가 0o555 로 막아 둔 폴더): 링크를 따라가지 않게 열어(O_NOFOLLOW) 방금 본 그 폴더일 때만 연 것 기준으로.
+// 목록을 읽은 뒤에도 처음 본 그 폴더(같은 파일 번호)인지 다시 보고, 아니면 들어가지 않는다(그사이 바깥 정션으로 바뀌었으면 링크만 지운다)
 function empty(p) {
   let st;
-  try { st = fs.lstatSync(p); } catch { return; }
+  try { st = fs.lstatSync(p, { bigint: true }); } catch { return; }
   if (st.isSymbolicLink()) return dropLink(p);
   if (!st.isDirectory()) {
-    try { fs.rmSync(p, { force: true }); } catch { try { fs.chmodSync(p, 0o600); fs.rmSync(p, { force: true }); } catch { /* 다음 실행에 */ } }
+    try { fs.rmSync(p, { force: true }); } catch { /* 다음 실행에 */ }
     return;
   }
-  try { fs.chmodSync(p, 0o700); } catch { /* 그대로 해 본다 */ }
+  if (process.platform !== 'win32') {
+    const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
+    try {
+      const fd = fs.openSync(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      try { const f = fs.fstatSync(fd, { bigint: true }); if (f.isDirectory() && f.ino === st.ino && f.dev === st.dev) fs.fchmodSync(fd, 0o700); } finally { fs.closeSync(fd); }
+    } catch { /* 그대로 해 본다 */ }
+  }
   let names = [];
   try { names = fs.readdirSync(p); } catch { /* 없음 */ }
+  if (!sameDir(p, st)) { let s2 = null; try { s2 = fs.lstatSync(p); } catch { /* 없음 */ } if (s2?.isSymbolicLink()) dropLink(p); return; }
   for (const n of names) empty(path.join(p, n));
   try { fs.rmdirSync(p); } catch { /* 지우는 사이 바뀜 */ }
 }
@@ -117,7 +127,8 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
     if (tst && !(tst.isDirectory() && !tst.isSymbolicLink())) { if (tst.isSymbolicLink()) dropLink(trash); else fs.rmSync(trash, { force: true }); }
     fs.mkdirSync(trash, { recursive: true });
     if (fs.realpathSync(trash) !== trash) return false;
-    // 앞 실행이 못 지우고 남긴 것부터 치운다(이 함수는 동기라 같은 앱의 다른 실행과 겹치지 않는다)
+    // 앞 실행이 못 지우고 남긴 것부터 치운다. 이 함수는 동기라 한 앱(프로세스) 안의 다른 실행과는 겹치지 않는다.
+    // 같은 데이터 폴더를 쓰는 앱이 둘 떠 있으면 다른 앱이 이 실행의 휴지 폴더를 치울 수 있고, 그러면 이 실행은 확인(sameDir)에서 멈춰 본문으로 간다
     try { for (const n of fs.readdirSync(trash)) empty(path.join(trash, n)); } catch { /* 다음 실행에 */ }
     bin = path.join(trash, randomBytes(6).toString('hex'));
     fs.mkdirSync(bin);
@@ -192,7 +203,9 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
         fs.renameSync(tmp, path.join(real, path.basename(to)));
       } catch (e) {
         if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* 없음 */ } }
-        try { fs.chmodSync(tmp, 0o644); fs.rmSync(tmp, { force: true }); } catch { /* 없음 */ }
+        // 임시 파일은 폴더가 처음 본 그 폴더 그대로일 때만 지운다(권한은 바꾸지 않는다): 바꿔치기됐으면 그 경로는 바깥을 가리켜
+        // 같은 이름의 바깥 파일(하드링크일 수도 있다)을 건드리게 되니 남겨 둔다
+        try { if (sameDir(dir, pid) && fs.realpathSync(dir) === real) fs.rmSync(tmp, { force: true }); } catch { /* 없음 */ }
         throw e;
       }
     }

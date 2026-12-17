@@ -14,6 +14,7 @@ import { tokenize, queryTerms, redact } from './memory.js';
 import { strip } from './notes.js'; // 보이지 않는 글자·제어 문자 빼기(울타리 밖 이름표)
 import { showHidden } from '../public/js/hidden-chars.js'; // 보이지 않는 글자 드러내기(울타리 안 바깥 글, 결정 0038 과 같은 함수)
 import { isSecretName } from './secret-name.js';
+import { safeWrite, safeRemove } from './safe-write.js'; // 링크를 따라가지 않는 쓰기·지우기(앞 단계 결과·조사 노트와 같은 함수)
 import { TOOL_IN_FULL, TOOL_OUT_FULL, IO_TOTAL, fullInput } from './importer.js';
 
 const SAFE_ID = /^[\w-]+$/;
@@ -462,15 +463,17 @@ export function writeConversation(root, sessionId, list, { forLocal = false, tit
   const stamp = `v3:${hash.digest('hex')}`;
   const stampFile = path.join(base, `${forLocal ? 'local' : 'cloud'}.stamp`); // 에이전트에게 여는 폴더 밖에 둔다
   try {
-    if (fs.readFileSync(stampFile, 'utf8') === stamp && files.every((f) => fs.existsSync(f))) return { dir, files, count: list.length };
+    // 파일이 그대로 있을 때만 건너뛴다: 링크·하드링크로 바뀐 것(보통 파일·링크 하나가 아님)은 아래에서 다시 쓴다
+    const plain = (f) => { try { const s = fs.lstatSync(f); return s.isFile() && s.nlink === 1; } catch { return false; } };
+    if (fs.readFileSync(stampFile, 'utf8') === stamp && files.every(plain)) return { dir, files, count: list.length };
   } catch { /* 처음 */ }
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    // 폴더를 지우고 다시 만들지 않고 파일마다 덮어쓴다(읽는 중인 파일 하나 때문에 나머지가 사라지지 않게)
-    texts.forEach((x, k) => fs.writeFileSync(files[k], x));
-    // 지난번에 더 많이 나눠 썼던 파일은 지운다
+    // 폴더를 지우고 다시 만들지 않고 파일마다 바꿔친다(읽는 중인 파일 하나 때문에 나머지가 사라지지 않게).
+    // 이 폴더는 CLI 에 열리고 쓰기도 되니 링크를 따라가지 않는다(safeWrite: 폴더가 handoff 밖이거나 쓰는 사이 바뀌면 false → 파일을 주지 않는다)
+    for (let k = 0; k < texts.length; k++) if (!safeWrite(root, dir, files[k], texts[k])) return null;
+    // 지난번에 더 많이 나눠 썼던 파일은 지운다: 보통 파일이거나 링크 자체일 때만(링크를 따라가지 않는다), 못 지우면(읽는 중) 둔다
     for (const f of fs.readdirSync(dir)) {
-      if (/^conversation(-\d+)?\.md$/.test(f) && !files.includes(path.join(dir, f))) { try { fs.rmSync(path.join(dir, f), { force: true }); } catch { /* 읽는 중이면 둔다 */ } }
+      if (/^conversation(-\d+)?\.md$/.test(f) && !files.includes(path.join(dir, f))) safeRemove(root, dir, f);
     }
     fs.writeFileSync(stampFile, stamp);
     return { dir, files, count: list.length };

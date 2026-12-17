@@ -13,11 +13,16 @@ export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big']
 // 낱말 일부로도 찾는다(secretkey·apitoken·sessionid·passwordhash·passwordless·JSESSIONID 도 민감). 그중 흔한 오탐 몇 개만 콕 집어 뺀다:
 // auth 는 author 낱말(author·authors·authored·authoring), token 은 tokenize·tokenizer·tokenization, secret 은 secretary, .env 는 process.env.
 // auth 는 camelCase 를 나눈 글에서만 본다(author 낱말을 가르려고: AuthorName 은 아니다, oauth·authorization 은 민감).
-// 나머지는 원래 글과 나눈 글 둘 다에서 본다: 나눈 글에서만 보면 logIn·passWord·tsConfig 처럼 낱말 가운데가 띄워져 놓친다(log in·pass word 도 넣었다).
-// 그래서 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐 말고는 다 잡는다.
+// 나머지는 원래 글과 나눈 글 둘 다에서 본다: 나눈 글에서만 보면 logIn·passWord·tsConfig 처럼 낱말 가운데가 띄워져 놓친다(pass word 도 넣었다).
+// login 은 따로 본다(LOGIN_RAW·LOGIN_WORDS): 대소문자 무시로 글자 일부를 찾으면 logInfo·dialogInput·catalogIndex·blogIndex·"the log in JSON" 까지 잡혀서
+// 원래 글은 대소문자를 가려 log/Log/LOG 바로 뒤(-·_ 하나까지)의 in/In/IN 이 소문자로 이어지지 않을 때만(logIn·LogInForm·useLogin·log_in·LOGIN_URL),
+// 나눈 글은 낱말 하나로 선 login·log-in 만. 대가: 전부 소문자로 이어 쓴 loginhandler, 띄어 쓴 "Log in button" 은 못 잡는다.
+// 그래서 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐과 login 의 대가 말고는 다 잡는다.
 // lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다). 키 파일(id_rsa·privkey·.pem·.key·.pfx·.p12·.jks)·access key·passwd·jwt 도 본다
 const AUTH = /auth(?!or(?:s|ed|ing)?\b)/i;
-const SENSITIVE = /login|\blog[ -]?in\b|\bsign[ -]?in\b|password|pass[ -]?word|passwd|secret(?!ar)|token(?!iz)|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|jwt|id[ _]?rsa|privkey|access[ _-]?key|\.pem\b|\.key\b|\.(?:pfx|p12|jks)\b|\.github\/workflows|\.npmrc|(?<!process)\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/i;
+const LOGIN_RAW = /(?:log|LOG|Log)[-_]?(?:in|In|IN)(?![a-z])/;
+const LOGIN_WORDS = /\blog[-_]?in\b/i;
+const SENSITIVE = /\bsign[ -]?in\b|password|pass[ -]?word|passwd|secret(?!ar)|token(?!iz)|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|jwt|id[ _]?rsa|privkey|access[ _-]?key|\.pem\b|\.key\b|\.(?:pfx|p12|jks)\b|\.github\/workflows|\.npmrc|(?<!process)\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/i;
 // camelCase(accessToken → access Token)와 대문자 줄임말 뒤(JWTSecret → JWT Secret), snake_case 를 띄운다
 const words = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/_/g, ' ');
 
@@ -36,7 +41,7 @@ export function levelOf(card) {
     : !String(c.done ?? '').trim() ? 'done'
       : needs.length > 1 ? 'needs'
         : c.kind === 'check' ? 'kind'
-          : AUTH.test(words(text)) || SENSITIVE.test(text) || SENSITIVE.test(words(text)) ? 'sensitive'
+          : AUTH.test(words(text)) || LOGIN_RAW.test(text) || LOGIN_WORDS.test(words(text)) || SENSITIVE.test(text) || SENSITIVE.test(words(text)) ? 'sensitive'
             : c.big ? 'big' : '';
   return why ? { asked, level: 'normal', why } : { asked, level: 'easy', why: '' };
 }

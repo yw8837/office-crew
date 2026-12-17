@@ -48,12 +48,13 @@ server/room-mcp.js          방 참가 프로그램(결정 0035, `office-crew ro
 server/quote.js             에이전트·바깥 글을 프롬프트에 한 줄로 넣는 JSON 문자열(quote·jsonLine: 줄 끝 글자 U+2028·U+2029·U+0085·U+001C~U+001E 도 이스케이프), 밖으로 나가는 글 자르기(cutSafe: 잘린 자리에 붙은 토큰 꼴 조각을 버린다. dropCutTail: 저장할 때 글자 수로 잘려 그 한도까지 찬 글의 끝 토큰 꼴 조각을 버린다). 방(결정 0035)과 목표의 바깥 카드(결정 0038)가 같이 쓴다
 server/usage.js             토큰·비용 집계, 계정 한도
 server/limit-watch.js       계정 한도 다시 읽기(AI 호출 없음): Codex 홈마다 최근 rollout 파일 수정 시각을 1분마다 보고 바뀌면 한도를 다시 읽기(오케스트레이터의 applyLimits 한 길로 넣어 더 새 관측만 들어가고 쉬는 AI 목록·목표 카드 칩도 바뀐다. 시험 앱은 타이머를 끈다: createApp 의 watchLimits), 안티그래비티 실행이 끝난 뒤 할당량 다시 확인(묶어서 한 번, 60초 간격), 사용량 창의 확인 단추(POST /api/usage/refresh, 15초 간격)
-server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026): 앞 대화 절반(leanTurns), 앞 단계 결과 끝부분(prevTail), 조사 노트 파일(writeNote: 일 단계용 work/·회의용 meeting/ 하위 폴더)과 요약(noteSummary), 앞 카드의 긴 결과 파일(writeCard: cards/<카드>/), 앞 단계 결과 파일(writeStage: stages/), 이 셋의 링크를 따라가지 않는 쓰기(safeWrite: 실제 위치가 handoff 안인지 보고, 같은 폴더에 임시 파일을 새로 써서 rename, rename 앞에 폴더가 그대로인지 다시 본다. 윈도에서만 rename 이 막히면 폴더를 다시 보고 세 번까지 다시 한다), 목표가 끝나면 노트 폴더 지우기(dropNotes), 줄였다는 알림 두 줄(prevNote·noteNote), 글만 쓰는 한 번 실행의 가벼운 모드(leanLight·LIGHT_KINDS, 결정 0026 개정)
+server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026): 앞 대화 절반(leanTurns), 앞 단계 결과 끝부분(prevTail), 조사 노트 파일(writeNote: 일 단계용 work/·회의용 meeting/ 하위 폴더)과 요약(noteSummary), 앞 카드의 긴 결과 파일(writeCard: cards/<카드>/), 앞 단계 결과 파일(writeStage: stages/), 이 셋은 safe-write.js 의 링크를 따라가지 않는 쓰기로 쓴다(safeWrite: 실제 위치가 handoff 안인지 보고, 같은 폴더에 임시 파일을 새로 써서 rename, rename 앞에 폴더가 그대로인지 다시 본다. 윈도에서만 rename 이 막히면 폴더를 다시 보고 세 번까지 다시 한다), 목표가 끝나면 노트 폴더 지우기(dropNotes), 줄였다는 알림 두 줄(prevNote·noteNote), 글만 쓰는 한 번 실행의 가벼운 모드(leanLight·LIGHT_KINDS, 결정 0026 개정)
+server/safe-write.js        handoff 안의 파일을 링크를 따라가지 않고 쓰고 지운다(safeWrite·safeRemove): 조사 노트·카드 결과·앞 단계 결과(savings.js)와 대화 전체 파일(conversation*.md, handoff.js)이 쓴다. 지난번에 나눠 쓴 대화 파일은 보통 파일이나 링크 자체일 때만 지운다
 server/catalog.js           스킬·커넥터·플러그인 목록
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/failover.js          자동 이어받기(한도 오류 판별, 쉬는 시간, 대체 AI 고르기, 이어받기 지시), 일시 장애 판별(isTransientError, 결정 0030)
 server/importer.js          Claude Code·Codex 기록(jsonl) 목록·읽기(원본은 읽기만)
-server/skill-snapshot.js    스킬 폴더의 복사본(handoff/_skills/<스킬>, snapshotSkill): 원본 폴더 대신 CLI 에 연다. 비밀 이름·링크·.git 은 빼고 상한 2MB·200개, 실행마다 원본에 맞춘다(링크를 따라가지 않는 쓰기, 옛 파일과 원본에 없는 것은 _skills/.trash 로 옮긴 뒤 지움, 못 지운 것은 다음 실행이 처음에 치움, 윈도·맥에서 원본 이름의 대소문자만 바뀌면 그 실행은 본문)
+server/skill-snapshot.js    스킬 폴더의 복사본(handoff/_skills/<스킬>, snapshotSkill): 원본 폴더 대신 CLI 에 연다. 비밀 이름·링크·.git 은 빼고 상한 2MB·200개, 실행마다 원본에 맞춘다(링크를 따라가지 않는 쓰기, 옛 파일과 원본에 없는 것은 _skills/.trash 로 옮긴 뒤 지움, 못 지운 것은 다음 실행이 처음에 치움, 지울 파일의 권한은 안 바꿈, 휴지 폴더의 폴더는 처음 본 그 폴더일 때만 들어감, 임시 파일은 폴더가 그대로일 때만 지움, 윈도·맥에서 원본 폴더·파일 이름의 대소문자만 바뀌면 그 실행은 본문)
 server/secret-name.js       비밀값 이름 판별(설정 화면의 가리기와 불러온 대화·넘기는 파일의 가리기가 같이 쓴다). 비밀 파일·폴더 이름 규칙(SECRET_FILE·SECRET_DIR·LOGIN_FILES·APP_SECRET_FILES·cliHomes)도 한곳에 두고 안티그래비티 파일 목록·Claude Code 읽기 거부·파일 보기가 같이 쓴다(결정 0051)
 server/storage.js           저장공간 보고·정리
 server/providers/index.js   프로바이더 레지스트리(각 어댑터의 detect: 설치·로그인 탐지, models: 모델 목록)

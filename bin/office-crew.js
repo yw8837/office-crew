@@ -86,9 +86,10 @@ try {
 
 let closing = false;
 const shutdown = async () => {
-  if (closing) return;
+  // 두 번째 Ctrl+C 등: 기다리지 않고 바로 끝낸다(그러면 끄던 CLI 가 남을 수 있다)
+  if (closing) { console.log('\n바로 끝낼게. 끄던 CLI 가 남아 있을 수 있어.'); process.exit(1); }
   closing = true;
-  console.log('\n종료 중…');
+  console.log('\n종료 중… 돌던 CLI 를 끄는 중이야(최대 약 15초, ACP 에이전트는 약 17.5초). 바로 끝내려면 Ctrl+C 를 한 번 더 눌러.');
   await app.close().catch(() => {});
   process.exit(0);
 };

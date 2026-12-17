@@ -561,6 +561,13 @@ async function pump() {
   if (req.includes('SLOW')) await sleep(1500);
   // HOLDRUN: 끌 때까지 답하지 않고 머문다(앱을 끌 때 CLI 를 끝까지 끄는지 보는 시험용. 1분 뒤에는 스스로 이어 간다)
   if (req.includes('HOLDRUN')) await sleep(60000);
+  // HOLDKID: 자식 프로세스(앱에서 보면 손자)를 하나 띄우고 끌 때까지 머문다. 앱을 끌 때 프로세스 트리 전체를 끄는지 보는 시험용(둘 다 1분 뒤 스스로 끝난다)
+  if (req.includes('HOLDKID')) {
+    const { spawn } = await import('node:child_process');
+    const kid = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+    if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ cli: 'claude', pid: process.pid, kid: kid.pid })}\n`);
+    await sleep(60000);
+  }
   // SLOWPLAN·SLOWK2: 계획 대목·k2 카드 차례만 3초 늦게 끝남(끊김 흉내용). 환경 변수 FAKE_SLOW_MS 가 있으면 그만큼(화면을 손으로 볼 때 길게. 시험은 쓰지 않는다)
   if ((planTurn && goalLine.includes('SLOWPLAN')) || (cardId === 'k2' && goalLine.includes('SLOWK2')) || (cardId === 'k1' && goalLine.includes('SLOWK1') && !tailRetry)
     || (cardId === 'k1' && tailRetry && goalLine.includes('SLOWTAIL')) || by('SLOWBY')) await sleep(Number(process.env.FAKE_SLOW_MS) || 3000);

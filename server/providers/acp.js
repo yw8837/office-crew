@@ -402,7 +402,7 @@ export default {
 
   // timer: 30분 자동 다시 확인이면 true(안티그래비티 할당량 명령을 부르지 않는다)
   // cached: 방금 끝난 뒤늦은 확인의 결과(agyLast)로 다시 만든다(명령을 부르지 않고 한도도 넘긴다)
-  // background: 앱 시작 탐지. 안티그래비티 확인(최대 20초)을 기다리지 않고 later 로 돌려준다(레지스트리가 끝나면 cached 로 다시 탐지해 알린다)
+  // background: 앱 시작 탐지. 안티그래비티 확인(시간 초과 20초. 윈도는 그 뒤 끄기를 최대 5초 더 기다린다)을 기다리지 않고 later 로 돌려준다(레지스트리가 끝나면 cached 로 다시 탐지해 알린다)
   async detect(settings, { timer = false, cached = false, background = false } = {}) {
     const list = listOf(settings);
     const drop = ['antigravity', 'antigravity-cg']; // 안티그래비티 항목이 없으면 남은 할당량 표시를 지운다
@@ -698,15 +698,18 @@ export default {
         stopped = true;
         // 표준 취소: session/cancel 알림(권한 요청은 받는 즉시 답하므로 대기 중인 건 없다)
         if (sessionId) send({ method: 'session/cancel', params: { sessionId } });
-        // 2.5초 안에 안 끝나면 끈다. 끄기가 끝나길(짧은 상한) 기다린 뒤에 끝난 것으로 친다(다시 시도가 옛 프로세스와 겹치지 않게).
-        // 돌려주는 Promise 는 스스로 끝났거나 그 끄기가 끝나면 풀린다(앱을 끌 때 기다린다. 그래서 이 타이머는 unref 하지 않는다)
-        const killed = new Promise((resolve) => {
-          setTimeout(() => {
-            if (finished) { resolve(); return; }
+        // 돌려주는 Promise 는 프로세스가 끝나면(exit) 풀린다. 취소에 답해 실행이 끝났어도(finish) 프로세스는 아직 살아 있을 수 있어서
+        // 실행 결과가 아니라 프로세스를 기다린다. 2.5초 안에 안 끝나면(finish 뒤라도) 끄고, 그 끄기가 끝나길(짧은 상한) 기다린 뒤에 풀린다.
+        // 앱을 끌 때 이것을 기다린다(그래서 이 타이머는 unref 하지 않는다). 다시 시도가 옛 프로세스와 겹치지 않게 하는 데도 쓴다
+        const exited = () => child.exitCode !== null || child.signalCode !== null;
+        return new Promise((resolve) => {
+          if (exited() || !child.pid) { resolve(); return; }
+          const timer = setTimeout(() => {
+            if (exited()) { resolve(); return; }
             settleWithin(killTree(child), KILL_WAIT_MS).then(() => { finish(null); resolve(); });
           }, 2500);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
         });
-        return Promise.race([h.done.then(() => {}, () => {}), killed]);
       },
     };
   },

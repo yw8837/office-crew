@@ -215,6 +215,7 @@ export class Orchestrator {
   // detect: 영입해 달라는 말이면 제안 카드를 낸다. 사람이 채팅에서 보낸 말에만 켠다(예약 작업·칸반 카드는 언제나 그대로 실행)
   // titled: 세션 제목을 이 말에서 만들었다(칸반 카드). 이 말이 내 PC 모델만 받은 말이면 제목도 같이 가린다
   send(sessionId, { text = '', attachments = [], mention = null, mode = 'queue', detect = false, titled = false, handoff = false, auto = false, restart = false }) {
+    if (this.closing) throw Object.assign(new Error(tr('앱을 끄는 중이라 새 요청을 받지 않아.')), { status: 503 }); // 앱을 끄는 중: 새 실행을 받지 않는다
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     text = String(text);
@@ -1535,6 +1536,7 @@ export class Orchestrator {
 
   // work: 확인한 목표의 일 실행({ plan, returnStage: 되돌릴 단계 번호, card: 확정한 목표·기준·범위 밖 }). 목표 차례는 userMsg.mission 으로 알아본다(결정 0014)
   #start(s, userMsg, work = null) {
+    if (this.closing) return; // 앱을 끄는 중: 새 CLI 를 띄우지 않는다(끄기를 기다리는 사이 뜬 CLI 는 끄지 못하고 남는다)
     let plan;
     let goal = false;
     try {
@@ -7399,6 +7401,7 @@ ${lead.reply}`;
           if (looped) return;
           if (Date.now() - last <= limit()) return;
           stalled = true;
+          dead = true; // 끈 뒤에 오는 출력은 받지 않는다(헛돎 감지와 같게)
           ctx.stalled = true;
           idle = Math.max(1, Math.round((Date.now() - last) / 60000));
           clearInterval(timer);
@@ -8161,7 +8164,8 @@ ${tr('원래 오류: {msg}', { msg: error })}`;
 
   // 앱을 끌 때. 끄는 중 표시(closing)를 두어, 이때 끝나는 목표 실행은 목표 상태를 바꾸지 않는다(#missionEnd):
   // 도는 목표는 도는 상태로 남아 다시 켤 때 끊김(cut)이 되고 이어서 할 수 있다. 저장 순서와 상관없다(결정 0016)
-  // 돌려주는 Promise 는 끈 CLI 들의 끄기(윈도 taskkill)가 다 끝나면 풀린다: 앱은 이것을 기다린 뒤에 프로세스를 끝낸다(먼저 끝내면 손자 프로세스가 남는다)
+  // 돌려주는 Promise 는 끈 CLI 마다 끄기가 끝나면 풀린다(claude·codex·gemini·hermes: 윈도 taskkill 이 끝나면. ACP: 그 프로세스가 끝나면, 2.5초 안에 안 끝나면 끈 뒤).
+  // 앱은 이것과 killsSettled 를 기다린 뒤에 프로세스를 끝낸다(먼저 끝내면 손자 프로세스가 남는다). POSIX 는 SIGTERM 을 보내기만 한다
   stopAll() {
     this.closing = true;
     const stops = [];

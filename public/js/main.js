@@ -1,9 +1,9 @@
 // 앱 뼈대: 사이드바(세션·메뉴) + 메인 화면 라우팅 + 오른쪽 패널 + 토스트 + 단축키
 import { render, Component } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, ago } from './ui.js';
-import { state, useStore, boot, go, changed, toast, dropToast, holdToast, currentSession, agentById } from './state.js';
-import { post, patch, put, del } from './api.js';
+import { state, useStore, watch, boot, go, changed, toast, dropToast, holdToast, currentSession, agentById } from './state.js';
+import { post, patch, put } from './api.js';
 import { SessionView, RightPanel } from './views/session.js';
 import { AgentsPage, AgentEditor, TeamsPage, ConnectorsPage, SkillsPage, PluginsPage } from './views/manage.js';
 import { UsageDock } from './views/usagedock.js';
@@ -23,7 +23,7 @@ import { installContextMenu } from './contextmenu.js';
 import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
 import { closeRightPanel } from './views/session.js';
 import { sidebarGroups, waitingQueue, nextWaiting, needCount, needsAnswer, windowTitle, tidyOf, isNextKey, typingTarget } from './session-tidy.js';
-import { tidyItems, whenText } from './tidy-actions.js';
+import { tidyItems, whenText, renameSession, removeSession } from './tidy-actions.js';
 
 // 사이드바가 본문을 덮는 폭(app.css 와 같은 값)
 const narrow = () => matchMedia(NARROW_SIDE).matches;
@@ -83,32 +83,74 @@ function AttentionItem({ s }) {
   </div>`;
 }
 
+// 세션 줄의 더보기 메뉴 자리: 세션 목록 칸(스크롤)에 잘리지 않게 화면 기준(fixed)으로 띄운다.
+// 단추 아래 자리가 모자라면 단추 위로 연다. 그래도 넘치면 메뉴 안에서 스크롤(.popup 의 max-height)
+const MENU_W = 190;
+function menuPlace(btn) {
+  const r = btn.getBoundingClientRect();
+  const right = Math.max(4, innerWidth - r.right);
+  const below = innerHeight - r.bottom - 8, above = r.top - 8;
+  const v = below >= 260 || below >= above ? `top:${Math.round(r.bottom + 4)}px;bottom:auto;max-height:${Math.max(48, Math.round(below))}px` : `bottom:${Math.round(innerHeight - r.top + 4)}px;top:auto;max-height:${Math.max(48, Math.round(above))}px`;
+  return `position:fixed;${v};left:auto;right:${Math.round(right)}px;width:${MENU_W}px`;
+}
+
 function SessionItem({ s }) {
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenuRaw] = useState(false);
+  const [sub, setSub] = useState(null); // 미루기… 를 누르면 메뉴 자리에 깰 때 고르기를 띄운다
+  const setMenu = (v) => { setMenuRaw(v); if (!v) setSub(null); };
+  const pop = useRef(null);
+  // 화면 기준(fixed) 메뉴라 제 줄을 따라가지 않는다: 바깥을 누르거나, 목록·창이 움직이거나, 사이드바가 닫히거나, 화면이 바뀌면 닫는다
+  useEffect(() => {
+    if (!menu) return;
+    const route = state.route;
+    const off = (e) => { if (!pop.current?.contains(e.target) && !e.target?.closest?.(`[data-sid="${s.id}"] .more`)) setMenu(false); };
+    // 스크롤은 이 줄을 품은 칸(세션 목록·문서)이 움직일 때만 닫는다: 답이 흘러드는 대화 칸의 자동 스크롤로는 닫히지 않게
+    const row = () => pop.current?.parentElement;
+    const away = (e) => { const r = row(); if (!pop.current?.contains(e.target) && (e.target === document || !r || e.target.contains?.(r))) setMenu(false); };
+    const shut = () => setMenu(false);
+    // 목록이 다시 정렬돼 이 줄이 움직이면(다른 세션이 실행을 시작하는 등) 메뉴가 엉뚱한 줄 옆에 남지 않게 닫는다.
+    // 다시 그린 뒤에 재야 해서 한 박자 미룬다(뒤에 있는 탭에선 requestAnimationFrame 이 돌지 않아 setTimeout)
+    const btnTop = () => row()?.querySelector('.more')?.getBoundingClientRect().top;
+    const top0 = btnTop();
+    let raf = 0;
+    const moved = () => { clearTimeout(raf); raf = setTimeout(() => { const now = btnTop(); if (now === undefined || Math.abs(now - top0) > 1) setMenu(false); }, 0); };
+    addEventListener('pointerdown', off, true); addEventListener('scroll', away, true); addEventListener('resize', shut);
+    const unwatch = watch(() => { if (state.ui.side === false || state.route !== route) setMenu(false); else moved(); });
+    return () => { clearTimeout(raf); removeEventListener('pointerdown', off, true); removeEventListener('scroll', away, true); removeEventListener('resize', shut); unwatch(); };
+  }, [menu]);
   const on = state.route.view === 'session' && state.route.id === s.id;
   const running = state.active.has(s.id);
-  const rename = async () => {
-    const v = prompt(t('세션 이름'), s.title);
-    if (v && v.trim()) await patch(`/api/sessions/${s.id}`, { title: v.trim() }).catch((e) => toast(e.message, 'error'));
-  };
-  const remove = async () => {
-    if (!confirm(t("'{title}' 세션을 삭제할까? 대화 기록이 지워져.", { title: s.title }))) return;
-    await del(`/api/sessions/${s.id}`).catch((e) => toast(e.message, 'error'));
-  };
+  const rename = () => renameSession(s);
+  const remove = () => removeSession(s);
   const open = () => { go('session', s.id); if (narrow()) { state.ui.side = false; changed(); } };
   // 더보기 메뉴: 항목은 단추. Esc 는 메뉴만 닫고 더보기 단추로 초점을 돌린다(사이드바까지 닫지 않게 전파를 막는다)
-  const menuKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(false); e.currentTarget.parentElement?.querySelector('.more')?.focus(); } };
+  // 고르기 화면에서 Esc 는 한 단계 뒤로(미루기… 에 초점)
+  const back = (m) => { setSub(null); setTimeout(() => (m?.querySelector('[data-sub]') || m?.querySelector('button'))?.focus(), 0); };
+  // 방향키·Home·End 로 항목 사이를 옮긴다(우클릭 메뉴와 같게)
+  const menuKey = (e) => {
+    const m = e.currentTarget;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (sub) { back(m); return; } setMenu(false); m.parentElement?.querySelector('.more')?.focus(); return; }
+    const items = [...m.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); e.stopPropagation(); items[to]?.focus(); }
+  };
+  // Tab 으로 메뉴 밖에 나가면 닫는다(화면 위에 떠 있는 메뉴가 초점 간 다음 줄을 가리지 않게)
+  const menuOut = (e) => { const to = e.relatedTarget; if (to && !e.currentTarget.contains(to) && !to.closest?.(`[data-sid="${s.id}"] .more`)) setMenu(false); };
   const tidy = tidyOf(s);
   return html`<div class=${`sess${on ? ' on' : ''}`} data-sid=${s.id} role="button" tabindex="0" aria-current=${on ? 'page' : undefined} onClick=${open} onKeyDown=${onActivate(open)} title=${s.preview}>
     ${running ? html`<span class="dot" title=${t('작업 중')}></span>` : tidy === 'archived' ? html`<span aria-hidden="true">🗄️</span>` : s.pinned ? '📌' : ''}
     <span class="t">${s.title}${tidy === 'archived' ? html` <span class="chip">${t('보관됨')}</span>` : ''}</span>
     <span class="small muted">${tidy === 'snoozed' ? html`<span title=${t('미룸: {when}에 깨워', { when: whenText(s.tidy.until) })}>⏰ ${whenText(s.tidy.until)}</span>` : ago(s.updatedAt)}</span>
-    <button class="icon-btn more" style="width:24px;height:24px" title=${t('더보기')} aria-label=${t('더보기')} aria-haspopup="menu" aria-expanded=${menu ? 'true' : 'false'} onClick=${(e) => { e.stopPropagation(); setMenu(!menu); }}><${Icon} name="more" /></button>
-    ${menu && html`<div class="popup" role="menu" style="top:100%;bottom:auto;left:auto;right:0;width:190px" onMouseLeave=${() => setMenu(false)} onClick=${(e) => e.stopPropagation()} onKeyDown=${menuKey}>
+    <button class="icon-btn more" style="width:24px;height:24px" title=${t('더보기')} aria-label=${t('더보기')} aria-haspopup="menu" aria-expanded=${menu ? 'true' : 'false'} onClick=${(e) => { e.stopPropagation(); const b = e.currentTarget; setMenu(menu ? false : menuPlace(b)); if (!menu) setTimeout(() => b.parentElement?.querySelector('.popup button')?.focus(), 0); }}><${Icon} name="more" /></button>
+    ${menu && html`<div class="popup" role="menu" ref=${pop} aria-label=${sub ? t('미루기…') : t('더보기')} style=${menu} onMouseLeave=${(e) => { const had = e.currentTarget.contains(document.activeElement), b = e.currentTarget.parentElement?.querySelector('.more'); setMenu(false); if (had) b?.focus(); }} onClick=${(e) => e.stopPropagation()} onKeyDown=${menuKey} onFocusOut=${menuOut}>
+      ${sub ? html`<button type="button" class="it" role="menuitem" onClick=${(e) => back(e.currentTarget.parentElement)}><span aria-hidden="true">←</span> ${t('뒤로')}</button>
+      ${sub.map((it) => html`<button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); it.run(); }}>${it.label}</button>`)}` : html`
       <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); rename(); }}><${Icon} name="edit" /> ${t('이름 바꾸기')}</button>
-      <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }); }}><${Icon} name="pin" /> ${s.pinned ? t('고정 해제') : t('고정')}</button>
-      ${tidyItems(s).map((it) => html`<button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); it.run(); }}>${it.label}</button>`)}
-      <button type="button" class="it" role="menuitem" style="color:var(--err)" onClick=${() => { setMenu(false); remove(); }}><${Icon} name="trash" /> ${t('삭제')}</button>
+      <button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); patch(`/api/sessions/${s.id}`, { pinned: !s.pinned }).catch((e) => toast(e.message, 'error')); }}><${Icon} name="pin" /> ${s.pinned ? t('고정 해제') : t('고정')}</button>
+      ${tidyItems(s).map((it) => it.sub
+        ? html`<button type="button" class="it" role="menuitem" data-sub="1" onClick=${(e) => { const m = e.currentTarget.parentElement; setSub(it.sub); setTimeout(() => m?.querySelector('button')?.focus(), 0); }}>${it.label}</button>`
+        : html`<button type="button" class="it" role="menuitem" onClick=${() => { setMenu(false); it.run(); }}>${it.label}</button>`)}
+      <button type="button" class="it" role="menuitem" style="color:var(--err)" onClick=${() => { setMenu(false); remove(); }}><${Icon} name="trash" /> ${t('삭제')}</button>`}
     </div>`}
   </div>`;
 }

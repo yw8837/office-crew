@@ -622,3 +622,18 @@ test('20. 다른 세션 폴더로 건 정션도 따라가지 않는다(쓰기 �
   assert.equal(writeConversation(root, 's1', talk('내 대화')), null, 'writeConversation');
   assert.deepEqual([st2.file, no2.file, cv2.files[0]].map((f) => fs.readFileSync(f, 'utf8')), before, '다른 세션의 파일은 그대로');
 });
+
+test('21. 세션 폴더 자체를 바깥 정션으로 바꾸고 표지·대화 사본을 두어도 "같으면 안 씀" 길로 바깥 폴더를 주지 않는다', () => {
+  const { root, outside } = fresh('session-junction');
+  const talk = (v) => [{ who: '사용자', text: v }];
+  const w = writeConversation(root, 's1', talk('첫 글'));
+  const s1 = path.dirname(w.dir);
+  // s1 내용(표지·cloud/conversation.md)을 바깥으로 그대로 옮기고 s1 을 바깥 정션으로
+  fs.cpSync(s1, outside, { recursive: true });
+  fs.rmSync(s1, { recursive: true, force: true });
+  fs.symlinkSync(outside, s1, 'junction');
+  const before = fs.readdirSync(outside).sort();
+  assert.equal(writeConversation(root, 's1', talk('첫 글')), null, '같은 대화여도 세션 폴더가 정션이면 파일을 주지 않는다');
+  assert.equal(writeConversation(root, 's1', talk('둘째 글')), null, '다른 대화도 쓰지 않는다');
+  assert.deepEqual(fs.readdirSync(outside).sort(), before, '바깥 폴더에 새로 생긴 것이 없다');
+});

@@ -14,7 +14,7 @@ import { tokenize, queryTerms, redact } from './memory.js';
 import { strip } from './notes.js'; // 보이지 않는 글자·제어 문자 빼기(울타리 밖 이름표)
 import { showHidden } from '../public/js/hidden-chars.js'; // 보이지 않는 글자 드러내기(울타리 안 바깥 글, 결정 0038 과 같은 함수)
 import { isSecretName } from './secret-name.js';
-import { safeWrite, safeRemove, dirId } from './safe-write.js'; // 링크를 따라가지 않는 쓰기·지우기(앞 단계 결과·조사 노트와 같은 함수)
+import { safeWrite, safeRemove, dirId, ownRoot } from './safe-write.js'; // 링크를 따라가지 않는 쓰기·지우기(앞 단계 결과·조사 노트와 같은 함수)
 import { TOOL_IN_FULL, TOOL_OUT_FULL, IO_TOTAL, fullInput } from './importer.js';
 
 const SAFE_ID = /^[\w-]+$/;
@@ -479,7 +479,8 @@ export function writeConversation(root, sessionId, list, { forLocal = false, tit
   const stamp = `v3:${hash.digest('hex')}`;
   const stampFile = path.join(base, `${forLocal ? 'local' : 'cloud'}.stamp`); // 에이전트에게 여는 폴더 밖에 둔다
   // 파일 폴더가 세션 폴더 바로 아래의 진짜 폴더(링크·정션 아님, 실제 위치 그대로)인지: 아니면 같은 대화여도 건너뛰지 않고(바깥 폴더를 열게 된다) 아래에서 다시 본다
-  const own = () => { try { return !!dirId(dir) && fs.realpathSync(dir) === path.join(fs.realpathSync(base), path.basename(dir)); } catch { return false; } };
+  // 세션 폴더(base) 자체도 진짜 폴더여야 한다: 세션 폴더를 바깥 정션으로 바꿔 두면 양쪽 realpath 가 똑같이 바깥으로 풀려 비교만으로는 못 가린다
+  const own = () => { try { const b = ownRoot(base); return !!b && !!dirId(dir) && fs.realpathSync(dir) === path.join(b, path.basename(dir)); } catch { return false; } };
   try {
     // 폴더와 파일이 그대로 있을 때만 건너뛴다: 링크·하드링크로 바뀐 것(보통 파일·링크 하나가 아님)은 아래에서 다시 쓴다
     const plain = (f) => { try { const s = fs.lstatSync(f); return s.isFile() && s.nlink === 1; } catch { return false; } };

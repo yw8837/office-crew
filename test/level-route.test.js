@@ -46,6 +46,9 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   assert.equal(levelOf({ ...ok, title: 'Set LOG_INFO level' }).level, 'easy', 'LOG_INFO 는 log in 이 아니다');
   for (const f of ['src/logins.ts', 'src/Logins.tsx', 'public/loginpage.html', 'src/loginservice.js', 'src/loginhandler.js', 'src/relogin.js', 'src/autologin.ts', 'src/userlogin.py', 'USERLOGIN.md']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   assert.equal(levelOf({ ...ok, files: ['theme/bloginfo.php'] }).level, 'easy', 'bloginfo 는 log in 이 아니다');
+  // 대문자로 이어 쓴 이름·대문자로 시작하는 앞말도 민감, 앞이 _·- 인 log_in·log-in(store_log_in_db) 은 아니다
+  for (const f of ['src/LOGINPAGE.ts', 'src/LOGINFORM.tsx', 'src/Relogin.ts', 'src/Autologin.js', 'src/Userlogin.py']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  for (const f of ['tools/store_log_in_db.py', 'cvs/LOGINFO']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
   for (const title of ['Fix logins', 'LOG IN', 'Fix the Log-in page']) assert.equal(levelOf({ ...ok, title }).why, 'sensitive', title);
   // 옛 규칙도 놓친 키 파일·접근 키
   for (const f of ['privkey.txt', 'cert.pfx', 'keystore.jks', 'client.p12', 'access_key.txt', 'AWS_ACCESS_KEY_ID.md', 'accessKey.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);

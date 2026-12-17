@@ -32,11 +32,12 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RETRIES = process.platform === 'win32' ? 3 : 0;
 // 기준 폴더(root) 자체도 링크·정션이 아니고 그 부모 안의 진짜 폴더여야 한다(세션 폴더를 바깥 정션으로 바꿔 두면 그 안이 다 바깥이 된다)
-const ownRoot = (root) => { try { return !!dirId(root) && fs.realpathSync(root) === path.join(fs.realpathSync(path.dirname(root)), path.basename(root)); } catch { return false; } };
+// → 맞으면 그 실제 위치(이 값을 기준으로 쓴다: 확인과 기준 위치 읽기 사이에 바뀌는 틈이 없게), 아니면 null
+export const ownRoot = (root) => { try { if (!dirId(root)) return null; const r = fs.realpathSync(root); return r === path.join(fs.realpathSync(path.dirname(root)), path.basename(root)) ? r : null; } catch { return null; } };
 export function safeWrite(root, dir, file, text) {
   fs.mkdirSync(root, { recursive: true });
-  if (!ownRoot(root)) return false;
-  const base = fs.realpathSync(root);
+  const base = ownRoot(root);
+  if (!base) return false;
   const inside = (p) => { const r = fs.realpathSync(p); return r === base || r.startsWith(base + path.sep) ? r : null; };
   let up = dir;
   while (!fs.existsSync(up) && path.dirname(up) !== up) up = path.dirname(up);

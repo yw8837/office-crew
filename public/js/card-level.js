@@ -15,14 +15,15 @@ export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big']
 // auth 는 camelCase 를 나눈 글에서만 본다(author 낱말을 가르려고: AuthorName 은 아니다, oauth·authorization 은 민감).
 // 나머지는 원래 글과 나눈 글 둘 다에서 본다: 나눈 글에서만 보면 logIn·passWord·tsConfig 처럼 낱말 가운데가 띄워져 놓친다(pass word 도 넣었다).
 // login 은 따로 본다(LOGIN_RAW·LOGIN_WORDS): 대소문자 무시로 글자 일부를 찾으면 logInfo·dialogInput·catalogIndex·LOG_INFO·catalog-in-stock·"the log in JSON" 까지 잡혀서
-// 원래 글은 대소문자를 가려 본다: 소문자 login 은 앞이 소문자가 아니거나 흔한 앞말(re·auto·user·admin·sso)일 때(뒤는 무엇이든: logins·loginpage·relogin. bloginfo 는 아니다), Login 은 어디서나(useLogin·Logins),
+// 원래 글은 대소문자를 가려 본다: 소문자 login 은 앞이 소문자가 아니거나 흔한 앞말(re·auto·user·admin·sso, 첫 글자 대문자도: Relogin)일 때(뒤는 무엇이든: logins·loginpage·relogin. bloginfo 는 아니다), Login 은 어디서나(useLogin·Logins),
 // logIn/LogIn 은 뒤가 소문자로 이어지지 않을 때(LogInForm, logIns), log-in·log_in 은 앞에 글자가 없을 때(dialog_in·catalog-in-stock 은 아니다),
-// 대문자 LOG IN·LOG_IN·LOGIN 은 앞뒤에 글자가 없을 때(LOG_INFO·BLOG_INDEX 는 아니다). 나눈 글은 낱말 하나로 선 login·log-in 만(Log-in).
-// 대가: 띄어 쓴 "Log in button"·"Log In page"(대문자만인 LOG IN 은 잡는다), 그 밖의 앞말에 이어 쓴 mylogin·MYLOGIN 은 못 잡는다.
-// 그래서 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐과 login 의 대가 말고는 다 잡는다.
+// 대문자 LOGIN 은 앞에 글자가 없으면 뒤는 무엇이든(LOGINPAGE·LOGINFORM, LOGINFO 만 아니다), 띄운 LOG IN·LOG_IN 은 앞뒤에 글자가 없을 때(LOG_INFO·BLOG_INDEX 는 아니다).
+// log-in·log_in·LOG_IN 은 앞이 _·- 여도 아니다(store_log_in_db). 나눈 글은 낱말 하나로 선 login·log-in 만(Log-in: write-log-in-file 은 여기서 잡힌다).
+// 대가: 띄어 쓴 "Log in button"·"Log In page"(대문자만인 LOG IN 은 잡는다), 그 밖의 앞말에 이어 쓴 mylogin·weblogin·MYLOGIN, 대소문자를 섞은 LoGiN 은 못 잡는다.
+// 남은 오탐: loginfo·loginterval·logindex·AnalogIn·dialogIn·write-log-in-file. 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐과 login 의 대가 말고는 다 잡는다.
 // lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다). 키 파일(id_rsa·privkey·.pem·.key·.pfx·.p12·.jks)·access key·passwd·jwt 도 본다
 const AUTH = /auth(?!or(?:s|ed|ing)?\b)/i;
-const LOGIN_RAW = /(?<![a-z])(?:re|auto|user|admin|sso)?login|Login|[lL]ogIns?(?![a-z])|(?<![A-Za-z])[lL]og[-_][iI]ns?(?![a-z])|(?<![A-Za-z])(?:RE|AUTO|USER|ADMIN|SSO)?LOG[ _-]?INS?(?![A-Za-z])/;
+const LOGIN_RAW = /(?<![a-z])(?:[Rr]e|[Aa]uto|[Uu]ser|[Aa]dmin|[Ss]so)?login|Login|[lL]ogIns?(?![a-z])|(?<![A-Za-z_-])[lL]og[-_][iI]ns?(?![a-z])|(?<![A-Za-z])(?:RE|AUTO|USER|ADMIN|SSO)?LOGIN(?!FO(?!RM))|(?<![A-Za-z_-])LOG[ _-]INS?(?![A-Za-z])/;
 const LOGIN_WORDS = /\blog[-_]?in\b/i;
 const SENSITIVE = /\bsign[ -]?in\b|password|pass[ -]?word|passwd|secret(?!ar)|token(?!iz)|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|jwt|id[ _]?rsa|privkey|access[ _-]?key|\.pem\b|\.key\b|\.(?:pfx|p12|jks)\b|\.github\/workflows|\.npmrc|(?<!process)\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/i;
 // camelCase(accessToken → access Token)와 대문자 줄임말 뒤(JWTSecret → JWT Secret), snake_case 를 띄운다

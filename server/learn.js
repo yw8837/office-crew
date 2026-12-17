@@ -106,7 +106,12 @@ export function reviewNote(criterion, evidence) {
 export const LEARNED_MAX = 2; // 카드 답 하나에서 받는 항목 수 상한(넘는 것은 버린다)
 export const LEARNED_OPEN = 20; // 그 에이전트의 안 받은 초안이 이만큼 쌓여 있으면 카드에서 배운 것은 더 넣지 않는다
 // 카드 프롬프트에 붙는 안내(코드가 쓴 지시). key: 이번 차례의 일회용 값(다른 글에서 옮겨 온 블록을 받지 않게)
-export const learnedRule = (key) => `${tr('다음 일에도 쓸 것을 배웠으면(이번 일에만 맞는 것은 빼고) 세 칸 뒤 맨 끝에 아래 블록으로 {n}개까지, 하나에 {max}자 안으로 적어. 없거나 다른 oc- 블록으로 끝내면 적지 마. kind: {kinds}', { n: LEARNED_MAX, max: TEXT_MAX, kinds: KINDS.join('·') })}\n\`\`\`oc-learned\n${JSON.stringify({ key, items: [{ kind: 'method', text: tr('… #태그') }] })}\n\`\`\``;
+// 고정 부분(learnedRuleBody)과 차례마다 바뀌는 열쇠가 든 블록 꼴(learnedBlock)로 나눈다: 이어 가는 대화가 고정 부분을 이미 받았으면 열쇠 줄만 다시 준다(결정 0054)
+export const learnedRuleBody = () => tr('다음 일에도 쓸 것을 배웠으면(이번 일에만 맞는 것은 빼고) 세 칸 뒤 맨 끝에 아래 블록으로 {n}개까지, 하나에 {max}자 안으로 적어. 없거나 다른 oc- 블록으로 끝내면 적지 마. kind: {kinds}', { n: LEARNED_MAX, max: TEXT_MAX, kinds: KINDS.join('·') });
+const learnedBlock = (key) => `\`\`\`oc-learned\n${JSON.stringify({ key, items: [{ kind: 'method', text: tr('… #태그') }] })}\n\`\`\``;
+export const learnedRule = (key) => `${learnedRuleBody()}\n${learnedBlock(key)}`;
+// 이어 가는 대화에서 고정 부분을 뺄 때 매번 주는 줄: 이번 차례의 열쇠(블록을 다른 글에서 옮겨 오지 않게 차례마다 새로 뽑는다)
+export const learnedKeyLine = (key) => `${tr('배운 것 블록을 쓰면 이번 key 는 아래 꼴 그대로 써:')}\n${learnedBlock(key)}`;
 
 // 답의 oc-learned 블록을 자리와 상관없이 전부 뗀다(형식이 깨졌어도: 남으면 끝의 세 칸·막힘·질문 블록을 "답의 맨 끝"에서 읽지 못한다). → { text, bodies } 또는 null(블록 없음).
 // 블록 뒤의 글은 남긴다. 막힘 블록 바로 뒤의 배운 것 블록에 한마디가 더 붙었으면 그 말을 막힘 블록 앞으로 옮긴다(막힘은 답의 맨 끝에서만 읽는다)

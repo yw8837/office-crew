@@ -8,6 +8,7 @@ import { runQuick } from './providers/util.js';
 import { tr } from './i18n.js';
 import { cleanAvatar, cleanSkin } from './media.js';
 import { normMeeting } from './orchestrator.js';
+import { RESEARCH_SKILLS } from './skill-pick.js'; // 조사 역할 에이전트에 기본으로 켜는 스킬 이름(이 PC에 설치돼 있을 때만 적용)
 
 const home = os.homedir();
 // 각 CLI 의 설정 폴더(CLAUDE_CONFIG_DIR·CODEX_HOME 을 바꿨으면 그쪽). 한도·대화 기록과 같은 곳을 본다
@@ -57,8 +58,6 @@ export const descKey = (d) => crypto.createHash('sha1').update(String(d || '').t
 
 export const safeKey = (s) => String(s || 'mcp').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'mcp';
 
-// 조사 역할 에이전트에 기본으로 켜는 스킬 이름(이 PC에 설치돼 있을 때만 적용)
-const RESEARCH_SKILLS = ['agent-reach', 'insane-search'];
 
 export class Catalog {
   constructor(store, dirs) {
@@ -148,6 +147,16 @@ export class Catalog {
       const pick = order.map((src) => same.find((s) => s.source === src)).find(Boolean) || same[0];
       if (pick) out.push(pick.id);
     }
+    return out;
+  }
+
+  // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim): Claude 스킬 폴더(~/.claude/skills)에 있는 스킬마다 이 에이전트에 붙였으면 "on", 아니면 "name-only".
+  // 붙였는지는 이름으로 본다(다른 폴더의 같은 이름 스킬을 붙였어도 on). 키는 SKILL.md 머리말의 name(없으면 폴더 이름). 이미 훑은 목록을 읽기만 한다
+  claudeSkillOverrides(attached = []) {
+    const all = this.extSkills || this.scanExternalSkills();
+    const mine = new Set(attached.map((id) => all.find((s) => s.id === id)?.name || this.store.get('skills', id)?.name).filter(Boolean));
+    const out = {};
+    for (const s of all) if (s.source === 'claude' && s.name) out[s.name] = mine.has(s.name) ? 'on' : 'name-only';
     return out;
   }
 

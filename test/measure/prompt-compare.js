@@ -85,7 +85,7 @@ const after = summarize(measure(load(A)));
 const altA = summarize(measure(load(A), { moveSkills: true }));
 const out = [];
 const P = (...x) => out.push(x.join(' '));
-const order = ['a', 'a2', 'b', 'c', 'd(쌓기)', 'd1', 'd2', 'd3', 'e(쌓기)', 'e1', 'e2'];
+const order = ['a', 'a2', 'b', 'c', 'd(쌓기)', 'd1', 'd2', 'd3', 'e(쌓기)', 'e1', 'e2', 'f'];
 P('글자 수(토큰 아님).');
 P('');
 P('| 장면 | 호출(새/이어감) 전→후 | 보낸 글 전 | 보낸 글 후 | 변화 | 이어 가며 다시 읽은 앞 대화 전 | 후 | 변화 | 처리한 글 합 전→후 | 시스템 지시 변형 수 전→후 (에이전트 수) |');

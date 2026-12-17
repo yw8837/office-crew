@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import { bindLang } from '../server/i18n.js';
-import { cardPrompt, tailRule } from '../server/mission.js';
+import { cardPrompt, tailRule, blockedRule, outsideRule } from '../server/mission.js';
+import { learnedRuleBody } from '../server/learn.js';
 import { PROVIDERS } from '../server/providers/index.js';
 import { snapName } from '../server/skill-snapshot.js';
 import { startTestApp } from './helpers.js';
@@ -265,4 +266,44 @@ test('5. 절약 + 스킬 경로 + 이미 보낸 블록 빼기 + 이어받기가 
     assert.ok(f.mine.every((x) => !x.dirs.includes(src) && !x.extra.includes(src)), '이어받기를 거쳐도 원본 스킬 폴더는 열리지 않는다');
     assert.ok(fs.existsSync(path.join(copy, 'SKILL.md')));
   } finally { Object.assign(settings, { savings: saved.savings, skillsByPath: saved.byPath, failover: saved.failover }); reg.detected = saved.detected; reg.modelCache = saved.modelCache; }
+});
+
+test('6. 이어 가는 카드 대화는 막힘 규칙·배운 것 규칙의 고정 부분을 다시 받지 않고 한 줄 알림만 받는다. 끝 세 칸·바깥 규칙과 배운 것 열쇠는 늘. 새 대화·압축 뒤·BLOCKS_AGAIN 번째는 전부(결정 0054)', async () => {
+  await app();
+  const { b, tm } = await team();
+  const RULES = '[규칙은 이 대화에서 앞에 받은 그대로야: ';
+  const full = (x) => x.prompt.includes(blockedRule()) && x.prompt.includes(learnedRuleBody()) && !x.prompt.includes(RULES);
+  const g = await goal(tm, CHAIN);
+  assert.equal(g.m.status, 'done');
+  const [k2] = g.card('k2');
+  const [k3] = g.card('k3');
+  assert.ok(!k2.resumeId && full(k2), '새 대화(k2)는 규칙을 모두 받는다');
+  assert.ok(k3.resumeId, 'k3 은 k2 의 대화를 이어 간다');
+  assert.ok(!k3.prompt.includes(blockedRule()) && !k3.prompt.includes(learnedRuleBody()), '이어 가는 대화에는 막힘 규칙·배운 것 고정 부분이 없다');
+  const line = k3.prompt.split('\n').find((l) => l.startsWith(RULES)) || '';
+  assert.ok(line.includes('막힘 블록 규칙') && line.includes('배운 것 블록 규칙'), `알림 한 줄: ${line}`);
+  assert.ok(k3.prompt.includes(tailRule()) && k3.prompt.includes(outsideRule(true)), '끝 세 칸 규칙과 바깥 규칙은 늘');
+  assert.ok(/배운 것 블록을 쓰면 이번 key 는 아래 꼴 그대로 써:\n```oc-learned\n\{"key":"[0-9a-f]{8}"/.test(k3.prompt), '이번 차례의 배운 것 열쇠는 늘 준다');
+  // 압축 경계 뒤 이어 가는 고치기 호출은 규칙을 다시 모두 받는다
+  const fixOf = (x) => x.card('k3').filter((y) => y.resumeId && y.prompt.includes('[지난 검수에서 걸린 것'));
+  const plain = await goal(tm, `${CHAIN} REVIEWFAIL`);
+  const [p1] = fixOf(plain);
+  assert.ok(p1 && !p1.prompt.includes(blockedRule()) && p1.prompt.includes(RULES), '압축이 없으면 고치기 호출도 규칙을 다시 받지 않는다');
+  const packed = await goal(tm, `${CHAIN} REVIEWFAIL COMPACTK3`);
+  const [c1] = fixOf(packed);
+  assert.ok(c1 && full(c1), '압축 뒤에는 규칙을 모두 다시 받는다');
+  // BLOCKS_AGAIN(10)번째 이어 가는 호출은 규칙도 통째로 다시
+  const rec = S(g.sid).convSent[b.id];
+  const conv = S(g.sid).providerSessions[b.id];
+  assert.ok(rec.blocks['rule:blocked'] && rec.blocks['rule:learned'], `받은 기록에 규칙 해시: ${JSON.stringify(Object.keys(rec.blocks))}`);
+  const again = await goal(tm, CHAIN, (sid) => {
+    const s = S(sid);
+    s.providerSessions = { ...(s.providerSessions || {}), [b.id]: conv };
+    s.sessionProvider = { ...(s.sessionProvider || {}), [b.id]: 'claude' };
+    s.convSent = { ...(s.convSent || {}), [b.id]: { ...rec, bn: 9 } };
+  });
+  const [a1] = again.card('k2');
+  assert.ok(a1.resumeId === conv && full(a1), 'BLOCKS_AGAIN 번째에는 규칙을 모두');
+  const [a3] = again.card('k3');
+  assert.ok(a3.resumeId && !a3.prompt.includes(blockedRule()) && a3.prompt.includes(RULES), '그다음 이어 가는 호출은 다시 알림만');
 });

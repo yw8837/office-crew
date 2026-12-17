@@ -2,12 +2,15 @@
 // startTestApp(가짜 CLI, 임시 데이터 폴더, OFFICE_CREW_FAKE_ONLY)으로 앱을 띄우고, 프로바이더 run 을 감싸 호출마다 프롬프트·시스템 지시를 그대로 적는다.
 // 실제 AI CLI 는 띄우지 않고(가짜 CLI 밖의 명령은 막힌다), 사용자 설정 폴더(~/.claude 등)도 쓰지 않는다. 저장소 파일은 고치지 않는다.
 //
-// 사용: node test/measure/prompt-audit.js <출력 폴더> [--repo <저장소 폴더>] [--pad] [--skills <스킬 폴더>] [--savings normal|lean]
+// 사용: node test/measure/prompt-audit.js <출력 폴더> [--repo <저장소 폴더>] [--pad] [--skills <스킬 폴더>] [--savings normal|lean] [--skills-by body|path]
 //   --repo   잴 저장소(기본: 이 파일이 든 저장소). 바꾸기 전 코드를 재려면 그 커밋을 풀어 둔 폴더를 준다(예: git archive <커밋> | tar -x -C <폴더>)
 //   --pad    가짜 CLI 의 답 길이를 실제 답 길이 어림으로 채운다(표의 숫자는 --pad 로 잰 것)
 //   --skills 조사 역할의 기본 스킬 두 개(agent-reach, insane-search)를 <폴더>/<이름>/SKILL.md 에서 복사한다.
 //            주지 않으면 같은 길이(본문 2,925자·17,719자)의 시험용 글로 만든다(숫자는 글자 수만 본다)
+//   --only   장면 글자만 쉼표로(a,b,c,d,e,f). 주지 않으면 전부. f 는 같은 에이전트가 카드 둘을 맡고 검수 되돌림이 한 번 있는 목표(결정 0023 개정의 표)
 //   --savings 넘겨주는 글의 양 설정(결정 0026). normal(기본, 지금대로) 과 lean(절약)을 같은 장면으로 재서 prompt-compare.js 로 견준다
+//   --skills-by 스킬을 본문 그대로(body, 기본) 또는 이름·설명·경로 목록(path, 2026-12-14)으로. 앱의 새 기본값은 --savings lean --skills-by path
+//   스킬 둘이 붙은 장면은 e(--only e). 조사 역할 에이전트 장면(a·c·f)에도 기본 스킬 둘이 붙는다
 // 나온 calls.jsonl 두 벌을 test/measure/prompt-compare.js 로 견준다.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,11 +20,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
-const OUT = path.resolve(argv.find((a, i) => !a.startsWith('--') && !['--repo', '--skills', '--savings'].includes(argv[i - 1])) || 'prompt-audit-out');
+const OUT = path.resolve(argv.find((a, i) => !a.startsWith('--') && !['--repo', '--skills', '--savings', '--only', '--skills-by'].includes(argv[i - 1])) || 'prompt-audit-out');
 const REPO = path.resolve(opt('--repo') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'));
 const PAD = argv.includes('--pad');
 const SKILLS = opt('--skills');
 const SAVINGS = opt('--savings') === 'lean' ? 'lean' : 'normal';
+const SKILLS_BY = opt('--skills-by') === 'path' ? 'path' : 'body';
+const ONLY = opt('--only') ? opt('--only').split(',') : null;
+const ON = (name) => !ONLY || ONLY.includes(name);
 fs.mkdirSync(OUT, { recursive: true });
 
 // 조사 역할 기본 스킬 두 개를 이 실측만의 임시 Claude 설정 폴더에 둔다
@@ -66,13 +72,14 @@ for (const id of ['claude', 'codex']) {
 
 const t = await startTestApp();
 t.app.store.settings.savings = SAVINGS; // 바꾸기 전 코드(--repo)에는 이 설정이 없어 무시된다
+t.app.store.settings.skillsByPath = SKILLS_BY === 'path';
 // ── 가짜 CLI 를 이 임시 폴더 안에서만 바꾼다: 프롬프트 전체 길이를 기록, (--pad 면) 답 길이를 실제 어림으로 채움, PLAN4 신호어(카드 4장) ──
 const bin = path.join(t.root, 'bin');
 const FILL = `const FILLER = (n) => { const line = '가짜 답 문장 ' + process.pid + '번이야. 실제 답 길이를 흉내 내려고 채운 줄이고 내용은 없어. '; let s = ''; let k = 0; while (s.length < n) { s += line + (k++) + '\\n'; } return s.slice(0, n) + '\\n'; };\n`;
 {
   let src = fs.readFileSync(path.join(REPO, 'test/fake-cli/fake-claude.js'), 'utf8');
   const rep = (a, b) => { if (!(typeof a === 'string' ? src.includes(a) : a.test(src))) throw new Error(`fake-claude 바꿀 곳 없음: ${String(a).slice(0, 40)}`); src = src.replace(a, b); };
-  rep(/text: text\.slice\(0, \d+\), imgs/, 'text, len: text.length, imgs');
+  rep(/text: text\.slice\(0, \d+\),(?: \.\.\.\(text\.length > \d+ \? \{ tail: text\.slice\(-\d+\) \} : \{\}\),)? imgs/, 'text, len: text.length, imgs');
   rep("    if (g('PLANMANY'))", "    if (g('PLAN4')) cards = [\n      { title: '자료를 모은다', owner: roster[0] || '?', kind: 'research', needs: [], files: [], not: '코드는 건드리지 마', done: '자료 목록이 있다' },\n      { title: '보고서 초안을 쓴다', owner: roster[2] || roster[0] || '?', kind: 'write', needs: [], files: ['docs/report.md'], not: '', done: '초안이 있다' },\n      { title: '결과를 만든다', owner: roster[3] || roster[1] || '?', kind: 'build', needs: ['k1'], files: ['src/app.js'], not: '', done: '결과 파일이 있다' },\n      { title: '요약을 쓴다', owner: roster[1] || roster[0] || '?', kind: 'write', needs: ['k3'], files: ['docs/summary.md'], not: '', done: '요약이 있다' },\n    ];\n    if (g('PLANMANY'))");
   const padCode = `  const PADN = !process.env.AUDIT_PAD ? 0 : goalTurn ? 600 : reviewTurn ? 900 : scanTurn ? 1500 : qTurn ? 300 : rn ? 1200 : planTurn ? 600 : cardId ? (tailRetry ? 0 : 2500)
     : text.includes('[회의 — 의견 내기') ? 450 : text.includes('[회의 — 차례 발언') ? 350 : text.includes('[회의 — 판정') ? 150 : text.includes('[회의 — 결론 내기]') ? 1400 : research ? 700
@@ -116,7 +123,7 @@ const say = async (sid, text, extra = {}) => {
 
 // (a) 보통 팀 실행 3단계 + 같은 세션에서 두 번째 요청
 scenario = 'a';
-{
+if (ON('a')) {
   const r = await mk('가조사', '조사'); // 조사 역할: 기본 스킬(agent-reach, insane-search)이 붙는다
   const an = await mk('가분석', '분석');
   const or = await mk('가정리', '정리');
@@ -130,7 +137,7 @@ scenario = 'a';
 // (b) 회의 단계: 참석자 3(Claude 2 + Codex 1), 3바퀴, 다음에 정리 1
 scenario = 'b';
 let meetTeam;
-{
+if (ON('b') || ON('d')) {
   const ca = await mk('나진행', '분석');
   const cb = await mk('나기획', '기획');
   const cx = await mk('나조사', '조사', { provider: 'codex', model: 'gpt-6.1-sol' });
@@ -141,15 +148,15 @@ let meetTeam;
 }
 
 // (c) 목표 모드 전체: 조사·회의 켬, 일 카드 4장, 검수, 되돌림 1번(REVIEWFAIL)
-scenario = 'c';
-{
-  const r = await mk('다조사', '조사');
-  const a = await mk('다분석', '분석');
-  const w = await mk('다정리', '정리');
-  const b = await mk('다빌드', '빌드', { permission: 'edit' });
-  const v = await mk('다검수', '검수');
-  const tm = await mkTeam('목표 팀', [{ label: '조사', agentIds: [r.id] }, { label: '분석', agentIds: [a.id] }, { label: '정리', agentIds: [w.id] }, { label: '빌드', agentIds: [b.id] }, { label: '검수', agentIds: [v.id] }]);
-  const s = await mkSession({ teamId: tm.id, cwd: mkTmp('cwd-c') });
+// (f) 같은 장면에서 카드를 셋으로(PLANCHAIN: k3 을 k2 와 같은 사람이 맡는다 = 같은 CLI 대화가 이어진다) + 검수 불합격 한 번 뒤 고치기(REVIEWFAIL)
+const goalScene = async (tag, marker) => {
+  const r = await mk(`다조사${tag}`, '조사');
+  const a = await mk(`다분석${tag}`, '분석');
+  const w = await mk(`다정리${tag}`, '정리');
+  const b = await mk(`다빌드${tag}`, '빌드', { permission: 'edit' });
+  const v = await mk(`다검수${tag}`, '검수');
+  const tm = await mkTeam(`목표 팀${tag}`, [{ label: '조사', agentIds: [r.id] }, { label: '분석', agentIds: [a.id] }, { label: '정리', agentIds: [w.id] }, { label: '빌드', agentIds: [b.id] }, { label: '검수', agentIds: [v.id] }]);
+  const s = await mkSession({ teamId: tm.id, cwd: mkTmp(`cwd-${tag}`) });
   await t.api('PATCH', `/api/sessions/${s.id}`, { goalMode: true });
   await t.api('POST', `/api/sessions/${s.id}/messages`, { text: `신제품 소개 보고서와 데모 페이지를 만들어 줘. STANCEB:${w.name}` });
   await t.waitFor(() => S(s.id).mission?.status === 'draft' && idle(s.id), 60000, '목표 카드');
@@ -157,17 +164,21 @@ scenario = 'c';
   const shown = { goal: c.goal, criteria: c.criteria, outOfScope: c.outOfScope, userDecides: c.userDecides, ...(c.checks ? { checks: c.checks } : {}), ...(c.keep ? { keep: c.keep } : {}) };
   const review = { reviewerId: c.review.reviewerId, droppable: c.review.droppable, drop: c.review.droppable.map((d) => d.index) };
   const prep = { research: true, meeting: true, lead: c.prep.lead.id, researchers: c.prep.research.who.map((x) => x.id), attendees: c.prep.meeting.who.map((x) => x.id) };
-  const body = { missionId: S(s.id).mission.id, expected: shown, review, prep, work: 'cards', edited: { ...shown, goal: 'PLAN4 REVIEWFAIL 목표' } };
+  const body = { missionId: S(s.id).mission.id, expected: shown, review, prep, work: 'cards', edited: { ...shown, goal: marker } };
   const res = await t.api('POST', `/api/sessions/${s.id}/mission/confirm`, body);
   if (res.status !== 200) throw new Error(`목표 확인 실패: ${res.text}`);
   await t.waitFor(() => idle(s.id) && !['active', 'waiting'].includes(S(s.id).mission.status), 180000, '목표 끝').catch((e) => { throw new Error(`${e.message} ${JSON.stringify({ st: S(s.id).mission.status, hold: S(s.id).runs.at(-1)?.hold, log: S(s.id).mission.log.slice(-6).map((x) => x.text) })}`); });
   const m = S(s.id).mission;
-  fs.writeFileSync(path.join(OUT, 'c-mission.json'), JSON.stringify({ status: m.status, round: m.round, returns: m.returns, calls: m.calls, cards: (m.cards || []).map((x) => ({ id: x.id, owner: x.ownerId, status: x.status, starts: x.starts })), criteria: m.criteria, log: m.log.map((x) => x.text) }, null, 1));
-}
+  fs.writeFileSync(path.join(OUT, `${tag}-mission.json`), JSON.stringify({ status: m.status, round: m.round, returns: m.returns, calls: m.calls, cards: (m.cards || []).map((x) => ({ id: x.id, owner: x.ownerId, status: x.status, starts: x.starts })), criteria: m.criteria, log: m.log.map((x) => x.text) }, null, 1));
+};
+scenario = 'c';
+if (ON('c')) await goalScene('c', 'PLAN4 REVIEWFAIL 목표');
+scenario = 'f';
+if (ON('f')) await goalScene('f', 'PLANCHAIN PLANCHAINSAME REVIEWFAIL 목표');
 
 // (d) 긴 세션: 한 에이전트와 17번 주고받음(메시지 34개) → (d1) 같은 에이전트 이어서 → (d2) 처음 맡는 에이전트 → (d3) 회의 팀으로 바꿔 회의
 scenario = 'd-build';
-{
+if (ON('d')) {
   const longA = await mk('라담당', '분석');
   const newB = await mk('라신입', '분석');
   const s = await mkSession({ agentId: longA.id, cwd: mkTmp('cwd-d') });
@@ -183,7 +194,7 @@ scenario = 'd-build';
 
 // (e) 스킬 2개 + 역할 노트 + 프로젝트 기억을 켠 에이전트
 scenario = 'e-build';
-{
+if (ON('e')) {
   await t.api('PUT', '/api/settings', { memory: true });
   const cwd = mkTmp('cwd-e');
   const filler = await mk('마기록', '정리');
@@ -223,7 +234,7 @@ for (const c of calls) {
 }
 const variants = Object.fromEntries(Object.entries(sysVariants).map(([k, v]) => [k, { newConvs: v.n, rawVariants: v.raw.size, normVariants: v.norm.size }]));
 fs.writeFileSync(path.join(OUT, 'calls.jsonl'), calls.map((c) => JSON.stringify(c)).join('\n'));
-fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify({ pad: PAD, savings: SAVINGS, skillSizes, sysVariants: variants }, null, 1));
+fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify({ pad: PAD, savings: SAVINGS, skillsBy: SKILLS_BY, skillSizes, sysVariants: variants }, null, 1));
 // 가짜 CLI 기록과 대조: 가짜 CLI 가 받은 글 길이 = 잡은 프롬프트 길이인가
 const flog = t.fakeLog();
 const fakeTexts = flog.filter((l) => l.cli === 'claude' && l.text !== undefined).map((l) => l.text.length);
@@ -235,7 +246,7 @@ const check = { claudePrompts: { fake: fakeTexts.length, captured: mine.length, 
   claudeSystem: { fake: fakeSys.length, captured: mineSys.length, sameMultiset: JSON.stringify([...fakeSys].sort()) === JSON.stringify([...mineSys].sort()) },
   codexPrompts: { fake: fakeCodex.length, captured: calls.filter((c) => c.provider === 'codex').length } };
 fs.writeFileSync(path.join(OUT, 'fake-log-check.json'), JSON.stringify(check, null, 1));
-console.log(JSON.stringify({ pad: PAD, savings: SAVINGS, calls: calls.length, errors: calls.filter((c) => c.error).map((c) => [c.n, c.scenario, c.error]), check }, null, 1));
+console.log(JSON.stringify({ pad: PAD, savings: SAVINGS, skillsBy: SKILLS_BY, calls: calls.length, errors: calls.filter((c) => c.error).map((c) => [c.n, c.scenario, c.error]), check }, null, 1));
 await t.close().catch(() => {});
 fs.rmSync(cfgRoot, { recursive: true, force: true });
 process.exit(0);

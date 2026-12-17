@@ -9,6 +9,7 @@ import { t, LANGS, getLang, locale } from '../i18n/index.js';
 import { weighted, cacheHit } from '../usage-numbers.js';
 import { BrowserSettings } from './browser.js';
 import { onActivate } from '../a11y.js';
+import { PREV_TAIL, PREV_HEAD } from '../lean-numbers.js'; // 서버 prevTail 과 같은 값
 
 async function saveSettings(patch) {
   try { state.settings = await put('/api/settings', patch); applyTheme(); applyLang(); changed(); return true; } catch (e) { toast(e.message, 'error'); return false; }
@@ -351,16 +352,19 @@ function Defaults() {
         <div class="field"><label>${t('보내기 키')}</label><div class="seg"><button class=${s.sendOnEnter !== false ? 'on' : ''} onClick=${() => saveSettings({ sendOnEnter: true })}>Enter</button><button class=${s.sendOnEnter === false ? 'on' : ''} onClick=${() => saveSettings({ sendOnEnter: false })}>Ctrl+Enter</button></div></div>
       </div>
       <div class="field" style="margin-top:14px"><label id="savings-label">${t('넘겨주는 글의 양')}</label>
-        <div class="seg" role="group" aria-labelledby="savings-label" style="align-self:flex-start"><button class=${s.savings !== 'lean' ? 'on' : ''} aria-pressed=${s.savings !== 'lean'} onClick=${() => saveSettings({ savings: 'normal' })}>${t('보통')}</button><button class=${s.savings === 'lean' ? 'on' : ''} aria-pressed=${s.savings === 'lean'} onClick=${() => saveSettings({ savings: 'lean' })}>${t('절약')}</button></div>
-        <div class="hint">${t('보통은 지금대로 넘겨. 절약을 고르면 아래 다섯이 한 번에 바뀌어:')}
+        <div class="seg" role="group" aria-labelledby="savings-label" style="align-self:flex-start"><button class=${s.savings === 'normal' ? 'on' : ''} aria-pressed=${s.savings === 'normal'} onClick=${() => saveSettings({ savings: 'normal' })}>${t('보통')}</button><button class=${s.savings !== 'normal' ? 'on' : ''} aria-pressed=${s.savings !== 'normal'} onClick=${() => saveSettings({ savings: 'lean' })}>${t('절약')}</button></div>
+        <div class="hint">${t('보통은 넘기던 글을 줄이지 않아(최근 대화·조사 노트·앞 단계 결과 전문). 다만 보통에서도 목표의 일 카드는 앞 카드의 끝 칸(5줄)과 전문 파일 경로를 받고, 12,000자를 넘는 앞 단계 결과는 파일로 두고 경로를 알려 주고, 스킬은 경로 목록으로 가(아래 스위치). 절약(기본)을 고르면 아래 셋도 바뀌고, 줄인 글은 파일로 두고 경로를 알려 줘(에이전트가 필요하면 읽어):')}
           <ul class="small" style="margin:4px 0">
-            <li>${t('에이전트에게 주는 최근 대화를 위 설정의 절반(올림, 최소 1)만: 기억 못 하는 모델에는 매번, 대화를 이어 가는 모델(Claude·Codex)에는 처음 맡을 때')}</li>
+            <li>${t('파일을 읽을 수 있는 AI 에게 주는 최근 대화를 위 설정의 절반(올림, 최소 1)만. 줄인 앞 대화는 대화 전체 파일로 읽어 올 수 있어')}</li>
             <li>${t('목표의 조사 노트는 파일로 두고, 파일을 읽을 수 있는 AI 에는 질문마다 첫 줄과 파일 경로만(파일을 못 읽는 AI 에는 지금처럼 전문)')}</li>
-            <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 끝부분 {n}자만', { n: (1500).toLocaleString(locale()) })}</li>
-            <li>${t('목표의 일 카드에 넘기는 앞 카드 결과가 {n}자를 넘으면 파일로 두고, 파일을 읽을 수 있는 AI 에는 끝 {m}자와 파일 경로만', { n: (1500).toLocaleString(locale()), m: 800 })}</li>
-            <li>${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)는 Claude·Codex 의 가벼운 모드로: 이 PC 의 CLI 에 깔린 플러그인·훅 같은 것을 싣지 않아')}<br />${t('가벼운 모드는 커넥터나 "웹 브라우저 쓰기"가 붙은 실행에는 쓰지 않아(그런 실행은 보통대로 돌아).')}</li>
+            <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 앞 {h}자와 끝 {n}자, 전문 파일 경로만', { h: PREV_HEAD.toLocaleString(locale()), n: (PREV_TAIL - PREV_HEAD).toLocaleString(locale()) })}</li>
           </ul>
-          ${t('기준 판정(검수) 자료는 줄이지 않아. 줄인 곳은 에이전트에게 한 줄로 알려. 넘겨받는 글이 줄어서 답의 질이 떨어질 수 있어.')}</div></div>
+          ${t('목표의 일 카드는 절약 여부와 상관없이 앞 카드의 끝 칸(5줄)만 받고, 그 카드 답의 전문은 파일 경로로 읽어 올 수 있어. 기준 판정(검수)도 같아. 줄인 곳은 에이전트에게 한 줄로 알려.')}
+          ${s.savings !== 'normal' && html`<div class="warnbox" role="note" style="margin-top:6px">${t('절약은 줄인 글을 에이전트가 파일로 읽어 와야 해서, 안 읽고 답하면 답이 조금 나빠질 수 있어. 답의 질이 얼마나 달라지는지는 재 보지 않았어.')}</div>`}</div></div>
+      <div class="row" style="margin-top:14px"><${Toggle} checked=${s.leanLight === true} onChange=${(v) => saveSettings({ leanLight: v })} title=${t('절약일 때 가벼운 모드 쓰기')} /><b>${t('절약일 때 가벼운 모드 쓰기')}</b></div>
+      <div class="hint">${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)를 Claude·Codex 의 가벼운 모드로 돌려. 가벼운 모드는 이 PC 의 CLI 에 깔린 전역 CLAUDE.md·플러그인·훅을 싣지 않는데, 에이전트가 그 내용을 다시 읽어 올 길이 없어서 기본은 꺼 뒀어. 커넥터나 "웹 브라우저 쓰기"가 붙은 실행에는 쓰지 않아.')}</div>
+      <div class="row" style="margin-top:14px"><${Toggle} checked=${s.skillsByPath !== false} onChange=${(v) => saveSettings({ skillsByPath: v })} title=${t('스킬은 파일 경로로 주기')} /><b>${t('스킬은 파일 경로로 주기')}</b></div>
+      <div class="hint">${t('스킬 본문 대신 이름·한 줄 설명·SKILL.md 경로 목록을 보내고, 에이전트가 쓸 때 그 파일을 읽어. 경로는 스킬 폴더의 복사본(앱 데이터 폴더)이라 에이전트가 고쳐도 원본은 그대로야. 파일을 읽을 수 없는 AI(이어 가는 Codex 대화, 안티그래비티 CLI 가 아닌 ACP 에이전트 포함)와 2MB 를 넘는 스킬은 본문을 그대로 실어. 끄면 모든 AI 에 본문을 싣고, 에이전트마다 따로 끌 수도 있어.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.autoHandoff === true} onChange=${(v) => saveSettings({ autoHandoff: v })} title=${t('인수인계 메모 자동 작성')} /><b>${t('인수인계 메모 자동 작성')}</b></div>
       <div class="hint">${t('다른 AI가 세션을 처음 이어받기 전에, 그 세션을 맡던 AI가 지금까지 한 일을 메모로 먼저 정리해. 그때마다 AI를 한 번 더 불러서 사용량이 들어. 꺼 두면 최근 대화, 앞 대화에서 고른 부분, 대화 전체 파일만 건네(AI 호출 없음).')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.agentAsks !== false} onChange=${(v) => saveSettings({ agentAsks: v })} title=${t('에이전트가 묻기')} /><b>${t('에이전트가 묻기')}</b></div>

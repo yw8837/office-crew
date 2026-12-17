@@ -730,7 +730,7 @@ test('17. 끊겼다 이어서 해도 한도로 건너뛴 카드는 검수 자료
   await settled(A2, sa);
   const ra = reviewOf(na);
   assert.ok(ra?.includes(skipLine), '이어서 한 검수에도 건너뛴 카드의 줄');
-  assert.ok(ra.includes('CARDANSWER-k1'), '끝낸 카드의 답은 그대로');
+  assert.ok(ra.includes('k1 꼬리 메모'), '끝낸 카드의 끝 칸은 그대로');
   // 되돌림에서 두 카드 다 한도 → 건너뛰기 → 끊김 → 이어서: 되돌림 전 답(CARDANSWER)을 지금 결과처럼 넣지 않는다
   clean();
   const B = await sideApp('되돌림건너뜀', { build: true });

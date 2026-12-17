@@ -27,7 +27,8 @@ after(async () => { if (t) { try { await t.close(); } catch { /* 윈도우 파�
 const S = (id) => t.app.store.getSession(id);
 const idle = (sid) => !t.app.orch.ctx.has(sid);
 const SAFE = '--safe-mode';
-const lean = async (on) => assert.equal((await t.api('PUT', '/api/settings', { savings: on ? 'lean' : 'normal' })).status, 200);
+// 가벼운 모드는 절약과 따로 켜는 설정(leanLight, 2026-12-14)이다: 절약 + 가벼운 모드를 함께 켜고 끈다
+const lean = async (on) => assert.equal((await t.api('PUT', '/api/settings', { savings: on ? 'lean' : 'normal', leanLight: !!on })).status, 200);
 const mk = async (name, role = '분석', extra = {}) => (await t.api('POST', '/api/agents', { name, role, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'edit', routing: 'manual', skills: [], connectors: [], ...extra })).json;
 const mkTeam = async (name, stages, extra = {}) => (await t.api('POST', '/api/teams', { name, stages, ...extra })).json;
 const shown = (c) => ({ goal: c.goal, criteria: c.criteria, outOfScope: c.outOfScope, userDecides: c.userDecides });
@@ -99,7 +100,7 @@ test('1. 순수 함수: 절약 프로필 + 글만 쓰는 한 번 실행(두 갈�
   const claude = { caps: { tools: true } };
   const codex2 = { base: 'codex', caps: { tools: true } };
   const ag = { provider: 'claude', permission: 'plan', readOnlyRun: 'talk', light: false };
-  const on = { savings: 'lean' };
+  const on = { savings: 'lean', leanLight: true };
   const one = (o) => leanLight({ settings: on, once: { prep: { kind: 'fork' } }, agent: ag, prov: claude, connectors: [], ...o });
   assert.deepEqual([...LIGHT_KINDS], ['fork', 'lead', 'meet']);
   for (const kind of LIGHT_KINDS) assert.equal(one({ once: { prep: { kind } } }), true, kind);
@@ -110,7 +111,9 @@ test('1. 순수 함수: 절약 프로필 + 글만 쓰는 한 번 실행(두 갈�
     assert.equal(one({ once }), false, JSON.stringify(once));
   }
   // 보통 프로필(기본)에는 어디에도
-  for (const settings of [{ savings: 'normal' }, {}, undefined, null]) assert.equal(one({ settings }), false, JSON.stringify(settings));
+  for (const settings of [{ savings: 'normal' }, { savings: 'normal', leanLight: true }, {}, undefined, null]) assert.equal(one({ settings }), false, JSON.stringify(settings));
+  // 절약이어도 가벼운 모드를 따로 켜지 않았으면(기본) 쓰지 않는다: 가벼운 모드가 빼는 전역 CLAUDE.md·플러그인·훅은 에이전트가 다시 읽어 올 길이 없다(2026-12-14)
+  for (const settings of [{ savings: 'lean' }, { savings: 'lean', leanLight: false }]) assert.equal(one({ settings }), false, JSON.stringify(settings));
   // 그 실행이 읽기 전용이 아니면
   for (const permission of ['edit', 'auto', 'full', 'default']) assert.equal(one({ agent: { ...ag, permission } }), false, permission);
   // 에이전트가 원래 가벼운 모드면 앱이 켠 것이 아니다(그대로 간다)

@@ -18,6 +18,12 @@ export function levelStep(profile, level, lift = 0) {
   const k = Math.min(Math.max(0, Math.floor(Number(lift) || 0)), steps.length - 1);
   return { ...steps[k], top: k === steps.length - 1 };
 }
+// 일 카드가 사다리에서 있는 칸(결정 0052): #levelRoute 가 적은 liftStep(그 칸을 정한 프로필이 지금 담당 프로필과 같을 때만), 아니면 판정 뒤 올린 횟수 lift
+export function stepAt(card, profile) {
+  const ls = card.liftStep;
+  const at = ls && typeof ls === 'object' && ls.profile === profile ? Math.floor(Number(ls.at)) : NaN;
+  return Number.isFinite(at) && at >= 0 ? at : Math.max(0, Math.floor(Number(card.lift) || 0));
+}
 
 // 노력을 EFFORT_ORDER 에서 n 칸 올리고, 그 모델이 받는 단계(supported) 중 그 이상인 가장 가까운 값(없으면 받는 가장 높은 값).
 // 받는 단계 목록이 없거나 지금 노력이 단계 이름이 아니면 그대로(보내지 않는 노력은 보내지 않는다)

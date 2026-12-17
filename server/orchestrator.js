@@ -9,7 +9,7 @@ import { guardCheck } from './usage-guard.js'; // 요금 가드(결정 0050)
 import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
 import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
-import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep } from './routing.js';
+import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep, stepAt } from './routing.js';
 import { levelOf, blameCards, levelTarget, tallyOnce, BIG_LINES, BIG_BYTES } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속·통계(결정 0052)
 import { fileSize, realRoot, guardOf as fileGuard } from './files.js'; // 쉬운 카드가 맡은 파일의 크기(결정 0052)
 import { unsafeWorkdir } from './config.js';
@@ -5807,7 +5807,9 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
   // 실제로 사다리 칸이 오른 카드만 liftUp(그때 모드)으로 표시해 끝 요약에서 센다(맨 위 단계 카드는 lift 만 오르고 칸은 그대로).
   // 설정이 off 면 아무것도 안 한다. shadow 도 lift 는 올린다(켰으면 무엇을 골랐을지가 맞게 나오게. 실제 배정은 #levelRoute 가 바꾸지 않는다). 진행 기록 문구는 shadow 면 "켰다면"으로.
   // 불합격 기준이 없으면(전부 확인 못 함 등) 아무 카드도 안 올리고 줄도 남기지 않는다.
-  // 진행 기록의 "(from → to)"에서 from 은 지난 차례에 실제로 돈 칸(같은 모델이라 한 칸 더 건너뛰었으면 그 칸, liftStep), to 는 사다리의 다음 칸 이름이다
+  // lift 는 판정 뒤 올린 횟수(내보내기·배정 기록·통계가 보는 값), liftStep { at, profile } 은 사다리에서 카드가 있는 칸과 그 칸을 정한 프로필이다
+  // (같은 모델이라 한 칸 더 건너뛰면 at 이 lift 보다 크다. 담당 프로필이 바뀌었으면 liftStep 은 무시하고 lift 칸에서 센다).
+  // 진행 기록의 "(from → to)"에서 from 은 지난 차례에 실제로 돈 칸(liftStep), to 는 사다리의 다음 칸 이름이다
   // (다음 차례에 또 건너뛸 수 있고, 실제 고른 칸·모델은 다음 차례의 배정 기록 route.level 에 남는다)
   #liftCards(ctx, i, end) {
     const { run } = ctx;
@@ -5832,21 +5834,23 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       const profile = PROFILES.includes(a.routingProfile) ? a.routingProfile : 'balanced';
       const lv = levelOf(c);
       // 같은 모델이라 한 칸 더 건너뛰어 돈 카드는 그 실제 칸(liftStep, #levelRoute)에서 올린다: 이미 맨 위를 돌았으면 "이미 맨 위"
-      const was = Math.max(Number(c.lift) || 0, Number(c.liftStep) || 0);
+      const count = Math.max(0, Math.floor(Number(c.lift) || 0));
+      const was = stepAt(c, profile);
       const from = levelStep(profile, lv.level, was);
-      c.lift = was + 1;
+      c.lift = count + 1;
+      c.liftStep = { at: was + 1, profile };
       c.liftAt = m.returns;
       if (from.top) { logLine(m, 'return', tr('{id}: 이미 맨 위 단계라 같은 단계로 다시 해', { id: c.id })); continue; }
       c.liftUp = mode;
-      const words = { id: c.id, from: stepName(from), to: stepName(levelStep(profile, lv.level, c.lift)) };
+      const words = { id: c.id, from: stepName(from), to: stepName(levelStep(profile, lv.level, was + 1)) };
       logLine(m, 'return', mode === 'shadow' ? tr('{id}: 기록만: 켰다면 다음엔 한 단계 올렸을 거야({from} → {to})', words)
         : tr('{id}: 판정에서 이 카드 탓으로 떨어져 다음엔 한 단계 올려({from} → {to})', words));
     }
   }
 
   // 일 카드 난이도 맞춤(결정 0052): 자동 라우팅 에이전트의 일 카드 차례(검수·기준 판정·회의·조사·한 번 실행은 부르는 쪽이 뺀다).
-  // 설정 levelRoute 가 off 거나 카드가 없으면 null. 카드 난이도(levelOf)와 판정 뒤 올린 횟수(lift)로 사다리 칸(levelStep)을 고르고 그 칸의 프로필·노력으로 다시 고른다.
-  // lift 로 오른 칸이 바로 앞 칸과 같은 모델·노력이면 한 칸 더(끝이면 그대로). on 이면 그 결과로 돌고, shadow 면 원래대로 돌고 무엇을 골랐을지(would)만 남긴다.
+  // 설정 levelRoute 가 off 거나 카드가 없으면 null. 카드 난이도(levelOf)와 사다리 칸(stepAt: liftStep, 없거나 담당 프로필이 바뀌었으면 판정 뒤 올린 횟수 lift)으로
+  // 칸(levelStep)을 고르고 그 칸의 프로필·노력으로 다시 고른다. 오른 칸이 바로 앞 칸과 같은 모델·노력이면 한 칸 더(끝이면 그대로). on 이면 그 결과로 돌고, shadow 면 원래대로 돌고 무엇을 골랐을지(would)만 남긴다.
   // → { use?: 실제로 쓸 고른 값(on 이고 원래와 다를 때), why: 이유 코드(on 이고 원래와 다를 때만), note: 알림 뒤 괄호, level: 배정 기록에 싣는 값 }
   #levelRoute(agent, card, pick, base) {
     const mode = LEVEL_MODES.includes(this.store.settings.levelRoute) ? this.store.settings.levelRoute : 'shadow';
@@ -5855,17 +5859,19 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const profile = PROFILES.includes(agent.routingProfile) ? agent.routingProfile : 'balanced';
     const lv = levelOf(card);
     const lift = Math.max(0, Math.floor(Number(card.lift) || 0));
+    const pos = stepAt(card, profile);
     const at = (st) => pick({ ...agent, routingProfile: st.profile }, { effortUp: st.effortUp });
     const same = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model && a.effort === b.effort;
-    let step = levelStep(profile, lv.level, lift);
+    let step = levelStep(profile, lv.level, pos);
     let got = at(step);
-    let k = lift;
-    if (lift > 0 && !step.top && same(got, at(levelStep(profile, lv.level, lift - 1)))) {
-      const next = levelStep(profile, lv.level, lift + 1);
+    let k = pos;
+    if (pos > 0 && !step.top && same(got, at(levelStep(profile, lv.level, pos - 1)))) {
+      const next = levelStep(profile, lv.level, pos + 1);
       const g = at(next);
-      if (g) { step = next; got = g; k = lift + 1; }
+      if (g) { step = next; got = g; k = pos + 1; }
     }
-    card.liftStep = k; // 실제로 고른 칸(한 칸 더 건너뛰었으면 lift + 1). 다시 떨어지면 #liftCards 가 이 칸에서 올린다
+    // 실제로 고른 칸과 그 프로필(한 칸 더 건너뛰었으면 pos + 1). 다시 떨어지면 #liftCards 가 이 칸에서 올린다. 올린 적 없는 카드는 적지 않는다
+    if (k || card.liftStep) card.liftStep = { at: k, profile };
     const level = { mode, asked: lv.asked, level: lv.level, why: lv.why, lift, profile: step.profile, effortUp: step.effortUp };
     const moved = !!got && !same(got, base);
     // 끝날 때 요약(쉬운 카드를 한 단계 아래로 시작한 장 수)에 세려고 카드에 그때 모드를 표시한다(켰으면 그렇게 했을 shadow 도. 요약은 이 값으로 문구를 고른다)

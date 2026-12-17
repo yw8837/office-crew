@@ -46,7 +46,8 @@ test('1. 파일을 바깥 파일 링크로 바꾼 뒤 다시 써도 바깥 파�
     const victim = path.join(outside, 'victim.txt');
     fs.writeFileSync(victim, 'ORIG');
     fs.rmSync(w.file);
-    if (!trySymlink(victim, w.file, 'file')) { t.diagnostic(`${label}: 파일 링크를 못 만드는 환경이라 건너뜀`); continue; }
+    // 못 만드는 환경이면 세 함수 모두 못 만든다: 통과가 아니라 건너뜀으로 남긴다
+    if (!trySymlink(victim, w.file, 'file')) { t.skip('파일 심볼릭 링크를 못 만드는 환경(윈도 개발자 모드·관리자 아님)'); return; }
     const again = write(root, '둘째 글');
     assert.ok(again, `${label}: 다시 쓴다`);
     assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', `${label}: 바깥 파일은 그대로`);
@@ -176,4 +177,151 @@ test('7. 스킬 복사본: 쓸 폴더를 확인한 뒤 그 파일 자리가 바�
   fs.writeFileSync(victim, 'ORIG2'); // 읽기 전용이 됐으면 여기서 실패한다
   assert.equal(fs.readFileSync(to, 'utf8'), '본문');
   assert.equal(fs.statSync(to).nlink, 1);
+});
+
+// 스킬 복사본 하나를 만들어 둔다: SKILL.md 와 원본에도 있는 하위 폴더 ref/doc.md
+const snapSetup = (tag) => {
+  const root = path.join(tmp, tag);
+  const src = path.join(root, 'src'), dest = path.join(root, '_skills', 'a'), outside = path.join(root, 'outside');
+  fs.mkdirSync(path.join(src, 'ref'), { recursive: true });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(src, 'SKILL.md'), '본문');
+  fs.writeFileSync(path.join(src, 'ref', 'doc.md'), '참고');
+  assert.equal(snapshotSkill(src, dest), true);
+  return { src, dest, outside };
+};
+// 복사본 폴더 안의 폴더 하나를 바깥 정션으로 바꿔치기(안의 파일은 읽기 전용이라 풀고 지운다)
+const swapToJunction = (dir, outside) => {
+  for (const n of fs.readdirSync(dir)) { try { fs.chmodSync(path.join(dir, n), 0o644); } catch { /* 없음 */ } }
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.symlinkSync(outside, dir, 'junction');
+};
+// fs 의 함수 하나를 잠깐 바꿔 끼운다: 원래 함수를 부른 뒤 hook(경로, 몇 번째)을 부른다
+const wrapFs = (name, hook) => {
+  const orig = fs[name];
+  const seen = new Map();
+  fs[name] = function (p, ...rest) {
+    const r = orig.call(this, p, ...rest);
+    const key = path.resolve(String(p));
+    seen.set(key, (seen.get(key) || 0) + 1);
+    hook(key, seen.get(key));
+    return r;
+  };
+  return () => { fs[name] = orig; };
+};
+
+test('8. 스킬 복사본: 링크 정리가 폴더 목록을 읽은 뒤 하위 폴더가 바깥 정션으로 바뀌어도 그 정션을 따라가 바깥 링크를 지우지 않는다', () => {
+  const { src, dest, outside } = snapSetup('snap-unlink');
+  const target = path.join(path.dirname(outside), 'target');
+  fs.mkdirSync(target);
+  const userLink = path.join(outside, 'userlink');
+  fs.symlinkSync(target, userLink, 'junction'); // 바깥에 있는 사용자의 링크
+  fs.mkdirSync(path.join(dest, 'extra'));
+  let swapped = false;
+  // 첫 목록 읽기(링크 정리) 바로 뒤에 extra 를 바깥 정션으로
+  const undo = wrapFs('readdirSync', (p, n) => {
+    if (!swapped && p === path.resolve(dest) && n === 1) { swapped = true; fs.rmdirSync(path.join(dest, 'extra')); fs.symlinkSync(outside, path.join(dest, 'extra'), 'junction'); }
+  });
+  try { assert.equal(snapshotSkill(src, dest), true); } finally { undo(); }
+  assert.ok(swapped, '바꿔치기가 일어났다');
+  assert.ok(fs.lstatSync(userLink).isSymbolicLink(), '바깥 링크는 그대로');
+  assert.equal(fs.existsSync(path.join(dest, 'extra')), false, '정션 자체는 지운다');
+});
+
+test('9. 스킬 복사본: 원본에도 있는 하위 폴더가 지우기 도중 바깥 정션으로 바뀌어도 바깥 파일을 지우지 않는다', async (t) => {
+  await t.test('들어가기 전 확인(실제 위치) 바로 뒤에 바뀜', () => {
+    const { src, dest, outside } = snapSetup('snap-sweep-within');
+    const ref = path.join(dest, 'ref');
+    fs.writeFileSync(path.join(ref, 'extra.md'), '에이전트가 만든 파일');
+    const victim = path.join(outside, 'extra.md');
+    fs.writeFileSync(victim, 'ORIG');
+    let swapped = false;
+    // ref 의 실제 위치 확인: 첫째는 링크 정리, 둘째는 지우기(ref/doc.md 는 같아서 다시 쓰지 않는다)
+    const undo = wrapFs('realpathSync', (p, n) => { if (!swapped && p === path.resolve(ref) && n === 2) { swapped = true; swapToJunction(ref, outside); } });
+    let r;
+    try { r = snapshotSkill(src, dest); } finally { undo(); }
+    assert.ok(swapped, '바꿔치기가 일어났다');
+    assert.equal(r, false, '맞추는 사이 바뀌면 복사를 그만둔다(본문으로)');
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
+    // 다음 실행은 정션을 지우고 다시 맞춘다
+    assert.equal(snapshotSkill(src, dest), true);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG');
+    assert.equal(fs.readFileSync(path.join(ref, 'doc.md'), 'utf8'), '참고');
+    assert.equal(fs.existsSync(path.join(ref, 'extra.md')), false);
+  });
+  await t.test('지울 항목을 본(lstat) 바로 뒤에 바뀜', () => {
+    const { src, dest, outside } = snapSetup('snap-sweep-lstat');
+    const ref = path.join(dest, 'ref');
+    const extra = path.join(ref, 'extra.md');
+    fs.writeFileSync(extra, '에이전트가 만든 파일');
+    const victim = path.join(outside, 'extra.md');
+    fs.writeFileSync(victim, 'ORIG');
+    let swapped = false;
+    // extra.md 를 보는 것은 쓰기 단계에선 없고 지우기 단계가 처음(복사할 파일이 아니라서)
+    const undo = wrapFs('lstatSync', (p) => { if (!swapped && p === path.resolve(extra)) { swapped = true; swapToJunction(ref, outside); } });
+    let r;
+    try { r = snapshotSkill(src, dest); } finally { undo(); }
+    assert.ok(swapped, '바꿔치기가 일어났다');
+    assert.equal(r, false);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', '바깥 파일은 그대로');
+  });
+});
+
+test('10. 스킬 복사본: 같은지 보려고 읽을 파일이 FIFO 로 바뀌어도 멈추지 않고 보통 파일로 다시 쓴다', { skip: posix ? false : 'FIFO 는 리눅스·맥에서만' }, () => {
+  const { src, dest } = snapSetup('snap-fifo');
+  const to = path.join(dest, 'SKILL.md');
+  let swapped = false;
+  // 종류(lstat: 보통 파일)를 본 바로 뒤에 FIFO 로
+  const undo = wrapFs('lstatSync', (p) => {
+    if (!swapped && p === path.resolve(to)) { swapped = true; fs.rmSync(to, { force: true }); assert.equal(spawnSync('mkfifo', [to]).status, 0, 'mkfifo'); }
+  });
+  try { assert.equal(snapshotSkill(src, dest), true); } finally { undo(); }
+  assert.ok(swapped);
+  assert.ok(fs.lstatSync(to).isFile());
+  assert.equal(fs.readFileSync(to, 'utf8'), '본문');
+});
+
+test('11. 임시 파일을 쓴 뒤 폴더가 바깥 정션으로 바뀌면 바꿔치지 않는다(null). 바깥 파일은 그대로, 임시 파일도 남지 않는다', () => {
+  for (const [label, write] of writers) {
+    const { root, outside } = fresh(`late-${label}`);
+    const w = write(root, '첫 글');
+    const victim = path.join(outside, path.basename(w.file));
+    fs.writeFileSync(victim, 'ORIG');
+    let swapped = false;
+    // 임시 파일을 다 쓴 바로 뒤(rename 앞)에 그 임시 파일을 바깥 폴더에 베끼고 파일 폴더를 바깥 정션으로(그러면 rename 이 바깥에서 일어난다)
+    const undo = wrapFs('writeFileSync', (p) => {
+      if (!swapped && path.dirname(p) === path.resolve(w.dir) && p.endsWith('.tmp')) {
+        swapped = true;
+        fs.copyFileSync(p, path.join(outside, path.basename(p)));
+        fs.rmSync(w.dir, { recursive: true, force: true });
+        fs.symlinkSync(outside, w.dir, 'junction');
+      }
+    });
+    let again;
+    try { again = write(root, '둘째 글'); } finally { undo(); }
+    assert.ok(swapped, `${label}: 바꿔치기가 일어났다`);
+    assert.equal(again, null, `${label}: 쓰지 않는다`);
+    assert.deepEqual(fs.readdirSync(outside), [path.basename(w.file)], `${label}: 바깥에 임시 파일이 남지 않는다`);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'ORIG', `${label}: 바깥 파일은 그대로`);
+  }
+});
+
+test('12. rename 이 잠깐 막히면(EBUSY) 다시 하고, 끝내 막히면 임시 파일을 남기지 않는다', () => {
+  for (const [label, write] of writers) {
+    const { root } = fresh(`busy-${label}`);
+    const w = write(root, '첫 글');
+    const orig = fs.renameSync;
+    let fails = 2;
+    let calls = 0;
+    fs.renameSync = function (...a) { calls++; if (fails-- > 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return orig.apply(this, a); };
+    try { assert.ok(write(root, '둘째 글'), `${label}: 두 번 막혀도 쓴다`); } finally { fs.renameSync = orig; }
+    assert.equal(calls, 3, `${label}: 세 번째에 됐다`);
+    assert.ok(fs.readFileSync(w.file, 'utf8').includes('둘째 글'));
+    fs.renameSync = function () { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+    let r;
+    try { r = write(root, '셋째 글'); } finally { fs.renameSync = orig; }
+    assert.equal(r, null, `${label}: 끝내 막히면 못 쓴다`);
+    assert.deepEqual(fs.readdirSync(w.dir).filter((n) => n.endsWith('.tmp')), [], `${label}: 임시 파일이 남지 않는다`);
+    assert.ok(fs.readFileSync(w.file, 'utf8').includes('둘째 글'), `${label}: 원래 파일은 그대로`);
+  }
 });

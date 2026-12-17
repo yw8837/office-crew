@@ -175,7 +175,9 @@ async function openChrome(exe, profile, extra = []) {
   // 실행 파일이 없거나 띄우지 못하면 spawn 이 'error' 를 낸다: 받아 두고 기다림을 바로 실패로 끝낸다(받지 않으면 프로세스가 통째로 죽는다)
   let spawnErr = null;
   proc.once('error', (e) => { spawnErr = e; });
-  const failed = () => (spawnErr ? { failed: spawnErr } : null);
+  // 띄운 프로세스가 바로 끝나 버려도(브라우저가 아닌 실행 파일 등) 시간 초과까지 기다리지 않는다
+  const gone = () => proc.exitCode !== null || proc.signalCode !== null;
+  const failed = () => (spawnErr ? { failed: spawnErr } : gone() ? { failed: new Error(`곧바로 끝남(코드 ${proc.exitCode ?? proc.signalCode})`) } : null);
   const portFile = path.join(profile, 'DevToolsActivePort');
   let lines;
   let list;
@@ -189,8 +191,8 @@ async function openChrome(exe, profile, extra = []) {
     cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
   } catch (e) {
     // 시작을 기다리다 시간이 넘거나 띄우지 못하면 브라우저를 끄고 임시 프로필을 지운 뒤 알린다(남은 프로세스·폴더가 없게)
-    if (proc.exitCode === null && !spawnErr) proc.kill();
-    if (proc.exitCode === null && !spawnErr) await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 5000).unref())]);
+    if (!gone() && !spawnErr) proc.kill();
+    if (!gone() && !spawnErr) await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 5000).unref())]);
     try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 남으면 부른 쪽이 다시 지운다 */ }
     throw e;
   }

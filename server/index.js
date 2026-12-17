@@ -9,6 +9,7 @@ import { cleanAvatar, cleanSkin } from './media.js';
 import { Store, newId, DEMO_AGENT_IDS, cleanTidy } from './store.js';
 import { Bus } from './bus.js';
 import { Usage } from './usage.js';
+import { LimitWatch } from './limit-watch.js';
 import { Catalog } from './catalog.js';
 import { Orchestrator, normMeeting } from './orchestrator.js';
 import { uniqueName, STAGE_MAX } from './hire.js';
@@ -21,7 +22,7 @@ import { rolePreset } from '../public/js/role-presets.js'; // 역할 틀(결정 
 import { storageReport, cleanup } from './storage.js';
 import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, IMAGES_TOTAL } from './importer.js';
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
-import { ACP_PRESETS } from './providers/acp.js';
+import { ACP_PRESETS, setAgyRunHook } from './providers/acp.js';
 import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
 import { resolveCommand, fakeOnlyError } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
@@ -217,7 +218,8 @@ function openFolder(dir) {
 
 // schedule: 예약 작업 시계(테스트는 끄고 tick 을 직접 부른다). onQuit: 앱 화면의 "끄기"를 눌렀을 때(실행기가 넘김)
 // browserEnv: 브라우저 방식(결정 0034)의 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(시험용. 없으면 server/browser.js 의 BROWSER_ENV)
-export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null } = {}) {
+// watchLimits: Codex 기록을 1분마다 보는 한도 다시 읽기 타이머를 켤지(시험 앱은 기본으로 끈다. 환경변수 OFFICE_CREW_NO_LIMIT_WATCH=1 로도 끈다)
+export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1' } = {}) {
   const dirs = dataDirs(home);
   ensureDirs(dirs);
   // 지난번에 앱이 비정상으로 꺼졌으면 그때 띄운 CLI가 남아 사용량을 쓰지 않게 끈다
@@ -238,6 +240,18 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   usage.init();
   const catalog = new Catalog(store, dirs);
   const providers = new ProviderRegistry(store);
+  // 탐지가 알려 준 한도(안티그래비티 할당량, 화면 표시용): 넣을 것은 넣고, 안티그래비티를 뺐으면 남은 표시를 지운다
+  providers.onLimits = (set = [], drop = []) => {
+    for (const l of set) usage.setLimits(l);
+    for (const p of drop) if (store.usage.limits?.[p]) usage.forget(p);
+  };
+  // 뒤늦게 끝난 탐지(앱 시작 때 기다리지 않은 안티그래비티 확인)가 바꾼 목록을 화면에 알린다
+  providers.onChange = (list) => bus.emit('providers', list);
+  // 한도 다시 읽기(AI 호출 없음): Codex 기록이 바뀌면 1분 안에, 안티그래비티는 그 실행이 끝난 뒤와 사용량 창의 확인 단추로
+  // 읽은 한도는 오케스트레이터의 한 길(applyLimits)로 넣는다: 쉬는 AI 목록 알림·목표 카드의 상한 칩도 같이 바뀌고, 저장된 값보다 옛 관측은 넣지 않는다
+  const limitWatch = new LimitWatch({ store, usage, dataHome: dirs.home, onSet: (l) => orch.applyLimits(l) });
+  const agyHook = () => limitWatch.agyRunEnded();
+  setAgyRunHook(agyHook);
   const memory = new MemoryStore(path.join(dirs.home, 'memory'));
   const notes = new NoteStore(path.join(dirs.home, 'notes')); // 역할 노트(에이전트마다 파일 하나, 결정 0013)
   const orch = new Orchestrator({ store, bus, usage, catalog, dirs, providers, memory, notes, browserEnv, detect });
@@ -322,12 +336,16 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('POST', '/api/providers/([\\w-]+)/login', async (req, url, [id]) => {
     const p = PROVIDERS[id];
-    if (!p?.login) throw new HttpError(400, tr('이 프로바이더는 로그인 대신 설정에서 API 키를 넣어줘.'));
+    // 고정 로그인이 없는 프로바이더는 탐지가 정한 로그인(ACP 에 안티그래비티를 추가했을 때의 agy)을 쓴다
+    const login = p?.login || (p && !HIDDEN_PROVIDERS.has(id) ? providers.detected[id]?.login : null);
+    if (!login) throw new HttpError(400, tr('이 프로바이더는 로그인 대신 설정에서 API 키를 넣어줘.'));
+    // 전체 경로로 적은 agy: 설정의 경로를 터미널 명령에 넘기지 않고 직접 실행하라는 안내만 돌려준다
+    if (login.manual) return { ok: false, manual: true, hint: tr(login.hint) };
     // 가짜 CLI만 허용된 실행(테스트)에선 로그인 터미널을 열지 않는다(터미널은 셸이 명령을 찾아서 어느 CLI가 뜰지 보장할 수 없다)
-    const blocked = fakeOnlyError(p.login.command, null);
+    const blocked = fakeOnlyError(login.command, null);
     if (blocked) throw new HttpError(400, blocked.message);
-    const ok = openTerminal(p.login.command, p.login.env);
-    return { ok, command: p.login.command, hint: tr(p.login.hint) };
+    const ok = openTerminal(login.command, login.env);
+    return { ok, command: login.command, hint: tr(login.hint) };
   });
 
   // Codex 추가 계정(ChatGPT 계정 여러 개)
@@ -1345,6 +1363,11 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
 
   route('GET', '/api/usage', () => usage.snapshot());
+  // 사용량 창의 "한도 지금 확인": Codex 기록을 바로 다시 읽고 안티그래비티 할당량을 확인한다. 15초 안에 다시 오면 돌리지 않고 지금 값만 준다
+  route('POST', '/api/usage/refresh', async () => {
+    const r = await limitWatch.refresh();
+    return { ...r, usage: usage.snapshot() };
+  });
   route('GET', '/api/live', () => Object.fromEntries([...orch.ctx.keys()].map((id) => [id, { run: orch.ctx.get(id).run, states: orch.liveStates(id) }])));
 
   const allowedHosts = () => new Set([`127.0.0.1:${actualPort}`, `localhost:${actualPort}`, `[::1]:${actualPort}`]);
@@ -1450,7 +1473,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   }
 
   return {
-    server, store, bus, orch, providers, catalog, usage, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
+    server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -1459,10 +1482,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
           orch.appPort = actualPort; // 내장 브라우저가 앱 자신의 주소(토큰이 든 화면)를 열지 못하게 막을 때 쓴다(결정 0034)
           orch.recover(); // 포트를 잡은 뒤에 한다: 이미 켜진 오피스 크루가 있으면 여기까지 오지 않아, 그쪽이 돌리는 세션 파일을 건드리지 않는다
           if (detect) {
-            providers.refresh().then((list) => bus.emit('providers', list)).catch(() => {});
+            // 안티그래비티 할당량 확인(최대 20초)은 기다리지 않는다: 끝나면 ACP 만 다시 알린다(providers.onChange)
+            providers.refresh(undefined, { background: true }).then((list) => bus.emit('providers', list)).catch(() => {});
             providers.startAutoRefresh((list) => bus.emit('providers', list));
           }
           if (schedule) scheduler.start();
+          if (watchLimits) limitWatch.start();
           resolve(actualPort);
           // 앱 셸의 modulepreload 줄을 미리 만든다: 창이 뜨는 동안 끝나 첫 화면이 기다리지 않는다(결정 0041)
           setImmediate(() => { try { preloadFor(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')); } catch { /* 셸을 줄 때 다시 한다 */ } });
@@ -1474,6 +1499,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       watch.stop();
       orch.stopAll();
       providers.stop();
+      limitWatch.stop();
+      setAgyRunHook(null, agyHook);
       usage.close();
       store.close();
       await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다

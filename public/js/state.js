@@ -28,6 +28,8 @@ export function changed() {
   scheduled = true;
   setTimeout(() => { scheduled = false; for (const fn of subs) fn(); }, 16);
 }
+// Preact 밖에서 상태 변경을 지켜볼 때(열린 메뉴를 사이드바가 닫히면 같이 닫기 등)
+export function watch(fn) { subs.add(fn); return () => subs.delete(fn); }
 export function useStore() {
   const [, force] = useReducer((x) => x + 1, 0);
   const seen = version;

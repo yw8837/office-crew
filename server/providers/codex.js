@@ -29,8 +29,9 @@ function sandbox(p) {
   return p === 'edit' || p === 'auto' ? 'workspace-write' : 'read-only';
 }
 
-// 최신 rollout 파일들에서 rate_limits 를 찾는다(최근 날짜 폴더부터)
-export function readCodexLimits(threadId, home = defaultCodexHome(), provider = 'codex') {
+// 최근 날짜 폴더부터 rollout 파일 경로를 12개쯤 모은다(그 날 폴더는 다 담는다). 폴더가 없거나 못 읽으면 null.
+// 한도 다시 읽기(server/limit-watch.js)가 1분마다 바뀌었는지 볼 때도 쓴다(폴더 몇 개 목록만 읽고 파일 내용은 안 읽는다)
+export function codexRolloutFiles(home = defaultCodexHome()) {
   const base = path.join(home, 'sessions');
   const files = [];
   try {
@@ -45,6 +46,13 @@ export function readCodexLimits(threadId, home = defaultCodexHome(), provider = 
       }
     }
   } catch { return null; }
+  return files;
+}
+
+// 최신 rollout 파일들에서 rate_limits 를 찾는다(최근 날짜 폴더부터)
+export function readCodexLimits(threadId, home = defaultCodexHome(), provider = 'codex') {
+  const files = codexRolloutFiles(home);
+  if (!files) return null;
   const target = threadId ? files.find((f) => f.includes(threadId)) : null;
   const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
   const ordered = target ? [target] : files.map((f) => [f, mtime(f)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 4);

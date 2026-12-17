@@ -60,7 +60,8 @@ function Accounts() {
   const login = async (p) => {
     try {
       const r = await post(`/api/providers/${p.id}/login`);
-      toast(r.ok ? t("터미널을 열었어 — {hint} 끝나면 '다시 확인'을 눌러.", { hint: r.hint }) : t('직접 터미널에서 실행해줘: {command}', { command: r.command }), 'info', 7000);
+      // manual: 전체 경로로 적은 agy 처럼 앱이 터미널을 열지 않는 경우(안내만)
+      toast(r.manual ? r.hint : r.ok ? t("터미널을 열었어 — {hint} 끝나면 '다시 확인'을 눌러.", { hint: r.hint }) : t('직접 터미널에서 실행해줘: {command}', { command: r.command }), 'info', r.manual ? 10000 : 7000);
     } catch (e) { toast(e.message, 'error'); }
   };
   return html`

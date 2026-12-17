@@ -323,9 +323,11 @@ test('11. 임시 파일을 쓴 뒤 폴더가 바깥 정션으로 바뀌면 바�
     const victim = path.join(outside, path.basename(w.file));
     fs.writeFileSync(victim, 'ORIG');
     let swapped = false;
-    // 임시 파일을 다 쓴 바로 뒤(rename 앞)에 그 임시 파일을 바깥 폴더에 베끼고 파일 폴더를 바깥 정션으로(그러면 rename 이 바깥에서 일어난다)
+    // 임시 파일을 다 쓴 바로 뒤(rename 앞)에 그 임시 파일을 바깥 폴더에 베끼고 파일 폴더를 바깥 정션으로(그러면 rename 이 바깥에서 일어난다).
+    // 코드는 임시 파일을 폴더의 실제 위치에 쓴다(맥의 임시 폴더 /var 는 /private/var 의 링크라 두 경로를 다 본다)
+    const dirs = new Set([path.resolve(w.dir), fs.realpathSync(w.dir)]);
     const undo = wrapFs('writeFileSync', (p) => {
-      if (!swapped && path.dirname(p) === path.resolve(w.dir) && p.endsWith('.tmp')) {
+      if (!swapped && dirs.has(path.dirname(p)) && p.endsWith('.tmp')) {
         swapped = true;
         fs.copyFileSync(p, path.join(outside, path.basename(p)));
         fs.rmSync(w.dir, { recursive: true, force: true });

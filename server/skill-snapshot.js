@@ -123,9 +123,23 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
     fs.mkdirSync(bin);
     const binId = dirId(bin);
     // dir 아래 항목 p 를 휴지 폴더로 옮긴다. 옮기기 바로 앞에 dir 가 처음 본 폴더 그대로인지 다시 본다
-    const toBin = (dir, id, p) => {
+    // 리눅스·맥은 폴더를 다른 부모로 옮길 때 그 폴더 자체의 쓰기 권한이 필요하다('..' 를 고친다). 에이전트가 0o555 로 막아 둔 폴더면
+    // 링크를 따라가지 않게 열어(O_NOFOLLOW) 방금 lstat 으로 본 그 폴더(같은 파일 번호)일 때만 연 것 기준으로 주인 쓰기 권한을 주고 한 번 더 옮긴다
+    const toBin = (dir, id, p, s = null) => {
       if (!sameDir(dir, id) || !sameDir(bin, binId)) throw moved();
-      fs.renameSync(p, path.join(bin, randomBytes(6).toString('hex')));
+      const dest = path.join(bin, randomBytes(6).toString('hex'));
+      try { fs.renameSync(p, dest); return; } catch (e) {
+        if (!(s?.isDirectory() && (e.code === 'EACCES' || e.code === 'EPERM') && process.platform !== 'win32')) throw e;
+      }
+      const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
+      const fd = fs.openSync(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      try {
+        const st = fs.fstatSync(fd, { bigint: true });
+        if (!st.isDirectory() || st.ino !== s.ino || st.dev !== s.dev) throw moved();
+        fs.fchmodSync(fd, 0o700);
+      } finally { fs.closeSync(fd); }
+      if (!sameDir(dir, id) || !sameDir(bin, binId)) throw moved();
+      fs.renameSync(p, dest);
     };
     // 쓰기 전에 복사본 안의 링크·정션부터 지운다: 에이전트가 하위 폴더를 바깥으로 가는 정션으로 바꿔 두면 아래 쓰기가 그걸 따라가 handoff 밖에 쓰게 된다.
     // readdir 때 본 종류를 믿지 않고 항목마다 lstat 으로 다시 본다. 링크면 링크만 지우고, 폴더는 실제 위치가 복사본 안일 때만 들어간다
@@ -203,7 +217,7 @@ export function snapshotSkill(srcDir, destDir, { dry = false } = {}) {
           sweep(p, s);
         } else if (!(s.isFile() && keep.has(key))) {
           if (keep.has(key) || keepDirs.has(key) || low?.has(key.toLowerCase())) ok = false; // 원본 파일·폴더 자리가 다른 것으로 바뀜
-          toBin(dir, id, p);
+          toBin(dir, id, p, s);
         }
       }
     };

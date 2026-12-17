@@ -215,6 +215,25 @@ test('3e. 이어 갔는데 다른 대화 번호로 끝나면, 새 대화는 그 
   } finally { moveTo = null; }
 });
 
+test('3f. 이어 갔는데 다른 대화 번호로 끝나면, 그 호출이 역할 노트를 보내지 않았으니 새 대화의 다음 호출이 노트 블록을 다시 받는다(결정 0054)', async () => {
+  const a = await make({ skills: ids('pdf-tools') });
+  t.app.notes.addItem(a.id, { text: 'NOTE-RULE 노트 규칙' });
+  let moved = null;
+  moveTo = (opts) => (!moved && opts.resumeId && String(opts.prompt).includes('두번째') ? (moved = `claude-sess-moved-n-${Date.now()}`) : null);
+  try {
+    const out = await talk(a, ['노트 첫번째', '노트 두번째', '노트 세번째', '노트 네번째']);
+    const [c1, c2, c3, c4] = out;
+    assert.ok(!c1.resumeId && c1.system.includes('- NOTE-RULE 노트 규칙'), '첫 호출은 시스템 지시에 노트');
+    assert.ok(moved && c2.resumeId && !c2.prompt.includes('<역할 노트>') && !c2.prompt.includes('NOTE-RULE'), '두 번째는 노트를 다시 안 보냈다');
+    assert.equal(c3.resumeId, moved, '세 번째는 바뀐 번호를 이어 간다');
+    assert.ok(c3.prompt.includes('<역할 노트>') && c3.prompt.includes('- NOTE-RULE 노트 규칙'), `바뀐 대화는 노트를 못 받았으니 노트 블록을 다시: ${c3.prompt.slice(0, 300)}`);
+    const sent = t.app.store.getSession(out.sid);
+    assert.deepEqual(sent.convSent[a.id].items, t.app.notes.get(a.id).items.map((x) => x.id), '받은 항목 기록');
+    assert.ok(sent.noteHashes[a.id], '노트 블록을 받은 뒤엔 해시를 다시 적는다');
+    assert.ok(c4.resumeId === moved && !c4.prompt.includes('<역할 노트>'), '받은 뒤로는 다시 안 보낸다');
+  } finally { moveTo = null; }
+});
+
 test('3b. 조사 역할이면 조사 기본 스킬은 점수와 상관없이 늘 후보', async () => {
   const a = await make({ role: '조사', skills: ids(...Object.keys(SKILLS)) });
   const [r] = await talk(a, ['회의록 정리해 줘']);

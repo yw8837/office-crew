@@ -19,17 +19,20 @@ if (argv[0] === 'room') {
 
 if (flag('help') || flag('h')) {
   console.log(`오피스 크루 ${VERSION}
-사용법: office-crew [--port 4317] [--home 폴더] [--no-open] [--browser]
+사용법: office-crew [--port 4317] [--home 폴더] [--no-open] [--browser] [--no-tray]
   --port     서버 포트(기본 ${PORT})
   --home     데이터 폴더(기본 ~/.office-crew)
   --no-open  창을 열지 않음
   --browser  앱 창 대신 기본 브라우저 탭으로 열기
+  --no-tray  윈도우 알림 영역(트레이) 아이콘을 띄우지 않음
        office-crew room [--port 4317]
   방 참가 프로그램(MCP 서버). 바깥 에이전트가 띄우고, 참가 코드는 환경 변수 OFFICE_CREW_ROOM_CODE 로 받는다(앱의 방 화면에서 참가 명령을 복사)`);
   process.exit(0);
 }
 
 const { createApp } = await import('../server/index.js');
+const { tr } = await import('../server/i18n.js');
+const { startTray } = await import('./tray.js');
 
 const port = Number(opt('port', PORT));
 const home = opt('home', homeDir());
@@ -69,11 +72,21 @@ process.on('uncaughtException', (e) => console.error('[예외]', e?.stack || e))
 process.on('unhandledRejection', (e) => console.error('[처리 안 된 Promise]', e?.stack || e));
 
 const app = createApp({ home, port, onQuit: () => shutdown() });
+let tray = null;
 try {
   const p = await app.listen(port);
   const url = `http://127.0.0.1:${p}/`;
-  console.log(`\n  🏢 오피스 크루 ${VERSION} 실행 중 → ${url}\n  데이터 폴더: ${home}\n  끄려면 이 창에서 Ctrl+C(또는 앱 설정 → 정보 → 오피스 크루 끄기)\n`);
+  console.log(`\n  🏢 오피스 크루 ${VERSION} 실행 중 → ${url}\n  데이터 폴더: ${home}\n  끄려면 이 창에서 Ctrl+C(또는 앱 설정 → 정보 → 오피스 크루 끄기, 윈도우는 트레이 아이콘 → 오피스 크루 끄기)\n`);
   if (!flag('no-open')) openWindow(url);
+  // 윈도우: 앱 창을 닫아도 서버는 돈다. 트레이 아이콘으로 다시 열고(클릭·열기) 끈다(끄기). 아이콘을 못 띄워도 앱은 그대로 돈다
+  if (!flag('no-tray')) {
+    tray = startTray({
+      labels: { tip: tr('오피스 크루'), open: tr('열기'), quit: tr('오피스 크루 끄기') },
+      onOpen: () => { if (!closingAt) openWindow(url); },
+      onQuit: () => shutdown(),
+      onError: (e) => console.error('[트레이]', e?.message || e),
+    });
+  }
 } catch (e) {
   if (e.code === 'EADDRINUSE') {
     console.log(`포트 ${port}가 이미 쓰이고 있어 → 이미 켜진 오피스 크루 창을 열게.`);
@@ -96,6 +109,8 @@ const shutdown = async () => {
   }
   closingAt = Date.now();
   console.log('\n종료 중… 돌던 CLI 를 끄는 중이야(최대 약 15초, ACP 에이전트는 약 17.5초). 바로 끝내려면 Ctrl+C 를 한 번 더 눌러.');
+  // 트레이 아이콘부터 치운다: 실행기가 먼저 끝나면 PowerShell 이 같이 죽어 아이콘이 알림 영역에 남는다(최대 약 1.5초 기다림)
+  await tray?.close().catch(() => {});
   await app.close().catch(() => {});
   process.exit(0);
 };

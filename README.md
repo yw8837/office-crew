@@ -33,7 +33,7 @@ npm start
 ```
 
 - The server starts at `http://127.0.0.1:4317` and opens an Edge/Chrome app window. If neither browser is found, it opens your default browser.
-- **Windows:** you can also double-click `오피스크루 실행.cmd` ("Run Office Crew"), or `오피스크루 실행 (창 없이).vbs` to start it without a console window. To quit, use Settings → About → Quit Office Crew.
+- **Windows:** you can also double-click `오피스크루 실행.cmd` ("Run Office Crew"), or `오피스크루 실행 (창 없이).vbs` to start it without a console window. Closing the app window doesn't stop Office Crew: an icon stays in the notification area (tray; it may be under the ^ hidden icons). Click it to open a new app window (it can't bring an already open window to the front), or right-click it → Quit Office Crew, which also removes the icon. You can also quit from Settings → About → Quit Office Crew.
 - **First run:** new sessions use the **Default team** (research → organize → analysis → build). Check Settings → AI accounts first, so its agents have an AI to run on.
 - Your data is stored in `~/.office-crew`.
 
@@ -43,6 +43,7 @@ npm start
 | `--port <n>` | Server port (default `4317`) |
 | `--home <dir>` | Data folder (default `~/.office-crew`) |
 | `--no-open` | Start the server without opening a window |
+| `--no-tray` | Windows: don't show the notification-area (tray) icon |
 
 Pass options after `--`, for example `npm start -- --browser --port 5000`. The environment variables `OFFICE_CREW_PORT` (or `PORT`) and `OFFICE_CREW_HOME` change the defaults too.
 

@@ -586,18 +586,21 @@ test('24. 닫은 뒤 "지금 받기"는 closed', async () => {
   assert.equal(f.calls.length, 0);
 });
 
-test('25. 앱 수준: 켜기 → 받는 중 → 끄기 → 다시 켜기면 24시간 안이어도 다시 받는다', async () => {
-  const h = hanging();
-  const f = fakeFetch((url, n, init) => (n === 1 ? h.fail(url, n, init) : null));
+test('25. 앱 수준: 켜기 → 받는 중 → 끄기 → 정리 전에 다시 켜기면, 정리가 끝난 뒤 24시간 안이어도 다시 받는다', async () => {
+  let late = null; // 멈춤 신호를 받아 두고, 시험이 놓아 줄 때 실패한다(정리 중에 다시 켜는 길을 지나게)
+  const f = fakeFetch((url, n, init) => (n === 1 ? new Promise((_, rej) => init.signal.addEventListener('abort', () => { late = () => rej(init.signal.reason); }, { once: true })) : null));
   const t = await startTestApp({ scoresFetch: f.fn });
   try {
     await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
     await t.waitFor(() => f.calls.length === 1, 5000, '첫 요청');
     await t.api('PUT', '/api/settings', { benchFetch: 'off' });
-    assert.equal(h.seen.aborted, 1, '끄면 받던 요청이 멈춤');
+    assert.ok(late, '끄면 받던 요청에 멈춤 신호가 감');
+    assert.ok(t.app.scores.running, '아직 정리 전');
     await t.api('PUT', '/api/settings', { benchFetch: 'daily' });
-    await t.waitFor(() => !t.app.scores.running && t.app.scores.view().arena.count > 0, 10000, '다시 켠 뒤 받기');
-    assert.equal(f.calls.length, 6, '멈춘 1번 + 다시 켠 뒤 5번');
+    assert.equal(f.calls.length, 1, '정리가 끝나기 전엔 새로 받지 않음');
+    late();
+    await t.waitFor(() => f.calls.length === 6 && !t.app.scores.running, 10000, '정리된 뒤 다시 받기');
+    assert.ok(t.app.scores.view().arena.count > 0);
     assert.equal(t.app.scores.view().openrouter.error, '');
   } finally { await t.close(); }
 });

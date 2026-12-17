@@ -36,6 +36,8 @@ const READ = '아래 스킬은 본문을 싣지 않았어. 이번 일이 스킬 
 const PICKHEAD = '## 이번 일에 맞을 듯한 스킬';
 const runs = [];
 const keep = PROVIDERS.claude.run;
+// moveTo(opts): 고른 호출의 답을 다른 대화 번호로 끝난 것처럼 바꾼다(이어 갔는데 대화 번호가 바뀐 경우, 결정 0054)
+let moveTo = null;
 let t;
 before(async () => {
   for (const k of ENV) saved[k] = process.env[k];
@@ -48,7 +50,10 @@ before(async () => {
   }
   PROVIDERS.claude.run = (opts, emit) => {
     runs.push({ resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])] });
-    return keep.call(PROVIDERS.claude, opts, emit);
+    const h = keep.call(PROVIDERS.claude, opts, emit);
+    const to = moveTo?.(opts);
+    if (to) h.done = h.done.then((r) => (r && !r.error ? { ...r, providerSessionId: to } : r));
+    return h;
   };
   t = await startTestApp({ skillsByPath: true });
   await t.api('GET', '/api/skills?rescan=1');
@@ -190,6 +195,24 @@ test('3d. 목록 파일은 링크를 따라 쓰지 않는다: index.md 가 폴�
   for (const r of [x[0], y[0]]) assert.ok(r.system.includes(index) && !r.system.includes(line('weather')), '둘 다 목록 파일 줄');
   assert.equal(fs.readFileSync(index, 'utf8'), want);
   assert.deepEqual(fs.readdirSync(path.dirname(index)), ['index.md'], '임시 파일이 남지 않는다');
+});
+
+test('3e. 이어 갔는데 다른 대화 번호로 끝나면, 새 대화는 그 호출에서 실제로 받은 앞머리 줄·스킬 후보만 받은 것으로 적어 다음 호출이 나머지를 다시 받는다(결정 0054)', async () => {
+  const RULES_LINE = '작업 폴더에 CLAUDE.md·AGENTS.md 같은 프로젝트 규칙 파일이 있으면 먼저 읽어.';
+  const all = Object.keys(SKILLS).filter((n) => n !== 'agent-reach');
+  const a = await make({ skills: ids(...all), skillPins: ids('weather') });
+  let moved = null;
+  // 두 번째 호출(이어 가며 받을 앞머리·후보가 없는 호출)만 새 번호로 끝난 것처럼
+  moveTo = (opts) => (!moved && opts.resumeId && String(opts.prompt).includes('두번째') ? (moved = `claude-sess-moved-${Date.now()}`) : null);
+  try {
+    const [c1, c2, c3] = await talk(a, ['회의록 정리해 줘', '회의록 정리해 줘 두번째', '회의록 정리해 줘 세번째']);
+    assert.ok(!c1.resumeId && c1.prompt.includes(RULES_LINE) && pickPart(c1.prompt).includes(line('meeting-notes')), '첫 호출은 전부');
+    assert.ok(moved && c2.resumeId && !c2.prompt.includes(RULES_LINE) && !c2.prompt.includes(PICKHEAD), '두 번째는 받은 것을 빼고 보냈다');
+    assert.equal(c3.resumeId, moved, '세 번째는 바뀐 번호를 이어 간다');
+    assert.ok(c3.prompt.includes(RULES_LINE), `바뀐 대화는 규칙 파일 줄을 못 받았으니 다시: ${c3.prompt.slice(0, 300)}`);
+    const p3 = pickPart(c3.prompt);
+    assert.ok(p3.includes(line('meeting-notes')) && p3.includes(line('weather')), `바뀐 대화는 후보·핀을 못 받았으니 다시: ${p3}`);
+  } finally { moveTo = null; }
 });
 
 test('3b. 조사 역할이면 조사 기본 스킬은 점수와 상관없이 늘 후보', async () => {

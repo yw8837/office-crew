@@ -6227,6 +6227,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           // 한 번 실행이 같은 차례 안에서 이어 가는 대화(긴 세션 회의 차례의 추가 지시)에는 붙이지 않는다(그 대화가 이번 차례 앞머리를 받았다)
           let lead = '';
           let got = null; // 이 호출을 끝까지 받으면 그 대화에 적어 둘 것
+          let sentNow = null; // 이어 가는 호출이 이번에 실제로 보낸 앞머리 줄·스킬 후보(다른 대화 번호로 끝나면 이것만 받은 것으로 적는다, 결정 0054)
           const bkey = BROWSER_HEAD_KEYS.find((k) => sys.headParts[k]) || null; // 이번 호출의 브라우저 방식 줄(결정 0034)
           if (!rid) {
             lead = sys.head;
@@ -6241,6 +6242,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
             // 스킬 후보(결정 0054): 그 대화가 아직 못 받은 후보만(HEAD_AGAIN 번째엔 이번 후보 전부)
             const newSkills = sys.skillPick ? sys.skillPick.ids.filter((id) => again || !had?.skills?.includes(id)) : [];
             lead = [...want.map((k) => sys.headParts[k]), newSkills.length ? sys.skillPick.text(newSkills) : '', notes.text].filter(Boolean).join('\n');
+            sentNow = { head: want, skills: newSkills };
             // 받은 기록의 브라우저 줄은 지금 방식 것만 남긴다(다른 방식으로 바뀌었다 돌아오면 그 줄을 다시 받게). 웹 줄도 이번 호출에 없으면 지운다(다시 켜지면 다시 받게)
             const kept = (had?.head || []).filter((k) => (!BROWSER_HEAD_KEYS.includes(k) || k === bkey) && (k !== 'web' || !!sys.headParts.web));
             got = { head: [...new Set([...kept, ...want])], calls: want.length ? 0 : (had?.calls ?? 0) + 1, items: notes.items,
@@ -6295,9 +6297,12 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
               }
               if (r && !r.error && !r.stopped) {
                 const id = r.providerSessionId || call.sid || rid;
-                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 블록 기록은 합치지 않고 이 호출의 블록만 적는다.
-                // 이번 프롬프트가 앞 대화가 받은 블록·규칙을 뺀 것(blk.bn > 0)이면 새 대화는 그것을 못 받았으니 빈 기록으로 둬서 다음 호출이 모두 받게 한다(결정 0054)
-                const gotNow = got && rid && id && id !== rid && !forkSession && got.blocks ? (({ blocks, bn, ...rest }) => ({ ...rest, ...(blk ? { blocks: blk.bn > 0 ? {} : blkAll(), bn: 0 } : {}) }))(got) : got;
+                // 이어 가자고 했는데 다른 대화 번호로 끝났으면(갈라 쓰기가 아닌데) 앞 대화가 받은 기록은 합치지 않고 새 대화가 이 호출에서 실제로 받은 것만 적는다(결정 0054):
+                // 앞머리 줄·스킬 후보는 이번에 보낸 것만(앞 대화가 받아서 뺀 것은 다음 호출이 다시 받는다), 블록·규칙은 이 호출의 것만이고
+                // 이번 프롬프트가 앞 대화가 받은 블록·규칙을 뺀 것(blk.bn > 0)이면 빈 기록. 재전송 주기도 처음부터 센다
+                const moved = got && rid && id && id !== rid && !forkSession;
+                const gotNow = moved ? (({ blocks, bn, head, skills, calls, ...rest }) => ({ ...rest, head: sentNow ? sentNow.head : head, calls: 0,
+                  ...(skills ? { skills: sentNow ? sentNow.skills : skills } : {}), ...(blk ? { blocks: blk.bn > 0 ? {} : blkAll(), bn: 0 } : {}) }))(got) : got;
                 if (conv) { conv.noteHash = sys.notesHash; if (gotNow && id) conv.sent = { id, ...gotNow }; } else {
                   (s.noteHashes ||= {})[agentId] = sys.notesHash;
                   if (gotNow && id) (s.convSent ||= {})[agentId] = { id, ...gotNow };

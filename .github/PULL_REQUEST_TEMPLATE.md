@@ -13,7 +13,7 @@
 
 ## How was it tested?
 
-<!-- Commands you ran and what you checked by hand (e.g. "Demo team, approve → request changes → approve"). -->
+<!-- Commands you ran and what you checked by hand, without using AI usage (e.g. "npm test, node --test test/ui-static.test.js; opened the changed screen with a separate data folder (npm start -- --home <temp dir>) and checked it in light and dark mode"). Tests use fake CLIs only. -->
 
 ## Screenshots
 

@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new push to a pull request cancels that pull request's older run (fewer queued macOS jobs). Other runs get a group per commit
+# (github.sha): with the default queue, a group runs one run and keeps at most one waiting, cancelling an older waiting one, so a shared main group would
+# drop merge commits' runs. Two runs of the same commit still share a group
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
@@ -18,3 +24,22 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+  # Quick checks that npm test doesn't cover. No AI CLI runs: the smoke check starts the server with fake CLIs only (OFFICE_CREW_FAKE_ONLY)
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check every server, UI (vendored Preact and htm included), bin and script file
+        run: |
+          fail=0
+          while IFS= read -r -d '' f; do
+            node --check "$f" || { echo "::error file=$f::node --check failed for $f"; fail=1; }
+          done < <(find server public bin scripts \( -name '*.js' -o -name '*.mjs' \) -print0)
+          exit $fail
+      - name: Files that go into the npm package
+        run: node scripts/ci-pack-check.js
+      - name: First screen in headless Chrome has no console errors
+        run: node scripts/ci-smoke.js

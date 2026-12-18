@@ -167,15 +167,36 @@ function findChrome() {
   return c.find((f) => fs.existsSync(f)) || null;
 }
 
-async function openChrome(exe, profile) {
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+// extra: 더 붙일 브라우저 인자(scripts/ci-smoke.js 가 리눅스 CI 에서 쓴다)
+async function openChrome(exe, profile, extra = []) {
+  const proc = spawn(exe, [...extra, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-sync', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--window-size=1480,920', 'about:blank'], { stdio: 'ignore' });
+  // 실행 파일이 없거나 띄우지 못하면 spawn 이 'error' 를 낸다: 받아 두고 기다림을 바로 실패로 끝낸다(받지 않으면 프로세스가 통째로 죽는다)
+  let spawnErr = null;
+  proc.once('error', (e) => { spawnErr = e; });
+  // 띄운 프로세스가 바로 끝나 버려도(브라우저가 아닌 실행 파일 등) 시간 초과까지 기다리지 않는다
+  const gone = () => proc.exitCode !== null || proc.signalCode !== null;
+  const failed = () => (spawnErr ? { failed: spawnErr } : gone() ? { failed: new Error(`곧바로 끝남(코드 ${proc.exitCode ?? proc.signalCode})`) } : null);
   const portFile = path.join(profile, 'DevToolsActivePort');
-  const lines = await waitFor(() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } }, { timeout: 30000, what: '브라우저 시작' });
+  let lines;
+  let list;
+  let cdp;
+  try {
+    lines = await waitFor(() => failed() || (() => { try { const l = fs.readFileSync(portFile, 'utf8').split('\n'); return l[1] ? l : null; } catch { return null; } })(), { timeout: 30000, what: '브라우저 시작' });
+    if (lines.failed) throw new Error(`브라우저를 띄우지 못했어(${exe}): ${lines.failed.message}`);
+    const port = Number(lines[0]);
+    list = await waitFor(async () => failed() || (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
+    if (list.failed) throw new Error(`브라우저가 중간에 실패했어: ${list.failed.message}`);
+    cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
+  } catch (e) {
+    // 시작을 기다리다 시간이 넘거나 띄우지 못하면 브라우저를 끄고 임시 프로필을 지운 뒤 알린다(남은 프로세스·폴더가 없게)
+    if (!gone() && !spawnErr) proc.kill();
+    if (!gone() && !spawnErr) await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 5000).unref())]);
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 남으면 부른 쪽이 다시 지운다 */ }
+    throw e;
+  }
   const port = Number(lines[0]);
-  const list = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), { what: '브라우저 탭' });
-  const cdp = new Cdp(await Ws.open(list.webSocketDebuggerUrl));
   const browserWs = `ws://127.0.0.1:${port}${lines[1].trim()}`;
   return {
     cdp,

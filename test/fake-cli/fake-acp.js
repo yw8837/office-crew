@@ -108,7 +108,7 @@ async function prompt(id, p) {
   }
   if (answers.length) log({ method: 'answers', list: answers });
   if (text.includes('ACPSLOW')) {
-    log({ method: 'slow' });
+    log({ method: 'slow', pid: process.pid }); // pid: 앱을 끈 뒤 이 프로세스가 남았는지 보는 시험용
     for (let i = 0; i < 40 && !cancelled; i++) await sleep(100);
     if (cancelled && process.env.FAKE_ACP_LATE === 'stop') {
       // 취소를 받은 뒤에도 더 묻는다: 앱은 권한 요청을 cancelled 로 답하고 파일은 읽고 쓰지 않아야 한다

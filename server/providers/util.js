@@ -1,7 +1,7 @@
 // CLI 실행 공통 도구: 셸 없이 실제 실행 파일을 찾아 띄우고, 줄 단위로 읽고, 프로세스 트리를 끈다
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tr } from '../i18n.js';
 import { trackChild } from './procs.js';
 
@@ -156,13 +156,50 @@ export function parseJsonLine(line) {
   try { return JSON.parse(line); } catch { return null; }
 }
 
+// 아직 끝나지 않은 윈도 taskkill(각각 KILL_CAP_MS 상한이 있는 Promise). 앱을 끌 때 killsSettled 로 다 기다린다:
+// 기다리지 않고 프로세스를 끝내면 Node 가 taskkill 과 직계 자식을 같이 끝내 손자 프로세스가 남는다
+const pendingKills = new Set();
+export const KILL_CAP_MS = 15000;
+// 실행을 끝난 것으로 치기 전에 끄기를 기다리는 짧은 상한(시간 초과·강제 종료 뒤 다시 시도가 옛 CLI 가 살아 있는 채로 새 CLI 를 띄우지 않게)
+export const KILL_WAIT_MS = 5000;
+// cap ms 안에 p 가 끝나길 기다린다(끝나지 않아도 cap 뒤에 풀린다)
+export const settleWithin = (p, cap) => new Promise((resolve) => {
+  const t = setTimeout(resolve, cap); // unref 하지 않는다: 앱을 끄며 기다리는 동안 Node 가 먼저 끝나지 않게
+  Promise.resolve(p).then(() => { clearTimeout(t); resolve(); }, () => { clearTimeout(t); resolve(); });
+});
+
+// 프로세스 트리를 끈다. 돌려주는 Promise 는 끄기 명령이 끝나면(윈도: taskkill 이 끝나거나 못 떴거나 KILL_CAP_MS 가 지나면) 풀린다.
+// 평소의 중지는 이것을 기다리지 않는다(부하가 크면 taskkill 이 프로세스마다 약 1초씩 걸려, 기다리면 그동안 요청이 막혔다)
 export function killTree(child) {
-  if (!child?.pid) return;
+  if (!child?.pid) return Promise.resolve();
   try {
     // 부모 CLI 가 이미 끝났어도 남은 하위 프로세스가 있을 수 있어 트리 전체를 끈다
-    if (isWin) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-    else { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); } }
+    if (isWin) {
+      const alive = () => child.exitCode === null && child.signalCode === null;
+      const taskkill = () => new Promise((resolve) => {
+        const k = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        k.on('exit', (code) => resolve(code));
+        k.on('error', () => resolve(-1)); // 못 띄움
+      });
+      // taskkill 이 실패했거나 못 떴는데 직계 자식이 아직 살아 있으면 taskkill 을 한 번 더 돌리고, 그래도 살아 있으면 직계 자식만이라도 끈다
+      // (부하가 크면 드물게 taskkill 이 아무 출력 없이 코드 1로 끝나고 프로세스는 그대로 남았다: 20개 병렬 시험의 끄기 240번 중 3번.
+      //  child.kill 은 직계 프로세스만 끈다. 그 아래 손자는 남을 수 있다)
+      const p = settleWithin((async () => {
+        if ((await taskkill()) === 0 || !alive()) return;
+        if ((await taskkill()) === 0 || !alive()) return;
+        try { child.kill(); } catch { /* 이미 종료 */ }
+      })(), KILL_CAP_MS);
+      pendingKills.add(p);
+      p.then(() => pendingKills.delete(p));
+      return p;
+    }
+    try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
   } catch { /* 이미 종료 */ }
+  return Promise.resolve();
+}
+// 지금 돌고 있는 끄기(taskkill)가 다 끝날 때까지 기다린다(각각 KILL_CAP_MS 상한). 앱을 끌 때 부른다
+export function killsSettled() {
+  return Promise.allSettled([...pendingKills]);
 }
 
 export function stripAnsi(s) {
@@ -177,9 +214,13 @@ export function runQuick(name, args, timeoutMs = 15000, { env, unset, cwd } = {}
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    const t = setTimeout(() => { killTree(child); resolve({ ok: false, out, err: err || tr('시간 초과'), code: -2 }); }, timeoutMs);
-    child.on('error', (e) => { clearTimeout(t); resolve({ ok: false, out, err: e.message, code: -1 }); });
-    child.on('close', (code) => { clearTimeout(t); resolve({ ok: code === 0, out: stripAnsi(out), err: stripAnsi(err), code }); });
+    // 시간 초과: 끄기가 끝나길(짧은 상한) 기다린 뒤에 돌려준다(윈도: taskkill 이 끝난 뒤라 부른 쪽이 곧바로 다시 띄워도 옛 프로세스와 겹치지 않는다.
+    //  POSIX 는 SIGTERM 을 보내기만 하고 곧바로 돌려주므로 겹칠 수 있다)
+    // (그사이 끄기로 생기는 close 는 시간 초과 결과를 덮지 않는다)
+    let timedOut = false;
+    const t = setTimeout(() => { timedOut = true; settleWithin(killTree(child), KILL_WAIT_MS).then(() => resolve({ ok: false, out, err: err || tr('시간 초과'), code: -2 })); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(t); if (!timedOut) resolve({ ok: false, out, err: e.message, code: -1 }); });
+    child.on('close', (code) => { clearTimeout(t); if (!timedOut) resolve({ ok: code === 0, out: stripAnsi(out), err: stripAnsi(err), code }); });
   });
 }
 

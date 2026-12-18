@@ -283,7 +283,7 @@ export default {
     return {
       done: h.done,
       steer: (t) => feeder.send(t),
-      stop: () => { stopped = true; feeder.close(); killTree(child); },
+      stop: () => { stopped = true; feeder.close(); return killTree(child); }, // 끄기가 끝나면 풀리는 Promise(앱을 끌 때·강제 종료 때 기다린다)
     };
   },
 };

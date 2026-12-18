@@ -8,7 +8,7 @@ import { PROVIDERS } from './providers/index.js';
 import { guardCheck } from './usage-guard.js'; // 요금 가드(결정 0050)
 import { detectHire, draftHire } from './hire.js';
 import { detectTeamDoc, teamPlan, writeTeamDraft, safeWriter } from './teamdoc.js';
-import { toolCategory, resolveCommand, guessTier } from './providers/util.js';
+import { toolCategory, resolveCommand, guessTier, settleWithin, KILL_WAIT_MS } from './providers/util.js';
 import { resolveRoute, roleKind, aiKey, baseProvider, PROFILES, LEVEL_MODES, levelStep, stepAt } from './routing.js';
 import { levelOf, blameCards, levelTarget, tallyOnce, BIG_LINES, BIG_BYTES } from './mission.js'; // 일 카드 난이도·판정 뒤 올리기의 카드 귀속·통계(결정 0052)
 import { fileSize, realRoot, guardOf as fileGuard } from './files.js'; // 쉬운 카드가 맡은 파일의 크기(결정 0052)
@@ -215,6 +215,7 @@ export class Orchestrator {
   // detect: 영입해 달라는 말이면 제안 카드를 낸다. 사람이 채팅에서 보낸 말에만 켠다(예약 작업·칸반 카드는 언제나 그대로 실행)
   // titled: 세션 제목을 이 말에서 만들었다(칸반 카드). 이 말이 내 PC 모델만 받은 말이면 제목도 같이 가린다
   send(sessionId, { text = '', attachments = [], mention = null, mode = 'queue', detect = false, titled = false, handoff = false, auto = false, restart = false }) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     text = String(text);
@@ -525,7 +526,11 @@ export class Orchestrator {
 
   // 목표 카드 확인(본 것과 저장된 것이 같아야 확정한다). 확정하면 팀 단계표로 실행 하나를 시작한다.
   // body: { missionId, expected: 화면이 보여 주던 카드 전체, edited?: 사용자가 고친 값, auto?: { on, goals, calls }(스스로 이어 가기 스위치와 두 상한, 결정 0045) }
-  confirmMission(sessionId, body = {}) { return this.#confirm(sessionId, body, null); }
+  confirmMission(sessionId, body = {}) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
+    return this.#confirm(sessionId, body, null);
+  }
+  #closingError() { return Object.assign(new Error(tr('앱을 끄는 중이라 새 요청을 받지 않아.')), { status: 503 }); }
 
   // 확인의 몸통. auto: 스스로 이어 가기가 사용자 확인 없이 시작할 때만 코드가 넣는다({ n, max }. HTTP 요청 몸으로는 못 넣는다).
   // 그때는 사용자가 고른 줄(by: 'user')을 남기지 않고 코드 줄로 적는다(완주 보고의 "사용자가 고른 것"에 들어가지 않게)
@@ -958,6 +963,7 @@ export class Orchestrator {
   // 끊긴 단계에서 이미 끝낸 사람의 답은 그대로 쓰고, CLI 를 띄운 채 끊긴 사람만 새 대화로 다시 돈다(회의 단계는 1바퀴부터 다시 하고, 회의 차례는 늘 새 대화라 참석자의 저장된 대화는 그대로 둔다).
   // 대기(승인·오류·판정 뒤 묻기·호출 상한)에서 끊겼으면 CLI 호출 없이 같은 질문을 다시 띄운다. 호출 수·되돌림 수·추가 지시는 저장된 값에서 이어 간다
   resumeMission(sessionId, body = {}) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
     const fail = (status, msg) => Object.assign(new Error(msg), { status });
     const s = this.store.getSession(sessionId);
     if (!s) throw fail(404, tr('세션을 찾을 수 없어.'));
@@ -1408,6 +1414,7 @@ export class Orchestrator {
   // 세션에는 방 글이 든 프롬프트 대신 짧은 요청 줄(label)만 남긴다. → Promise<{ text, error, stopped, provider }>
   // kind 'study': 역할 노트의 공부하기(결정 0044, server/learn.js). 같은 한 번 실행 틀로 돌고, #runAgentBody 가 조사 차례처럼 읽기 전용·웹 허용으로 돌린다
   roomRun(sessionId, { agentId, prompt, label, kind = 'room' }) {
+    if (this.closing) throw this.#closingError(); // 앱을 끄는 중: 새 실행을 받지 않는다(API 의 503 검사는 본문을 읽기 전이라 그 사이에 끄기가 시작될 수 있다)
     const s = this.store.getSession(sessionId);
     if (!s) throw Object.assign(new Error(tr('세션을 찾을 수 없어.')), { status: 404 });
     const study = kind === 'study';
@@ -1420,10 +1427,10 @@ export class Orchestrator {
       this.bus.emit('message', { sessionId: s.id, message: userMsg });
       this.bus.emit('session', this.store.sessionMeta(s));
       this.#start(s, userMsg);
-      // 계획을 못 세웠으면(에이전트가 지워짐) 실행이 없다: 그 이유는 세션에 한 줄로 남았다
+      // 계획을 못 세웠으면(에이전트가 지워짐) 실행이 없다: 그 이유는 세션에 한 줄로 남았다. 앱을 끄는 중이라 시작하지 않았으면 그 이유로
       if (this.roomJobs.has(userMsg.id) && !this.ctx.has(s.id)) {
         this.roomJobs.delete(userMsg.id);
-        resolve({ error: tr('에이전트가 삭제됐어.') });
+        resolve({ error: this.closing ? tr('앱을 끄는 중이라 새 요청을 받지 않아.') : tr('에이전트가 삭제됐어.') });
       }
     });
   }
@@ -1535,6 +1542,7 @@ export class Orchestrator {
 
   // work: 확인한 목표의 일 실행({ plan, returnStage: 되돌릴 단계 번호, card: 확정한 목표·기준·범위 밖 }). 목표 차례는 userMsg.mission 으로 알아본다(결정 0014)
   #start(s, userMsg, work = null) {
+    if (this.closing) return; // 앱을 끄는 중: 새 CLI 를 띄우지 않는다(끄기를 기다리는 사이 뜬 CLI 는 끄지 못하고 남는다)
     let plan;
     let goal = false;
     try {
@@ -7412,19 +7420,21 @@ ${lead.reply}`;
           ctx.looped = true;
           onLoop?.();
           clearInterval(timer);
-          h.stop();
-          setTimeout(() => force({ text: '' }), FORCE_END_MS).unref?.();
+          const killed = h.stop();
+          // 강제로 끝난 것으로 치기 전에 끄기(taskkill)가 끝나길 짧은 상한으로 기다린다: "다시 시도"가 옛 CLI 가 살아 있는 채로 새 CLI 를 띄우지 않게
+          setTimeout(() => settleWithin(killed, KILL_WAIT_MS).then(() => force({ text: '' })), FORCE_END_MS).unref?.();
         };
         if (timed) timer = setInterval(() => {
           if (looped) return;
           if (Date.now() - last <= limit()) return;
           stalled = true;
+          dead = true; // 끈 뒤에 오는 출력은 받지 않는다(헛돎 감지와 같게)
           ctx.stalled = true;
           idle = Math.max(1, Math.round((Date.now() - last) / 60000));
           clearInterval(timer);
-          h.stop();
-          // 손자 프로세스가 출력을 잡고 있거나 종료 신호를 무시하면 끝나지 않으니 잠시 뒤 강제로 끝낸다
-          setTimeout(() => force({ text: '' }), FORCE_END_MS).unref?.();
+          const killed = h.stop();
+          // 손자 프로세스가 출력을 잡고 있거나 종료 신호를 무시하면 끝나지 않으니 잠시 뒤 강제로 끝낸다(끄기가 끝나길 짧은 상한으로 기다린 뒤)
+          setTimeout(() => settleWithin(killed, KILL_WAIT_MS).then(() => force({ text: '' })), FORCE_END_MS).unref?.();
         }, Math.min(30000, Math.max(20, minutes * 15000)));
         timer?.unref?.();
         const done = Promise.race([h.done, forced]).then((r) => (stalled ? { ...r, stopped: false, halted: true, error: tr('{n}분 동안 아무 출력이 없어서 멈춘 걸로 보고 껐어. 다시 시도하거나 건너뛰어줘.', { n: idle }) }
@@ -8185,12 +8195,15 @@ ${tr('원래 오류: {msg}', { msg: error })}`;
 
   // 앱을 끌 때. 끄는 중 표시(closing)를 두어, 이때 끝나는 목표 실행은 목표 상태를 바꾸지 않는다(#missionEnd):
   // 도는 목표는 도는 상태로 남아 다시 켤 때 끊김(cut)이 되고 이어서 할 수 있다. 저장 순서와 상관없다(결정 0016)
+  // 돌려주는 Promise 는 끈 CLI 마다 끄기가 끝나면 풀린다(claude·codex·gemini·hermes: 윈도 taskkill 이 끝나면. ACP: 그 프로세스가 끝나면, 2.5초 안에 안 끝나면 끈 뒤).
+  // 앱은 이것과 killsSettled 를 기다린 뒤에 프로세스를 끝낸다(먼저 끝내면 손자 프로세스가 남는다). POSIX 는 SIGTERM 을 보내기만 한다
   stopAll() {
     this.closing = true;
+    const stops = [];
     this.browserLive.closeAll(); // 실시간 화면의 연결과 보는 쪽 응답을 닫는다(결정 0040)
     for (const ctx of this.ctx.values()) {
       ctx.stopped = true;
-      for (const { handle } of ctx.handles.values()) { try { handle.stop(); } catch { /* 무시 */ } }
+      for (const { handle } of ctx.handles.values()) { try { stops.push(handle.stop()); } catch { /* 무시 */ } }
       for (const w of [...ctx.asks.values()]) w.done({ stop: true });
       this.#wake(ctx);
       this.#outsideWake(ctx); // 방의 바깥 과제는 취소하지 않는다(이어서 할 때 같은 과제에 다시 붙는다, 결정 0038)
@@ -8200,5 +8213,6 @@ ${tr('원래 오류: {msg}', { msg: error })}`;
       if (ctx.missionTurn === 'work') this.#rememberNotes(ctx.s, ctx.mission); // 목표 실행 중에 온 추가 지시도
       this.store.saveSession(ctx.s, 0);
     }
+    return Promise.allSettled(stops);
   }
 }

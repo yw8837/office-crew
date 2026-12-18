@@ -741,6 +741,7 @@ export default {
   '{name} 명령을 찾을 수 없어. 설치했는지 확인해줘.': '找不到 {name} 命令。请确认是否已安装。',
   '가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이라 진짜 {name} 명령을 띄우지 않았어.': "此次运行只允许假 CLI（OFFICE_CREW_FAKE_ONLY），因此没有启动真正的 {name} 命令。",
   '시간 초과': '超时',
+  '앱을 끄는 중이라 새 요청을 받지 않아.': '应用正在关闭，不再接收新的请求。',
   'Claude Code CLI · 구독 로그인': 'Claude Code CLI · 订阅登录',
   '열린 터미널에서 /login 을 입력해 로그인해줘.': '请在打开的终端中输入 /login 登录。',
   'Claude Code CLI 미설치 (npm i -g @anthropic-ai/claude-code)': '未安装 Claude Code CLI（npm i -g @anthropic-ai/claude-code）',

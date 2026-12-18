@@ -24,7 +24,7 @@ import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, I
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS, setAgyRunHook } from './providers/acp.js';
 import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
-import { resolveCommand, fakeOnlyError } from './providers/util.js';
+import { resolveCommand, fakeOnlyError, killsSettled } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
@@ -1370,6 +1370,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   });
   route('GET', '/api/live', () => Object.fromEntries([...orch.ctx.keys()].map((id) => [id, { run: orch.ctx.get(id).run, states: orch.liveStates(id) }])));
 
+  // 앱을 끄는 중(close 를 시작함): 새 API 요청은 503 으로 거절한다. CLI 끄기를 기다리는 사이 새 실행이 시작되면 그 CLI 는 끄지 못하고 남는다
+  let closing = false;
   const allowedHosts = () => new Set([`127.0.0.1:${actualPort}`, `localhost:${actualPort}`, `[::1]:${actualPort}`]);
 
   const server = http.createServer(async (req, res) => {
@@ -1379,6 +1381,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (!allowedHosts().has(String(req.headers.host || ''))) throw new HttpError(403, tr('Host 거부'));
       const origin = req.headers.origin;
       if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) throw new HttpError(403, tr('Origin 거부'));
+      if (closing && url.pathname.startsWith('/api/')) throw new HttpError(503, tr('앱을 끄는 중이라 새 요청을 받지 않아.'));
 
       // 방 전용 길(결정 0035): 앱 토큰 대신 참가 코드(X-Room-Code 머리글. 주소에는 받지 않는다)만 받고 방 도구 일곱만 한다. Host·Origin 검사는 위에서 그대로 했다.
       // 앱 토큰으로는 이 길을 못 쓰고, 참가 코드로는 아래 기존 API 를 못 쓴다(토큰 검사에서 거절된다)
@@ -1472,8 +1475,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     pipeFile(file, res);
   }
 
+  // 끌 때 세션·기억 저장이 다 끝나면 풀린다. 실행기가 두 번째 Ctrl+C 로 바로 끝낼 때 이것만은 짧게 기다린다
+  let markSaved;
+  const saved = new Promise((r) => { markSaved = r; });
   return {
     server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
+    saved: () => saved,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -1482,7 +1489,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
           orch.appPort = actualPort; // 내장 브라우저가 앱 자신의 주소(토큰이 든 화면)를 열지 못하게 막을 때 쓴다(결정 0034)
           orch.recover(); // 포트를 잡은 뒤에 한다: 이미 켜진 오피스 크루가 있으면 여기까지 오지 않아, 그쪽이 돌리는 세션 파일을 건드리지 않는다
           if (detect) {
-            // 안티그래비티 할당량 확인(최대 20초)은 기다리지 않는다: 끝나면 ACP 만 다시 알린다(providers.onChange)
+            // 안티그래비티 할당량 확인(시간 초과 20초. 윈도는 시간 초과 뒤 끄기를 최대 5초 더 기다린다)은 기다리지 않는다: 끝나면 ACP 만 다시 알린다(providers.onChange)
             providers.refresh(undefined, { background: true }).then((list) => bus.emit('providers', list)).catch(() => {});
             providers.startAutoRefresh((list) => bus.emit('providers', list));
           }
@@ -1495,16 +1502,23 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       });
     },
     async close() {
+      closing = true; // 새 요청부터 막는다(위 503)
       scheduler.stop();
       watch.stop();
-      orch.stopAll();
+      const stopping = orch.stopAll(); // 돌던 CLI 를 끈다(끄기가 끝나면 풀린다)
       providers.stop();
       limitWatch.stop();
       setAgyRunHook(null, agyHook);
       usage.close();
       store.close();
-      await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다
-      await memory.close();
+      try {
+        await orch.settled(); // 끄면서 넣은 사용자 말이 다 쓰인 뒤에 닫는다
+        await memory.close();
+      } finally { markSaved(); }
+      // 끈 CLI 의 끄기(윈도 taskkill)가 끝날 때까지 기다린다. 끄기는 동시에 돌고 각각 상한 15초라 최대 약 15초(ACP 는 취소 뒤 2.5초 기다렸다 끄므로 약 17.5초).
+      // 먼저 프로세스가 끝나면 taskkill 과 직계 자식이 같이 끝나 손자 CLI 가 남는다
+      await stopping;
+      await killsSettled();
       bus.close();
       await new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },

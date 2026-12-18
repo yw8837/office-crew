@@ -82,7 +82,7 @@ try {
   if (!flag('no-tray')) {
     tray = startTray({
       labels: { tip: tr('오피스 크루'), open: tr('열기'), quit: tr('오피스 크루 끄기') },
-      onOpen: () => { if (!closing) openWindow(url); },
+      onOpen: () => { if (!closingAt) openWindow(url); },
       onQuit: () => shutdown(),
       onError: (e) => console.error('[트레이]', e?.message || e),
     });
@@ -97,11 +97,18 @@ try {
   process.exit(1);
 }
 
-let closing = false;
+let closingAt = 0; // 첫 종료 신호를 받은 시각
 const shutdown = async () => {
-  if (closing) return;
-  closing = true;
-  console.log('\n종료 중…');
+  if (closingAt) {
+    // npm start 아래(리눅스·맥)에서는 npm 이 같은 Ctrl+C 를 자식에게 한 번 더 보낸다: 첫 신호 뒤 1초 안의 신호는 같은 것으로 보고 무시한다
+    if (Date.now() - closingAt < 1000) return;
+    // 두 번째 Ctrl+C 등: CLI 끄기는 기다리지 않고 끝낸다(끄던 CLI 가 남을 수 있다). 세션·기억 저장만은 짧게(최대 2초) 기다린다
+    console.log('\n바로 끝낼게. 끄던 CLI 가 남아 있을 수 있어.');
+    await Promise.race([app.saved(), new Promise((r) => setTimeout(r, 2000))]);
+    process.exit(130); // 일부러 끈 것(Ctrl+C 로 끝난 프로그램의 관례 코드). 실행 .cmd 는 이 코드면 멈춰 기다리지 않는다
+  }
+  closingAt = Date.now();
+  console.log('\n종료 중… 돌던 CLI 를 끄는 중이야(최대 약 15초, ACP 에이전트는 약 17.5초). 바로 끝내려면 Ctrl+C 를 한 번 더 눌러.');
   // 트레이 아이콘부터 치운다: 실행기가 먼저 끝나면 PowerShell 이 같이 죽어 아이콘이 알림 영역에 남는다(최대 약 1.5초 기다림)
   await tray?.close().catch(() => {});
   await app.close().catch(() => {});

@@ -44,6 +44,13 @@ const mark = () => t.fakeLog().length;
 // 묶음이 끝날 때까지(보고 카드가 생기고 실행이 없다)
 const chainEnded = (h, sid, ms = 90000) => t.waitFor(() => h.S(sid).autoChain?.status === 'ended' && !h.app.orch.ctx.has(sid), ms, '묶음 끝');
 const H = () => ({ app: t.app, api: t.api, S });
+// 묶음 판정 단언의 실패 메시지: 묶음 끝 까닭과 지금 목표의 찾기 결과(autoFind), 찾기 메시지의 오류, 진행 기록 끝 몇 줄(왜 그렇게 끝났는지 보이게)
+const chainWhy = (s, label = '') => `${label ? `${label} ` : ''}${JSON.stringify({
+  stop: s?.autoChain?.stop, n: s?.autoChain?.n, goals: s?.autoChain?.goals?.map((g) => [g.from, g.end]), mission: s?.mission?.status,
+  autoFind: s?.mission?.autoFind && (({ status, text, why, error, calls }) => ({ status, text, why, error, calls }))(s.mission.autoFind),
+  findMsgs: (s?.messages || []).filter((x) => x.prep?.kind === 'find').slice(-3).map((x) => ({ status: x.status, error: x.error || null })),
+  log: (s?.mission?.log || []).slice(-8).map((x) => `${x.kind}: ${x.text}`),
+})}`;
 
 // 요청 → 목표 카드 → 확인(auto: 스위치 값, signal: 목표 문장에 넣을 가짜 CLI 신호어)
 async function goal(h, teamId, { signal = '', auto = null, edited = null, work = 'stages' } = {}) {
@@ -173,7 +180,7 @@ test('3. 못 채운 것 → 확인 없이 다음 목표 시작: 코드가 쓴 �
   const s = S(sid);
   const ch = s.autoChain;
   // 처음 목표: 통과(남은 일 둘) → 두 번째 목표가 확인 없이 시작해서 끝남 → 목표 수 상한(1)에서 멈춤
-  assert.deepEqual([ch.n, ch.goals.map((g) => [g.n, g.from, g.end]), ch.stop.why], [1, [[0, 'user', 'done'], [1, 'left', 'done']], 'goals']);
+  assert.deepEqual([ch.n, ch.goals.map((g) => [g.n, g.from, g.end]), ch.stop.why], [1, [[0, 'user', 'done'], [1, 'left', 'done']], 'goals'], chainWhy(S(sid)));
   const m2 = s.mission;
   assert.deepEqual([m2.chain, m2.status], [{ id: ch.id, n: 1, root: 'REVIEWEXTRA 목표' }, 'done']);
   assert.equal(m2.goal, '못 채운 것 채우기: REVIEWEXTRA 목표');
@@ -201,7 +208,7 @@ test('3. 못 채운 것 → 확인 없이 다음 목표 시작: 코드가 쓴 �
   assert.equal(finds(from).length, 0, '못 채운 것이 있으면 다음 목표 찾기를 부르지 않는다(마지막은 목표 수 상한이라 안 부름)');
   // 묶음 보고 카드: 목표 목록과 결과, 멈춘 까닭
   const rep = chainCard(s);
-  assert.deepEqual([rep.chainId, rep.goals.length, rep.stop.why, rep.stop.text, rep.n, rep.max], [ch.id, 2, 'goals', '이어 간 목표 수 상한(1개)에 닿았어.', 1, 1]);
+  assert.deepEqual([rep.chainId, rep.goals.length, rep.stop.why, rep.stop.text, rep.n, rep.max], [ch.id, 2, 'goals', '이어 간 목표 수 상한(1개)에 닿았어.', 1, 1], chainWhy(s));
   assert.equal(ch.used, m2.calls.used, '묶음 호출은 처음 목표 뒤에 쓴 것(두 번째 목표)');
   // 요청 말은 기억·넘기는 대화에 안 들어간다(같은 세션의 사용자 요청은 기억에 들어갔다: 기억이 켜져 있었다)
   assert.equal(s.messages.find((x) => x.id === root.requestMsgId).remembered, true, '사용자 요청은 기억에 넣었다');
@@ -220,7 +227,7 @@ test('4. 못 채운 것이 없으면 진행자 읽기 전용 한 번으로 새 �
   const s = S(sid);
   const ch = s.autoChain;
   const [root, m2] = ch.goals.map((g) => g.missionId);
-  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'done'], ['find', 'done']], 'goals']);
+  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'done'], ['find', 'done']], 'goals'], chainWhy(s));
   // 찾기 호출은 한 번(두 번째 목표 끝에서는 목표 수 상한이라 안 부른다), 진행자가 읽기 전용(권한 edit 인 사람도 plan)으로
   const fc = finds(from);
   assert.equal(fc.length, 1);
@@ -247,7 +254,7 @@ test('4. 못 채운 것이 없으면 진행자 읽기 전용 한 번으로 새 �
     const sx = await goal(H(), tm.id, { signal: sig, auto: { on: true, goals: 3, calls: 100 } });
     await chainEnded(H(), sx);
     const c2 = S(sx).autoChain;
-    assert.deepEqual([c2.n, c2.stop.why, goalCards(S(sx)).length], [0, why, 1], sig);
+    assert.deepEqual([c2.n, c2.stop.why, goalCards(S(sx)).length], [0, why, 1], chainWhy(S(sx), sig));
     if (sig === 'FINDNONE') assert.equal(chainCard(S(sx)).stop.agentWhy, '가짜: 처음 목표를 다 채웠어');
     assert.equal(c2.used, S(sx).mission.autoFind.calls, '찾기 호출도 묶음에 센다');
     assert.equal(c2.used, 1);
@@ -261,7 +268,7 @@ test('5. ⚠ 지시처럼 보이는 제안이면 스스로 고르지 않고 멈�
   const sid = await goal(H(), tm.id, { signal: 'WARNEXTRA', auto: { on: true, goals: 3, calls: 100 } });
   await chainEnded(H(), sid);
   const s = S(sid);
-  assert.deepEqual([s.mission.status, s.autoChain.stop.why, s.autoChain.n, goalCards(s).length], ['done', 'warn', 0, 1]);
+  assert.deepEqual([s.mission.status, s.autoChain.stop.why, s.autoChain.n, goalCards(s).length], ['done', 'warn', 0, 1], chainWhy(s));
   const nc = s.messages.findLast((x) => x.kind === 'next');
   assert.equal(nc.status, 'open', '제안 카드는 열린 채로 사용자에게');
   assert.ok(nc.items.some((x) => x.warn));
@@ -280,7 +287,7 @@ test('6. 묶음 전체 호출 상한에서 멈춤(넘지 않음), 이어 간 목
   } finally { off(); }
   const s = S(sid);
   const ch = s.autoChain;
-  assert.equal(ch.stop.why, 'calls');
+  assert.equal(ch.stop.why, 'calls', chainWhy(s));
   assert.ok(ch.n >= 1 && ch.n < 10, `이어 간 목표 ${ch.n}개`);
   assert.ok(ch.used <= ch.cap, `묶음 호출 ${ch.used} ≤ ${ch.cap}`);
   const lines = [...seen.values()].filter((x) => x.sessionId === sid);
@@ -301,7 +308,7 @@ test('7. 멈춤·중지로 끝나면 안 이어 감, 이어 가기 끄기(지금
   await t.waitFor(() => S(sid).messages.some((x) => x.role === 'agent' && x.status === 'streaming'), 20000, '일 단계');
   assert.equal((await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' })).status, 200);
   await chainEnded(H(), sid);
-  assert.deepEqual([S(sid).mission.status, S(sid).autoChain.stop.why, S(sid).autoChain.n, goalCards(S(sid)).length], ['stopped', 'end', 0, 1]);
+  assert.deepEqual([S(sid).mission.status, S(sid).autoChain.stop.why, S(sid).autoChain.n, goalCards(S(sid)).length], ['stopped', 'end', 0, 1], chainWhy(S(sid)));
   assert.equal(chainCard(S(sid)).stop.text, '목표가 통과·받아들임이 아닌 상태(멈춤·실패·중지)로 끝나서 이어 가지 않았어.');
   // 끄기: 도는 동안 누르면 off, 목표는 통과로 끝나고, 찾기 없이 멈춤
   const from = mark();
@@ -313,7 +320,7 @@ test('7. 멈춤·중지로 끝나면 안 이어 감, 이어 가기 끄기(지금
   assert.ok(S(s2).mission.log.some((x) => x.by === 'user' && x.text.startsWith('사용자가 스스로 이어 가기를 껐어.')));
   assert.equal((await t.api('POST', `/api/sessions/${s2}/mission/auto-off`, {})).status, 409, '이미 끔');
   await chainEnded(H(), s2);
-  assert.deepEqual([S(s2).mission.status, S(s2).autoChain.stop.why, goalCards(S(s2)).length], ['done', 'off', 1]);
+  assert.deepEqual([S(s2).mission.status, S(s2).autoChain.stop.why, goalCards(S(s2)).length], ['done', 'off', 1], chainWhy(S(s2)));
   assert.equal(finds(from).length, 0, '끈 뒤에는 다음 목표 찾기도 안 부른다');
   // 줄 선 사용자 말(@멘션)이 있으면 그 말이 먼저라 이어 가지 않는다
   const { r } = await team3('줄');
@@ -321,7 +328,7 @@ test('7. 멈춤·중지로 끝나면 안 이어 감, 이어 가기 끄기(지금
   const q = await t.api('POST', `/api/sessions/${s3}/messages`, { text: '잠깐 물어볼게', mention: r.id });
   assert.equal(q.json.queued, true, JSON.stringify(q.json));
   await chainEnded(H(), s3);
-  assert.deepEqual([S(s3).autoChain.stop.why, S(s3).autoChain.n, goalCards(S(s3)).length], ['user', 0, 1]);
+  assert.deepEqual([S(s3).autoChain.stop.why, S(s3).autoChain.n, goalCards(S(s3)).length], ['user', 0, 1], chainWhy(S(s3)));
   assert.ok(S(s3).messages.some((x) => x.role === 'agent' && String(x.agentId) === String(r.id) && x.status === 'done' && !x.prep && x.runId === S(s3).runs.at(-1).id), '줄 선 말은 그대로 돌았다');
 });
 
@@ -338,24 +345,38 @@ test('7b. 찾기 도중: 보통 말(늦은 추가 지시)은 묶음을 멈추고
   assert.equal(note.status, 200, JSON.stringify(note.json));
   assert.deepEqual([note.json.noted, note.json.late], [true, true], JSON.stringify(note.json));
   await chainEnded(H(), s1);
-  assert.deepEqual([S(s1).mission.status, S(s1).autoChain.stop.why, S(s1).autoChain.n, goalCards(S(s1)).length], ['done', 'user', 0, 1]);
+  assert.deepEqual([S(s1).mission.status, S(s1).autoChain.stop.why, S(s1).autoChain.n, goalCards(S(s1)).length], ['done', 'user', 0, 1], chainWhy(S(s1)));
   assert.equal(chainCard(S(s1)).stop.text, '사용자가 새 말을 보내서 이어 가지 않았어.');
   // 중지: 목표는 정리 앞에 정한 끝 상태(통과)로 끝나고, 까닭은 "정리·찾기 도중 중지"
   const s2 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
   await findingNow(H(), s2);
   assert.equal((await t.api('POST', `/api/sessions/${s2}/control`, { action: 'stop' })).status, 200);
   await chainEnded(H(), s2);
-  assert.deepEqual([S(s2).mission.status, S(s2).autoChain.stop.why, S(s2).autoChain.n], ['done', 'stopped', 0]);
+  assert.deepEqual([S(s2).mission.status, S(s2).autoChain.stop.why, S(s2).autoChain.n], ['done', 'stopped', 0], chainWhy(S(s2)));
   assert.equal(chainCard(S(s2)).stop.text, '목표 끝 정리나 다음 목표 찾기 도중에 중지해서 이어 가지 않았어.');
   // 끄기: 돌던 찾기를 건너뛰고(그 답은 쓰이지 않음) 목표는 통과로 끝, 까닭은 끄기
-  const s3 = await goal(H(), tm.id, { signal: 'FINDSLOW', auto: { on: true, goals: 3, calls: 100 } });
+  const from3 = mark();
+  const s3 = await goal(H(), tm.id, { signal: 'FINDHOLD', auto: { on: true, goals: 3, calls: 100 } });
   await findingNow(H(), s3);
-  const at = Date.now();
+  // 기다리지 않았다는 근거는 시계가 아니라 기록 순서: 늦은 찾기 프로세스(FINDHOLD)는 60초 머문 뒤에야 끝 줄(findDone)을 남긴다.
+  // 앱은 끄기 요청에서 그 프로세스 트리를 끄라고 하고(윈도 taskkill 은 기다리지 않는다) 그 프로세스가 끝나면 묶음을 끝낸다.
+  // 끄기 요청이 끝난 때도, 묶음이 끝난 때도 끝 줄이 없어야 한다(찾기가 저절로 끝나길 기다렸으면 생긴다). 부하로 taskkill 이 몇 초 걸려도 60초보다 짧다
+  const findDone = () => {
+    const lg = t.fakeLog().slice(from3);
+    const pids = lg.filter((l) => l.cli === 'claude' && l.text !== undefined && FIND_HEAD.test(promptBody(l.text))).map((l) => l.pid);
+    return { pids, done: lg.filter((l) => l.findDone && pids.includes(l.pid)).length };
+  };
   assert.equal((await t.api('POST', `/api/sessions/${s3}/mission/auto-off`, {})).status, 200);
+  const atOff = findDone();
+  assert.equal(atOff.done, 0, '끄기 전에 찾기가 이미 끝나 판정 불가');
   await chainEnded(H(), s3);
-  assert.ok(Date.now() - at < 2500, '3초 늦게 끝나는 찾기를 기다리지 않았다');
+  const atEnd = findDone();
+  assert.equal(atEnd.pids.length, 1, '늦은 찾기 프로세스 하나');
+  assert.equal(atEnd.done, atOff.done, '늦게 끝나는 찾기를 기다리지 않았다');
+  // 그 찾기 프로세스는 꺼져서 사라진다(남지 않는다)
+  await t.waitFor(() => { try { process.kill(atEnd.pids[0], 0); return false; } catch (e) { return e.code !== 'EPERM'; } }, 20000, '찾기 프로세스가 사라짐');
   const m3 = S(s3).mission;
-  assert.deepEqual([m3.status, S(s3).autoChain.stop.why, m3.autoFind.status], ['done', 'off', 'fail']);
+  assert.deepEqual([m3.status, S(s3).autoChain.stop.why, m3.autoFind.status], ['done', 'off', 'fail'], chainWhy(S(s3)));
   assert.ok(m3.log.some((x) => x.kind === 'auto' && x.text.startsWith('돌던 다음 목표 찾기를 건너뛰었어')));
   assert.notEqual(S(s3).messages.find((x) => x.prep?.kind === 'find').status, 'done');
 });
@@ -395,7 +416,7 @@ test('8. 앱을 껐다 켜도 묶음 상태(몇 번째·상한·쓴 호출)가 �
   assert.equal((await h2.api('POST', `/api/sessions/${sid}/mission/resume`, { missionId: mid })).status, 200);
   await chainEnded(h2, sid);
   const ch = h2.S(sid).autoChain;
-  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'done'], ['find', 'done']], 'goals']);
+  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'done'], ['find', 'done']], 'goals'], chainWhy(h2.S(sid)));
   assert.equal(h2.S(sid).mission.chain.n, 1);
   await h2.app.close();
 });
@@ -420,7 +441,7 @@ test('8b. 다음 목표 찾기 도중 앱이 꺼졌다 켜져도 그 찾기 호�
   await chainEnded(h2, sid);
   const s = h2.S(sid);
   const ch = s.autoChain;
-  assert.deepEqual([ch.n, ch.stop.why], [1, 'goals']);
+  assert.deepEqual([ch.n, ch.stop.why], [1, 'goals'], chainWhy(s));
   const findMsgs = s.messages.filter((x) => x.prep?.kind === 'find');
   assert.equal(findMsgs.length, 2, '끊긴 찾기와 다시 한 찾기');
   // 처음 목표가 묶음에 센 몫 = 찾기 직전부터 쓴 호출(끊긴 찾기 + 이어서 다시 한 정리·찾기). 다시 한 찾기 한 번만 세지 않는다
@@ -444,7 +465,7 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   const h2 = await reopen();
   assert.equal((await h2.api('POST', `/api/sessions/${sid}/mission/discard`, { missionId: h2.S(sid).mission.id })).status, 200);
   const ch = h2.S(sid).autoChain;
-  assert.deepEqual([ch.status, ch.stop.why, ch.goals[0].end], ['ended', 'discard', 'cancelled']);
+  assert.deepEqual([ch.status, ch.stop.why, ch.goals[0].end], ['ended', 'discard', 'cancelled'], chainWhy(h2.S(sid)));
   assert.ok(chainCard(h2.S(sid)));
   await h2.app.close();
   // 시작 실패: 앞 목표가 내 PC 모델의 답을 받은 목표인데(완주 보고와 같은 판단 reportLocal) 지금 팀은 클라우드 → 새 목표를 만들지 않고 멈춤.
@@ -456,7 +477,7 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   localAnswer(s2);
   await chainEnded(H(), s2);
   const c2 = S(s2).autoChain;
-  assert.equal(c2.stop.why, 'start');
+  assert.equal(c2.stop.why, 'start', chainWhy(S(s2)));
   assert.equal(S(s2).mission.status, 'done', '시작 전에 거절돼서 새 목표를 만들지 않았다');
   assert.equal(c2.stop.text, '다음 목표를 시작하지 못했어: 앞 목표가 내 PC 모델만 받은 목표인데 지금 팀에 클라우드 AI(또는 자동 라우팅)가 있어.');
   // 못 채운 것이 없으면 찾기 직전에 같은 판단으로 멈춘다(진행자가 클라우드라 찾기 입력을 보내지 않는다. 찾기 호출 없음)
@@ -464,7 +485,7 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   const s2b = await goal(H(), tm2.id, { auto: { on: true, goals: 2, calls: 100 } });
   localAnswer(s2b);
   await chainEnded(H(), s2b);
-  assert.deepEqual([S(s2b).autoChain.stop.why, S(s2b).mission.autoFind.status, S(s2b).autoChain.used], ['find-local', 'local', 0]);
+  assert.deepEqual([S(s2b).autoChain.stop.why, S(s2b).mission.autoFind.status, S(s2b).autoChain.used], ['find-local', 'local', 0], chainWhy(S(s2b)));
   assert.equal(finds(fromL).length, 0, '찾기 호출 없음');
   assert.ok(!S(s2b).messages.some((x) => x.prep?.kind === 'find'));
   // 확인이 거절(409: 지금 팀으로는 일 카드를 못 씀)되면 새 목표 카드는 확인 기다림으로 남고, 사용자가 직접 시작할 수 있다(보통 호출 상한)
@@ -475,7 +496,7 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   S(s3).autoChain.inherit.work = 'cards';
   await chainEnded(H(), s3);
   const c3 = S(s3).autoChain;
-  assert.equal(c3.stop.why, 'start');
+  assert.equal(c3.stop.why, 'start', chainWhy(S(s3)));
   // 확인 몸통의 409 문구(화면 카드용 "다시 보여 줄게")가 아니라 짧은 까닭
   assert.equal(c3.stop.text, '다음 목표를 시작하지 못했어: 목표 카드 확인이 거절됐어(팀이나 고른 값이 처음 목표 때와 달라). 목표 카드는 확인 기다림으로 남겨 뒀어.');
   const m3 = S(s3).mission;
@@ -494,7 +515,7 @@ test('9. 끊긴 묶음 목표를 버리면 묶음도 끝(보고 카드), 시작 
   t.app.store.get('teams', tm4.id).stages[2].instruction = '바뀐 검수 지시';
   await chainEnded(H(), s4);
   const c4 = S(s4).autoChain;
-  assert.deepEqual([c4.stop.why, c4.n, S(s4).mission.status], ['start', 0, 'draft']);
+  assert.deepEqual([c4.stop.why, c4.n, S(s4).mission.status], ['start', 0, 'draft'], chainWhy(S(s4)));
   assert.equal(c4.stop.text, '다음 목표를 시작하지 못했어: 팀의 검수 단계가 처음 목표 때와 달라졌어. 목표 카드는 확인 기다림으로 남겨 뒀어.');
 });
 
@@ -504,12 +525,12 @@ test('10. 진전 없음: 다음 목표의 합격 기준이 이 묶음에서 이�
   // 못 채운 것: 두 번째 목표도 같은 남은 일을 남긴다(가짜 검수) → 세 번째 초안의 기준이 두 번째와 같음
   const s1 = await goal(H(), tm.id, { signal: 'REVIEWEXTRA', auto: { on: true, goals: 3, calls: 100 } });
   await chainEnded(H(), s1);
-  assert.deepEqual([S(s1).autoChain.n, S(s1).autoChain.stop.why, goalCards(S(s1)).length], [1, 'same', 2]);
+  assert.deepEqual([S(s1).autoChain.n, S(s1).autoChain.stop.why, goalCards(S(s1)).length], [1, 'same', 2], chainWhy(S(s1)));
   assert.equal(chainCard(S(s1)).stop.text, '다음 목표의 합격 기준이 이 묶음에서 이미 한 목표와 같아서(진전 없음) 멈췄어.');
   // 진행자 후보: 늘 같은 기준을 낸다
   const s2 = await goal(H(), tm.id, { signal: 'FINDSAME', auto: { on: true, goals: 3, calls: 100 } });
   await chainEnded(H(), s2);
-  assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, S(s2).autoChain.goals.map((g) => g.from)], [1, 'same', ['user', 'find']]);
+  assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, S(s2).autoChain.goals.map((g) => g.from)], [1, 'same', ['user', 'find']], chainWhy(S(s2)));
 });
 
 test('11. 다음 목표 찾기는 앱이 읽기 전용으로 돌릴 수 없는 AI 로 돌지 않는다(찾기 실패로 멈춤)', async () => {
@@ -526,7 +547,7 @@ test('11. 다음 목표 찾기는 앱이 읽기 전용으로 돌릴 수 없는 A
     await chainEnded(H(), sid);
   } finally { lead.provider = was; }
   const s = S(sid);
-  assert.deepEqual([s.mission.status, s.autoChain.stop.why, s.autoChain.n], ['done', 'find-fail', 0]);
+  assert.deepEqual([s.mission.status, s.autoChain.stop.why, s.autoChain.n], ['done', 'find-fail', 0], chainWhy(s));
   const fm = s.messages.find((x) => x.prep?.kind === 'find');
   assert.deepEqual([fm.status, fm.error], ['error', 'Hermes는 앱이 읽기 전용으로 돌릴 수 없어서 다음 목표를 찾지 않았어(목표 결과를 도구를 가진 채 읽게 돼).']);
   assert.equal(finds(from).length, 0, '찾기 프로세스를 띄우지 않았다');
@@ -560,7 +581,7 @@ test('12. 받아들이기로 끝낸 목표: 사용자가 받아들인 기준은 
   await accept(s2);
   await chainEnded(H(), s2);
   const ch = S(s2).autoChain;
-  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'accepted'], ['find', 'done']], 'goals']);
+  assert.deepEqual([ch.n, ch.goals.map((g) => [g.from, g.end]), ch.stop.why], [1, [['user', 'accepted'], ['find', 'done']], 'goals'], chainWhy(S(s2)));
   const fc = finds(from2);
   assert.equal(fc.length, 1);
   const fp = fc[0].texts.find((p) => FIND_HEAD.test(p));
@@ -662,7 +683,7 @@ test('14. 도중에 뺀 기준은 다음 목표(와 그 다음 목표)로 다시
   assert.equal((await ctl(sid, 'accept')).json.ok, true);
   await chainEnded(H(), sid);
   const ch = S(sid).autoChain;
-  assert.deepEqual([ch.n, ch.stop.why, ch.goals.map((g) => g.end), goalCards(S(sid)).length], [1, 'same', ['done', 'accepted'], 2]);
+  assert.deepEqual([ch.n, ch.stop.why, ch.goals.map((g) => g.end), goalCards(S(sid)).length], [1, 'same', ['done', 'accepted'], 2], chainWhy(S(sid)));
   assert.deepEqual([ch.goals[1].key, ch.goals[1].endKey], [chainKey(['검수가 본 남은 일을 처리한다: 가짜 남은 일: 로그가 길어']), chainKey(['고친 기준 글', '더한 기준 글'])], '끝날 때의 기준도 적는다');
   assert.equal(finds(from).length, 0);
 });
@@ -680,12 +701,12 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
   };
   const from = mark();
   const s1 = await run('REVIEWFAIL2', ['뺄 기준', '가짜 기준 2']);
-  assert.deepEqual([S(s1).autoChain.goals.map((g) => [g.from, g.end]), S(s1).autoChain.stop.why], [[['user', 'done'], ['find', 'done']], 'goals']);
+  assert.deepEqual([S(s1).autoChain.goals.map((g) => [g.from, g.end]), S(s1).autoChain.stop.why], [[['user', 'done'], ['find', 'done']], 'goals'], chainWhy(S(s1)));
   const fp = finds(from)[0].texts.find((p) => FIND_HEAD.test(p));
   assert.match(fp, /^- c1 사용자가 뺌\(다시 하지 말 것\): 뺄 기준$/m);
   // 진행자가 뺀 기준을 다시 낸다(가짜 FINDSAME 은 늘 "찾은 기준 1")
   const s2 = await run('REVIEWFAIL2 FINDSAME', ['찾은 기준 1', '가짜 기준 2']);
-  assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, goalCards(S(s2)).length], [0, 'find-removed', 1]);
+  assert.deepEqual([S(s2).autoChain.n, S(s2).autoChain.stop.why, goalCards(S(s2)).length], [0, 'find-removed', 1], chainWhy(S(s2)));
   assert.equal(chainCard(S(s2)).stop.text, '진행자가 낸 다음 목표에 사용자가 도중에 뺀 합격 기준이 들어 있어서 멈췄어.');
   // 판정의 한도 대기에서 기준을 바꾸고 받아들이면 바꿈은 반영되지 않는다(다음 차례가 없다) → 놓친 채 이어 가지 않고, 찾기도 부르지 않는다.
   // 가짜 판정의 한도 기록(5시간 창 100%, 한 시간 뒤 초기화)은 요금 가드(결정 0050)가 멈출 기록이라, 여기서는 기준 바꿈만 보도록 가드를 끈다(가드는 test/chain-usage-guard.test.js)
@@ -697,7 +718,7 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
     await editCrit(s3, (b) => [...b, { text: '더한 기준', check: '' }]);
     assert.equal((await ctl(s3, 'accept')).json.ok, true);
     await chainEnded(H(), s3);
-    assert.deepEqual([S(s3).mission.status, S(s3).mission.critEdit, S(s3).autoChain.n, S(s3).autoChain.stop.why], ['accepted', undefined, 0, 'edit']);
+    assert.deepEqual([S(s3).mission.status, S(s3).mission.critEdit, S(s3).autoChain.n, S(s3).autoChain.stop.why], ['accepted', undefined, 0, 'edit'], chainWhy(S(s3)));
     assert.equal(chainCard(S(s3)).stop.text, '사용자가 바꾼 합격 기준을 이 목표가 반영하지 못하고 끝나서 이어 가지 않았어.');
     assert.equal(finds(from3).length, 0);
     // 순서만 바꾼 건 놓친 바꿈이 아니다: 찾기도 부르고 이어 간다
@@ -706,7 +727,7 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
     await editCrit(s4, (b) => [...b].reverse());
     assert.equal((await ctl(s4, 'accept')).json.ok, true);
     await chainEnded(H(), s4);
-    assert.deepEqual([S(s4).autoChain.goals.map((g) => g.from), S(s4).autoChain.stop.why], [['user', 'find'], 'goals']);
+    assert.deepEqual([S(s4).autoChain.goals.map((g) => g.from), S(s4).autoChain.stop.why], [['user', 'find'], 'goals'], chainWhy(S(s4)));
   } finally { t.app.store.settings.failover = true; }
   // 사용자가 고친 뒤의 기준(끝날 때의 기준)과 같은 후보도 진전 없음이다
   const s5 = await goal(H(), tm.id, { edited: { goal: 'REVIEWFAIL2 FINDSAME 목표', criteria: ['고치기 전 기준', '찾은 기준 2'] }, auto: { on: true, goals: 3, calls: 100 } });
@@ -714,7 +735,7 @@ test('15. 뺀 기준과 다음 목표 찾기: 사실 표에 "사용자가 뺌(�
   await editCrit(s5, (b) => [{ ...b[0], text: '찾은 기준 1' }, b[1]]);
   assert.equal((await ctl(s5, 'accept')).json.ok, true);
   await chainEnded(H(), s5);
-  assert.deepEqual([S(s5).autoChain.n, S(s5).autoChain.stop.why], [0, 'same']);
+  assert.deepEqual([S(s5).autoChain.n, S(s5).autoChain.stop.why], [0, 'same'], chainWhy(S(s5)));
 });
 
 test('16. 이어 간 목표(기준에 앱이 붙인 머리말이 있다)에서 뺀 기준은, 검수자가 그 일만 다시 적어도 다음 목표로 되살아나지 않는다', async () => {
@@ -744,7 +765,7 @@ test('16. 이어 간 목표(기준에 앱이 붙인 머리말이 있다)에서 �
   assert.deepEqual(S(sid).mission.criteria.map((c) => c.text).filter((x) => x.includes('로그가 길어')), [], '뺀 기준이 되살아났다');
   await chainEnded(H(), sid);
   const ch = S(sid).autoChain;
-  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why], [['user', 'left', 'find'], 'goals']);
+  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why], [['user', 'left', 'find'], 'goals'], chainWhy(S(sid)));
   assert.deepEqual(ch.removed, [B], '묶음의 기억에서 지워지지 않는다');
   assert.ok(m2.log.some((x) => x.kind === 'auto' && x.text === '사용자가 빼거나 고친 기준과 같은 남은 일 1개는 다음 목표로 잡지 않아.'), JSON.stringify(m2.log.map((x) => x.text)));
   assert.equal(m2.log.at(-1).kind, 'done', '끝 줄이 마지막 줄');
@@ -763,7 +784,7 @@ test('17. 남은 일이 모두 사용자가 뺀 기준이면 새 할 일을 찾�
   assert.equal((await ctl(sid, 'accept')).json.ok, true);
   await chainEnded(H(), sid);
   const ch = S(sid).autoChain;
-  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why, ch.removed], [['user', 'find', 'find'], 'goals', gone]);
+  assert.deepEqual([ch.goals.map((g) => g.from), ch.stop.why, ch.removed], [['user', 'find', 'find'], 'goals', gone], chainWhy(S(sid)));
   const fp = finds(from).map((c) => c.texts.find((p) => FIND_HEAD.test(p)));
   assert.equal(fp.length, 2);
   const LIST = `[이 묶음의 앞 목표에서 사용자가 뺌(다시 하지 말 것)]\n${gone.map((x) => `- ${x}`).join('\n')}\n`;

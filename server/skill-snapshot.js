@@ -77,14 +77,18 @@ function sameAs(p, want, ls) {
 
 // 휴지 폴더(CLI 에 열지 않는 곳)로 옮긴 것을 지운다: 링크는 링크만, 폴더는 진짜 폴더일 때만 들어간다.
 // 던지지 않는다: 못 지운 것(권한·잠김)은 남겨 두고 다음 실행이 처음에 다시 치운다.
-// 파일은 권한을 바꾸지 않는다(바깥 파일의 하드링크면 그 속성은 바깥 파일과 같이 쓴다). 윈도의 읽기 전용 파일도 지우기는 된다
+// 파일은 권한을 바꾸지 않는다(바깥 파일의 하드링크면 그 속성은 바깥 파일과 같이 쓴다). 윈도의 읽기 전용 파일도 지우기는 된다(Node.js 22 미만은 아래 예외)
 // 폴더는 리눅스·맥에서 주인 쓰기 권한을 준다(에이전트가 0o555 로 막아 둔 폴더): 링크를 따라가지 않게 열어(O_NOFOLLOW) 방금 본 그 폴더일 때만 연 것 기준으로.
 // 목록을 읽은 뒤에도 처음 본 그 폴더(같은 파일 번호)인지 다시 보고, 아니면 들어가지 않는다(그사이 바깥 정션으로 바뀌었으면 링크만 지운다)
+const OLD_WIN_RM = process.platform === 'win32' && Number(process.versions.node.split('.')[0]) < 22;
 function empty(p) {
   let st;
   try { st = fs.lstatSync(p, { bigint: true }); } catch { return; }
   if (st.isSymbolicLink()) return dropLink(p);
   if (!st.isDirectory()) {
+    // 윈도의 Node.js 22 미만은 읽기 전용 파일을 지울 때 읽기 전용 속성을 먼저 푼다. 하드링크면 그 속성은 바깥 파일과 같이 쓰니,
+    // 읽기 전용이고 링크가 둘 이상인 파일은 지우지 않고 휴지 폴더에 둔다(CLI 에 열지 않는 곳. 바깥 파일의 권한을 바꾸지 않는 쪽을 고른다)
+    if (OLD_WIN_RM && !(st.mode & 0o200n) && st.nlink > 1n) return;
     try { fs.rmSync(p, { force: true }); } catch { /* 다음 실행에 */ }
     return;
   }
@@ -101,6 +105,8 @@ function empty(p) {
   const gone = () => { let s2 = null; try { s2 = fs.lstatSync(p); } catch { /* 없음 */ } if (s2?.isSymbolicLink()) dropLink(p); };
   for (const n of names) { if (!sameDir(p, st)) return gone(); empty(path.join(p, n)); }
   if (!sameDir(p, st)) return gone();
+  // 윈도: 에이전트가 읽기 전용 속성을 붙인 폴더는 Node.js 20 이 지우지 못하니 속성을 먼저 푼다(방금 같은 폴더인지 본 진짜 폴더만. 폴더 속성뿐이라 바깥 파일 내용·권한과는 상관없다)
+  if (process.platform === 'win32' && !(st.mode & 0o200n)) { try { fs.chmodSync(p, 0o700); } catch { /* 그대로 해 본다 */ } }
   try { fs.rmdirSync(p); } catch { /* 지우는 사이 바뀜 */ }
 }
 

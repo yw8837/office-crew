@@ -455,8 +455,10 @@ test('16. 스킬 복사본: 바깥 읽기 전용 파일의 하드링크를 휴�
   assert.equal(r, true);
   assert.equal(fs.readFileSync(victim, 'utf8'), 'VICTIM');
   assert.equal(fs.statSync(victim).mode & 0o777, before, '바깥 파일의 권한(윈도는 읽기 전용 속성)은 그대로');
-  assert.equal(snapshotSkill(src, dest), true, '다음 실행이 남은 링크를 치운다');
-  assert.equal(fs.statSync(victim).nlink, 1);
+  assert.equal(snapshotSkill(src, dest), true, '다음 실행도 복사본은 맞다');
+  // 윈도의 Node.js 22 미만은 읽기 전용 하드링크를 지우면 바깥 파일의 읽기 전용 속성까지 풀려서, 지우지 않고 휴지 폴더에 둔다
+  const oldWinRm = process.platform === 'win32' && Number(process.versions.node.split('.')[0]) < 22;
+  assert.equal(fs.statSync(victim).nlink, oldWinRm ? 2 : 1, oldWinRm ? '휴지 폴더에 남겨 둔다' : '다음 실행이 남은 링크를 치운다');
   assert.equal(fs.statSync(victim).mode & 0o777, before);
   fs.chmodSync(victim, 0o644);
 });

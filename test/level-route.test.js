@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { levelOf, CARD_LEVELS, blameCards, levelTarget, levelTally, tallyOnce, BIG_LINES, BIG_BYTES } from '../server/mission.js';
 import { fileSize, realRoot } from '../server/files.js';
-import { levelStep, raiseEffort, resolveRoute, LEVEL_MODES, PROFILES } from '../server/routing.js';
+import { levelStep, stepAt, raiseEffort, resolveRoute, LEVEL_MODES, PROFILES } from '../server/routing.js';
 import { routeTip } from '../public/js/chat-tools.js';
 import { startTestApp } from './helpers.js';
 
@@ -30,6 +30,39 @@ test('1. levelOf: easy 인정, 다섯 가지 깎기 까닭, 이상한 값은 nor
   for (const f of ['src/authorization.js', 'src/authorize.ts', 'pnpm-lock.yaml', 'bun.lockb', 'src/session.js', 'src/cookie.js', 'src/crypto.js', 'api_key.txt', '.github/workflows/ci.yml', '.npmrc']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
   for (const f of ['docs/authors.md', 'src/authored.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: author 낱말은 민감하지 않다`);
   for (const f of ['src/block.js', 'docs/author.md', 'src/clock.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: 낱말 일부만 겹치는 건 민감하지 않다`);
+  // 흔한 오탐만 콕 집어 뺀다(검사 뒤 고침): tokenizer·secretary·AuthorName·process.env
+  for (const f of ['src/tokenizer.js', 'src/tokenize.ts', 'src/secretary.js', 'src/AuthorName.js']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: 오탐으로 뺀다`);
+  assert.equal(levelOf({ ...ok, title: 'process.env 값 출력 문구 고치기' }).level, 'easy', 'process.env 는 .env 파일이 아니다');
+  // 그 밖에는 낱말 일부여도 민감(옛 규칙이 잡던 것을 놓치지 않는다): passwordless·cookiecutter 도 일부러 민감으로 둔다
+  for (const f of ['.envrc', 'config/app.env', 'prod.env', 'docker/.env.production', 'CSRFToken.ts', 'JWTSecret.ts', 'JSESSIONID', 'HTTPSession.java', 'accesstoken.js', 'sessionid.js', 'passwordhash.js', 'newpassword.ts', 'secretkey.txt', 'apitoken.js', 'setcookie.js', 'secret123.txt', 'token2.js', 'docs/passwordless-ui.md', 'src/cookiecutter.js']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  for (const t of ['env_file=.env 줄 고치기', 'files: [.env] 넣기']) assert.equal(levelOf({ ...ok, title: t }).why, 'sensitive', t);
+  // camelCase 로 띄워도 놓치지 않는다(logIn → log In, passWord → pass Word)
+  for (const f of ['logIn.tsx', 'LogInForm.jsx', 'userLogIn.ts', 'passWord.js', 'userPassWord.ts', 'PassWordReset.tsx', 'tsConfig.json', 'TsConfig.ts', 'PayMent.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  for (const f of ['src/catalog-index.js', 'src/blog-info.md', 'src/logInfo.ts', 'src/dialogInput.tsx', 'src/catalogIndex.ts', 'docs/blogIndex.md']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  assert.equal(levelOf({ ...ok, title: 'Print the log in JSON format' }).level, 'easy', '산문의 "the log in JSON" 은 log in 이 아니다');
+  for (const f of ['src/useLogin.ts', 'src/loginForm.tsx', 'src/log_in.py', 'LOGIN_URL.md', 'src/LogIn.tsx', 'src/log-in.js']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  // 대문자·이어 쓴 이름: 글자 일부(LOG_INFO·catalog-in-stock·dialog_in)는 아니고, 낱말로 선 login(logins·loginpage·LOG IN)은 민감
+  for (const f of ['src/LOG_INFO.ts', 'src/LOG_INTERVAL.ts', 'docs/BLOG_INDEX.md', 'src/LOG_INPUT.ts', 'docs/catalog-in-stock.md', 'docs/changelog-in-progress.md', 'src/dialog_in.ts']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  assert.equal(levelOf({ ...ok, title: 'Set LOG_INFO level' }).level, 'easy', 'LOG_INFO 는 log in 이 아니다');
+  for (const f of ['src/logins.ts', 'src/Logins.tsx', 'public/loginpage.html', 'src/loginservice.js', 'src/loginhandler.js', 'src/relogin.js', 'src/autologin.ts', 'src/userlogin.py', 'USERLOGIN.md']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  assert.equal(levelOf({ ...ok, files: ['theme/bloginfo.php'] }).level, 'easy', 'bloginfo 는 log in 이 아니다');
+  // 대문자로 이어 쓴 이름·대문자로 시작하는 앞말도 민감, 앞이 _·- 인 log_in·log-in(store_log_in_db) 은 아니다
+  for (const f of ['src/LOGINPAGE.ts', 'src/LOGINFORM.tsx', 'src/RELOG_IN.ts', 'src/AUTOLOG-IN.md', 'src/Relogin.ts', 'src/Autologin.js', 'src/Userlogin.py']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  for (const f of ['tools/store_log_in_db.py', 'cvs/LOGINFO']) assert.equal(levelOf({ ...ok, files: [f] }).level, 'easy', `${f}: log in 이 아니다`);
+  for (const title of ['Fix logins', 'LOG IN', 'Fix the Log-in page']) assert.equal(levelOf({ ...ok, title }).why, 'sensitive', title);
+  // 옛 규칙도 놓친 키 파일·접근 키
+  for (const f of ['privkey.txt', 'cert.pfx', 'keystore.jks', 'client.p12', 'access_key.txt', 'AWS_ACCESS_KEY_ID.md', 'accessKey.ts']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  // 옛 규칙도 놓친 키 파일·passwd·jwt
+  for (const f of ['id_rsa', '~/.ssh/id_rsa', '/etc/passwd', 'jwt.js', 'certs/private.pem', 'server.key']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  assert.equal(levelOf({ ...ok, files: ['src/keyboard.js'] }).level, 'easy', '.key 는 확장자 자리만');
+  // camelCase·snake_case·띄어 쓴 낱말은 그대로 민감. sign-in 도(결정 0052 에 적힌 낱말)
+  for (const f of ['src/accessToken.js', 'src/refresh_token.py', 'src/sessionId.ts', 'src/jwt_secret.js', 'src/passwordHash.ts', 'src/apiKey.js', 'src/sign-in.tsx', 'src/signIn.tsx', 'src/signin.js', 'src/sign_in.py', '.env', 'config/.env.local', 'src/user-session.js', 'src/cookies.js', 'src/credentials.json']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  assert.equal(levelOf({ ...ok, files: ['src/signing.js'] }).level, 'easy', 'signing 은 sign-in 이 아니다');
+  assert.equal(levelOf({ ...ok, title: '`.env` 예시 추가' }).why, 'sensitive', '글 안에서도 파일 이름 자리의 .env');
+  // 그 낱말이 통째로 든 이름도 민감
+  for (const f of ['lexer/token.js', 'src/session-list.css']) assert.equal(levelOf({ ...ok, files: [f] }).why, 'sensitive', f);
+  // 한국어 낱말: 영어 쪽과 같은 뜻(토큰·세션·쿠키·암호·API 키·자격 증명)
+  for (const t of ['토큰 갱신', '세션 정리', '쿠키 배너', '암호 바꾸기', 'API 키 넣기', 'API키 넣기', '자격 증명 저장', '자격증명 저장']) assert.equal(levelOf({ ...ok, title: t }).why, 'sensitive', t);
   assert.deepEqual(levelOf({ ...ok, level: 'trivial' }), { asked: 'normal', level: 'normal', why: '' });
   assert.deepEqual(levelOf({}), { asked: 'normal', level: 'normal', why: '' });
   assert.deepEqual(levelOf(null), { asked: 'normal', level: 'normal', why: '' });
@@ -62,6 +95,15 @@ test('2. levelStep: 프로필 셋 × 난이도 셋 × lift 0/1/2 표(없는 칸�
   assert.deepEqual(LEVEL_MODES, ['off', 'shadow', 'on']);
 });
 
+test('2-1. stepAt: 사다리 칸은 liftStep(같은 프로필일 때만), 아니면 올린 횟수 lift', () => {
+  assert.equal(stepAt({}, 'economy'), 0);
+  assert.equal(stepAt({ lift: 1 }, 'economy'), 1);
+  assert.equal(stepAt({ lift: 1, liftStep: { at: 2, profile: 'economy' } }, 'economy'), 2, '한 칸 더 건너뛴 칸');
+  assert.equal(stepAt({ lift: 1, liftStep: { at: 2, profile: 'economy' } }, 'best'), 1, '담당 프로필이 바뀌면 liftStep 은 무시');
+  assert.equal(stepAt({ lift: 1, liftStep: 2 }, 'economy'), 1, '프로필 없는 값은 무시');
+  assert.equal(stepAt({ lift: 1, liftStep: { at: -1, profile: 'economy' } }, 'economy'), 1, '이상한 값은 무시');
+});
+
 test('3. raiseEffort: 지원 목록 안·밖·가장 높음, 목록 없음. resolveRoute 의 effortUp 이 노력을 한 칸 올린다', () => {
   assert.equal(raiseEffort('high', ['low', 'medium', 'high', 'xhigh']), 'xhigh', '목록 안: 바로 위');
   assert.equal(raiseEffort('medium', ['low', 'xhigh']), 'xhigh', '목록 밖: 그 이상인 가장 가까운 값');
@@ -84,6 +126,11 @@ test('4. routeTip: 난이도 이유 이름과 적용 난이도·기록만 줄', 
   const sh = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'easy', would: { model: 'sonnet', modelLabel: 'Sonnet', effort: 'low' } } });
   assert.ok(sh.includes('기록만: 켰으면 Sonnet · low') && sh.includes('난이도: 쉬움') && !sh.includes('(적용)'), `기록만은 적용했다고 하지 않는다: ${sh}`);
   assert.ok(tip({ ...base, why: ['auto', 'level-lift'] }).includes('판정 뒤 한 단계 올림'));
+  // 켰을 때 고를 모델·노력이 지금 돈 것과 같으면 "켜도 같아"(검사 뒤 고침)
+  const same = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'normal', would: { model: 'opus', modelLabel: 'Opus', effort: 'xhigh' } } });
+  assert.ok(same.includes('기록만: 켜도 같아') && !same.includes('켰으면'), same);
+  const effortOnly = tip({ ...base, why: ['auto'], level: { mode: 'shadow', level: 'hard', would: { model: 'opus', modelLabel: 'Opus', effort: 'max' } } });
+  assert.ok(effortOnly.includes('기록만: 켰으면 Opus · max'), `노력만 달라도 "켰으면": ${effortOnly}`);
 });
 
 test('4-1. blameCards: 카드 id 낱말(k1 은 k10 아님), 확장자 있는 파일만(폴더·test 아님), 경계 있는 일치(app.js 는 app.json 아님), 같은 이름 두 카드는 전체 경로만. levelTarget: 넘긴 카드는 대상 아님', () => {
@@ -134,6 +181,15 @@ test('4-3. fileSize: 줄 수, 40KB 이상은 읽지 않고 크기만, 비밀 파
     assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: 600 });
     assert.deepEqual(fileSize(root, 'src\\tail.js'), { size: 3, lines: 2 }, '역슬래시 경로도');
     assert.deepEqual(fileSize(root, 'src/empty.js'), { size: 0, lines: 0 });
+    // 한 번에 다 안 오는 읽기(검사 뒤 고침): 끝까지 읽어 줄 수를 맞게 센다. 그사이 파일이 줄어 끝까지 못 읽으면 줄 수는 모름(null)
+    const read0 = fs.readSync;
+    try {
+      fs.readSync = (fd, buf, off, len, pos) => read0(fd, buf, off, Math.min(len, 100), pos);
+      assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: 600 }, '100바이트씩 와도 끝까지');
+      let n = 0;
+      fs.readSync = (fd, buf, off, len, pos) => (n++ ? 0 : read0(fd, buf, off, Math.min(len, 100), pos));
+      assert.deepEqual(fileSize(root, 'src/long.js'), { size: 1200, lines: null }, '줄어서 못 읽으면 줄 수를 모른다');
+    } finally { fs.readSync = read0; }
     assert.deepEqual(fileSize(root, 'big.json'), { size: BIG_BYTES + 10 }, '읽지 않고 크기만');
     assert.deepEqual(fileSize(root, '.env'), { size: 4 }, '비밀 파일은 읽지 않는다');
     assert.equal(fileSize(root, 'src/none.js'), null);
@@ -380,6 +436,37 @@ test('7-1. 맨 위 단계(최고 프로필·보통 카드): 켜기에서 걸려�
     assert.ok(m.log.some((x) => x.kind === 'return' && x.text === 'k2: 이미 맨 위 단계라 같은 단계로 다시 해'), JSON.stringify(m.log.map((x) => x.text)));
     assert.ok(!m.log.some((x) => x.kind === 'level'), '쉬운 카드도 실제로 오른 카드도 없으면 요약 없음');
   } finally { t.app.store.settings.levelRoute = 'shadow'; }
+});
+
+test('7-2. 같은 모델이라 한 칸 더 건너뛰어 맨 위를 돈 카드가 두 번째로 떨어지면: 이름상 칸이 아니라 실제로 돈 칸에서 "이미 맨 위" 한 줄', async () => {
+  // 모델 하나·노력 하나뿐이라 어느 칸이든 같은 모델·노력 → 첫 올림(경제 → 균형)에서 균형이 경제와 같아 최고까지 한 칸 더 건너뛴다
+  const reg = t.app.providers;
+  const keep = reg.modelCache.claude;
+  reg.modelCache.claude = { at: Date.now(), version: '', list: [{ id: 'opus', label: 'Opus', tier: 'top', efforts: ['high'] }] };
+  t.app.store.settings.levelRoute = 'on';
+  try {
+    const { tm } = await team('난도건너뜀');
+    const sid = await goal(tm.id, 'PLANLEVEL REVIEWFILE2');
+    await waitHold(sid, 'mission', 'verdict'); // 2회차도 불합격(자동 되돌림 1번을 다 써서 묻는다)
+    const k2a = S(sid).mission.cards.find((c) => c.id === 'k2');
+    assert.deepEqual([k2a.level, k2a.lift, k2a.liftStep], ['easy', 1, { at: 2, profile: 'balanced' }], '첫 올림 뒤 실제로는 한 칸 더 건너뛴 칸(최고)을 돌았다. lift 는 올린 횟수');
+    const lv1 = cardMsgs(S(sid), 'k2').at(-1).route.level;
+    assert.deepEqual([lv1.lift, lv1.profile], [1, 'best'], JSON.stringify(lv1));
+    assert.equal((await ctl(sid, 'more')).json.ok, true); // 한 번 더(두 번째 되돌림)
+    await done(sid);
+    const m = S(sid).mission;
+    const logs = m.log.map((x) => x.text);
+    assert.ok(logs.includes('k2: 판정에서 이 카드 탓으로 떨어져 다음엔 한 단계 올려(경제 → 균형)'), JSON.stringify(logs));
+    assert.ok(logs.includes('k2: 이미 맨 위 단계라 같은 단계로 다시 해'), JSON.stringify(logs));
+    assert.ok(!logs.some((x) => x.includes('균형 → 최고')), '이름상 칸(균형 → 최고)으로 적지 않는다');
+    assert.equal(m.returns, 2);
+    const k2b = m.cards.find((c) => c.id === 'k2');
+    assert.equal(k2b.lift, 2, 'lift 는 올린 횟수(내보내기·배정 기록과 같은 뜻)');
+    assert.deepEqual(k2b.liftStep, { at: 3, profile: 'balanced' }, '칸은 실제 칸(2)에서 하나 더(사다리 끝이라 고르는 칸은 그대로 최고)');
+  } finally {
+    reg.modelCache.claude = keep;
+    t.app.store.settings.levelRoute = 'shadow';
+  }
 });
 
 test('8. 판정 뒤 올리기: 걸린 기준이 확인 못 함뿐이면 아무 카드도 안 올리고 줄도 없다', async () => {

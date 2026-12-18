@@ -10,9 +10,24 @@ export const BIG_BYTES = 40 * 1024;
 export const LEVEL_WHYS = ['files', 'done', 'needs', 'kind', 'sensitive', 'big'];
 
 // 쉬운 카드로 보지 않는 민감한 곳(제목·끝 기준·건드리면 안 되는 것·맡을 파일을 합친 글에서 대소문자 무시로 찾는다)
-// lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다),
-// auth 는 author 낱말(author·authors·authored·authoring)만 빼고 다 본다(authorization·authorize·oauth 는 민감)
-const SENSITIVE = /auth(?!or(?:s|ed|ing)?\b)|login|password|secret|token|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|\.github\/workflows|\.npmrc|\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제/i;
+// 낱말 일부로도 찾는다(secretkey·apitoken·sessionid·passwordhash·passwordless·JSESSIONID 도 민감). 그중 흔한 오탐 몇 개만 콕 집어 뺀다:
+// auth 는 author 낱말(author·authors·authored·authoring), token 은 tokenize·tokenizer·tokenization, secret 은 secretary, .env 는 process.env.
+// auth 는 camelCase 를 나눈 글에서만 본다(author 낱말을 가르려고: AuthorName 은 아니다, oauth·authorization 은 민감).
+// 나머지는 원래 글과 나눈 글 둘 다에서 본다: 나눈 글에서만 보면 logIn·passWord·tsConfig 처럼 낱말 가운데가 띄워져 놓친다(pass word 도 넣었다).
+// login 은 따로 본다(LOGIN_RAW·LOGIN_WORDS): 대소문자 무시로 글자 일부를 찾으면 logInfo·dialogInput·catalogIndex·LOG_INFO·catalog-in-stock·"the log in JSON" 까지 잡혀서
+// 원래 글은 대소문자를 가려 본다: 소문자 login 은 앞이 소문자가 아니거나 흔한 앞말(re·auto·user·admin·sso, 첫 글자 대문자도: Relogin)일 때(뒤는 무엇이든: logins·loginpage·relogin. bloginfo 는 아니다), Login 은 어디서나(useLogin·Logins),
+// logIn/LogIn 은 뒤가 소문자로 이어지지 않을 때(LogInForm, logIns), log-in·log_in 은 앞에 글자가 없을 때(dialog_in·catalog-in-stock 은 아니다),
+// 대문자 LOGIN 은 앞에 글자가 없으면 뒤는 무엇이든(LOGINPAGE·LOGINFORM, LOGINFO 만 아니다), 띄운 LOG IN·LOG_IN 은 앞뒤에 글자가 없을 때(LOG_INFO·BLOG_INDEX 는 아니다).
+// log-in·log_in·LOG_IN 은 앞이 _·- 여도 아니다(store_log_in_db). 나눈 글은 낱말 하나로 선 login·log-in 만(Log-in: write-log-in-file 은 여기서 잡힌다).
+// 대가: 띄어 쓴 "Log in button"·"Log In page"(대문자만인 LOG IN 은 잡는다), 그 밖의 앞말에 이어 쓴 mylogin·weblogin·MYLOGIN, 대소문자를 섞은 LoGiN 은 못 잡는다.
+// 남은 오탐: loginfo·loginterval·logindex·AnalogIn·dialogIn·write-log-in-file. 옛 규칙이 잡던 것은 위에서 일부러 뺀 오탐과 login 의 대가 말고는 다 잡는다.
+// lock 은 잠금 파일만(package-lock.json·pnpm-lock.yaml·yarn.lock·bun.lockb. block·clock 은 아니다). 키 파일(id_rsa·privkey·.pem·.key·.pfx·.p12·.jks)·access key·passwd·jwt 도 본다
+const AUTH = /auth(?!or(?:s|ed|ing)?\b)/i;
+const LOGIN_RAW = /(?<![a-z])(?:[Rr]e|[Aa]uto|[Uu]ser|[Aa]dmin|[Ss]so)?login|Login|[lL]ogIns?(?![a-z])|(?<![A-Za-z_-])[lL]og[-_][iI]ns?(?![a-z])|(?<![A-Za-z])(?:RE|AUTO|USER|ADMIN|SSO)?LOGIN(?!FO(?!RM))|(?<![A-Za-z_-])(?:RE|AUTO|USER|ADMIN|SSO)?LOG[ _-]INS?(?![A-Za-z])/;
+const LOGIN_WORDS = /\blog[-_]?in\b/i;
+const SENSITIVE = /\bsign[ -]?in\b|password|pass[ -]?word|passwd|secret(?!ar)|token(?!iz)|credential|permission|security|migration|schema|payment|billing|api[ _-]?key|session|cookie|crypt|jwt|id[ _]?rsa|privkey|access[ _-]?key|\.pem\b|\.key\b|\.(?:pfx|p12|jks)\b|\.github\/workflows|\.npmrc|(?<!process)\.env|package\.json|-lock\.(?:json|ya?ml)|\.lockb?\b|tsconfig|권한|인증|로그인|비밀|보안|마이그레이션|스키마|결제|토큰|세션|쿠키|암호|api ?키|자격 ?증명/i;
+// camelCase(accessToken → access Token)와 대문자 줄임말 뒤(JWTSecret → JWT Secret), snake_case 를 띄운다
+const words = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/_/g, ' ');
 
 // card → { asked: 진행자가 적은 난이도(없거나 이상하면 normal), level: 적용 난이도, why: 낮춰 적용한 까닭 코드(없으면 '') }.
 // easy 는 아래를 모두 채울 때만 인정하고, 하나라도 어기면 normal 로 낮춘다(처음 어긴 까닭 하나):
@@ -29,7 +44,7 @@ export function levelOf(card) {
     : !String(c.done ?? '').trim() ? 'done'
       : needs.length > 1 ? 'needs'
         : c.kind === 'check' ? 'kind'
-          : SENSITIVE.test(text) ? 'sensitive'
+          : AUTH.test(words(text)) || LOGIN_RAW.test(text) || LOGIN_WORDS.test(words(text)) || SENSITIVE.test(text) || SENSITIVE.test(words(text)) ? 'sensitive'
             : c.big ? 'big' : '';
   return why ? { asked, level: 'normal', why } : { asked, level: 'easy', why: '' };
 }

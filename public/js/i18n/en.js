@@ -4242,6 +4242,7 @@ export default {
   "난이도: {level}": "Level: {level}",
   "난이도: {level}(적용)": "Level: {level} (applied)",
   "기록만: 켰으면 {model}": "Record only: if on, {model}",
+  "기록만: 켜도 같아": "Record only: same if on",
   "일 카드 난이도 맞춤": "Card level routing",
   "쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.": "Easy cards start one step cheaper, and if the review fails because of a card, it runs a step higher. Record only changes nothing and just notes what it would have picked. Applies only to auto-routing agents.",
   "기록만": "Record only",

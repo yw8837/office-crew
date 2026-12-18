@@ -442,7 +442,7 @@ export function UsagePage() {
     <div class="grid2" style="gap:14px">
       <div class="card"><h4>🔋 ${t('계정 한도')}</h4><${Limits} lim=${u.limits} /></div>
       <div class="card"><h4>📅 ${t('오늘')}</h4>
-        ${today.map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('환산 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
+        ${today.map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('사용량 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
         ${!today.length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}
       </div>
     </div>

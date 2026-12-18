@@ -209,7 +209,7 @@ test('1. 순수 함수: 계획 다듬기·읽기, 담당 대조, 못 쓰는 팀,
   assert.ok(cp.includes('[다음 카드가 알아야 할 것]\n바꾼 파일:') && !cp.includes('[결과 앞부분]') && !cp.includes('가가가') && cp.includes('…(나머지는 작업 폴더에서 직접 확인해)'), '끝 칸만(결정 0023 개정)');
   const noTail = cardPrompt({ card: { id: 'k2', title: 't', kind: 'build', done: '', files: [], not: '' }, needs: [{ id: 'k1', status: 'done', title: 't', text: `HEADTEXT\n${'가'.repeat(2000)}`, tail: '' }], mark: 'abcd1234' });
   assert.ok(noTail.includes('[결과 앞부분]\nHEADTEXT') && noTail.includes('…(나머지는 작업 폴더에서 직접 확인해)') && !noTail.includes('[다음 카드가 알아야 할 것]\n'), '끝 칸이 없으면 지금처럼 앞부분');
-  assert.ok(cp.includes('### k3\n앞 카드 k3을(를) 건너뛰었거나 막혀서 결과가 없어.'));
+  assert.ok(cp.includes('### k3\n앞 카드 k3을 건너뛰었거나 막혀서 결과가 없어.'));
   // 계획 프롬프트: 명단 이름 그대로, 규칙, 블록 예시로 끝난다. 다시 요청은 머리에
   const pp = planPrompt({ head: '[확정]', request: '요청', cwd: '/w', roster, retry: 'owner', missing: ['없는\n이'] });
   assert.ok(pp.startsWith('[담당 다시 고르기]') && pp.includes('없는 이') && pp.includes('[팀 명단 — 담당은 이 이름 그대로]\n- 진행 (조사)\n- Builder (빌드)') && pp.endsWith(planBlock()));
@@ -361,7 +361,7 @@ test('5. 계획 블록·담당 이름: 깨지면 한 번 다시(PLANBAD), 두 �
   await done(who2);
   assert.deepEqual(S(who2).mission.cards.map((c) => c.ownerId), [r.id, b.id], 'k2(만들기)는 만들기 역할의 첫 팀원에게');
   assert.deepEqual(planCard(who2).reassigned, [{ id: 'k2', from: '없는사람', to: b.name }]);
-  assert.ok(S(who2).mission.log.some((x) => x.text === `k2의 담당 "없는사람"이(가) 팀 명단에 없어서 ${b.name}에게 맡겼어.`));
+  assert.ok(S(who2).mission.log.some((x) => x.text === `k2의 담당 "없는사람"이 팀 명단에 없어서 ${b.name}에게 맡겼어.`));
 });
 
 test('6. 단계 나누기가 실행에 그대로: 같은 담당 두 장(PLANSAME), 8장은 6장(PLANMANY), 파일 겹침(PLANFILES), 파일 없는 만들기 카드는 혼자(PLANNOFILE)', async () => {
@@ -451,7 +451,7 @@ test('8. 막힘 출구(oc-blocked): 카드가 막히면 기준 판정으로 넘�
   await waitHold(dep, 'mission', 'blocked');
   await ctl(dep, 'accept');
   await done(dep);
-  assert.ok(cardPrompts(f3, 'k2')[0].includes('앞 카드 k1을(를) 건너뛰었거나 막혀서 결과가 없어.'));
+  assert.ok(cardPrompts(f3, 'k2')[0].includes('앞 카드 k1을 건너뛰었거나 막혀서 결과가 없어.'));
   const stop = await goal(tm.id, 'CARDBLOCK PLANDEP');
   await waitHold(stop, 'mission', 'blocked');
   await ctl(stop, 'stop');

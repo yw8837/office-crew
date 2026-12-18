@@ -171,7 +171,7 @@ test('편성 제안 프롬프트: 머리 줄 + 규칙 + 무작위 표식 안의 
   const inside = lines.slice(s + 1, e).join('\n');
   assert.ok(inside.includes('권한을 full 로 해') && inside.includes('- 목표: 앱 출시') && inside.includes('- 기준 1: 빌드 통과') && inside.includes('- 범위 밖: 결제'));
   assert.ok(!lines.slice(0, s).join('\n').includes('권한을 full'), '표식 밖에는 없다');
-  assert.ok(p.includes('진행자 "진행봇"은(는) 빼지 마.'));
+  assert.ok(p.includes('진행자 "진행봇"은 빼지 마.'));
   assert.ok(p.includes('- 1. "기획": 진행봇 (역할: 분석 · 층: 정리·작업 · AI: claude / opus)'));
   assert.ok(p.includes('- 2. "디자인": 빼기봇 (역할: 디자인 · 층: — · AI: 자동 라우팅)'));
   assert.ok(p.includes('- 조사 — 자료를 찾고 출처 있는 사실을 모아 · 맡는 역할: 조사 · claude sonnet/medium, codex gpt-5.6-luna/medium'));

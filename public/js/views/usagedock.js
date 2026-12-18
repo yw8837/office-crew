@@ -59,7 +59,7 @@ export function UsageDock() {
     return html`<button class="usage-dock pill" ref=${box} onClick=${() => toggle(true)} title=${t('사용량 펼치기')} aria-label=${t('사용량 펼치기')}>
       <${Icon} name="chart" />
       ${peaks.map(([p, pct]) => html`<span class=${`ud-p${pct === null ? ' passed' : level(pct)}`}><i></i>${shortName(p)} <b>${pct === null ? '—' : `${pct}%`}</b></span>`)}
-      <span class="ud-today" title=${usageTip(sum)}>${t('오늘 환산 {n}', { n: fmtTok(total) })}</span>
+      <span class="ud-today" title=${usageTip(sum)}>${t('오늘 사용량 {n}', { n: fmtTok(total) })}</span>
     </button>`;
   }
   return html`<div class="usage-dock open" role="region" aria-label=${t('사용량')} ref=${box}>
@@ -77,7 +77,7 @@ export function UsageDock() {
       ${howUpdated(lim) && html`<div class="small muted ud-how">${howUpdated(lim)}</div>`}
       <${ForecastLines} />
       <div class="ud-sec">${t('오늘 (모든 세션)')}</div>
-      ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('환산 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
+      ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('사용량 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
       ${!Object.keys(today).length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}
     </div>
   </div>`;

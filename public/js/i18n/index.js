@@ -3,6 +3,7 @@
 import en from './en.js';
 import zh from './zh.js';
 import ja from './ja.js';
+import { fixJosa } from './josa.js';
 
 export const LANGS = [['ko', '한국어'], ['en', 'English'], ['zh', '中文'], ['ja', '日本語']];
 const DICTS = { en, zh, ja };
@@ -21,7 +22,7 @@ export const getLang = () => lang;
 
 export function t(ko, vars) {
   let s = (lang !== 'ko' && DICTS[lang]?.[ko]) || ko;
-  if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
+  if (vars) s = fixJosa(s, vars).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')); // 한국어 괄호 조사는 들어갈 말에 맞춰 고른다
   return s;
 }
 

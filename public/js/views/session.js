@@ -63,7 +63,7 @@ const treeTip = (u) => {
   const old = u.subOld ?? (u.subW === undefined ? u.sub : 0);
   return [u.partial && t('하위 에이전트가 쓴 양이 빠졌을 수 있어.'),
     u.resumeUnknown && t('이어 간 대화의 앞 사용량을 몰라서 그 답의 몫은 세지 않았어.'),
-    u.subW > 0 && t('주 에이전트 밖에서 쓴 환산 {n} 토큰 포함(하위 에이전트 등)', { n: fmtTok(u.subW) }),
+    u.subW > 0 && t('주 에이전트 밖에서 쓴 사용량 {n} 토큰 포함(하위 에이전트 등)', { n: fmtTok(u.subW) }),
     old > 0 && t('주 에이전트 밖에서 쓴 {n} 토큰 포함(하위 에이전트 등, 네 값 1:1 합)', { n: fmtTok(old) })].filter(Boolean);
 };
 // 부분 집계 표시(*). 마우스 없이도 알 수 있게 도움말과 같은 글을 화면 낭독기 이름으로 단다
@@ -72,7 +72,7 @@ const partialMark = (u) => (u.partial || u.resumeUnknown ? html` <span role="img
 const showUsage = (u) => usageTotal(u) > 0 || !!u.resumeUnknown;
 // 사용량 한 숫자는 환산(결정 0026: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10, 서버의 회의 사용량 상한과 같은 함수). 나눈 값과 1:1 합은 도움말에
 export const usageTip = (u = {}) => [t('새 입력 {i} · 캐시 쓰기 {cw} · 캐시 읽기 {cr} · 출력 {o}', { i: fmtTok(u.input || 0), cw: fmtTok(u.cacheWrite || 0), cr: fmtTok(u.cacheRead || 0), o: fmtTok(u.output || 0) }),
-  t('환산 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})', { raw: fmtTok(rawSum(u)) })].join('\n');
+  t('사용량 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})', { raw: fmtTok(rawSum(u)) })].join('\n');
 const sessionUsage = (s) => sumUsage(s?.messages);
 
 // ── 활동 로그(세션별 최근 상태 변화) ──
@@ -538,7 +538,7 @@ class Message extends Component {
         ${m.error && html`<div class="msg-err">⚠ ${m.error}</div>`}
         <div class="msg-foot">
           ${m.status === 'stopped' && html`<span class="chip warn">${t('중지됨')}</span>`}
-          ${showUsage(u) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
+          ${showUsage(u) && html`<span title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('사용량 {n} 토큰', { n: fmtTok(weighted(u)) })}${partialMark(u)}</span>`}
           ${!usageTotal(u) && u.estOutput > 0 && html`<span title=${t('CLI가 턴을 끝내면 실제 값으로 바뀌어')}>~${t('{n} 토큰 (작성 중 추정)', { n: fmtTok(u.estOutput) })}</span>`}
           ${u.cost > 0 && html`<span>${fmtCost(u.cost)}</span>`}
           ${u.durationMs > 0 && !streaming && html`<span>${fmtDur(u.durationMs)}</span>`}
@@ -734,6 +734,10 @@ function Chat({ s, run }) {
     || (lastRun && m.runId === lastRun.id && (m.meeting ? m.meeting.phase === 'conclude' : m.stageIndex === lastRun.stages.length - 1));
   const unstick = () => { stick.current = false; };
   const gateAt = useRef(null); // 마지막으로 머리를 보여 준 목표 대기(hold.at)
+  // 끝난 팀 실행의 최종 결과 카드: 단계가 둘 이상인 실행이 정상으로 끝났고 그 뒤에 내가 새로 보낸 말이 없을 때만(목표 실행은 완주 보고가 따로 있다)
+  const doneRun = lastRun && lastRun.endedAt && lastRun.status === 'done' && !lastRun.mission && lastRun.stages.length > 1 && lastRun.stages.at(-1)?.status !== 'skipped' ? lastRun : null; // 마지막 단계를 건너뛰었으면 '최종 결과'가 아니다
+  const doneAns = doneRun ? s.messages.findLast((m) => m.role === 'agent' && m.runId === doneRun.id && !m.error && m.status !== 'stopped' && m.text?.trim()) : null;
+  const result = doneAns && !s.messages.slice(s.messages.indexOf(doneAns) + 1).some((m) => m.role === 'user') ? doneAns : null;
   // 내 요청 띠: 가장 최근에 보낸 내 말(답이 길어지면 금방 위로 밀려 안 보이니 대화 위에 붙여 둔다)
   const mine = s.messages.findLast((m) => m.role === 'user' && m.text && !m.handoffAsk && !m.hire && !m.missionNote && !m.autoOf); // 목표가 도는 동안 보낸 추가 지시는 원래 요청이 아니다. 스스로 이어 가기가 만든 요청(autoOf, 결정 0045)도 사용자가 쓴 말이 아니다
   const after = mine ? s.messages.length - 1 - s.messages.indexOf(mine) : 0;
@@ -772,6 +776,12 @@ function Chat({ s, run }) {
       ${s.messages.length === 0 ? html`<${Welcome} s=${s} />` : visible.map((m) => html`<div class="msg-wrap" key=${m.id} data-mid=${m.id}><${Message} m=${m} fold=${m.role === 'agent' && !keepOpen(m)} onToggle=${unstick} /></div>`)}
       ${/* 승인·오류 카드는 결과 바로 아래(채팅 흐름 안)에 둬서 결과를 가리지 않게 */ ''}
       <${Gate} s=${s} run=${run} inline=${true} />
+      ${result && html`<div class="run-result" role="status">
+        <span class="ico" aria-hidden="true">✅</span>
+        <div class="grow"><b>${t('끝났어')}</b> <span class="muted">${t('최종 결과는 {name}의 답이야({n}단계)', { name: nameById(result.agentId), n: doneRun.stages.filter((x) => x.status !== 'skipped').length })}</span></div>
+        <button class="btn sm" onClick=${() => goTo(result.id)}>${t('결과로 가기')}</button>
+        <button class="btn sm ghost" onClick=${() => (navigator.clipboard ? navigator.clipboard.writeText(result.text) : Promise.reject(new Error('no clipboard'))).then(() => toast(t('복사했어'), 'ok', 1500), () => toast(t('복사하지 못했어'), 'error'))}><${Icon} name="copy" /> ${t('결과 복사')}</button>
+      </div>`}
       ${last && html`<div style="height:4px"></div>`}
     </div>
   </div>`;
@@ -806,7 +816,7 @@ const cardTitles = (s, run, st) => {
 function RunBar({ s, run, stages = true }) {
   const active = run && ['running', 'paused', 'waiting'].includes(run.status) && !run.endedAt;
   const u = sessionUsage(s);
-  const usageText = `${u.estimated ? '~' : ''}${t('환산 {n} 토큰', { n: fmtTok(weighted(u)) })} ${fmtCost(u.cost)}`;
+  const usageText = `${u.estimated ? '~' : ''}${t('{n} 토큰', { n: fmtTok(weighted(u)) })} ${fmtCost(u.cost)}`; // 앞의 '세션 사용량' 과 겹치지 않게 숫자만
   const cls = stages ? 'runbar' : 'runbar thin';
   if (!run) return html`<div class=${cls}>${stages && html`<span class="muted small">${t('아직 실행 없음')}</span>`}<span class="grow"></span><${MemoryBadge} s=${s} /><span class="small muted" title=${[usageTip(u), ...treeTip(u)].join('\n')}>${t('세션 사용량 {usage}', { usage: usageText })}${partialMark(u)}</span></div>`;
   const ctl = (action) => post(`/api/sessions/${s.id}/control`, { action }).catch((e) => toast(e.message, 'error'));
@@ -819,7 +829,7 @@ function RunBar({ s, run, stages = true }) {
       ${!active && html`<span class=${`chip ${run.status === 'done' ? 'ok' : run.status === 'error' ? 'err' : 'warn'}`} style="margin-left:6px">${{ done: t('완료'), error: t('오류'), stopped: t('중지됨') }[run.status] || run.status}</span>`}
     </div>` : html`<span class="grow"></span>`}
     <${MemoryBadge} s=${s} />
-    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : '', ...treeTip(u)].filter(Boolean).join('\n')}>${t('세션 {usage}', { usage: usageText })}${partialMark(u)}</span>
+    <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : '', ...treeTip(u)].filter(Boolean).join('\n')}>${t('세션 사용량 {usage}', { usage: usageText })}${partialMark(u)}</span>
     ${active && run.stages[run.stageIndex]?.meetingNow && run.stages[run.stageIndex].meetingNow.phase !== 'conclude' && !run.stages[run.stageIndex].meetingNow.again && html`<button class="btn sm" onClick=${() => ctl('conclude')} title=${t('지금까지 나온 의견으로 진행자가 바로 결론을 내')}>${t('회의 끝내기')}</button>`}
     ${active && html`
       ${run.status === 'paused' || run.pauseRequested
@@ -1119,7 +1129,7 @@ function Inspector({ s, agentId }) {
     </div>
     <div class="drawer-body">
       <div class="row" style="margin-bottom:10px"><span class=${`sbadge ${live?.state || 'idle'}`}>${STATE_LABEL[live?.state || 'idle']}</span><span class="small muted ellipsis">${live?.detail || ''}</span></div>
-      <div class="small muted" style="margin-bottom:10px" title=${usageTip(u)}>${t('이 세션 사용량: 환산 {tok} 토큰 {cost} · 메시지 {n}개', { tok: fmtTok(weighted(u)), cost: fmtCost(u.cost), n: msgs.length })}</div>
+      <div class="small muted" style="margin-bottom:10px" title=${usageTip(u)}>${t('이 세션 사용량: {tok} 토큰 {cost} · 메시지 {n}개', { tok: fmtTok(weighted(u)), cost: fmtCost(u.cost), n: msgs.length })}</div>
       ${lastMsg ? html`<${Message} m=${lastMsg} panel=${true} />` : html`<div class="muted">${t('아직 이 에이전트의 출력이 없어.')}</div>`}
     </div>
     <div class="drawer-foot">
@@ -1178,7 +1188,8 @@ export function closeRightPanel() {
 export function RightPanel({ s }) {
   const [picked, setTab] = useState('team');
   const browsing = browserUsed(s); // 브라우저를 받은 실행이 있을 때만 "브라우저" 탭(결정 0029)
-  const tab = picked === 'browser' && !browsing ? 'team' : picked;
+  const goal = !!s.mission; // 진행 기록·흐름도는 목표가 있을 때만 내용이 있어서 그때만 탭을 보인다(탭 수를 줄인다)
+  const tab = (picked === 'browser' && !browsing) || (['mission', 'flow'].includes(picked) && !goal) ? 'team' : picked;
   const agents = sessionAgents(s);
   const live = state.live[s.id] || {};
   const lim = state.usage?.limits || {};
@@ -1195,9 +1206,9 @@ export function RightPanel({ s }) {
       <button class=${tab === 'team' ? 'on' : ''} onClick=${() => setTab('team')}>${t('팀 현황')}</button>
       <button class=${tab === 'usage' ? 'on' : ''} onClick=${() => setTab('usage')}>${t('사용량·한도')}</button>
       <button class=${tab === 'log' ? 'on' : ''} onClick=${() => setTab('log')}>${t('활동 로그')}</button>
-      <button class=${tab === 'mission' ? 'on' : ''} onClick=${() => setTab('mission')}>${t('진행 기록')}</button>
+      ${goal && html`<button class=${tab === 'mission' ? 'on' : ''} onClick=${() => setTab('mission')}>${t('진행 기록')}</button>`}
       ${browsing && html`<${BrowserTabButton} s=${s} on=${tab === 'browser'} onClick=${() => setTab('browser')} />`}
-      <button class=${tab === 'flow' ? 'on' : ''} onClick=${() => setTab('flow')}>${t('흐름도')}</button>
+      ${goal && html`<button class=${tab === 'flow' ? 'on' : ''} onClick=${() => setTab('flow')}>${t('흐름도')}</button>`}
       <button class=${tab === 'files' ? 'on' : ''} onClick=${() => setTab('files')}>${t('파일')}</button>
     </div>
     <div class="right-body">
@@ -1214,7 +1225,7 @@ export function RightPanel({ s }) {
               <div class="detail">${l?.detail || ' '}</div>
               ${going && l?.state === 'paused' && html`<button type="button" class="btn sm" style="margin:4px 0" title=${t('이 에이전트만 멈추고 다음으로')} onClick=${(e) => skipWait(e, a.id)}><${Icon} name="skip" /> ${t('건너뛰기')}</button>`}
               <${CtxMeter} s=${s} agent=${a} />
-              ${showUsage(au) && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('환산 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
+              ${showUsage(au) && html`<div class="sub" title=${[usageTip(au), ...treeTip(au)].join('\n')}>${t('사용량 {n} 토큰', { n: fmtTok(weighted(au)) })}${partialMark(au)} ${fmtCost(au.cost)}</div>`}
             </div>
           </div>`;
         })}
@@ -1237,7 +1248,7 @@ export function RightPanel({ s }) {
           <${ForecastLines} />
         </div>
         <div class="card"><h4>📅 ${t('오늘 (모든 세션)')}</h4>
-          ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('환산 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
+          ${Object.entries(today).map(([p, v]) => html`<div class="stat" title=${usageTip(v)}><span><${ProviderChip} id=${p} /></span><span>${t('사용량 {n} 토큰', { n: fmtTok(weighted(v)) })} ${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
           ${!Object.keys(today).length && html`<div class="muted small">${t('오늘 기록 없음')}</div>`}
         </div>`}
       ${tab === 'log' && html`<div class="log">

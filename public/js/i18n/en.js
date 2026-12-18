@@ -417,7 +417,6 @@ export default {
   '완료': 'Done',
   '오류': 'Error',
   '작성 중인 출력은 글자 수로 추정(~)': 'Output still being written is estimated from its length (~)',
-  '세션 {usage}': 'Session {usage}',
   '다시 진행': 'Continue',
   '재개': 'Resume',
   '지금 단계가 끝나면 멈춤': 'Pause after the current stage',
@@ -1617,7 +1616,7 @@ export default {
   "확인 필요: {q}": "Needs checking: {q}",
   // ── Claude 사용량 정산: 하위 에이전트 몫 (session.js) ──
   "하위 에이전트가 쓴 양이 빠졌을 수 있어.": "Usage by sub-agents may be missing.",
-  "주 에이전트 밖에서 쓴 환산 {n} 토큰 포함(하위 에이전트 등)": "Includes {n} weighted tokens used outside the main agent (sub-agents and the like)",
+  "주 에이전트 밖에서 쓴 사용량 {n} 토큰 포함(하위 에이전트 등)": "Includes {n} tokens of usage outside the main agent (sub-agents and the like)",
   // ── 하루 예산: 낮추지 않는 차례 (routing.js) ──
   "검수와 회의의 판정·결론은 낮추지 않아.": "Reviews and a meeting's verdicts and conclusion keep their effort.",
   // ── 한도가 곧 풀리면 기다리기 (routing.js, orchestrator.js) ──
@@ -2769,9 +2768,8 @@ export default {
   "앞 단계 결과는 바로 앞 단계만 전문이고, 그보다 앞 단계는 끝부분만 실었어. 그 단계들이 만든 파일은 작업 폴더에서 확인해.": "Of the earlier stage results, only the stage just before is in full; earlier stages are cut to their end. Check the work folder for the files those stages made.",
   "어디에 썼는지": "Where it went",
   "에이전트별 사용량": "Usage by agent",
-  "오늘 환산 {n}": "Today weighted {n}",
+  "오늘 사용량 {n}": "Today {n}",
   "이 목표 것만": "This goal only",
-  "이 세션 사용량: 환산 {tok} 토큰 {cost} · 메시지 {n}개": "Usage in this session: weighted {tok} tokens {cost} · {n} messages",
   "일을 돌 AI 의 창이 상한 이상이면 새 일을 시작하기 전에 물어(사용률을 알려 주는 AI 만).": "When a window of the AI that would do the work is at or above the cap, the goal asks before starting new work (only AIs that report a percentage).",
   "일을 돌 AI({ais})의 구독 한도가 상한 {cap}%를 넘어서 시작하기 전에 물어봤어({wins}).": "The subscription limit of the AI that would do the work ({ais}) is over the cap of {cap}%, so the goal asked before starting ({wins}).",
   "절약": "Lean",
@@ -2788,8 +2786,8 @@ export default {
   "캐시 적중률: 캐시 읽기 ÷ (새 입력 + 캐시 읽기 + 캐시 쓰기). 캐시 숫자를 주지 않는 AI 는 —": "Cache hit rate: cache reads ÷ (new input + cache reads + cache writes). — for an AI that reports no cache numbers",
   "캐시": "Cache",
   "한 숫자로 볼 때는 \"환산\"이야: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 캐시에서 다시 읽은 글은 싸고 빨라서 10분의 1로 셌어(회의 사용량 상한과 같은 셈, 요금표와 똑같지는 않아). 네 값을 1:1 로 더하면 캐시 읽기가 많은 실행이 실제보다 커 보여.": "Single numbers are \"weighted\": new input + cache writes + output + cache reads ÷ 10. Text read back from the cache is cheap and fast, so it counts one tenth (the same count as the meeting usage limit; not the same as a price list). Adding the four 1:1 makes runs that mostly read the cache look bigger than they are.",
-  "환산 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})": "Weighted = new input + cache writes + output + cache reads ÷ 10 (the four added 1:1: {raw})",
-  "환산 {n} 토큰": "weighted {n} tokens",
+  "사용량 = 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10 (네 값을 1:1 로 더하면 {raw})": "Usage = new input + cache writes + output + cache reads ÷ 10 (the four added 1:1: {raw})",
+  "사용량 {n} 토큰": "{n} tokens",
   "환산 {n}": "weighted {n}",
   "환산": "Weighted",
   '{n}일 전': '{n}d ago',
@@ -4352,4 +4350,7 @@ export default {
   "앱이 실행마다 만드는 임시 설정 파일에만 넣고 내 Claude Code 설정 파일은 고치지 않아. 마켓플레이스 플러그인 스킬은 줄지 않아. 스킬 90개로 한 번 재 보니 호출 하나의 입력이 77,777 → 72,618 토큰이었어.": "It goes only into the temporary settings file the app makes for each run; your Claude Code settings files aren't changed. Skills from marketplace plugins aren't trimmed. In one check with 90 skills, a call's input went from 77,777 to 72,618 tokens.",
   "이번 일과 낱말이 겹치는 스킬이 없어서 따로 싣지 않았어. 붙은 스킬 {n}개 가운데 맞는 게 있을 수 있으니 일을 시작하기 전에 목록 파일을 먼저 읽어: {path}": "No skill shares words with this task, so none is listed here. One of the {n} attached skills may still fit; read the list file before you start: {path}",
   "경로로 주는 스킬이 {n}개라 시스템 지시에는 목록 파일 한 줄만 들어가. 새 대화의 앞머리에는 이번 일 후보(핀 {p}개 + 낱말이 겹치는 스킬 최대 4개)가 최대 {h}자 더 들어가고, 앞머리는 캐시가 안 돼.": "With {n} skills given by path, the system instructions hold only one list file line. The start of each new conversation adds this task's candidates ({p} pinned + up to 4 by word overlap), up to {h} characters, and that part isn't cached.",
+  "최종 결과는 {name}의 답이야({n}단계)": "The final result is {name}'s answer ({n} stages)",
+  "결과로 가기": "Go to result",
+  "결과 복사": "Copy result",
 };

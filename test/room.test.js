@@ -12,6 +12,7 @@ import { startTestApp, freePort } from './helpers.js';
 import { Rooms, POST_MAX, RATE_N, POST_KEEP, POST_FILE_MAX, CALL_N, MEMBERS_MAX, FAIL_ASK, roomMaterial, replyPrompt, draftPrompt, parseDraft, roomServerKeys, roomServerKey, shellUnsafe, connectText } from '../server/room.js';
 import { CODE_ENV, TOOL_NAMES, MODERN } from '../server/room-mcp.js';
 import { LIGHT_OFF, ROOM_OFF_FROM, ROOM_OFF_COMMAND } from '../server/providers/codex.js';
+import { josaOf } from '../public/js/i18n/josa.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'office-crew.js');
 const META = { 'io.modelcontextprotocol/protocolVersion': MODERN[0], 'io.modelcontextprotocol/clientCapabilities': {} };
@@ -1059,7 +1060,7 @@ test('끊기: 맡은 열린 과제를 알림 글로 남기고, 끊긴 사람의 
   await t.api('POST', `/api/rooms/${r.id}/members/${a.id}/cut`);
   const note = (await view(r.id)).posts.at(-1);
   assert.deepEqual([note.from, note.kind], ['system', 'cut']);
-  assert.equal(note.text, `나갈이의 연결을 끊었어. 맡은 열린 과제 #${k1.no}, #${k2.no}은(는) 다시 맡기거나 취소해 줘.`, '끝난 과제(#3)는 빼고');
+  assert.equal(note.text, `나갈이의 연결을 끊었어. 맡은 열린 과제 #${k1.no}, #${josaOf(k2.no, '은(는)')} 다시 맡기거나 취소해 줘.`, '끝난 과제(#3)는 빼고');
   const no = await t.api('POST', `/api/rooms/${r.id}/tasks/${k2.id}/answer`, { text: '답' });
   assert.equal(no.status, 409);
   assert.match(no.json.error, /끊긴 참가자의 질문이야.*다시 맡겨/);
@@ -1078,7 +1079,7 @@ test('처음 들어오면(읽기만 해도) 바로 저장하고 알림 글, 그 
   await bridge(a.code, 'room_read');
   const v1 = await view(r.id);
   assert.ok(v1.members[0].seenAt > 0);
-  assert.deepEqual([v1.posts.at(-1).kind, v1.posts.at(-1).text], ['seen', '새내기이(가) 처음 들어왔어.']);
+  assert.deepEqual([v1.posts.at(-1).kind, v1.posts.at(-1).text], ['seen', '새내기가 처음 들어왔어.']);
   assert.ok(t.events.slice(ev0).some((e) => e.type === 'room' && e.data?.id === r.id), '화면에 알린다');
   const file = path.join(t.app.dirs.home, 'rooms', r.id, 'room.json');
   const savedSeen = () => JSON.parse(fs.readFileSync(file, 'utf8')).members[0].seenAt;

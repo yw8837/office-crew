@@ -14,6 +14,7 @@ import { answerKind } from '../public/js/usage-numbers.js';
 import { sumEstimate } from '../public/js/mission-numbers.js';
 import mock from '../server/providers/mock.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
+import { josaOf } from '../public/js/i18n/josa.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 let t = null;
@@ -231,7 +232,7 @@ test('2. 진행자 정리: 끝나면 진행자가 읽기 전용(커넥터 없이
   assert.deepEqual([String(rep.summary.agentId), rep.summary.name, rep.summary.msgId], [String(r.id), r.name, sumMsg.id]);
   assert.equal(rep.answers.sum, 1);
   assert.ok(!JSON.stringify(facts).includes('SUMANSWER') && !reportText(rep, { missionId: m.id }).includes('SUMANSWER'), '사실 표와 기억에 넣는 글 판에는 정리가 없다');
-  assert.ok(m.log.some((x) => x.kind === 'sum' && x.text === `정리: ${r.name}이(가) 끝난 목표를 한 단락으로 정리해(읽기 전용).`));
+  assert.ok(m.log.some((x) => x.kind === 'sum' && x.text === `정리: ${josaOf(r.name, '이(가)')} 끝난 목표를 한 단락으로 정리해(읽기 전용).`));
   // 카드별 한 줄: 카드 2장 모두, 남은 것과 함께
   assert.deepEqual(rep.cards.map((c) => [c.id, c.status, c.left]), [['k1', 'done', 'k1 남은 것 메모'], ['k2', 'done', 'k2 남은 것 메모']]);
 });

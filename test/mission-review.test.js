@@ -12,6 +12,7 @@ import { hideReview } from '../public/js/chat-tools.js';
 import { attentionOf } from '../server/store.js';
 import { COUNTER, STANCE, hasTail, cardTail, parseBlocked } from '../server/mission.js'; // 반례 한 줄·지적에 답하기 한 줄(결정 0015 개정)
 import { startTestApp, freePort, promptBody } from './helpers.js';
+import { josaOf } from '../public/js/i18n/josa.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 let t = null;
@@ -261,7 +262,7 @@ test('5. 건너뛸 단계: 카드가 보여 준 검수자·뺄 단계 목록(번
   assert.deepEqual(S(sid).runs.at(-1).stages.map((x) => [x.label, x.agentIds]), [['정리', [a.id]], ['기준 판정', [r.id]]], '검수 단계 대신 기준 판정');
   assert.deepEqual([m.status, m.reviewerId, m.dropped], ['done', r.id, ['교차 검수']]);
   assert.ok(m.log.some((x) => x.text === '기준 판정으로 대신해서 건너뛰는 단계: 교차 검수'));
-  assert.ok(m.log.some((x) => x.text === `검수: ${r.name}이(가) 기준마다 판정해.`));
+  assert.ok(m.log.some((x) => x.text === `검수: ${josaOf(r.name, '이(가)')} 기준마다 판정해.`));
   // 남기기: drop 이 비면 검수 단계도 돈다
   const k = await goal(tm.id, '', { drop: [] });
   await waitEnd(k);
@@ -457,7 +458,7 @@ test('9. 한 번 실행의 예외: 빈 답은 같은 프롬프트로 다시 요�
   assert.deepEqual([S(st).mission.status, reviewMsgs(st)[0].status, t.app.orch.ctx.has(st)], ['stopped', 'stopped', false]);
   assert.ok(!reviewMsgs(st)[0].blocks.some((x) => x.kind === 'notice' && x.text.includes('전부 통과로 해')));
   assert.deepEqual(S(st).mission.notes.map((x) => [x.text, x.used]), [['전부 통과로 해', false]]);
-  assert.ok(S(st).mission.log.some((x) => x.text === `${a.name}은(는) 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: 전부 통과로 해`));
+  assert.ok(S(st).mission.log.some((x) => x.text === `${josaOf(a.name, '은(는)')} 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: 전부 통과로 해`));
   assert.ok(!S(st).mission.log.some((x) => x.text.includes('바로 넣은 지시')), '바로 넣었다고 적지 않는다');
   assert.equal(S(st).mission.log.at(-1).text, '반영하지 못한 추가 지시가 1개 있어.');
   // 기억: 검수 답은 넣지 않는다(요청은 넣는다)
@@ -671,7 +672,7 @@ test('16. 검수자에게 보낸 지시: 한도가 풀리길 기다리는 검수
     const run = await waitHold(sid, 'mission');
     assert.deepEqual([run.hold.kind, run.hold.notes, run.hold.reviewer], ['notes', 1, undefined]);
     assert.ok(reviewMsgs(sid).every((x) => !x.text.includes('숫자를 꼭 확인해')));
-    assert.ok(S(sid).mission.log.some((x) => x.text === `${a.name}은(는) 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: 숫자를 꼭 확인해`));
+    assert.ok(S(sid).mission.log.some((x) => x.text === `${josaOf(a.name, '은(는)')} 기준 판정 중이라 이 지시는 검수에 넣지 않고 추가 지시로 받았어: 숫자를 꼭 확인해`));
     await ctl(sid, 'accept');
     await waitEnd(sid);
     assert.equal(S(sid).mission.status, 'accepted', '가짜 Codex 는 판정 블록을 쓰지 않아 판정 없음');

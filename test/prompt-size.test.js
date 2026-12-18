@@ -15,7 +15,7 @@ import en from '../public/js/i18n/en.js';
 import { blockedRule, outsideRule, resumeSent, tailRule, ASSUME, goalBlock, researchBlock, planBlock, reviewBlock, planPrompt, reviewPrompt, researchPrompt, questionsPrompt, scanPrompt, cardPrompt, failuresPrompt, transientSent } from '../server/mission.js';
 import { rosterPrompt, forkPrompt, leadRule, leadPrompt, leadReply, smallOpinionPrompt, smallConcludePrompt } from '../server/mission.js'; // 두 갈래·진행자에게 질문(결정 0031)
 import { sumPrompt } from '../server/mission.js'; // 진행자 정리(결정 0025 개정)
-import { learnedRule } from '../server/learn.js'; // 일 카드에서 배운 것(결정 0044 개정)
+import { learnedRule, learnedKeyLine } from '../server/learn.js'; // 일 카드에서 배운 것(결정 0044 개정)
 import { STANCE } from '../server/mission.js'; // 되돌림의 지적에 답하기 한 줄(결정 0015 개정)
 import { verdictBlock, checkBlock } from '../server/meeting.js';
 import { browserHead } from '../server/browser.js'; // 웹 브라우저 쓰기의 앞머리 한 줄(결정 0029)
@@ -51,6 +51,8 @@ const pure = () => ({
   sumPrompt: sumPrompt({ mark: M8 }),
   // 일 카드에서 배운 것(결정 0044 개정): 카드 차례마다 붙는 안내와 블록 꼴
   learnedRule: learnedRule(M8),
+  // 이어 가는 카드 대화가 규칙 고정 부분을 이미 받았을 때(결정 0054): 배운 것 열쇠 줄과 규칙 알림 한 줄(목록 글은 값이라 비움)
+  learnedKeyLine: learnedKeyLine(M8), ruleNotice: tr('[규칙은 이 대화에서 앞에 받은 그대로야: {list}]', { list: '' }),
   // 되돌림 단계마다 붙는 지적에 답하기 한 줄(결정 0015 개정): 되돌림이 있는 단계에만
   returnStance: STANCE(),
 });

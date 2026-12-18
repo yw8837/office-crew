@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import { bindLang } from '../server/i18n.js';
-import { cardPrompt, tailRule } from '../server/mission.js';
+import { cardPrompt, tailRule, blockedRule, outsideRule } from '../server/mission.js';
+import { learnedRuleBody } from '../server/learn.js';
 import { PROVIDERS } from '../server/providers/index.js';
 import { snapName } from '../server/skill-snapshot.js';
 import { startTestApp } from './helpers.js';
@@ -18,12 +19,17 @@ const app = async () => (t ||= await startTestApp());
 const runs = [];
 const keep = {};
 let onOpts = null; // 시험이 CLI 에 넘기는 값을 바꾸는 자리(기록하는 프롬프트·대화 번호는 앱이 넘긴 그대로)
+// moveTo(opts): 고른 호출의 답을 다른 대화 번호로 끝난 것처럼 바꾼다(이어 갔는데 대화 번호가 바뀐 경우, 결정 0054)
+let moveTo = null;
 for (const id of ['claude']) {
   const p = PROVIDERS[id];
   keep[id] = p.run;
   p.run = (opts, emit) => {
-    runs.push({ resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])], extra: [...(opts.extraDirs || [])] });
-    return keep[id].call(p, onOpts ? onOpts(opts) : opts, emit);
+    runs.push({ provider: opts.agent?.provider, resumeId: opts.resumeId || null, prompt: String(opts.prompt || ''), system: String(opts.system || ''), dirs: [...(opts.addDirs || [])], extra: [...(opts.extraDirs || [])] });
+    const h = keep[id].call(p, onOpts ? onOpts(opts) : opts, emit);
+    const to = moveTo?.(opts);
+    if (to) h.done = h.done.then((r) => (r && !r.error ? { ...r, providerSessionId: to } : r));
+    return h;
   };
 }
 after(async () => {
@@ -228,7 +234,7 @@ test('5c. 압축 경계가 있었던 차례의 같은 차례 안 뒤 호출(진�
   assert.equal(S(bad.sid).noteHashes?.[b.id], undefined);
 });
 
-test('5d. 줄인 이어 가기 호출이 다른 대화 번호로 끝나면 그 새 대화의 받은 기록에는 실제로 넣은 블록·앞머리 줄·노트 항목만. 끝난 답의 앞 카드 결과 파일 수도 실제로 실은 것만', async () => {
+test('5d. 줄인 이어 가기 호출이 다른 대화 번호로 끝나면 그 새 대화의 받은 기록에는 블록 없이 실제로 넣은 앞머리 줄·노트 항목만. 끝난 답의 앞 카드 결과 파일 수도 실제로 실은 것만', async () => {
   await app();
   const { b, tm } = await team();
   const FIX = '[지난 검수에서 걸린 것';
@@ -243,8 +249,8 @@ test('5d. 줄인 이어 가기 호출이 다른 대화 번호로 끝나면 그 �
   assert.ok(fix[0].prompt.includes(OMIT('앞 카드 k1 결과')) && !fix[0].prompt.includes('### k1\n') && !fix[0].prompt.includes(HEADLINE), fix[0].prompt.slice(0, 600));
   const rec = S(g.sid).convSent[b.id];
   assert.ok(rec && rec.id !== fix[0].resumeId && rec.id === S(g.sid).providerSessions[b.id], JSON.stringify(rec));
-  assert.equal(rec.blocks['need:k1'], undefined, '줄인 호출이 뺀 블록(앞 카드 k1 결과)은 새 대화가 받은 것으로 적지 않는다');
-  assert.ok(rec.blocks.goal, '넣은 블록(목표)은 적는다');
+  // 블록 기록에는 규칙 글의 해시도 같이 들어가서(규칙 한 번만 보내기, 결정 0054) 블록·규칙을 뺀 호출이면 통째로 비운다: 다음 호출이 블록을 다시 받는다
+  assert.deepEqual(rec.blocks, {}, '줄인 호출(앞 카드 k1 결과를 뺌)이 다른 대화 번호로 끝나면 새 대화의 블록 기록은 빈 기록');
   assert.ok(!rec.head.includes('rules'), `이번 호출에 붙이지 않은 앞머리 줄은 적지 않는다: ${JSON.stringify(rec.head)}`);
   assert.deepEqual([rec.calls, rec.bn], [0, 0]);
   // 앞 카드 결과 파일 알림: k3 첫 차례는 k1 결과 파일 1개를 실었고, 고치기 차례는 k1 블록을 뺐으니 파일을 건네지 않았다(알림 없음)
@@ -295,4 +301,83 @@ test('5. 절약 + 스킬 경로 + 이미 보낸 블록 빼기 + 이어받기가 
     assert.ok(f.mine.every((x) => !x.dirs.includes(src) && !x.extra.includes(src)), '이어받기를 거쳐도 원본 스킬 폴더는 열리지 않는다');
     assert.ok(fs.existsSync(path.join(copy, 'SKILL.md')));
   } finally { Object.assign(settings, { savings: saved.savings, skillsByPath: saved.byPath, failover: saved.failover }); reg.detected = saved.detected; reg.modelCache = saved.modelCache; }
+});
+
+test('6. 이어 가는 카드 대화는 막힘 규칙·배운 것 규칙의 고정 부분을 다시 받지 않고 한 줄 알림만 받는다. 끝 세 칸·바깥 규칙과 배운 것 열쇠는 늘. 새 대화·압축 뒤·BLOCKS_AGAIN 번째는 전부(결정 0054)', async () => {
+  await app();
+  const { b, tm } = await team();
+  const RULES = '[규칙은 이 대화에서 앞에 받은 그대로야: ';
+  const full = (x) => x.prompt.includes(blockedRule()) && x.prompt.includes(learnedRuleBody()) && !x.prompt.includes(RULES);
+  const g = await goal(tm, CHAIN);
+  assert.equal(g.m.status, 'done');
+  const [k2] = g.card('k2');
+  const [k3] = g.card('k3');
+  assert.ok(!k2.resumeId && full(k2), '새 대화(k2)는 규칙을 모두 받는다');
+  assert.ok(k3.resumeId, 'k3 은 k2 의 대화를 이어 간다');
+  assert.ok(!k3.prompt.includes(blockedRule()) && !k3.prompt.includes(learnedRuleBody()), '이어 가는 대화에는 막힘 규칙·배운 것 고정 부분이 없다');
+  const line = k3.prompt.split('\n').find((l) => l.startsWith(RULES)) || '';
+  assert.ok(line.includes('막힘 블록 규칙') && line.includes('배운 것 블록 규칙'), `알림 한 줄: ${line}`);
+  assert.ok(k3.prompt.includes(tailRule()) && k3.prompt.includes(outsideRule(true)), '끝 세 칸 규칙과 바깥 규칙은 늘');
+  assert.ok(/배운 것 블록을 쓰면 이번 key 는 아래 꼴 그대로 써:\n```oc-learned\n\{"key":"[0-9a-f]{8}"/.test(k3.prompt), '이번 차례의 배운 것 열쇠는 늘 준다');
+  // 압축 경계 뒤 이어 가는 고치기 호출은 규칙을 다시 모두 받는다
+  const fixOf = (x) => x.card('k3').filter((y) => y.resumeId && y.prompt.includes('[지난 검수에서 걸린 것'));
+  const plain = await goal(tm, `${CHAIN} REVIEWFAIL`);
+  const [p1] = fixOf(plain);
+  assert.ok(p1 && !p1.prompt.includes(blockedRule()) && p1.prompt.includes(RULES), '압축이 없으면 고치기 호출도 규칙을 다시 받지 않는다');
+  const packed = await goal(tm, `${CHAIN} REVIEWFAIL COMPACTK3`);
+  const [c1] = fixOf(packed);
+  assert.ok(c1 && full(c1), '압축 뒤에는 규칙을 모두 다시 받는다');
+  // BLOCKS_AGAIN(10)번째 이어 가는 호출은 규칙도 통째로 다시
+  const rec = S(g.sid).convSent[b.id];
+  const conv = S(g.sid).providerSessions[b.id];
+  assert.ok(rec.blocks['rule:blocked'] && rec.blocks['rule:learned'], `받은 기록에 규칙 해시: ${JSON.stringify(Object.keys(rec.blocks))}`);
+  const again = await goal(tm, CHAIN, (sid) => {
+    const s = S(sid);
+    s.providerSessions = { ...(s.providerSessions || {}), [b.id]: conv };
+    s.sessionProvider = { ...(s.sessionProvider || {}), [b.id]: 'claude' };
+    s.convSent = { ...(s.convSent || {}), [b.id]: { ...rec, bn: 9 } };
+  });
+  const [a1] = again.card('k2');
+  assert.ok(a1.resumeId === conv && full(a1), 'BLOCKS_AGAIN 번째에는 규칙을 모두');
+  const [a3] = again.card('k3');
+  assert.ok(a3.resumeId && !a3.prompt.includes(blockedRule()) && a3.prompt.includes(RULES), '그다음 이어 가는 호출은 다시 알림만');
+});
+
+test('7. 이어 갔는데 다른 대화 번호로 끝났고 그 호출이 규칙·블록을 뺀 것이면, 새 대화는 아무것도 못 받은 것으로 적어 다음 호출이 모두 받는다(결정 0054)', async () => {
+  await app();
+  const { tm } = await team();
+  const RULES = '[규칙은 이 대화에서 앞에 받은 그대로야: ';
+  const full = (x) => x.prompt.includes(blockedRule()) && x.prompt.includes(learnedRuleBody()) && !x.prompt.includes(RULES);
+  const fixOf = (x) => x.card('k3').filter((y) => y.resumeId && y.prompt.includes('[지난 검수에서 걸린 것'));
+  let moved = null;
+  // k3 의 첫 호출(k2 의 대화를 이어 가며 규칙·블록을 뺀 것)만 새 번호로 끝난 것처럼
+  moveTo = (opts) => (!moved && opts.resumeId && /^\[일 카드 k3\]$/m.test(opts.prompt) && !opts.prompt.includes('[지난 검수에서 걸린 것') ? (moved = `claude-sess-moved-${Date.now()}`) : null);
+  try {
+    const g = await goal(tm, `${CHAIN} REVIEWFAIL`);
+    const [k3] = g.card('k3');
+    assert.ok(moved && k3.resumeId && !k3.prompt.includes(blockedRule()) && k3.prompt.includes(RULES), 'k3 첫 호출은 줄인 프롬프트');
+    const [f1] = fixOf(g);
+    assert.ok(f1 && f1.resumeId === moved, `고치기 호출은 바뀐 번호를 이어 간다: ${f1?.resumeId}`);
+    assert.ok(full(f1), '바뀐 대화는 규칙을 못 받았으니 모두 다시 받는다');
+  } finally { moveTo = null; }
+});
+
+test('8. 규칙 한 번만 보내기는 압축 신호가 있는 Claude 에만: 압축을 알 수 없는 AI 는 이어 가는 대화에도 규칙을 모두 받는다(결정 0054)', async () => {
+  await app();
+  // Codex 로 도는 빌드 담당. 실행은 가짜 Claude CLI 가 대신한다(가짜 Codex 는 일 카드 흐름이 없다). 앱은 그 에이전트를 Codex 로 본다
+  const codex = PROVIDERS.codex;
+  const keepCodex = codex.run;
+  codex.run = (opts, emit) => PROVIDERS.claude.run(opts, emit);
+  try {
+    const n = ++seq;
+    const r = await mk(`블록조사${n}`, '조사');
+    const b = await mk(`블록빌드${n}`, '빌드', { provider: 'codex', model: 'gpt-5.5' });
+    const v = await mk(`블록검수${n}`, '검수');
+    const tm = (await t.api('POST', '/api/teams', { name: `블록팀${n}`, stages: [{ label: '조사', agentIds: [r.id] }, { label: '빌드', agentIds: [b.id] }, { label: '검수', agentIds: [v.id] }] })).json;
+    const g = await goal(tm, CHAIN);
+    const [k3] = g.card('k3');
+    assert.equal(k3?.provider, 'codex');
+    assert.ok(k3.resumeId, 'k3 은 k2 의 대화를 이어 간다');
+    assert.ok(k3.prompt.includes(blockedRule()) && k3.prompt.includes(learnedRuleBody()) && !k3.prompt.includes('[규칙은 이 대화에서 앞에 받은 그대로야: '), '압축을 알 수 없으니 규칙을 모두');
+  } finally { codex.run = keepCodex; }
 });

@@ -65,11 +65,14 @@ const ruleRoot = (p) => `//${path.resolve(p).replace(/\\/g, '/').replace(/^([A-Z
 // 에이전트가 로그인 파일과 앱 비밀(API 키가 든 설정·접속 토큰), 진짜 브라우저 방식의 앱 전용 프로필(로그인 쿠키·토큰, 결정 0034),
 // 방 폴더(참가 코드의 해시·바깥 글, 결정 0035)를 읽지 못하게 한다(이 실행에만 더하는 설정, 기존 설정은 그대로).
 // Read 계열 도구만 막는다. 명령 실행까지 허락한 에이전트의 셸은 막지 못한다
-function crewSettings(appHome) {
+// skillOverrides(결정 0054, 설정 cliSkillTrim 을 켰을 때만 오케스트레이터가 준다): Claude Code 가 스스로 싣는 사용자 스킬 목록에서 이 에이전트에 안 붙인 스킬은 이름만("name-only").
+// 문서(스킬·설정, 2026-12-17 확인): 값은 "on"·"name-only"·"user-invocable-only"·"off", 키는 스킬 이름, 없는 스킬은 "on", --settings 는 사용자·프로젝트·로컬 설정보다 위이고 관리자 설정보다 아래,
+// 마켓플레이스 플러그인 스킬에는 안 먹는다. 사용자 설정 파일과 겹칠 때 객체를 키마다 합치는지는 문서에 없어 확인 못 했다(사용자 파일은 읽지도 쓰지도 않는다)
+function crewSettings(appHome, skillOverrides = null) {
   const app = ruleRoot(appHome);
   const paths = [...LOGIN_FILES.map((f) => `//**/${f}`), ...APP_SECRET_FILES.map((f) => `${app}/${f}`)]; // 목록은 secret-name.js 한곳(파일 보기와 같이 쓴다)
   if (process.env.CODEX_HOME) paths.push(`${ruleRoot(process.env.CODEX_HOME)}/auth.json`);
-  return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) } });
+  return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) }, ...(skillOverrides && Object.keys(skillOverrides).length ? { skillOverrides } : {}) });
 }
 
 function resultText(content) {
@@ -140,7 +143,7 @@ export default {
     // 받아 온 저장소를 읽기만 시켜도 그 저장소 설정의 훅이 돌 수 있다
     if (agent.permission === 'plan') args.push('--setting-sources', 'user');
     const settingsFile = path.join(tmpDir, `settings-${crypto.randomUUID()}.json`);
-    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir)));
+    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir), opts.skillOverrides));
     args.push('--settings', settingsFile); // JSON 을 명령줄에 직접 넣지 않으려고 파일로 넘긴다
     let sysFile = null;
     if (system) {

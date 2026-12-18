@@ -42,6 +42,8 @@
       "browserHeadAside": 204,
       "sumPrompt": 376,
       "learnedRule": 217,
+      "learnedKeyLine": 112,
+      "ruleNotice": 25,
       "returnStance": 174
     },
     "en": {
@@ -85,6 +87,8 @@
       "browserHeadAside": 370,
       "sumPrompt": 836,
       "learnedRule": 360,
+      "learnedKeyLine": 148,
+      "ruleNotice": 53,
       "returnStance": 389
     }
   },

@@ -119,6 +119,8 @@ function cleanAgent(a, prev = {}) {
     provider: x.provider || 'claude', model: String(x.model || '').slice(0, 120), effort: String(x.effort || '').slice(0, 20),
     permission: PERMS.has(x.permission) ? x.permission : 'default', systemPrompt: String(x.systemPrompt || '').slice(0, 20000),
     skills: Array.isArray(x.skills) ? x.skills.map(String) : [], connectors: Array.isArray(x.connectors) ? x.connectors.map(String) : [],
+    // 늘 싣기 핀(결정 0054): 붙은 스킬 가운데 고른 것만
+    skillPins: Array.isArray(x.skillPins) && Array.isArray(x.skills) ? [...new Set(x.skillPins.map(String))].filter((id) => x.skills.map(String).includes(id)) : [],
     routing, routingProfile: ['economy', 'balanced', 'best'].includes(x.routingProfile) ? x.routingProfile : 'balanced',
     light: !!x.light, skillsInline: x.skillsInline === true, browser: x.browser === true, apiProfile: String(x.apiProfile || ''), avatar: cleanAvatar(x.avatar), // browser: 웹 브라우저 쓰기(결정 0029)
     ...(x.pluginId ? { pluginId: x.pluginId } : {}),
@@ -459,6 +461,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       skills: Array.isArray(b.skills) ? b.skills.filter((x) => typeof x === 'string').slice(0, 100) : [],
       model: str(b.model, 200) || saved?.model || '', skillsInline: typeof b.skillsInline === 'boolean' ? b.skillsInline : saved?.skillsInline === true,
     };
+    // 늘 싣기 핀(결정 0054): 저장 전에 고친 값으로(붙은 스킬 안의 것만)
+    if (Array.isArray(b.skillPins)) agent.skillPins = [...new Set(b.skillPins.filter((x) => typeof x === 'string' && agent.skills.includes(x)))];
     return orch.fixedText(agent);
   });
 
@@ -1113,6 +1117,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('savings' in b) b.savings = b.savings === 'lean' ? 'lean' : 'normal';
     if ('leanLight' in b) b.leanLight = b.leanLight === true;
     if ('skillsByPath' in b) b.skillsByPath = b.skillsByPath !== false;
+    if ('cliSkillTrim' in b) b.cliSkillTrim = b.cliSkillTrim === true; // CLI 스킬 목록 줄이기(결정 0054, 기본 꺼짐)
     if ('transientRetry' in b) b.transientRetry = b.transientRetry !== false; // 일시 장애 1번 자동 다시(결정 0030, 기본 켬)
     if ('autoHandoff' in b) b.autoHandoff = b.autoHandoff === true;
     if ('agentAsks' in b) b.agentAsks = b.agentAsks !== false;

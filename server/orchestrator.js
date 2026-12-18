@@ -5806,7 +5806,19 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       let lv = null;
       if (!review && !phase) { try { lv = this.#levelRoute(agent, card, pick, base); } catch { lv = null; } }
       const r = lv?.use || base;
-      return { agent: { ...agent, provider: r.provider, model: r.model, effort: r.effort }, why: ['auto', ...(lv?.why || [])], note: `${tr('자동 라우팅')} → ${r.modelLabel}${r.effort ? ` · ${r.effort}` : ''}${lv?.note ? ` ${lv.note}` : ''}`, error: null, ...(lv ? { level: lv.level } : {}) };
+      // 공개 모델 점수 기록만 비교(결정 0053): 제안 표였다면 무엇을 골랐을지만 배정 기록에 남긴다(실제 배정 r 은 그대로). 계산이 던지면 기록 없이
+      let bench = null;
+      if (!phase) {
+        try {
+          const sug = this.modelScores?.shadowLayers(cat);
+          const w = sug && pick(agent, { layers: sug });
+          if (w) {
+            bench = { would: { provider: w.provider, model: w.model, effort: w.effort }, same: w.provider === base.provider && w.model === base.model && w.effort === base.effort };
+            this.usage?.benchAdd?.(bench.same);
+          }
+        } catch { bench = null; }
+      }
+      return { agent: { ...agent, provider: r.provider, model: r.model, effort: r.effort }, why: ['auto', ...(lv?.why || [])], note: `${tr('자동 라우팅')} → ${r.modelLabel}${r.effort ? ` · ${r.effort}` : ''}${lv?.note ? ` ${lv.note}` : ''}`, error: null, ...(lv ? { level: lv.level } : {}), ...(bench ? { bench } : {}) };
     } catch (e) {
       return { agent, note: null, error: tr('자동 라우팅 실패: {msg}', { msg: e.message }) };
     }
@@ -6027,7 +6039,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     const cc = !once ? this.#convCard(ctx, si(), agentId) : null;
     const conv = cc ? (raised || cc.conv?.agentId !== String(agentId) ? (cc.conv = { agentId: String(agentId) }) : cc.conv) : null;
     // 배정 기록(결정 0022): 에이전트 설정이 요청한 AI(자동 라우팅이면 auto), 실제로 돈 AI, 코드가 한 일의 이유 코드. 이어받으면 고친다(돌지 못한 답에는 없다)
-    const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])], ...(routed.level ? { level: routed.level } : {}) } : null;
+    const route = agent && prov ? { asked: asked.routing === 'auto' ? { provider: 'auto', model: '', effort: '' } : aiOf(asked), ran: aiOf(agent), why: [...(gone ? ['account-gone'] : []), ...(routed.why || []), ...(budgetNote ? ['daily-pace'] : []), ...(raised ? ['raised'] : [])], ...(routed.level ? { level: routed.level } : {}), ...(routed.bench ? { bench: routed.bench } : {}) } : null;
     // 웹 브라우저 쓰기(결정 0029): 이번 실행에 내장 커넥터를 붙이는가. 이어받는 AI 가 못 받으면 prepare 가 그 AI 에는 붙이지 않는다
     const browse = !!agent && !!prov && browserUse({ agent, prov, settings: this.store.settings, once, override: !!s.agentOverride });
     // 브라우저 방식(결정 0034): 진짜 브라우저(앱 전용 프로필)·빈 브라우저·Aside. 여기서는 미리 보기만 한다(답의 browserMode 와 첫 준비).
@@ -7905,7 +7917,7 @@ ${lead.reply}`;
         if (got.sub > 0) msg.usage.sub = (msg.usage.sub || 0) + got.sub;
         if (got.subW > 0) msg.usage.subW = (msg.usage.subW || 0) + got.subW; // 같은 몫의 환산(화면의 숫자와 같은 단위, 결정 0026)
         delete msg.usage.estOutput; // 실제 값이 오면 추정치는 버린다
-        this.usage.record(agent.provider, agent.id, got);
+        this.usage.record(agent.provider, agent.id, got, agent.model); // 모델별 묶음도(결정 0053)
         this.bus.emit('messageUsage', { sessionId: s.id, messageId: msg.id, usage: msg.usage });
         break;
       }

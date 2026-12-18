@@ -42,6 +42,8 @@ import { searchSessions } from './search.js';
 import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.js';
 import { Rooms } from './room.js';
 import { filesRoute } from './files.js'; // 작업 폴더 파일 보기(결정 0051)
+import { ModelScores, BENCH_MODES, BENCH_USES } from './benchmarks.js'; // 공개 모델 점수·가격(결정 0053)
+import { setModelsHook } from './providers/openai.js';
 import os from 'node:os';
 
 const MIME = {
@@ -221,7 +223,9 @@ function openFolder(dir) {
 // schedule: 예약 작업 시계(테스트는 끄고 tick 을 직접 부른다). onQuit: 앱 화면의 "끄기"를 눌렀을 때(실행기가 넘김)
 // browserEnv: 브라우저 방식(결정 0034)의 설치 찾기·띄우기·명령 찾기를 바꿔 끼운다(시험용. 없으면 server/browser.js 의 BROWSER_ENV)
 // watchLimits: Codex 기록을 1분마다 보는 한도 다시 읽기 타이머를 켤지(시험 앱은 기본으로 끈다. 환경변수 OFFICE_CREW_NO_LIMIT_WATCH=1 로도 끈다)
-export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1' } = {}) {
+// scoresFetch: 공개 모델 점수 받기(결정 0053)가 쓰는 fetch(시험이 가짜를 끼운다. 바깥 접속 0). 주지 않으면 점수 모듈의 기본 fetch 로,
+// 그 기본 fetch 는 가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이면 부를 때마다 막는다. 하루 한 번 보는 타이머는 detect 일 때만 켠다
+export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1', scoresFetch = undefined } = {}) {
   const dirs = dataDirs(home);
   ensureDirs(dirs);
   // 지난번에 앱이 비정상으로 꺼졌으면 그때 띄운 CLI가 남아 사용량을 쓰지 않게 끈다
@@ -261,6 +265,11 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const watch = new SessionWatch(bus);
   const board = new Board({ store, orch, bus, appHome: dirs.home });
   const phone = new PhoneNotify({ store, bus, onError: () => bus.emit('settings', publicSettings()) });
+  // 공개 모델 점수·가격(결정 0053): 사용자가 켰을 때만. 받은 자료는 화면·층 표 제안·기록만 비교에만 쓰고 프롬프트에 넣지 않는다
+  const scores = new ModelScores({ store, dir: path.join(dirs.home, 'benchmarks'), fetchFn: scoresFetch, onChange: (v) => bus.emit('modelScores', v) });
+  orch.modelScores = scores;
+  const scoresHook = (baseUrl, j) => scores.takeKeyed(baseUrl, j);
+  setModelsHook(scoresHook);
   const token = loadToken(home);
   // 방(결정 0035): 바깥 에이전트가 참가 코드로 들어오는 곳. 앱 토큰과 다른 길(아래 /api/room-bridge/)로만 닿는다
   // secrets: 방에 올리기 전에 "답하게 하기"의 답·초안과 바깥 카드의 과제 글에서 찾는 값(참가 코드는 방이 해시로 찾는다): 앱 토큰과 설정의 비밀값
@@ -1110,6 +1119,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('defaultCwd' in b && b.defaultCwd && unsafeWorkdir(b.defaultCwd, dirs.home)) throw new HttpError(400, UNSAFE_CWD());
     if ('failoverThreshold' in b) b.failoverThreshold = Math.min(100, Math.max(50, Math.round(Number(b.failoverThreshold) || 95)));
     if ('levelRoute' in b && !LEVEL_MODES.includes(b.levelRoute)) delete b.levelRoute; // 일 카드 난이도 맞춤(결정 0052): 세 값이 아니면 무시
+    if ('benchFetch' in b && !BENCH_MODES.includes(b.benchFetch)) delete b.benchFetch; // 공개 모델 점수 받기(결정 0053): off·key·daily 가 아니면 무시
+    if ('benchUse' in b && !BENCH_USES.includes(b.benchUse)) delete b.benchUse;
     if ('failover' in b) b.failover = b.failover !== false;
     if ('waitForResetMin' in b) b.waitForResetMin = Math.min(30, Math.max(0, Math.round(Number(b.waitForResetMin) || 0)));
     // 구독 한도 % 상한(0 = 끔, 숫자가 아니면 기본 90)과 절약 프로필(결정 0026)
@@ -1174,6 +1185,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     // 실시간 보기를 끄면(결정 0040) 검증이 다 지나 저장한 뒤에 보던 화면을 닫는다. 이미 열린 디버깅 포트는 그 호출이 끝날 때 닫히고, 그 뒤의 호출(같은 답의 다음 호출 포함)은 포트를 열지 않는다
     if (b.browserLive === false) orch.browserLive.dropViewers();
     bus.emit('settings', publicSettings());
+    // 하루 한 번 받기를 켜면 지금 한 번(마지막 시도에서 24시간이 지났을 때만). 기다리지 않는다
+    // 하루 한 번 받기를 끄면 받던 요청을 멈춘다(남은 요청을 보내지 않고 파일도 쓰지 않는다)
+    if ('benchFetch' in b && b.benchFetch !== cur.benchFetch) { if (b.benchFetch === 'daily') scores.maybeRefresh().catch(() => {}); else scores.cancel(); bus.emit('modelScores', scores.view()); }
     if ('dailyBudget' in b || 'dailyBudgetPercent' in b) bus.emit('cooldown', orch.restingList());
     if (acpChanged) { delete providers.modelCache.acp; providers.refresh('acp').then(() => bus.emit('providers', providers.list())).catch(() => {}); }
     if (authChanged && detect && !langChanged) Promise.all(['claude', 'codex'].map((p) => providers.refresh(p))).then(() => bus.emit('providers', providers.list())).catch(() => {});
@@ -1300,6 +1314,18 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('GET', '/api/routing/catalog', async (req, url) => providers.catalog({ force: !!url.searchParams.get('refresh') }));
   // 층 표의 제안 값(결정 0046): 저장하지 않는다. 층 화면이 저장된 표가 없을 때 처음 채워 보여 준다(지금 모델 목록에서 고른다)
   route('GET', '/api/layers/suggest', async () => ({ layers: suggestLayers(await providers.catalog(), tr) }));
+  // 공개 모델 점수·가격(결정 0053): 머리(모드·받은 때·오류 코드), 모델별 표(맞춘 이름·가격·순위표·내 사용), 층 표 제안(저장하지 않는다. 받아들이기는 PUT /api/settings {layers})
+  route('GET', '/api/model-scores', async () => {
+    const cat = await providers.catalog();
+    const used = new Set([...store.all('agents').map((a) => `${a.provider}|${a.model}`), ...(cat.layers || []).flatMap((l) => Object.entries(l.picks || {}).map(([pid, p]) => `${pid}|${p.model}`))]);
+    return { ...scores.view(), rows: scores.table(cat, used), suggestion: scores.suggest(cat, tr), stats: store.usage.benchStats || null };
+  });
+  // "지금 받기": 하루 한 번 받기가 켜져 있을 때만, 15초 간격
+  route('POST', '/api/model-scores/refresh', async () => {
+    const r = await scores.refreshNow();
+    if (!r.ok && r.reason === 'mode') throw new HttpError(400, tr('"하루 한 번 받기"를 켜야 지금 받을 수 있어.'));
+    return { ...scores.view(), waited: r.reason === 'gap' };
+  });
   // 역할·프로필별 자동 라우팅 미리보기
   route('POST', '/api/routing/preview', async (req) => {
     const b = await readJson(req);
@@ -1484,7 +1510,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   let markSaved;
   const saved = new Promise((r) => { markSaved = r; });
   return {
-    server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms,
+    server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms, scores,
     saved: () => saved,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
@@ -1497,6 +1523,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
             // 안티그래비티 할당량 확인(시간 초과 20초. 윈도는 시간 초과 뒤 끄기를 최대 5초 더 기다린다)은 기다리지 않는다: 끝나면 ACP 만 다시 알린다(providers.onChange)
             providers.refresh(undefined, { background: true }).then((list) => bus.emit('providers', list)).catch(() => {});
             providers.startAutoRefresh((list) => bus.emit('providers', list));
+            scores.start(); // 공개 모델 점수(결정 0053): 하루 한 번 받기가 켜져 있고 24시간이 지났을 때만 받는다
           }
           if (schedule) scheduler.start();
           if (watchLimits) limitWatch.start();
@@ -1513,6 +1540,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       const stopping = orch.stopAll(); // 돌던 CLI 를 끈다(끄기가 끝나면 풀린다)
       providers.stop();
       limitWatch.stop();
+      scores.stop();
+      setModelsHook(null, scoresHook);
       setAgyRunHook(null, agyHook);
       usage.close();
       store.close();

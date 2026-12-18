@@ -1,6 +1,6 @@
 // 라우팅 보드: 모든 에이전트의 AI·모델·노력·권한을 한 표에서 드롭다운으로 정한다(기본은 자동, 필요할 때만 직접)
 import { useEffect, useState } from 'preact/hooks';
-import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab } from '../ui.js';
+import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab, fmtTok } from '../ui.js';
 import { state, changed, toast } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { PageHead } from './manage.js';
@@ -122,6 +122,7 @@ export function RoutingPage() {
 
     <${FailoverCard} />
     <${LevelRouteCard} />
+    <${ModelScoresCard} />
     <${LimitCapCard} />
     <${TransientCard} />
     <${BudgetCard} />
@@ -270,7 +271,7 @@ function LimitCapCard() {
       <div class="hint">${t('목표가 새 일(조사·회의·계획·단계·카드·판정)을 시작하기 전에, 그 일을 돌 AI 의 한도 창 중 하나라도 이 % 이상이면 시작하지 않고 물어(계속 · 초기화 뒤 이어서 · 그만). 위의 "미리 피하는 기준"이 다른 AI 로 넘길 수 있으면 그게 먼저야. 사용률을 알려 주는 AI(지금은 Claude·Codex)만 보고, 목표가 아닌 보통 실행은 묻지 않아.')}</div></div>
     <label class="row small" style="gap:6px">${t('상한')}
       <select class="select sm" value=${String(cap)} onChange=${(e) => save({ limitCap: Number(e.target.value) })}>
-        ${[...new Set([0, 70, 80, 90, 95, 100, cap])].sort((a, b) => a - b).map((x) => html`<option value=${String(x)}>${x === 0 ? t('끄기') : t('사용률 {n}% 이상', { n: x })}</option>`)}</select></label>
+        ${[...new Set([0, 70, 80, 90, 95, 100, cap])].sort((a, b) => a - b).map((x) => html`<option value=${String(x)}>${x === 0 ? t('꺼짐') : t('사용률 {n}% 이상', { n: x })}</option>`)}</select></label>
   </div>`;
 }
 
@@ -335,7 +336,7 @@ function LevelRouteCard() {
       <div class="hint" id="level-route-hint">${t('쉬운 카드는 한 단계 싼 설정으로 시작하고, 판정에서 그 카드 탓으로 떨어지면 한 단계 올려. 기록만은 실제로는 바꾸지 않고 무엇을 골랐을지만 남겨. 자동 라우팅 에이전트에만 적용돼.')}</div>
       <${LevelStats} /></div>
     <select class="select sm" value=${mode} aria-label=${t('일 카드 난이도 맞춤')} aria-describedby="level-route-hint" onChange=${(e) => save(e.target.value)}>
-      <option value="off">${t('끄기')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜기')}</option></select>
+      <option value="off">${t('꺼짐')}</option><option value="shadow">${t('기록만')}</option><option value="on">${t('켜짐')}</option></select>
   </div>`;
 }
 
@@ -367,6 +368,82 @@ function FailoverCard() {
     ${rest.length > 0 && html`<div class="row wrap" style="gap:6px;width:100%">
       ${rest.map(([id, c]) => html`<span class="chip warn" title=${c.near ? '' : c.reason || ''}>⏸ ${PROVIDER_SHORT[id] || id} · ${restLabel(c)}
         <button type="button" class="x" title=${t('지금 다시 쓰기(한도가 풀렸거나 요금제를 올렸을 때)')} aria-label=${t('지금 다시 쓰기(한도가 풀렸거나 요금제를 올렸을 때)')} onClick=${() => release(id)}>✕</button></span>`)}
+    </div>`}
+  </div>`;
+}
+
+// 공개 모델 점수·가격(결정 0053): 켜야만 받고(기본 꺼짐), 화면 표시·층 표 제안·기록만 비교에만 쓴다. 제안은 "층 표에 받아들이기"를 눌러야 저장된다
+const SCORE_ERR = () => ({ net: t('연결 안 됨'), size: t('너무 큼'), format: t('형식 다름'), 'fake-only': t('시험 실행이라 받지 않음') });
+const errText = (c) => (String(c).startsWith('http ') ? `HTTP ${String(c).slice(5)}` : SCORE_ERR()[c] || String(c));
+const money = (v) => (v === null || v === undefined ? '?' : `$${v < 1 ? Number(v.toFixed(3)) : Number(v.toFixed(2))}`);
+function ModelScoresCard() {
+  const st = state.settings;
+  const mode = ['off', 'key', 'daily'].includes(st.benchFetch) ? st.benchFetch : 'off';
+  const use = st.benchUse === 'shadow' ? 'shadow' : 'show';
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const ev = state.modelScores;
+  const load = () => get('/api/model-scores').then(setData).catch((e) => toast(e.message, 'error'));
+  useEffect(() => { load(); }, [mode, use, JSON.stringify(st.layers || null), ev?.lastTry, ev?.openrouter?.fetchedAt, ev?.arena?.fetchedAt, state.catalog?.at]);
+  const save = (b) => put('/api/settings', b).catch((e) => toast(e.message, 'error'));
+  const fetchNow = async () => {
+    setBusy(true);
+    try { const r = await post('/api/model-scores/refresh', {}); if (r.waited) toast(t('방금 받았어. 잠깐 뒤에 다시 눌러 줘.'), 'warn'); await load(); } catch (e) { toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const accept = async () => {
+    const sug = data?.suggestion;
+    if (!sug?.changes?.length || !confirm(t('층 표를 제안대로 바꿀까? 자동 라우팅이 바로 이 표를 써.'))) return;
+    try { await put('/api/settings', { layers: sug.layers }); toast(t('층 표를 바꿨어.'), 'ok'); } catch (e) { toast(e.message, 'error'); }
+  };
+  const when = (ms) => new Date(ms).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const src = (x, name) => {
+    if (!x) return null;
+    if (x.error) return html`<div class="hint" style="color:var(--warn)" data-src=${name}>${name}: ${x.fetchedAt ? t('받지 못했어. 지난 자료({when})를 그대로 써.', { when: when(x.fetchedAt) }) : t('받지 못했어. 다음에 다시 해 볼게.')} (${errText(x.error)})</div>`;
+    return x.fetchedAt ? html`<div class="hint" data-src=${name}>${name}: ${t('마지막으로 받은 때: {when}', { when: when(x.fetchedAt) })} · ${t('{n}개', { n: x.count })}${x.stale ? ` · ⚠ ${t('14일 넘은 자료라 제안에는 안 써.')}` : ''}</div>` : null;
+  };
+  const rows = data?.rows || [];
+  const arenaCell = (a) => (a ? html`<span title=${a.name}>${a.rating}${a.rank ? ` (#${a.rank})` : ''}${a.effort ? ` · ${EFFORT_LABEL[a.effort] || a.effort}` : ''}</span>` : html`<span class="muted">${t('모름')}</span>`);
+  const sug = data?.suggestion;
+  const WHY = { 'tie-cheaper': t('점수가 통계상 비기고 더 싸'), better: t('점수가 더 높고 값은 같거나 싸') };
+  const stats = data?.stats;
+  const shown = mode !== 'off';
+  return html`<div class="card model-scores" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:240px"><b>📈 ${t('공개 모델 점수·가격')}</b>
+      <div class="hint" id="bench-hint">${t('켜면 OpenRouter 의 모델 목록·가격과 LMArena 순위표(허깅페이스)를 받아, 모델 옆 표시와 층 표 제안에만 써. 받기만 하고 보내는 건 없어(요청에 키·쿠키를 안 붙여). 다만 받을 때 이 PC 의 IP 주소와 시각은 상대에게 남아. 프롬프트에는 넣지 않고, 제안을 받아들이기 전까지는 자동 라우팅을 바꾸지 않아. 기본은 꺼짐.')}</div></div>
+    <select class="select sm" value=${mode} aria-label=${t('공개 모델 점수·가격 받기')} aria-describedby="bench-hint" onChange=${(e) => save({ benchFetch: e.target.value })}>
+      <option value="off">${t('끄기(받지 않음)')}</option><option value="key">${t('OpenRouter 키가 있을 때만')}</option><option value="daily">${t('하루 한 번 받기')}</option></select>
+    ${shown && html`<div style="width:100%" class="bench-body">
+      <div class="hint bench-source">${t('출처: 순위는 LMArena 순위표 데이터셋(CC BY 4.0, 허깅페이스), 가격·점수는 OpenRouter 모델 목록. OpenRouter 약관이 앱이 자동으로 받아 가는 걸 허락하는지는 분명하지 않아(결정 0053).')}</div>
+      <div class="hint">${mode === 'key' ? t('키가 있을 때만: 바깥 접속을 늘리지 않고, OpenRouter 키로 이미 받는 모델 목록에서 가격·점수만 남겨. 순위표는 받지 않아.') : t('하루 한 번: 앱을 켤 때와 마지막 시도에서 24시간이 지났을 때 openrouter.ai 와 datasets-server.huggingface.co 에서 받아.')} ${t('가격은 API 값이야. 구독 한도가 같은 비율로 줄어든다는 근거는 없어.')}</div>
+      ${src(data?.openrouter, 'OpenRouter')}${src(data?.arena, 'LMArena')}
+      ${data && !data.openrouter?.fetchedAt && !data.arena?.fetchedAt && !data.openrouter?.error && !data.arena?.error && html`<div class="hint">${t('아직 받은 자료가 없어.')}</div>`}
+      <div class="row wrap" style="gap:8px;margin-top:6px;align-items:center">
+        ${mode === 'daily' && html`<button class="btn sm" disabled=${busy} onClick=${fetchNow}>${busy ? html`<span class="spin"></span>` : html`<${Icon} name="refresh" />`} ${t('지금 받기')}</button>`}
+        <label class="row small" style="gap:6px">${t('라우팅과 견주기')}
+          <select class="select sm" value=${use} aria-describedby="bench-use-hint" onChange=${(e) => save({ benchUse: e.target.value })}>
+            <option value="show">${t('표시만')}</option><option value="shadow">${t('기록만 비교')}</option></select></label>
+      </div>
+      <div class="hint" id="bench-use-hint">${t('기록만 비교: 자동 라우팅은 그대로 두고, 제안을 받아들였다면 어떤 모델이었을지만 배정 기록에 남겨(층 표가 저장돼 있을 때만).')}</div>
+      ${stats?.seen > 0 && html`<div class="hint bench-stats">${t('기록만 비교로 본 자동 배정 {n}번 중 제안대로였다면 다른 모델·노력이었을 {m}번 · {since}부터', { n: stats.seen, m: stats.differ || 0, since: stats.since || '' })}</div>`}
+    </div>`}
+    ${shown && rows.length > 0 && html`<div style="width:100%;overflow-x:auto"><table class="bench-table small" style="width:100%;border-collapse:collapse">
+      <thead><tr><th style="text-align:left">AI</th><th style="text-align:left">${t('모델')}</th><th style="text-align:left">${t('맞춘 이름')}</th><th style="text-align:left">${t('100만 토큰당 입력/출력')}</th><th style="text-align:left">${t('같은 AI 안 값')}</th><th style="text-align:left">${t('순위표 전체')}</th><th style="text-align:left">${t('순위표 코딩')}</th><th style="text-align:left">${t('내 사용')}</th></tr></thead>
+      <tbody>${rows.map((r) => html`<tr key=${`${r.provider}|${r.model}`}>
+        <td>${PROVIDER_SHORT[r.provider] || r.provider}</td><td>${r.label}</td>
+        <td class="mono">${[r.price?.id, r.arena?.overall?.name || r.arena?.coding?.name].filter(Boolean).join(' · ') || html`<span class="muted">${t('모름')}</span>`}</td>
+        <td>${r.price ? `${money(r.price.prompt)} / ${money(r.price.completion)}` : html`<span class="muted">${t('모름')}</span>`}</td>
+        <td>${r.price?.ratio == null ? html`<span class="muted">${t('모름')}</span>` : `×${r.price.ratio}`}</td>
+        <td>${arenaCell(r.arena?.overall)}</td><td>${arenaCell(r.arena?.coding)}</td>
+        <td>${r.mine ? `${t('{n}번 · 호출당 {k}', { n: r.mine.calls, k: fmtTok(r.mine.perCall) })}${r.mine.small ? ` ${t('(표본 적음)')}` : ''}` : html`<span class="muted">${t('기록 없음')}</span>`}</td>
+      </tr>`)}</tbody></table>
+      <div class="hint">${t('맞춘 이름: 이름을 정리해 정확히 같은 것만 짝지어(비슷한 이름은 짐작하지 않아). 순위표 점수 옆 노력은 순위표 이름의 괄호야. 내 사용: 이 앱이 그 모델로 돌린 호출 수와 호출당 환산 토큰(사용량 화면과 같은 환산)이고, 이 기능을 넣은 뒤부터 세. 한도 % 로는 아직 바꾸지 못해.')}</div></div>`}
+    ${shown && sug && html`<div style="width:100%" class="bench-suggest"><b>💡 ${t('가성비 제안')}</b>
+      ${sug.from === 'suggested' && html`<div class="hint">${t('저장된 층 표가 없어서 제안 값 표에서 시작했어. 받아들이면 표가 저장돼.')}</div>`}
+      ${sug.changes.length ? html`<ul class="small" style="margin:4px 0 6px 18px">${sug.changes.map((c) => { const w = { layer: c.layer, ai: PROVIDER_SHORT[c.provider] || c.provider, from: `${c.from.label} ${c.from.rating}`, to: `${c.to.label} ${c.to.rating}`, why: WHY[c.why] || c.why, r: c.ratio };
+          return html`<li key=${`${c.layerId}|${c.provider}`}>${c.ratio == null ? t('{layer} 층 · {ai}: {from} → {to} ({why}, 지금 모델이 무료라 값 비율 없음)', w) : t('{layer} 층 · {ai}: {from} → {to} ({why}, 값 ×{r})', w)}</li>`; })}</ul>
+        <button class="btn sm primary" onClick=${accept}>${t('층 표에 받아들이기')}</button>`
+      : html`<div class="hint">${t('지금 자료로는 바꿀 제안이 없어.')}</div>`}
     </div>`}
   </div>`;
 }

@@ -17,6 +17,11 @@ function headers(p) {
   return h;
 }
 
+// 받은 /models 응답을 공개 모델 점수 모듈에 넘기는 훅(결정 0053의 key 모드: 이미 하는 요청의 응답만 쓰고 접속을 늘리지 않는다).
+// 넘기는 건 응답 본문과 프로필 주소뿐(키·헤더는 넘기지 않는다). ifCurrent: 그 함수가 지금 훅일 때만 바꾼다(앱을 닫을 때)
+let modelsHook = null;
+export const setModelsHook = (fn, ifCurrent) => { if (ifCurrent === undefined || modelsHook === ifCurrent) modelsHook = fn; };
+
 export default {
   id: 'openai', get label() { return tr('API 키 모델'); }, get sub() { return tr('OpenAI 호환 API (OpenAI·OpenRouter·Hermes·Grok·Gemini API·Ollama)'); }, kind: 'api', color: '#0ea5e9',
   efforts: ['low', 'medium', 'high'],
@@ -36,6 +41,7 @@ export default {
       const r = await fetch(`${p.baseUrl.replace(/\/$/, '')}/models`, { headers: headers(p), signal: AbortSignal.timeout(8000) });
       if (!r.ok) throw new Error(String(r.status));
       const j = await r.json();
+      try { modelsHook?.(p.baseUrl, j); } catch { /* 점수 정리가 실패해도 모델 목록은 그대로 */ }
       const list = (j.data || j.models || []).map((m) => ({ id: m.id || m.name, label: m.name || m.id, tier: guessTier(m.id || m.name) })).filter((m) => m.id);
       return list.slice(0, 500);
     } catch {

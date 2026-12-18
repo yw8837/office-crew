@@ -130,7 +130,7 @@ Checklist for a new provider:
 - [ ] `npm test` passes locally.
 - [ ] New behavior has tests; tests use fake CLIs only (zero AI usage).
 - [ ] No new runtime dependencies; no build step introduced.
-- [ ] Agent output is still escaped; no new network calls beyond configured APIs and local model servers.
+- [ ] Agent output is still escaped; no new network calls beyond configured APIs, local model servers and the opt-in public model scores of [decision 0053](docs/decisions/0053-public-model-scores-opt-in.md) (a new outside address needs its own decision record and an entry in the allow list of `test/benchmarks.test.js`).
 - [ ] UI changes include a screenshot or short clip in the PR description.
 - [ ] Docs updated if behavior or setup changed (README translations can follow in a later PR).
 - [ ] Every commit is signed off (`git commit -s`).

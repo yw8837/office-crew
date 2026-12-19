@@ -438,7 +438,7 @@ export function UsagePage() {
   const parts = (v) => t('새 입력 {i} · 캐시 쓰기 {cw} · 캐시 읽기 {cr} · 출력 {o}', { i: fmtTok(v.input), cw: fmtTok(v.cacheWrite), cr: fmtTok(v.cacheRead), o: fmtTok(v.output) });
   return html`<div class="page"><div class="page-inner">
     <${PageHead} title=${t('사용량')} desc=${t('토큰·비용은 실행마다 실시간으로 쌓여. 계정 한도(%)는 Claude·Codex가 실행 때 알려주는 값이야.')} />
-    <div class="hint" style="margin:-4px 0 12px">${t('한 숫자로 볼 때는 "환산"이야: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 캐시에서 다시 읽은 글은 싸고 빨라서 10분의 1로 셌어(회의 사용량 상한과 같은 셈, 요금표와 똑같지는 않아). 네 값을 1:1 로 더하면 캐시 읽기가 많은 실행이 실제보다 커 보여.')}</div>
+    <div class="hint" style="margin:-4px 0 12px">${t('한 숫자로 볼 때는 "사용량"이야: 새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 캐시에서 다시 읽은 글은 싸고 빨라서 10분의 1로 셌어(회의 사용량 상한과 같은 셈, 요금표와 똑같지는 않아). 네 값을 1:1 로 더하면 캐시 읽기가 많은 실행이 실제보다 커 보여.')}</div>
     <div class="grid2" style="gap:14px">
       <div class="card"><h4>🔋 ${t('계정 한도')}</h4><${Limits} lim=${u.limits} /></div>
       <div class="card"><h4>📅 ${t('오늘')}</h4>
@@ -447,13 +447,13 @@ export function UsagePage() {
       </div>
     </div>
     <div class="section">${t('AI별 누적')}</div>
-    <div class="list">${byP.map(([p, v]) => html`<div class="li-row" title=${usageTip(v)}><${ProviderChip} id=${p} /><div class="grow small">${parts(v)}</div><b>${t('환산 {n}', { n: fmtTok(weighted(v)) })}</b><span class="muted small">${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
+    <div class="list">${byP.map(([p, v]) => html`<div class="li-row" title=${usageTip(v)}><${ProviderChip} id=${p} /><div class="grow small">${parts(v)}</div><b>${t('사용량 {n}', { n: fmtTok(weighted(v)) })}</b><span class="muted small">${fmtCost(v.cost)} · ${t('{n}회', { n: v.calls })}</span></div>`)}
       ${!byP.length && html`<div class="li-row muted">${t('아직 기록이 없어.')}</div>`}</div>
     <div class="section">${t('에이전트별 누적')}</div>
     <div class="list">${byA.map(([id, v]) => {
       const a = agentById(id);
       const hit = cacheHit(v); // 캐시 숫자를 주지 않는 AI 는 안 보인다
-      return html`<div class="li-row" title=${usageTip(v)}><div style="width:140px" class="ellipsis"><b>${a?.name || t('삭제된 에이전트')}</b></div><div class="grow"><div class="bar"><i style=${`width:${(weighted(v) / max) * 100}%;background:${providerColor(a?.provider)}`}></i></div></div><b>${t('환산 {n}', { n: fmtTok(weighted(v)) })}</b>${hit !== null ? html`<span class="small" title=${t('캐시 적중률: 캐시 읽기 ÷ (새 입력 + 캐시 읽기 + 캐시 쓰기)')}>${t('캐시 적중 {n}%', { n: Math.round(hit * 100) })}</span>` : ''}<span class="muted small">${fmtCost(v.cost)}</span></div>`;
+      return html`<div class="li-row" title=${usageTip(v)}><div style="width:140px" class="ellipsis"><b>${a?.name || t('삭제된 에이전트')}</b></div><div class="grow"><div class="bar"><i style=${`width:${(weighted(v) / max) * 100}%;background:${providerColor(a?.provider)}`}></i></div></div><b>${t('사용량 {n}', { n: fmtTok(weighted(v)) })}</b>${hit !== null ? html`<span class="small" title=${t('캐시 적중률: 캐시 읽기 ÷ (새 입력 + 캐시 읽기 + 캐시 쓰기)')}>${t('캐시 적중 {n}%', { n: Math.round(hit * 100) })}</span>` : ''}<span class="muted small">${fmtCost(v.cost)}</span></div>`;
     })}${!byA.length && html`<div class="li-row muted">${t('아직 기록이 없어.')}</div>`}</div>
   </div></div>`;
 }

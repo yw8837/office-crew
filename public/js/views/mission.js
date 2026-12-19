@@ -1445,7 +1445,7 @@ function CallLine({ s, m }) {
   const last = goalAverage(s.messages, s.runs);
   return html`<div class="stat"><span>${t('호출')}</span><span>${m.calls.used} / ${m.calls.cap}</span></div>
     ${rows.length > 0 && html`<div class="small" role="group" aria-label=${t('담당 AI의 지금 사용률')} title=${t('앱이 이미 받은 기록이야. 모르는 값과 초기화 시각이 지난 값은 비워 둬.')}>${rows.map((r) => html`<div><${ProviderChip} id=${r.provider} /> ${r.windows.map((w) => `${WIN_LABEL[w.key] || w.key} ${w.pct}%${w.resetsAt ? ` (${t('{time} 초기화', { time: when(w.resetsAt * 1000) })})` : ''}`).join(' · ')}${r.windows.length > 0 && r.ago !== null && html`<span class="muted"> · ${ageWords(r.ago)}</span>`}</div>`)}</div>`}
-    ${last && html`<div class="small muted" title=${t('환산 토큰(캐시에서 다시 읽은 글은 10분의 1)의 합을 호출 수로 나눴어. 사용량을 알려 주지 않은 답은 0으로 들어가.')}>${last.missionId === m.id ? t('이 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) }) : t('지난 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) })}</div>`}`;
+    ${last && html`<div class="small muted" title=${t('사용량 토큰(캐시에서 다시 읽은 글은 10분의 1)의 합을 호출 수로 나눴어. 사용량을 알려 주지 않은 답은 0으로 들어가.')}>${last.missionId === m.id ? t('이 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) }) : t('지난 목표의 호출당 평균 약 {n} 토큰', { n: fmtTok(last.avg) })}</div>`}`;
 }
 
 // ── 오른쪽 패널의 진행 기록 탭 ──

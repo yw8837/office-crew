@@ -1167,9 +1167,9 @@ function UseBreakdown({ s }) {
       ${b.total.n > 0 && html`<label class="row" style="gap:6px"><input type="checkbox" checked=${parts} onChange=${(e) => setParts(e.target.checked)} />${t('나눈 값 보기')}</label>`}
     </div>
     ${!b.total.n ? html`<div class="muted small">${t('아직 사용량이 없어.')}</div>` : html`
-      <table class="use-table" aria-label=${t('종류별 사용량')}><thead><tr><th>${t('종류')}</th><th class="num">${t('환산')}</th><th class="num">${t('답')}</th></tr></thead>
+      <table class="use-table" aria-label=${t('종류별 사용량')}><thead><tr><th>${t('종류')}</th><th class="num">${t('사용량')}</th><th class="num">${t('답')}</th></tr></thead>
         <tbody>${ANSWER_KINDS.filter((k) => b.kinds[k]).map((k) => row(L[k], b.kinds[k]))}</tbody></table>
-      <table class="use-table" aria-label=${t('에이전트별 사용량')}><thead><tr><th>${t('에이전트')}</th><th class="num">${t('환산')}</th><th class="num" title=${t('캐시 적중률: 캐시 읽기 ÷ (새 입력 + 캐시 읽기 + 캐시 쓰기). 캐시 숫자를 주지 않는 AI 는 —')}>${t('캐시')}</th><th class="num">${t('답')}</th></tr></thead>
+      <table class="use-table" aria-label=${t('에이전트별 사용량')}><thead><tr><th>${t('에이전트')}</th><th class="num">${t('사용량')}</th><th class="num" title=${t('캐시 적중률: 캐시 읽기 ÷ (새 입력 + 캐시 읽기 + 캐시 쓰기). 캐시 숫자를 주지 않는 AI 는 —')}>${t('캐시')}</th><th class="num">${t('답')}</th></tr></thead>
         <tbody>${b.agents.map(([id, v]) => row(agentById(id)?.name || t('삭제된 에이전트'), v, hit(v)))}</tbody></table>
       <div class="hint">${t('메시지마다 적힌 사용량으로 셌어(새로 저장하지 않아). 작성 중인 답의 추정치(~)는 세지 않아서 위의 세션 합계보다 작을 수 있어.')}${has ? ` ${t('"이 목표 것만"은 답에 단 목표 표시로 골라(실행 기록이 지워져도 남아).')}` : ''}</div>`}
   </div>`;
@@ -1236,10 +1236,10 @@ export function RightPanel({ s }) {
           <div class="stat"><span>${t('캐시 쓰기')}</span><span>${fmtTok(u.cacheWrite)}</span></div>
           <div class="stat"><span>${t('캐시 읽기')}</span><span>${fmtTok(u.cacheRead)}</span></div>
           <div class="stat"><span>${t('출력')}</span><span>${fmtTok(u.output)}</span></div>
-          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('환산')}</b></span><span>${fmtTok(weighted(u))}${partialMark(u)}</span></div>
+          <div class="stat" title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}><span><b>${t('사용량')}</b></span><span>${fmtTok(weighted(u))}${partialMark(u)}</span></div>
           ${treeTip(u).map((x) => html`<div class="small muted">* ${x}</div>`)}
           <div class="stat muted"><span>${t('네 값을 1:1 로 더한 합')}</span><span>${fmtTok(rawSum(u))}</span></div>
-          <div class="stat"><span>${t('비용(추정, API 환산)')}</span><span>${fmtCost(u.cost) || '$0'}</span></div>
+          <div class="stat"><span>${t('비용(추정, API 요금 기준)')}</span><span>${fmtCost(u.cost) || '$0'}</span></div>
         </div>
         <${UseBreakdown} s=${s} />
         <div class="card"><h4>🔋 ${t('계정 한도')}</h4>
@@ -1277,7 +1277,7 @@ export function howUpdated(lim) {
   return [
     ids.some((p) => p === 'codex' || p.startsWith('codex-')) && t('GPT는 Codex 기록이 바뀌면 1분 안에 갱신돼.'),
     ids.some((p) => p.startsWith('antigravity')) && t('Antigravity는 실행이 끝난 뒤와 확인 단추로 갱신돼.'),
-    ids.includes('claude') && t('Claude는 앱에서 Claude가 돌 때만 갱신돼.'),
+    ids.includes('claude') && !Object.values(lim.claude.windows || {}).some((w) => windowPassed(w, lim.claude.observedAt, Date.now())) && t('Claude는 앱에서 Claude가 돌 때만 갱신돼.'),
   ].filter(Boolean).join(' ');
 }
 
@@ -1297,6 +1297,7 @@ export function Limits({ lim }) {
         <div class=${`bar${passed ? '' : pct >= 90 ? ' high' : pct >= 60 ? ' mid' : ''}`}><i style=${`width:${passed ? 0 : Math.min(100, pct)}%`}></i></div>
         <div class="ls">${passed ? t('초기화됨 · 마지막으로 본 값 {pct}% ({age})', { pct: w.pct, age }) : until(w.resetsAt)}</div></div>`;
     })}
+    ${p === 'claude' && Object.values(v.windows || {}).some((w) => windowPassed(w, v.observedAt, now)) && html`<div class="small muted">${t('Claude 한도는 앱이 따로 읽어 올 공식 방법이 없어서, 앱에서 Claude를 한 번 돌리면 새 값이 보여.')}</div>`}
   </div>`;
   });
 }

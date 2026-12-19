@@ -441,7 +441,7 @@ function TeamEditor({ team, onClose }) {
               const others = st.agentIds.filter((id) => id !== chair);
               return html`<label>${t('반대편')}<select class="select" value=${others.includes(st.meeting.opposeId) ? st.meeting.opposeId : ''} onChange=${(e) => setStage(i, 'meeting', { ...st.meeting, opposeId: e.target.value || null })}><option value="">${t('자동')}</option>${others.map((id) => html`<option value=${id}>${state.agents.find((a) => a.id === id)?.name || id}</option>`)}</select></label>`;
             })()}
-            <label>${t('사용량 상한 (환산 토큰, 0이면 없음)')}<input class="input" type="number" min="0" step="100000" value=${st.meeting.tokenCap ?? 1000000} onInput=${(e) => setStage(i, 'meeting', { ...st.meeting, tokenCap: Math.max(0, Number(e.target.value) || 0) })} /></label>
+            <label title=${t('새 입력 + 캐시 쓰기 + 출력 + 캐시 읽기÷10. 회의 사용량 상한과 같은 셈이고, 요금표와 똑같지는 않아.')}>${t('사용량 상한 (토큰, 0이면 없음)')}<input class="input" type="number" min="0" step="100000" value=${st.meeting.tokenCap ?? 1000000} onInput=${(e) => setStage(i, 'meeting', { ...st.meeting, tokenCap: Math.max(0, Number(e.target.value) || 0) })} /></label>
             ${(() => {
               // 정체 감지(결정 0028)는 3바퀴이고 진행자·반대편 말고 차례로 말하는 사람이 둘 이상(참석자 4명 이상)일 때만 일한다. 아니면 스위치를 흐리게 하고 못 누르게 한다(값은 그대로 둔다)
               const works = Number(st.meeting.rounds || 2) === 3 && st.agentIds.length >= 4;

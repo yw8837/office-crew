@@ -437,7 +437,7 @@ function ModelScoresCard() {
         <td>${arenaCell(r.arena?.overall)}</td><td>${arenaCell(r.arena?.coding)}</td>
         <td>${r.mine ? `${t('{n}번 · 호출당 {k}', { n: r.mine.calls, k: fmtTok(r.mine.perCall) })}${r.mine.small ? ` ${t('(표본 적음)')}` : ''}` : html`<span class="muted">${t('기록 없음')}</span>`}</td>
       </tr>`)}</tbody></table>
-      <div class="hint">${t('맞춘 이름: 이름을 정리해 정확히 같은 것만 짝지어(비슷한 이름은 짐작하지 않아). 순위표 점수 옆 노력은 순위표 이름의 괄호야. 내 사용: 이 앱이 그 모델로 돌린 호출 수와 호출당 환산 토큰(사용량 화면과 같은 환산)이고, 이 기능을 넣은 뒤부터 세. 한도 % 로는 아직 바꾸지 못해.')}</div></div>`}
+      <div class="hint">${t('맞춘 이름: 이름을 정리해 정확히 같은 것만 짝지어(비슷한 이름은 짐작하지 않아). 순위표 점수 옆 노력은 순위표 이름의 괄호야. 내 사용: 이 앱이 그 모델로 돌린 호출 수와 호출당 사용량 토큰(사용량 화면과 같은 셈)이고, 이 기능을 넣은 뒤부터 세. 한도 % 로는 아직 바꾸지 못해.')}</div></div>`}
     ${shown && sug && html`<div style="width:100%" class="bench-suggest"><b>💡 ${t('가성비 제안')}</b>
       ${sug.from === 'suggested' && html`<div class="hint">${t('저장된 층 표가 없어서 제안 값 표에서 시작했어. 받아들이면 표가 저장돼.')}</div>`}
       ${sug.changes.length ? html`<ul class="small" style="margin:4px 0 6px 18px">${sug.changes.map((c) => { const w = { layer: c.layer, ai: PROVIDER_SHORT[c.provider] || c.provider, from: `${c.from.label} ${c.from.rating}`, to: `${c.to.label} ${c.to.rating}`, why: WHY[c.why] || c.why, r: c.ratio };

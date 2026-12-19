@@ -12,6 +12,7 @@ import { prepPlan, prepCard, prepFits, meetingCalls, meetingCallsMin, firstJudge
   resumePoint, stageDiff, pastOutputs, isPrep, Q_COUNT, Q_MAX, NOTE_SHOW, CONCLUSION_SHOW } from '../server/mission.js';
 import { hideResearch } from '../public/js/chat-tools.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
+import { josaOf } from '../public/js/i18n/josa.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 let t = null;
@@ -317,8 +318,8 @@ test('2. 끝까지: 훑어보기 → 조사 질문 → 질문마다 조사 → �
   // 진행 기록: 대목마다 한 줄, 조사 노트 요약
   const prepLines = m.log.filter((x) => x.kind === 'prep').map((x) => x.text);
   assert.deepEqual(prepLines, [
-    `훑어보기: ${r.name}이(가) 조사 질문을 뽑기 전에 넓게 훑어봐.`, '훑어보기 끝.', `조사 질문: ${a.name}이(가) 조사할 질문을 뽑아.`, '조사 질문 3개를 뽑았어.',
-    '조사: 질문 3개를 1명이 나눠 찾아.', '조사 노트: 질문 3개 · 확인 못 함 0개', `회의: ${a.name}, ${r.name}이(가) 무엇을 해야 목표를 채우는지 정해(진행자 ${a.name}).`, '회의 끝: 결론이 나왔어. 일 단계에 참고 자료로 넘겨.',
+    `훑어보기: ${josaOf(r.name, '이(가)')} 조사 질문을 뽑기 전에 넓게 훑어봐.`, '훑어보기 끝.', `조사 질문: ${josaOf(a.name, '이(가)')} 조사할 질문을 뽑아.`, '조사 질문 3개를 뽑았어.',
+    '조사: 질문 3개를 1명이 나눠 찾아.', '조사 노트: 질문 3개 · 확인 못 함 0개', `회의: ${a.name}, ${josaOf(r.name, '이(가)')} 무엇을 해야 목표를 채우는지 정해(진행자 ${a.name}).`, '회의 끝: 결론이 나왔어. 일 단계에 참고 자료로 넘겨.',
   ]);
   assert.ok(m.log.some((x) => x.text === '일하기 전에 조사하고 회의해.'));
   // 메시지 표시: 조사 질문 답은 블록 자리와 질문 목록, 준비 답은 기억에 안 넣는 표시(prep)와 한 번 실행 표시(once)
@@ -534,7 +535,7 @@ test('9. 목표 실행 안의 팀 회의 단계도 새 대화로 돈다(참석�
   await t.waitFor(() => agentMsgs(S(sid), (x) => x.meeting && x.status === 'streaming' && x.agentId === b.id).length, 20000, '회의 차례 중');
   const st = await ctl(sid, 'steer', { agentId: b.id, text: '짧게 말해' });
   assert.deepEqual([st.json.ok, st.json.mode], [true, 'note']);
-  assert.ok(S(sid).mission.log.some((x) => x.text === `${b.name}은(는) 새 대화로 도는 차례(조사·회의)라 이 지시는 바로 넣지 않고 추가 지시로 받았어: 짧게 말해`));
+  assert.ok(S(sid).mission.log.some((x) => x.text === `${josaOf(b.name, '은(는)')} 새 대화로 도는 차례(조사·회의)라 이 지시는 바로 넣지 않고 추가 지시로 받았어: 짧게 말해`));
   await done(sid);
   const s = S(sid);
   assert.equal(s.mission.status, 'done');

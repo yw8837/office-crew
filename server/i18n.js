@@ -2,6 +2,7 @@
 import en from '../public/js/i18n/en.js';
 import zh from '../public/js/i18n/zh.js';
 import ja from '../public/js/i18n/ja.js';
+import { fixJosa } from '../public/js/i18n/josa.js';
 
 const DICTS = { en, zh, ja };
 let getLang = () => 'ko';
@@ -17,6 +18,6 @@ export function serverLang() {
 export function tr(ko, vars) {
   const lang = serverLang();
   let s = (lang !== 'ko' && DICTS[lang]?.[ko]) || ko;
-  if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
+  if (vars) s = fixJosa(s, vars).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')); // 한국어 괄호 조사는 들어갈 말에 맞춰 고른다
   return s;
 }

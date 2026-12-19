@@ -35,7 +35,7 @@ test('Claude 가 한도에 걸리면 Codex 가 지금까지 쓴 내용을 받아
   assert.match(m.text, /안녕하세요 turn1/, '앞 AI가 쓴 부분 유지');
   assert.match(m.text, /정리 결과: 파란색/, '이어받은 AI의 결과');
   const sent = t.fakeLog().filter((l) => l.cli === 'codex').at(-1).prompt;
-  assert.match(sent, /\[이어받기\] Claude이\(가\) 사용량 한도/);
+  assert.match(sent, /\[이어받기\] Claude가 사용량 한도/);
   assert.match(sent, /QUOTAFAIL 보고서 써줘/, '원래 요청 포함');
   assert.match(sent, /안녕하세요 turn1/, '앞 담당이 쓴 내용 포함');
   assert.ok(t.app.orch.cooldown.active('claude'), 'Claude 는 쉬는 중');

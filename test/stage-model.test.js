@@ -90,7 +90,7 @@ test('5. 회의: 차례·진행자·반대편·말하는 사람, 조사하러 �
   const research = meet({ phase: 'research', round: 2, rounds: 3, speakerId: 'r', opposerId: 'm' }, { r: { state: 'searching', at: 9 } });
   assert.deepEqual([st(research, 1).meeting.away, who(st(research, 1), 'r').away, who(st(research, 1), 'r').st], ['r', true, 'tool']);
   assert.ok(who(st(research, 0), 'r').away, '다른 역에 있는 같은 사람에게도 조사하러 감 표시');
-  assert.equal(research.now.text, '회의 · 조사 2/3 — 조사이(가) 자료 확인하러 감');
+  assert.equal(research.now.text, '회의 · 조사 2/3 — 조사가 자료 확인하러 감');
   const opinion = meet({ phase: 'opinion', round: 1, rounds: 3 });
   assert.ok(st(opinion, 1).people.every((p) => p.speaker), '의견은 참석자 모두가 동시에 쓴다');
   const judge = meet({ phase: 'judge', round: 2, rounds: 3, opposerId: 'm' });

@@ -702,7 +702,12 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 @media (max-width: 859px) { .ochip span { display: none; } }
 
 /* 채팅 맨 위에 붙는 띠: 내 요청(답이 길어져도 내가 뭘 시켰는지 보이게)과 대화에서 찾기 */
-.chat-top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); padding: 6px 22px; display: flex; flex-direction: column; gap: 6px; }
+.chat-top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); padding: 6px 22px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 6px 10px -8px rgba(0, 0, 0, .28); }
+/* 끝난 팀 실행의 최종 결과 카드(대화 맨 아래) */
+.run-result { max-width: 756px; margin: 10px auto 4px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--ok, #2e7d32) 40%, transparent); background: color-mix(in srgb, var(--ok, #2e7d32) 9%, var(--panel)); }
+.run-result .ico { flex: none; font-size: 18px; }
+.run-result .grow { min-width: 0; }
+@media (max-width: 860px) { .run-result { flex-wrap: wrap; } }
 .chat-top > * { max-width: 756px; width: 100%; margin: 0 auto; }
 .my-ask { display: flex; align-items: baseline; gap: 8px; text-align: left; padding: 6px 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent); background: color-mix(in srgb, var(--accent) 13%, var(--panel)); color: var(--text); cursor: pointer; font-size: 13px; }
 .my-ask:hover { border-color: var(--accent); }

@@ -186,7 +186,7 @@ test('4. 계획 보고 시작: 기본은 꺼짐(묻지 않음). 켜면 첫 카�
   const k1 = h.S(sid).mission.cards.find((c) => c.id === 'k1');
   assert.deepEqual([k1.ownerId, k1.planOwner, r.json.fit], [x.B2.id, x.R.id, 'role'], '빌드 틀은 조사 카드를 보통 맡지 않는다(알리기만)');
   assert.deepEqual(run.stages.filter((s) => s.mission === 'cards').map((s) => s.agentIds), [[x.B2.id, x.B1.id], [x.B2.id]]);
-  assert.ok(h.S(sid).mission.log.some((l) => l.text === 'k1의 담당을 보고조사에서 보고빌드2(으)로 바꿨어.'));
+  assert.ok(h.S(sid).mission.log.some((l) => l.text === 'k1의 담당을 보고조사에서 보고빌드2로 바꿨어.'));
   assert.equal(h.S(sid).messages.find((x) => x.id === h.S(sid).mission.planMsgId).estimate.left, true, '예상량을 다시 센다');
   assert.equal(cliRuns(from), 0, 'AI 를 부르지 않는다');
   assert.equal((await ctl(h, sid, 'more')).status, 200);
@@ -266,7 +266,7 @@ test('6. 확인 카드를 만든 사람과 같은 회사 AI 에게 맡기면 알
   assert.ok(why);
   const c = await owner(h, sid, 'k1', x.B2.id);
   assert.equal(card('k1').why, undefined);
-  assert.deepEqual(c.json.notes, ['k2: 같은빌드2이(가) 만든 것을 같은 회사 AI인 같은빌드2이(가) 확인하게 돼. 막지는 않아.'], '만드는 카드를 확인 담당과 같은 회사 AI 로 바꿔도 알린다');
+  assert.deepEqual(c.json.notes, ['k2: 같은빌드2가 만든 것을 같은 회사 AI인 같은빌드2가 확인하게 돼. 막지는 않아.'], '만드는 카드를 확인 담당과 같은 회사 AI 로 바꿔도 알린다');
   await owner(h, sid, 'k1', x.R.id);
   assert.equal(card('k1').why, why);
   await ctl(h, sid, 'stop');

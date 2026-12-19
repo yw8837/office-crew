@@ -19,6 +19,7 @@ import { CODE_ENV } from '../server/room-mcp.js';
 import { unverifiedLines } from '../public/js/report-lines.js';
 import { stageModel } from '../public/js/stage-model.js';
 import { startTestApp, freePort, promptBody } from './helpers.js';
+import { josaOf } from '../public/js/i18n/josa.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'office-crew.js');
@@ -727,7 +728,7 @@ test('13. 꺼진 동안 방에서 취소된 과제: 이어서 하면 새 과제�
   await t.waitFor(() => cardOf(h2.S, sid, 'k3').outside.state === 'cancelled', 10000, '끊긴 목표에 취소 표시');
   assert.equal((await h2.resume(sid, h2.S(sid).mission.id)).status, 200);
   const hb = await waitHold(sid, (x) => x.reason === 'mission' && x.kind === 'blocked', '막힘 질문', h2.S);
-  assert.ok(JSON.stringify(hb.blocked).includes(`방에서 과제 #${task.no}이(가) 취소됐어.`), JSON.stringify(hb.blocked));
+  assert.ok(JSON.stringify(hb.blocked).includes(`방에서 과제 #${josaOf(task.no, '이(가)')} 취소됐어.`), JSON.stringify(hb.blocked));
   assert.equal(roomTasks(h2.app.rooms, room.id).length, 1, '저절로 새 과제를 만들지 않는다');
   assert.equal((await h2.api('POST', `/api/sessions/${sid}/control`, { action: 'more' })).json?.ok, true);
   const t2 = await t.waitFor(() => roomTasks(h2.app.rooms, room.id).find((x) => x.id !== task.id), 10000, '한 번 더 뒤 새 과제');
@@ -756,7 +757,7 @@ test('14. 보고를 기다리는 바깥 카드 건너뛰기: 기다림을 끝내
   const m = S(sid).mission;
   assert.equal(roomTasks(t.app.rooms, room.id).find((x) => x.id === task.id).status, 'cancelled');
   assert.equal(cardOf(S, sid, 'k3').status, 'skipped');
-  assert.ok(m.log.some((x) => x.text === `k3: 보고를 기다리던 바깥 카드를 건너뛰었어. 방의 과제 #${task.no}은(는) 취소했어.`));
+  assert.ok(m.log.some((x) => x.text === `k3: 보고를 기다리던 바깥 카드를 건너뛰었어. 방의 과제 #${josaOf(task.no, '은(는)')} 취소했어.`));
   assert.equal(outWaits(m), 0);
   // 보고 없이 끝난 바깥 카드의 완주 보고 줄
   const rep = S(sid).messages.find((x) => x.kind === 'report');

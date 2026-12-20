@@ -33,6 +33,10 @@ For what Office Crew is and why, see the [main README](../../README.md). For des
 <a id="install"></a>
 ## 1. Install and run
 
+**Desktop app:** the [latest release](https://github.com/yw8837/office-crew/releases/latest) has installers (Windows `.exe`, macOS `.dmg`, Linux `.AppImage` / `.deb`). The app runs the same server inside its own window and doesn't need Node.js. The installers aren't signed, so Windows SmartScreen asks once (**More info → Run anyway**) and macOS needs **System Settings → Privacy & Security → Open Anyway** the first time (older macOS: right-click → **Open**). The app shares the data folder and port with the source version; if Office Crew is already running on that port, the app only opens a window onto it. Closing the window keeps it running in the tray (Windows, Linux) or the Dock (macOS). It writes its log to `desktop.log` in the data folder, and takes `--home <dir>` and `--port <n>` like `npm start`. On Linux prefer the `.deb`: the `.AppImage` gets a new path each start (a copied room join command stops matching) and may not start on Ubuntu 24.04 and later. Where tray icons are hidden (GNOME without an extension), starting the app again brings the window back; quit from Settings → About. A download can be checked against `SHA256SUMS.txt` or with `gh attestation verify <file> --repo yw8837/office-crew`. Only the Windows installer was installed and run by hand before release.
+
+**From source:**
+
 You need [Node.js](https://nodejs.org) 20 or later and at least one AI to work with: an AI CLI you are signed in to, an API key or a local model.
 
 ```bash

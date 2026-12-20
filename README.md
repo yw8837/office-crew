@@ -24,6 +24,18 @@ English · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日�
 
 ## 🚀 Quick start
 
+**Desktop app (no Node.js needed):** download the installer from the [latest release](https://github.com/yw8837/office-crew/releases/latest): the `.exe` setup on Windows (x64), the `.dmg` on macOS (`arm64` for Apple silicon, `x64` for Intel), or the `.AppImage` / `.deb` on Linux (x64). Office Crew opens in its own window with a Start menu or Dock entry and, on Windows and Linux, a tray icon. You still install and sign in to the AI CLIs yourself.
+
+- The installers aren't code-signed. On Windows, SmartScreen may show "Windows protected your PC": choose **More info → Run anyway**. On macOS, the first time, open **System Settings → Privacy & Security** and choose **Open Anyway** (older macOS: right-click the app → **Open**). If macOS says the app is damaged, check the download first (below), then run `xattr -dr com.apple.quarantine "/Applications/Office Crew.app"` in Terminal.
+- The Windows installer lets you pick the install folder and installs for your user only (no administrator prompt). Keep the default folder or another one only you can write to: a folder other accounts on the PC can change (for example directly under a drive root) would let them change the app.
+- **Linux:** prefer the `.deb`. The `.AppImage` runs from a new temporary path each time, so a room join command you copied stops working after a restart, and on Ubuntu 24.04 and later it may not start at all because of the system's sandbox rules. On desktops that hide tray icons (GNOME without an extension), start the app again to bring the window back, and quit from Settings → About. **macOS:** the app offers to move itself to Applications when started from Downloads or the disk image; say yes for the same reason.
+- **Checking a download:** the release has `SHA256SUMS.txt`, and `gh attestation verify <file> --repo yw8837/office-crew` (GitHub CLI) confirms a file was built by this repository's release workflow. There is no auto-update: download the new installer for new versions, which is also how Electron (Chromium) security fixes arrive.
+- The app uses the same data folder (`~/.office-crew`) and port (`4317`) as running from source. If Office Crew is already running on that port, the app opens a window onto it instead of starting a second copy.
+- Closing the window keeps Office Crew running: open or quit it from the tray icon (Windows, Linux) or the Dock (macOS), or quit from Settings → About.
+- Before this release only the Windows installer was installed and run by hand. The macOS and Linux builds come from CI and weren't opened on a real Mac or Linux desktop.
+
+**Run from source:**
+
 **Requirements:** [Node.js](https://nodejs.org) 20 or newer, plus at least one AI to work with: an AI CLI you are signed in to, an API key or a local model (see Supported AIs below).
 
 ```bash
@@ -251,7 +263,7 @@ Yes. Ollama, LM Studio, llama.cpp, vLLM and Jan are detected automatically while
 No. Install any subset. Auto-routing only considers AIs you're signed in to.
 
 **Which operating systems are supported?**
-Office Crew is developed on Windows, and CI runs the test suite on Windows, Linux and macOS (Node.js 20 and 22). The app window uses Edge or Chrome and falls back to your default browser.
+Office Crew is developed on Windows, and CI runs the test suite on Windows, Linux and macOS (Node.js 20 and 22). The desktop app is built for Windows x64, macOS (Apple silicon and Intel) and Linux x64. The app window uses Edge or Chrome and falls back to your default browser.
 
 ## 🗺️ Roadmap
 

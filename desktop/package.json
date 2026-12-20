@@ -1,0 +1,16 @@
+{
+  "name": "office-crew-desktop",
+  "private": true,
+  "description": "Builds the Office Crew desktop app (an Electron window around the same server). Not needed to run Office Crew from source.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "stage": "node build.mjs --stage-only",
+    "start": "node build.mjs --stage-only && electron stage",
+    "dist": "node build.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

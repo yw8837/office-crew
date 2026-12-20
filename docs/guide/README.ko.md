@@ -33,6 +33,10 @@
 <a id="install"></a>
 ## 1. 설치·실행
 
+**데스크톱 앱:** [최신 릴리스](https://github.com/yw8837/office-crew/releases/latest)에 설치 파일이 있습니다(Windows `.exe`, macOS `.dmg`, Linux `.AppImage`·`.deb`). 같은 서버를 자기 창 안에서 돌리고 Node.js가 필요 없습니다. 설치 파일에 서명이 없어서 Windows SmartScreen이 한 번 묻고(**추가 정보 → 실행**), macOS는 처음 한 번 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**가 필요합니다(옛 macOS는 오른쪽 클릭 → **열기**). 데이터 폴더와 포트는 소스 실행과 같아서, 그 포트에서 오피스 크루가 이미 돌고 있으면 창만 엽니다. 창을 닫아도 트레이(Windows·Linux)나 Dock(macOS)에서 계속 돕니다. 기록은 데이터 폴더의 `desktop.log`에 남고, `npm start`처럼 `--home <폴더>`·`--port <번호>`를 받습니다. Linux에서는 `.deb`를 권합니다. `.AppImage`는 켤 때마다 경로가 바뀌고(복사해 둔 방 참가 명령이 안 맞게 됨) Ubuntu 24.04 이상에서는 안 켜질 수 있습니다. 트레이 아이콘이 안 보이는 데스크톱(확장 없는 GNOME)에서는 앱을 다시 켜면 창이 돌아오고, 끄기는 설정 → 정보에서 합니다. 받은 파일은 `SHA256SUMS.txt`나 `gh attestation verify <파일> --repo yw8837/office-crew`로 확인할 수 있습니다. 릴리스 전에 손으로 설치·실행해 본 것은 Windows 설치 파일뿐입니다.
+
+**소스로 실행:**
+
 [Node.js](https://nodejs.org) 20 이상과, 일을 맡길 AI가 하나 이상 있어야 합니다. 로그인해 둔 AI CLI, API 키, 로컬 모델 중 무엇이든 됩니다.
 
 ```bash

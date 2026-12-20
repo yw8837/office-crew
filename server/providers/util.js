@@ -1,7 +1,7 @@
 // CLI 실행 공통 도구: 셸 없이 실제 실행 파일을 찾아 띄우고, 줄 단위로 읽고, 프로세스 트리를 끈다
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { tr } from '../i18n.js';
 import { trackChild } from './procs.js';
 
@@ -31,7 +31,37 @@ function resolvePath(p) {
   }
   return null;
 }
-export function clearResolveCache() { cache.clear(); }
+export function clearResolveCache() { cache.clear(); runner = null; }
+
+// .js 스크립트로 된 CLI(npm 래퍼)를 돌릴 node. 보통은 이 앱을 돌리는 node(process.execPath).
+// 데스크톱 배포판(일렉트론, 결정 0055)에서는 process.execPath 가 앱 exe 자신이라 그대로 띄우면 앱이 하나 더 켜진다.
+// 그래서 PATH 의 node 를 먼저 쓰고(사용자 CLI 의 네이티브 모듈은 그 node 에 맞춰 깔려 있다), 없으면 앱 exe 를 ELECTRON_RUN_AS_NODE=1 로 node 처럼 돌린다.
+// → { file, env }. opts 는 테스트용({ electron, find }): 주면 저장하지 않는다
+let runner = null;
+export function nodeRunner(opts) {
+  if (!opts && runner) return runner;
+  const electron = opts?.electron ?? !!process.versions.electron;
+  let r = { file: process.execPath, env: {} };
+  if (electron) {
+    const n = (opts?.find ?? findNodeOnPath)();
+    r = n ? { file: n, env: {} } : { file: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  if (!opts) runner = r;
+  return r;
+}
+// 첫 번째 node 만 본다(셸이 고르는 것과 같게). 20 보다 낮으면 이 앱의 스크립트(방 참가 명령 등)가 안 돌아서 쓰지 않는다.
+// 일렉트론 안에서만 부른다(시험은 일렉트론 밖이라 여기를 지나지 않는다)
+function findNodeOnPath() {
+  for (const d of pathDirs()) {
+    const f = path.join(d, isWin ? 'node.exe' : 'node');
+    try { fs.accessSync(f, isWin ? fs.constants.F_OK : fs.constants.X_OK); if (!fs.statSync(f).isFile()) continue; } catch { continue; }
+    return nodeMajor(f) >= 20 ? f : null;
+  }
+  return null;
+}
+export function nodeMajor(file, run = execFileSync) {
+  try { return Number(/^v(\d+)\./.exec(String(run(file, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true }).trim()))?.[1]) || 0; } catch { return 0; }
+}
 
 function pathDirs() {
   return (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
@@ -68,7 +98,7 @@ function winWrapper(f, d) {
       .filter((x) => !/\\node\.exe$/i.test(x.target) && fs.existsSync(x.target));
     const script = found.find((x) => x.ext !== 'exe');
     const exe = found.find((x) => x.ext === 'exe');
-    if (script) return { file: process.execPath, prefixArgs: [script.target], shell: false };
+    if (script) { const n = nodeRunner(); return { file: n.file, prefixArgs: [script.target], shell: false, env: n.env }; }
     if (exe) return { file: exe.target, prefixArgs: [], shell: false };
   } catch { /* 읽기 실패 시 아래로 */ }
   return { file: f, prefixArgs: [], shell: true };
@@ -100,7 +130,7 @@ function insideDir(file, dir) {
 export function fakeOnlyError(name, r) {
   const dir = fakeOnlyDir();
   if (dir === null) return null;
-  if (r && (insideDir(r.file, dir) || (r.file === process.execPath && insideDir(r.prefixArgs[0], dir)))) return null;
+  if (r && (insideDir(r.file, dir) || (r.prefixArgs.length && r.file === nodeRunner().file && insideDir(r.prefixArgs[0], dir)))) return null;
   const err = new Error(tr('가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이라 진짜 {name} 명령을 띄우지 않았어.', { name }));
   err.code = 'EFAKEONLY';
   return err;
@@ -118,7 +148,8 @@ export function spawnCli(name, args, { cwd, env, unset = [], stdin = 'pipe' } = 
   const finalArgs = [...r.prefixArgs, ...args];
   const opts = {
     // 뺄 변수와 새로 넣을 변수의 기존 값(대소문자 다른 것 포함)을 먼저 지우고 넣는다
-    cwd, env: { ...withoutKeys({ ...process.env }, [...unset, ...Object.keys(env || {})]), ...env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', FORCE_COLOR: '0', NO_COLOR: '1' },
+    // r.env: 데스크톱 배포판이 앱 exe 를 node 로 돌릴 때의 ELECTRON_RUN_AS_NODE(nodeRunner)
+    cwd, env: { ...withoutKeys({ ...process.env }, [...unset, ...Object.keys(env || {}), ...Object.keys(r.env || {})]), ...env, ...(r.env || {}), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', FORCE_COLOR: '0', NO_COLOR: '1' },
     stdio: [stdin, 'pipe', 'pipe'], windowsHide: true, shell: r.shell,
     // 리눅스·맥: 프로세스 그룹으로 띄워서 중지할 때 손자 프로세스(MCP 서버 등)까지 한 번에 끈다
     detached: !isWin,

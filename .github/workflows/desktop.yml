@@ -1,0 +1,82 @@
+name: desktop
+# Desktop installers (decision 0055). A tag v* builds Windows, macOS and Linux installers and attaches them, with a
+# SHA256SUMS.txt and a build provenance attestation (`gh attestation verify <file> --repo <owner>/<repo>`), to the GitHub
+# release of that tag (creating the release if it doesn't exist yet). A pull request that touches the desktop app or the
+# app files it packages builds on Windows and Linux only, to catch build breaks, and publishes nothing.
+# Actions are pinned by commit (the release job can write to the repository).
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['desktop/**', 'server/**', 'public/**', 'bin/**', 'package.json', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest","ubuntu-latest"]') || fromJSON('["windows-latest","macos-latest","ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: The tag matches the version in package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but package.json says $v"; exit 1; }
+      # Exact versions and integrity hashes from desktop/package-lock.json
+      - run: npm ci
+        working-directory: desktop
+      - run: node build.mjs
+        working-directory: desktop
+        env:
+          # No signing certificate: don't look for one in the runner's keychain (macOS gets the ad-hoc signature from build.mjs)
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/*.dmg
+            dist/desktop/*.AppImage
+            dist/desktop/*.deb
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: assets
+          merge-multiple: true
+      # Signed statement that these files were built by this workflow from this commit
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: 'assets/*'
+      - name: Attach the installers to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd assets
+          ls -l
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "Office Crew $GITHUB_REF_NAME" --notes "See CHANGELOG.md for what changed."
+          gh release upload "$GITHUB_REF_NAME" * --clobber

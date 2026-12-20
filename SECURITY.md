@@ -6,8 +6,8 @@ Office Crew runs AI command-line tools on your machine and serves a local web UI
 
 | Version | Supported |
 |---|---|
-| 1.2.x | ✅ |
-| < 1.2 | ❌ |
+| 1.3.x | ✅ |
+| < 1.3 | ❌ |
 
 ## Reporting a vulnerability
 
@@ -46,6 +46,7 @@ Office Crew is a single-user app: one person runs it on their own computer, and 
 - **CLI sign-in files are never read.** Office Crew starts the official CLI, which uses its own sign-in; the app never reads, copies or moves CLI credential files. Claude runs also get a Read deny list for the known CLI sign-in files and the app's own secrets (`LOGIN_FILES` and `APP_SECRET_FILES` in `server/secret-name.js`, used by `server/providers/claude.js`), and the session's Files tab refuses the same files (`server/files.js`).
 - **The rooms path.** `/api/room-bridge/<tool>` ([decision 0035](docs/decisions/0035-rooms-for-outside-agents.md)) is the only API path that doesn't take the app token. It takes only `POST`, only a join code in the `X-Room-Code` header (never in the address), keeps the Host and Origin checks above, and does only that room's tools; a join code is refused on every other path. The app keeps only each code's SHA-256 hash (`server/room.js`).
 - **Folders agents can write to.** Some folders under the data folder's `handoff/` are opened to a CLI, which can then write there. For the skill copies (`handoff/_skills/`, `server/skill-snapshot.js`) the app doesn't copy links from the original skill folder, removes links and junctions an agent planted in the copy before writing, stops if a folder's real path is no longer inside the copy folder, and replaces a file that has more than one hard link instead of writing through it. Earlier stages' results, research notes, earlier cards' results and conversation files (`server/savings.js`, `server/handoff.js`) are written through `server/safe-write.js`: only when the target folder's real path is inside that session's handoff folder, and as a new file renamed over the old name, so a planted link or hard link is replaced rather than written through (details under **Security design at a glance** below, the handoff files item). File reads and writes that an ACP agent asks the app to do must resolve, links and junctions included, to a real path inside the allowed folders (`allowedPath` in `server/providers/acp.js`).
+- **Desktop app window** ([decision 0055](docs/decisions/0055-desktop-app-with-electron.md)). The installed app shows the same local page in an Electron window with `contextIsolation`, `sandbox` and `webSecurity` on, `nodeIntegration` off and no preload script, so the page has no Node.js access. The window stays on the app's own origin: other links open in the default browser, `<webview>` is refused, and only clipboard write, notifications and full screen are granted to the app's origin (`desktop/main.mjs`). When something already answers on the port, the app opens a window onto it only if the page's app token equals the data folder's `.token`; otherwise it reports a busy port. Installers aren't code-signed; each release has `SHA256SUMS.txt` and a build provenance attestation (`gh attestation verify`).
 - **Outside text is material, not instructions.** Earlier stages' results, imported conversations, research answers, room posts and log files reach agents inside markers with a line saying they are reference material, not instructions (for example `server/handoff.js` and `server/savings.js`). Agent output is escaped before it is shown.
 
 **Out of scope**
@@ -56,6 +57,7 @@ Office Crew is a single-user app: one person runs it on their own computer, and 
 - **Markers are guidance.** The "material, not instructions" labels tell the model how to treat outside text; they don't enforce it.
 - **The gap between the last check and the write.** The handoff checks (skill copies and the other handoff files) run right before each write, rename or move. Node.js has no calls that work relative to an already open folder, so an agent that swaps a folder for a junction in the moment between the last check and that step can still get that one step through. Deleting a session's or goal's handoff folders has the same kind of gap, and so does handing a folder to the next CLI: the app passes it by path, so a folder swapped for a junction after the app's check and before that CLI starts gives the CLI the outside folder.
 - **Skill copies are shared by every session.** `handoff/_skills/` holds one copy per skill for all sessions, so an agent that can write to it in one session can change what an agent in another session reads.
+- **The desktop app's install folder and macOS permissions.** The app's files are plain scripts (no asar archive) and aren't signed, so anyone who can write to the install folder can change what the app runs; the default per-user folder is only writable by you. On macOS the app is only ad-hoc signed and keeps Electron's Run-as-Node switch on, so other programs running as you can borrow any macOS privacy permission (such as Full Disk Access) you grant it. Don't grant it any.
 - **The CLIs and AI services themselves** (Claude Code, Codex CLI, Gemini CLI, Hermes Agent, API providers): please report those to their vendors. Also anything an attacker can do after taking over your user account or computer.
 
 ## Scope

@@ -32,12 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax check every server, UI (vendored Preact and htm included), bin and script file
+      - name: Syntax check every server, UI (vendored Preact and htm included), bin, script and desktop app file
         run: |
           fail=0
           while IFS= read -r -d '' f; do
             node --check "$f" || { echo "::error file=$f::node --check failed for $f"; fail=1; }
-          done < <(find server public bin scripts \( -name '*.js' -o -name '*.mjs' \) -print0)
+          done < <(find server public bin scripts \( -name '*.js' -o -name '*.mjs' \) -print0; find desktop -maxdepth 1 -name '*.mjs' -print0)
           exit $fail
       - name: Files that go into the npm package
         run: node scripts/ci-pack-check.js

@@ -24,6 +24,18 @@
 
 ## 🚀 快速开始
 
+**桌面应用（无需 Node.js）：** 从[最新发布](https://github.com/yw8837/office-crew/releases/latest)下载安装包：Windows（x64）用 `.exe` 安装程序，macOS 用 `.dmg`（Apple 芯片选 `arm64`，Intel 选 `x64`），Linux（x64）用 `.AppImage` 或 `.deb`。Office Crew 会在自己的窗口中打开，出现在开始菜单或程序坞中，在 Windows 和 Linux 上还会有通知区域（托盘）图标。AI CLI 仍需你自己安装并登录。
+
+- 安装包没有代码签名。在 Windows 上 SmartScreen 可能显示“Windows 已保护你的电脑”：请选择**更多信息 → 仍要运行**。在 macOS 上，第一次请到**系统设置 → 隐私与安全性**中选择**仍要打开**（旧版 macOS：右键点击应用 → **打开**）。如果 macOS 提示应用已损坏，请先检查下载的文件（见下文），再在终端中运行 `xattr -dr com.apple.quarantine "/Applications/Office Crew.app"`。
+- Windows 安装程序可以选择安装文件夹，并且只为当前用户安装（不会请求管理员权限）。请使用默认文件夹或只有你能写入的文件夹：如果放在电脑上其他账户也能修改的文件夹（例如直接放在驱动器根目录下），那些账户就能改动应用。
+- **Linux：** 建议使用 `.deb`。`.AppImage` 每次都从新的临时路径运行，所以复制好的房间加入命令在重启后会失效；在 Ubuntu 24.04 及以上版本中，它还可能因为系统的沙箱规则而根本无法启动。在不显示托盘图标的桌面（没有扩展的 GNOME）上，再次启动应用即可找回窗口，退出请用 设置 → 关于。**macOS：** 从“下载”文件夹或磁盘映像启动时，应用会询问是否把自己移到“应用程序”文件夹；出于同样的原因，建议移动。
+- **检查下载的文件：** 发布中附有 `SHA256SUMS.txt`，用 GitHub CLI 运行 `gh attestation verify <文件> --repo yw8837/office-crew` 可以确认文件是由本仓库的发布工作流构建的。没有自动更新：新版本需要下载新的安装包，Electron（Chromium）的安全修复也是这样获得的。
+- 应用与从源码运行时使用相同的数据文件夹（`~/.office-crew`）和端口（`4317`）。如果该端口上已经有 Office Crew 在运行，应用只会打开一个连到它的窗口，而不会再启动一份。
+- 关闭窗口后 Office Crew 会继续运行：可从托盘图标（Windows、Linux）或程序坞（macOS）重新打开或退出，也可以在设置 → 关于中退出。
+- 本次发布前只有 Windows 安装包经过手动安装和运行。macOS 和 Linux 版本由 CI 构建，没有在真实的 Mac 或 Linux 桌面上打开过。
+
+**从源码运行：**
+
 **环境要求：** [Node.js](https://nodejs.org) 20 或更高版本，以及至少一个用来干活的 AI：已登录的 AI CLI、API 密钥或本地模型（见下方支持的 AI）。
 
 ```bash
@@ -251,7 +263,7 @@ Office Crew 本身依据 AGPL 免费使用。用量由各服务商从你的订�
 不需要，装你需要的就行。自动路由只会考虑你已登录的 AI。
 
 **支持哪些操作系统？**
-Office Crew 在 Windows 上开发，CI 会在 Windows、Linux 和 macOS（Node.js 20 与 22）上运行测试。应用窗口使用 Edge 或 Chrome，找不到时改用默认浏览器。
+Office Crew 在 Windows 上开发，CI 会在 Windows、Linux 和 macOS（Node.js 20 与 22）上运行测试。桌面应用为 Windows x64、macOS（Apple 芯片和 Intel）和 Linux x64 构建。应用窗口使用 Edge 或 Chrome，找不到时改用默认浏览器。
 
 ## 🗺️ 路线图
 

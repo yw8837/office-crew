@@ -1,0 +1,38 @@
+# 0055: A desktop app built with Electron wraps the same server; the server and UI keep no runtime dependencies (amends 0001)
+
+- Status: Accepted
+- Date: 2026-12-20
+- Related: [0001](0001-no-runtime-dependencies.md) (amended), [0035](0035-rooms-for-outside-agents.md) (room join command), `desktop/main.mjs`, `desktop/build.mjs`, `desktop/package.json`, `server/providers/util.js` (`nodeRunner`), `server/room.js` (`connect`, `connectText`), `server/index.js` (room connect route), `.github/workflows/desktop.yml`, `test/desktop.test.js`
+
+## Context
+
+Until 1.2.0 the release was the source: people cloned the repository, installed Node.js and ran `npm start`, which opens Edge or Chrome in app mode. Releases had no files attached. Comparable tools ship installers with their own window: Orca (`stablyai/orca`) is an Electron app with a Windows setup `.exe`, macOS `.dmg` and Linux `.AppImage`/`.deb`/`.rpm`; Atlas (`tryatlas/atlas`) is a Tauri app with an `.msi`, `.dmg` and Linux packages. Users asked for "a real program" rather than a browser window, and for a release they can download.
+
+## Options
+
+1. Keep the browser app window and add only a source release.
+2. Wrap the launcher in a single Node.js executable and an installer. No new dependency, but the window would still be the system browser in app mode.
+3. Tauri. Small installers, but it needs a Rust toolchain in the build and the system web view (WebView2 on Windows, WebKit on macOS and Linux), whose differences the UI has never been tested against.
+4. Electron. A larger download (about 120 MB for Windows) and Electron in the build, but one Chromium on every system, the same engine the app window already uses, and the server runs unchanged in Electron's Node.js.
+
+## Decision
+
+Option 4, kept apart from the app code:
+
+- **The server and UI keep no runtime dependencies.** The root `package.json` still has no `dependencies` or `devDependencies`, `npm start` works right after cloning, and nothing under `server/`, `public/` or `bin/` imports Electron. 0001 still holds for them.
+- **`desktop/` is a separate package** with Electron and electron-builder as exact-pinned `devDependencies` and a lock file. It is only needed to build the installers. `desktop/build.mjs` copies the git-tracked files of `bin/`, `server/` and `public/` (the whole folders only outside a git checkout) and the license files into `desktop/stage/` unchanged and adds `desktop/main.mjs`; tests, other documents and untracked local files are not copied.
+- **`desktop/main.mjs` runs the server in the Electron main process** (same `createApp`, same data folder `~/.office-crew`, same port 4317, same `--home` and `--port`) and shows `http://127.0.0.1:<port>/` in one window. Before creating its server the app looks at the port: if an Office Crew page answers there and its app token equals the data folder's `.token` (the same data folder, for example the source version), the app opens a window onto it, leaves that server alone when it quits, and quits when that server stops answering. Anything else on the port is reported as a busy port; the page's markup alone isn't trusted, since another local program could copy it. One app per data folder (single-instance lock; the window's browser profile lives in the data folder's `desktop-window`). Closing the window keeps the server running (the first close says so once: a tray balloon on Windows, a desktop notification on Linux); the tray icon (Windows, Linux) or the Dock (macOS) opens it again, and quitting, Windows shutdown or log-off (`session-end`) and macOS or Linux shutdown go through the same shutdown as the source launcher. The console output goes to `desktop.log` in the data folder.
+- **Window hardening.** `contextIsolation`, `sandbox` and `webSecurity` on, `nodeIntegration` off, no preload script. The window only navigates within the app's own origin; other `http(s)` and `mailto` links open in the default browser, `<webview>` is refused, new windows are allowed only for the app's origin with the same settings, and only clipboard write, notifications and full screen are granted, and only to the app's origin.
+- **Scripts are not run with the app executable by mistake.** In Electron, `process.execPath` is the app itself. Where the server used it to run a CLI's `.js` entry (npm wrappers on Windows) or to build the room join command, it now uses `nodeRunner()`: the first `node` on `PATH` when it is version 20 or later (the CLI's native modules were installed for that Node.js), otherwise the app executable with `ELECTRON_RUN_AS_NODE=1`. That variable is inherited by the CLI's own child processes, as a CLI that starts its own `process.execPath` needs. The room join command then carries that variable in all three formats. Outside Electron nothing changes.
+- **macOS and Linux PATH.** Apps started from the Dock or a menu get a short `PATH`, so the app asks the login shell for its `PATH` once (5 seconds at most) and puts it first.
+- **Packaging.** No asar archive, so outside programs can run `bin/office-crew.js room` from the install folder. That path is stable for the Windows install and the `.deb`; an `.AppImage` mounts at a new temporary path each start, and macOS runs an app started from Downloads or the disk image from a randomized path, so the app offers to move itself to Applications on macOS and the docs recommend the `.deb` on Linux. Windows: an assisted NSIS installer forced to the current user (`desktop/build/installer.nsh` skips the all-users choice, so there is no administrator prompt) that lets the user pick the folder (a picked parent folder gets an `Office Crew` subfolder); uninstalling leaves the data folder alone. macOS: `.dmg` for arm64 and x64 with an ad-hoc signature (`identity: "-"`, hardened runtime off, as electron-builder's own description requires for ad-hoc signing). Linux: `.AppImage` and `.deb` for x64.
+- **Releases.** A tag `v*` runs `.github/workflows/desktop.yml`, which builds on Windows, macOS and Linux and attaches the installers, a `SHA256SUMS.txt` and a build provenance attestation to the GitHub release of that tag. Its actions are pinned by commit. Pull requests that touch the desktop files or the app files it packages build on Windows and Linux without publishing.
+
+## Consequences
+
+- People can install Office Crew without Node.js; the AI CLIs are still theirs to install and sign in to.
+- The installers aren't code-signed: Windows SmartScreen and macOS Gatekeeper ask the first time. Buying certificates is left for later. Without signing and with asar off, the installed files are only as safe as the folder: the default per-user folder is, a folder other accounts can write to is not. On macOS the ad-hoc signature, hardened runtime off and the Run-as-Node fuse left on (needed by `nodeRunner`) mean other programs of the same user can borrow any macOS privacy permission granted to the app, so the docs don't suggest granting it any. The attestation lets a user check where a file came from, not that it is safe.
+- Electron and electron-builder are a supply-chain surface for the desktop build only, pinned by version and lock file. Updating Electron (security fixes) is a manual bump in `desktop/package.json`.
+- No auto-update: a new version means downloading the new installer.
+- Only the Windows installer was installed and run by hand before the first desktop release; the macOS and Linux builds were not opened on a real desktop. An `.AppImage` may not start on Ubuntu 24.04 and later (unprivileged user namespaces restricted by AppArmor); turning Chromium's sandbox off to work around it was not done.
+- 0001's "the release is the source" no longer describes every release; the source release stays alongside the installers.

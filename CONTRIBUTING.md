@@ -26,6 +26,7 @@ npm start -- --home ./.office-crew
 - `--home ./.office-crew` keeps development data out of your real `~/.office-crew` (the folder is already in `.gitignore`).
 - `npm run serve` starts the server without opening a window.
 - There is no build step. Edit a file under `public/` and reload the window. After changing anything under `server/`, restart the server.
+- **Desktop app** (decision 0055): `cd desktop && npm ci`, then `npm start -- --home ../.office-crew` opens the app window from your working copy with the development data folder, and `npm run dist` builds the installer for your OS into `dist/desktop`. Electron is only needed for this; the app itself still has no runtime dependencies. In a git checkout only tracked files are packaged, so `git add` a new file under `bin/`, `server/` or `public/` before trying it there (the build warns about untracked ones).
 
 ### Project layout
 
@@ -168,6 +169,7 @@ This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Please be k
   npm start -- --home ./.office-crew
   ```
   `--home ./.office-crew`를 붙이면 개발용 데이터가 실제 `~/.office-crew`와 섞이지 않습니다.
+- **데스크톱 앱(결정 0055):** `cd desktop && npm ci` 뒤 `npm start -- --home ../.office-crew`로 개발용 데이터 폴더를 쓰는 지금 코드의 앱 창을 띄우고, `npm run dist`로 내 운영체제용 설치 파일을 `dist/desktop`에 만듭니다. 일렉트론은 이때만 필요하고 앱 자체는 여전히 런타임 의존성이 없습니다. git 저장소에서는 추적하는 파일만 담기니, `bin/`·`server/`·`public/`에 새 파일을 만들었으면 먼저 `git add` 하세요(추적 안 된 파일은 빌드가 경고합니다).
 - **테스트:** `npm test`. 가짜 CLI(`test/fake-cli/`)로 실제 어댑터·실행 엔진·HTTP API를 끝까지 검증하므로 AI 사용량을 쓰지 않습니다. 테스트에서 기다릴 땐 고정 시간 잠자기 대신 `test/helpers.js`의 `waitFor(조건, { timeout, what })`를 써 주세요. 잠자기 개수가 `test/hygiene-baseline.json`의 `fixedSleeps`보다 늘면 `test/hygiene.test.js`가 실패하고, 줄였으면 그 값을 새 개수로 낮춥니다.
 - **코드 스타일:** 런타임 의존성 추가 금지(Node.js 기본 모듈과 `public/vendor/`의 Preact·htm만 사용), ES 모듈, 빌드 과정 없음, 주석은 한국어나 영어 모두 괜찮습니다. 에이전트 출력은 반드시 `public/js/markdown.js`를 거쳐 이스케이프하고, CLI는 `server/providers/util.js`의 `spawnCli`로 셸 없이 실행합니다.
 - **프로바이더 추가:** 위 [Adding a provider adapter](#adding-a-provider-adapter)의 계약과 체크리스트를 따라 주세요.

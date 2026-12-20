@@ -33,6 +33,10 @@ Office Crew が何で、なぜ作ったのかは [メインの README](../../REA
 <a id="install"></a>
 ## 1. インストールと起動
 
+**デスクトップアプリ：** [最新リリース](https://github.com/yw8837/office-crew/releases/latest)にインストーラーがあります（Windows `.exe`、macOS `.dmg`、Linux `.AppImage`・`.deb`）。同じサーバーを専用のウィンドウの中で動かし、Node.js は要りません。インストーラーには署名がないため、Windows の SmartScreen が一度確認し（**詳細情報 → 実行**）、macOS では最初の一回だけ **システム設定 → プライバシーとセキュリティ → このまま開く** が必要です（古い macOS は右クリック → **開く**）。データフォルダーとポートはソース版と同じなので、そのポートで Office Crew がすでに動いていればウィンドウだけを開きます。ウィンドウを閉じてもトレイ（Windows、Linux）か Dock（macOS）で動き続けます。ログはデータフォルダーの `desktop.log` に残り、`npm start` と同じく `--home <フォルダー>`・`--port <番号>` を受け付けます。Linux では `.deb` をおすすめします。`.AppImage` は起動のたびにパスが変わり（コピーしたルーム参加コマンドが合わなくなる）、Ubuntu 24.04 以降では起動しないことがあります。トレイアイコンが表示されないデスクトップ（拡張機能なしの GNOME）では、アプリをもう一度起動するとウィンドウが戻り、終了は 設定 → 情報 から行います。ダウンロードしたファイルは `SHA256SUMS.txt` か `gh attestation verify <ファイル> --repo yw8837/office-crew` で確認できます。リリース前に手でインストールして実行したのは Windows のインストーラーだけです。
+
+**ソースから実行：**
+
 [Node.js](https://nodejs.org) 20 以降と、一緒に作業する AI が少なくとも 1 つ必要です。ログイン済みの AI CLI、API キー、またはローカルモデルのいずれかです。
 
 ```bash

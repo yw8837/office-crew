@@ -33,6 +33,10 @@
 <a id="install"></a>
 ## 1. 安装与运行
 
+**桌面应用：** [最新发布](https://github.com/yw8837/office-crew/releases/latest)中有安装包（Windows `.exe`、macOS `.dmg`、Linux `.AppImage` / `.deb`）。它在自己的窗口里运行同一个服务器，不需要 Node.js。安装包没有签名，所以 Windows SmartScreen 会询问一次（**更多信息 → 仍要运行**），macOS 第一次需要到**系统设置 → 隐私与安全性 → 仍要打开**（旧版 macOS：右键 → **打开**）。它与源码版本共用数据文件夹和端口；如果该端口上已有 Office Crew 在运行，应用只会打开一个连到它的窗口。关闭窗口后它会继续在托盘（Windows、Linux）或程序坞（macOS）中运行。日志写在数据文件夹的 `desktop.log` 中，并且像 `npm start` 一样接受 `--home <文件夹>` 和 `--port <端口>`。在 Linux 上建议使用 `.deb`：`.AppImage` 每次启动路径都会变（复制的房间加入命令会对不上），而且在 Ubuntu 24.04 及以上版本中可能无法启动。在不显示托盘图标的桌面（没有扩展的 GNOME）上，再次启动应用即可找回窗口，退出请用 设置 → 关于。下载的文件可以用 `SHA256SUMS.txt` 或 `gh attestation verify <文件> --repo yw8837/office-crew` 检查。发布前只手动安装并运行过 Windows 安装包。
+
+**从源码运行：**
+
 你需要 [Node.js](https://nodejs.org) 20 或更高版本，以及至少一个可用的 AI：已登录的 AI CLI、API 密钥或本地模型。
 
 ```bash

@@ -38,11 +38,12 @@ export function connectText(format, key, server, platform = process.platform) {
   const code = server.env[CODE_ENV];
   if (format === 'claude') {
     const q = platform === 'win32' ? (a) => (/^[\w.\-/\\:=]+$/.test(a) ? a : `"${a}"`) : (a) => (/^[\w.\-/:=]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
-    return ['claude', 'mcp', 'add', '--scope', 'local', '--env', `${CODE_ENV}=${code}`, '--transport', 'stdio', key, '--', server.command, ...server.args].map(q).join(' ');
+    const more = Object.entries(server.env).filter(([k]) => k !== CODE_ENV).flatMap(([k, v]) => ['--env', `${k}=${v}`]);
+    return ['claude', 'mcp', 'add', '--scope', 'local', ...more, '--env', `${CODE_ENV}=${code}`, '--transport', 'stdio', key, '--', server.command, ...server.args].map(q).join(' ');
   }
   if (format === 'codex') {
     const s = (v) => JSON.stringify(String(v));
-    return [`[mcp_servers.${key}]`, `command = ${s(server.command)}`, `args = [${server.args.map(s).join(', ')}]`, '', `[mcp_servers.${key}.env]`, `${CODE_ENV} = ${s(code)}`, ''].join('\n');
+    return [`[mcp_servers.${key}]`, `command = ${s(server.command)}`, `args = [${server.args.map(s).join(', ')}]`, '', `[mcp_servers.${key}.env]`, ...Object.entries(server.env).filter(([k]) => k !== CODE_ENV).map(([k, v]) => `${k} = ${s(v)}`), `${CODE_ENV} = ${s(code)}`, ''].join('\n');
   }
   return JSON.stringify({ mcpServers: { [key]: server } }, null, 2);
 }
@@ -278,7 +279,8 @@ export class Rooms {
   // port: 지금 앱 서버가 듣는 포트, node: 이 앱을 돌리는 node 실행 파일, script: bin/office-crew.js
   // format: json(MCP 서버 설정, 기본) · claude(Claude Code 의 claude mcp add 명령) · codex(Codex config.toml 의 서버 항목).
   // 형식이 틀리거나 claude 형식인데 경로에 셸이 바꿔 읽는 글자가 있으면 코드를 바꾸기 전에 거절한다(먼저 복사한 코드가 괜히 막히지 않게)
-  connect(id, memberId, { port, node, script, format = 'json', platform = process.platform }) {
+  // nodeEnv: 데스크톱 배포판에서 앱 exe 를 node 로 돌릴 때 같이 넣을 환경 변수(ELECTRON_RUN_AS_NODE, 결정 0055). 보통은 빈 객체
+  connect(id, memberId, { port, node, nodeEnv = {}, script, format = 'json', platform = process.platform }) {
     if (!CONNECT_FORMATS.includes(format)) fail(400, tr('참가 설정 형식이 이상해.'));
     if (format === 'claude' && shellUnsafe({ command: node, args: [script] })) {
       fail(409, tr('이 앱의 경로에 % · $ · ` · 따옴표 중 하나가 있어서 명령으로 만들면 셸이 경로를 바꿔 읽을 수 있어. "참가 명령 복사"(JSON)를 Claude Code 의 MCP 설정에 넣어 줘.'));
@@ -297,7 +299,7 @@ export class Rooms {
     this.byCode.set(m.codeHash, { roomId: r.id, memberId: m.id });
     this.#save(r);
     this.#emit(r);
-    const server = { command: node, args: [script, 'room', '--port', String(port)], env: { [CODE_ENV]: code } };
+    const server = { command: node, args: [script, 'room', '--port', String(port)], env: { ...nodeEnv, [CODE_ENV]: code } };
     return { key, server, format, text: connectText(format, key, server, platform), replaced, ...(oldKey ? { oldKey } : {}) };
   }
   userPost(id, text) {

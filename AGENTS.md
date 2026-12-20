@@ -5,6 +5,7 @@ Read this before changing the repository. People and AI agents (Claude Code, Cod
 ## Run and test
 
 - Run: `npm start` (server on 127.0.0.1:4317 plus an app window). `npm run serve` starts only the server.
+- Desktop app: `cd desktop && npm ci && npm run dist` builds the installer for the current OS into `dist/desktop` (decision 0055). Tagged releases build all three in CI.
 - Data folder: `~/.office-crew`, or `--home <dir>` / `OFFICE_CREW_HOME`. Use a separate data folder when testing so real data isn't touched.
 - Test: `npm test`. It runs fake CLIs from `test/fake-cli` and uses no AI usage. The test list in `package.json` names each file, so add a new test file there.
 - Node.js 20 or later. No build step.
@@ -18,7 +19,7 @@ Read this before changing the repository. People and AI agents (Claude Code, Cod
 
 ## Rules that are easy to break
 
-- **No runtime dependencies.** Server code uses Node.js built-in modules only; the UI uses the vendored Preact and htm (decision 0001).
+- **No runtime dependencies.** Server code uses Node.js built-in modules only; the UI uses the vendored Preact and htm (decision 0001). The desktop app (`desktop/`, decision 0055) is the one exception: Electron and electron-builder are pinned build tools in `desktop/package.json` only. Nothing under `server/`, `public/` or `bin/` imports them, and the root `package.json` stays dependency-free.
 - **Official CLIs only, and never their sign-in files.** Office Crew runs the user's own installed CLIs. It never reads, copies or moves CLI credential files, and tests never run a real AI CLI.
 - **Google Antigravity CLI runs only as its own ACP server** (`agy acp`, an ACP preset; decision 0033, which replaces 0002). No OAuth token use, no model proxying, no patched CLI.
 - **Four UI languages.** Every new UI or server string goes through `t()`/`tr()` and gets English, Simplified Chinese and Japanese entries in `public/js/i18n/`; `test/i18n.test.js` checks this.

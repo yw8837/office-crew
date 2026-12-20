@@ -12,7 +12,7 @@ import { t, setLang } from '../public/js/i18n/index.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DICTS = { en, zh, ja };
 
-// 화면(public/js, 사무실 모듈·사전 제외)과 서버(server) 소스 전부
+// 화면(public/js, 사무실 모듈·사전 제외)과 서버(server)·실행기(bin) 소스 전부, 데스크톱 앱 메인
 function sources() {
   const out = [];
   const walk = (dir, skip) => {
@@ -23,6 +23,8 @@ function sources() {
   };
   walk(path.join(root, 'public', 'js'), ['office', 'i18n']);
   walk(path.join(root, 'server'), []);
+  walk(path.join(root, 'bin'), []); // 실행기·트레이 문구
+  out.push(path.join(root, 'desktop', 'main.mjs')); // 데스크톱 앱(결정 0055)의 창·트레이 문구
   return out;
 }
 

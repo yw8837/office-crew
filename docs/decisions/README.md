@@ -6,7 +6,7 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 
 | No. | Decision | Status |
 |---|---|---|
-| [0001](0001-no-runtime-dependencies.md) | No runtime dependencies | Accepted |
+| [0001](0001-no-runtime-dependencies.md) | No runtime dependencies | Accepted (amended by 0055) |
 | [0002](0002-no-antigravity-cli.md) | Google Antigravity CLI isn't supported | Replaced by 0033 |
 | [0003](0003-dual-license.md) | AGPL-3.0 or a commercial license | Accepted |
 | [0004](0004-project-memory-on-disk.md) | Project memory is verbatim text on disk with a rebuildable keyword index | Accepted (revised by 0030; revised 2026-12-08) |
@@ -60,3 +60,4 @@ Keep a record under about 100 lines. When a decision changes, add a dated "Revis
 | [0052](0052-card-level-routing.md) | The plan gives each task card a level (easy, normal, hard) that the code re-checks; auto routing starts an easy card one profile lower and a hard card one effort higher, and raises a card one step when a failed criterion's evidence names its id or file. Record only by default (routing unchanged, what it would have picked is noted); no extra AI call | Accepted |
 | [0053](0053-public-model-scores-opt-in.md) | Public model scores and prices (OpenRouter model list, LMArena leaderboard on Hugging Face) are fetched only when the user turns it on (off by default; a mode that only reuses the existing OpenRouter key request adds no outbound call), without keys or cookies, and are used only for labels, a layer-table suggestion the user must accept, and a record-only comparison; never in prompts, never changing auto routing | Accepted |
 | [0054](0054-prompt-assembly-skill-candidates-and-rules-once.md) | Prompt assembly keeps 0023's rules; an agent with more than 6 skills given by path keeps one list-file line in its system instructions and gets its pinned skills and the 4 best word-overlap matches at the prompt head; a setting (off by default) lists the Claude skills not attached to the agent by name only through the run's temporary settings file; a continued card conversation isn't sent the same blocked, learned and ask-the-lead rules again (replaces 0023) | Accepted |
+| [0055](0055-desktop-app-with-electron.md) | A desktop app built with Electron (separate `desktop/` package, Electron only as build tools there) runs the same server in its own hardened window; installers for Windows, macOS and Linux are attached to tagged releases by CI; the server and UI still have no runtime dependencies, and scripts that used the app's own executable now use `node` from `PATH` or `ELECTRON_RUN_AS_NODE` (amends 0001) | Accepted |

@@ -14,3 +14,6 @@ dist/
 .local/
 docs/REQUIREMENTS.md
 .serena/
+
+# 데스크톱 앱 빌드 중간물(결정 0055)
+desktop/stage/

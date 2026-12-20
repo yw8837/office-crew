@@ -24,7 +24,7 @@ import { listImportable, readTranscript, forScreen, scanImportable, IMAGE_MAX, I
 import { saveImported, saveSource, importedOlder, importedRow, rowToScreen, handoffRequest, removeHandoff } from './handoff.js';
 import { ACP_PRESETS, setAgyRunHook } from './providers/acp.js';
 import { isSecretName } from './secret-name.js'; // 비밀값 이름 판별(불러온 대화의 도구 입력 가리기와 같이 쓴다)
-import { resolveCommand, fakeOnlyError, killsSettled } from './providers/util.js';
+import { resolveCommand, fakeOnlyError, killsSettled, nodeRunner } from './providers/util.js';
 import { initProcTracker, reapLeftovers, otherAppRunning } from './providers/procs.js';
 import { SessionWatch } from './watch.js';
 import { Board } from './board.js';
@@ -1362,7 +1362,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('POST', `/api/rooms/(${ROOM})/members`, async (req, url, [id]) => rooms.addMember(id, (await readJson(req, ROOM_BODY)).name));
   // 참가 설정 복사(참가 코드가 든 유일한 응답): 누를 때마다 새 코드(옛 코드는 막힌다). 지금 듣는 포트와 이 앱의 node·실행 파일로 만든다
   // format(본문, 없으면 json): json · claude(Claude Code 명령) · codex(Codex config.toml 항목)
-  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, async (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: process.execPath, script: path.join(ROOT, 'bin', 'office-crew.js'), format: (await readJson(req, ROOM_BODY)).format ?? 'json' }));
+  route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/connect`, async (req, url, [id, mid]) => rooms.connect(id, mid, { port: actualPort, node: nodeRunner().file, nodeEnv: nodeRunner().env, script: path.join(ROOT, 'bin', 'office-crew.js'), format: (await readJson(req, ROOM_BODY)).format ?? 'json' }));
   route('POST', `/api/rooms/(${ROOM})/members/(mem-[a-z0-9]+)/cut`, (req, url, [id, mid]) => rooms.cutMember(id, mid));
   route('POST', `/api/rooms/(${ROOM})/posts`, async (req, url, [id]) => rooms.userPost(id, (await readJson(req, ROOM_BODY)).text));
   route('POST', `/api/rooms/(${ROOM})/tasks`, async (req, url, [id]) => {

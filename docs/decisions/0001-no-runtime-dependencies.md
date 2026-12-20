@@ -1,6 +1,6 @@
 # 0001: No runtime dependencies
 
-- Status: Accepted
+- Status: Accepted (amended by [0055](0055-desktop-app-with-electron.md): the server and UI keep no runtime dependencies; the desktop app in `desktop/` is built with Electron, whose build tools live only in that folder)
 - Date: 2026-11-02 (recorded 2026-11-10)
 - Related: `docs/DESIGN.md`, `THIRD-PARTY-NOTICES.md`
 

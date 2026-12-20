@@ -19,6 +19,8 @@
 ## 폴더 구조
 ```
 bin/office-crew.js            실행기(서버 + 앱 창)
+desktop/main.mjs            데스크톱 앱(일렉트론, 결정 0055): 같은 서버를 메인 프로세스에서 켜고 창 하나로 보여 줌. 창 보안(sandbox·contextIsolation·이 앱 주소만), 트레이·독, 한 번만 실행, 맥·리눅스 로그인 셸 PATH, desktop.log
+desktop/build.mjs           bin·server·public·라이선스 파일을 desktop/stage 에 복사하고 electron-builder 로 설치 파일(윈도우 NSIS·맥 dmg·리눅스 AppImage·deb)을 dist/desktop 에. 일렉트론·빌더는 desktop/package.json 의 개발 의존성뿐
 server/index.js             HTTP 라우팅, 정적 파일(앱 셸이 화면 파일을 버전 태그 붙은 주소 /v/<태그>/... 로 받아 1년 캐시, 정적 모듈 modulepreload 는 서버가 켤 때 비동기로 미리 만든다. 태그 없는 주소는 ETag, 결정 0041), 보안
 server/store.js             JSON 저장소(원자적 쓰기, 디바운스. CLI 출력이 들어오는 동안은 큰 세션일수록 저장 간격을 늘린다: streamDelay, 결정 0041). 켤 때 옛 데이터 이전 처리(없앤 데모 팀·데모 에이전트 정리는 한 번만, 결정 0021)
 server/bus.js               SSE 이벤트 허브

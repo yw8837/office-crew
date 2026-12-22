@@ -73,7 +73,6 @@ async function run() {
   process.on('uncaughtException', (e) => console.error('[예외]', e?.stack || e));
   process.on('unhandledRejection', (e) => console.error('[처리 안 된 Promise]', e?.stack || e));
 
-  const { createApp } = await import(pathToFileURL(path.join(HERE, 'server', 'index.js')).href);
   const { tr, bindLang } = await import(pathToFileURL(path.join(HERE, 'server', 'i18n.js')).href);
   // 서버를 만들기 전(포트 확인·맥 옮기기 질문·붙은 창)에도 설정 언어로 쓴다. 설정이 없으면 운영체제 언어. 서버를 만들면 서버가 다시 묶는다
   bindLang(() => settingsLang(home) || app.getLocale());
@@ -82,6 +81,9 @@ async function run() {
   app.on('second-instance', () => show());
   await app.whenReady();
   if (moveToApplications(tr)) return; // 옮겼으면 옮긴 곳에서 다시 켜진다
+  // 설치 뒤 첫 실행은 디스크에서 처음 읽느라 오래 걸린다(한 PC 실측: SSD 약 10초, USB 외장 디스크 1분 넘게). 그동안 아무것도 안 보이면 안 켜진 줄 아니 작은 안내 창부터 띄운다
+  const splash = await openSplash(tr).catch((e) => { console.error('[데스크톱] 안내 창', e?.message || e); return null; }); // 못 띄워도 앱은 켠다
+  const { createApp } = await import(pathToFileURL(path.join(HERE, 'server', 'index.js')).href);
 
   let win = null;
   let tray = null;
@@ -146,7 +148,7 @@ async function run() {
     if (quitting) return;
     if (!win || win.isDestroyed()) {
       win = new BrowserWindow({ width: 1480, height: 920, minWidth: 900, minHeight: 600, show: false, title: tr('오피스 크루'), icon: ICON, backgroundColor: '#ffffff', autoHideMenuBar: true, webPreferences });
-      win.once('ready-to-show', () => win.show());
+      win.once('ready-to-show', () => { win.show(); if (splash && !splash.isDestroyed()) splash.destroy(); });
       if (process.platform !== 'darwin') win.webContents.on('before-input-event', (ev, i) => keys(ev, i, win));
       win.on('close', (ev) => {
         if (quitting) return;
@@ -223,6 +225,23 @@ async function run() {
     let misses = 0;
     setInterval(async () => { misses = (await probe(port)) === 'none' ? misses + 1 : 0; if (misses >= 3) quit(); }, 5000).unref();
   }
+}
+
+// 켜는 동안 보이는 작은 안내 창. 글과 그림만 있는 고정 화면이라 스크립트를 끈다. 다 그려질 때까지(길어야 1.5초) 기다렸다가 돌려준다:
+// 뒤이어 서버 코드를 읽는 동안 이 프로세스가 바빠서, 먼저 그려 두지 않으면 빈 창만 보인다
+async function openSplash(tr) {
+  const s = new BrowserWindow({
+    width: 340, height: 200, frame: false, resizable: false, maximizable: false, fullscreenable: false, center: true, show: false, title: tr('오피스 크루'), icon: ICON,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, javascript: false },
+  });
+  const logo = nativeImage.createFromPath(ICON).resize({ width: 112, height: 112, quality: 'best' }).toDataURL();
+  const html = `<!doctype html><meta charset="utf-8"><title>${tr('오피스 크루')}</title><style>:root{color-scheme:light dark}body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font:14px system-ui,sans-serif;background:Canvas;color:CanvasText;border:1px solid GrayText;box-sizing:border-box;text-align:center}b{font-size:17px}</style><img src="${logo}" width="56" height="56" alt=""><b>${tr('오피스 크루')}</b><span role="status">${tr('켜는 중이야. 설치하고 처음 켤 때는 조금 걸려.')}</span>`;
+  await new Promise((done) => {
+    s.once('ready-to-show', () => { if (!s.isDestroyed()) s.show(); setTimeout(done, 50); });
+    setTimeout(done, 1500);
+    s.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(done);
+  });
+  return s;
 }
 
 // 그 포트에 뭐가 있는지: 'none'(아무도 안 받음), 'other'(오피스 크루가 아닌 것), 아니면 첫 화면에 실린 앱 토큰

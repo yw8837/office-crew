@@ -4365,4 +4365,5 @@ export default {
   "이 창만 끄기(서버는 그대로)": "Close this window only (the server keeps running)",
   "버전 고정, Claude Code {v} 이상 필요": "pinned version, needs Claude Code {v} or later",
   "이 Claude Code 버전의 최신": "latest for this Claude Code version",
+  "켜는 중이야. 설치하고 처음 켤 때는 조금 걸려.": "Starting… The first start after installing takes a little longer.",
 };

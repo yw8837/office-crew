@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.1] - 2026-12-22
 
+### Changed
+- **Lean is now the default for existing data folders too** (decision 0026, update of 2026-12-22). The first start of this version switches "How much text is handed on" to Lean once; if you pick Normal afterwards, it stays. Checked with real Claude Code (Opus 5.6), one run per task: a specification left out of the prompt by each of lean's three cuts was found and used every time, 3 of 3 like Normal, with 7% fewer tokens in total. That is a small sample; Codex and other AIs weren't checked. In goal runs the app sends about a third less text.
+
 ### Added
 - **Claude Opus 5.6 and Sonnet 5.6** in the Claude model list. The Opus and Sonnet aliases show 5.6 when Claude Code is 2.1.354 or later, the first version that has them; with an older Claude Code they keep showing 5.5, because that is what the CLI runs. If a run shows that your Claude Code still uses 5.5 (for example, an organization that hasn't turned 5.6 on), the list keeps 5.5. Both can also be picked as pinned versions (5.5 stays there too), and with an older Claude Code the pinned entry says which version it needs. The context meter knows both models' 1M window. Office Crew doesn't update Claude Code for you.
 

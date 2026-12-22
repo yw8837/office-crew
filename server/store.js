@@ -113,9 +113,13 @@ export class Store {
     const saved = readJson(this.#file('settings'), {});
     this.settings = { ...defaultSettings(), ...saved };
     // 2026-12-14: 가벼운 모드는 절약과 따로 켜는 설정(leanLight)이 됐다. 절약을 직접 켜 둔 사용자는 그때 가벼운 모드도 같이 받고 있었으니 한 번만 켜 둔다(옛 'normal' 설정은 그대로 둔다.
-    // 설정 파일에는 첫 실행 때부터 savings 가 적혀 있어 "바꾼 적 없는 normal" 과 "고른 normal" 을 가를 수 없어서 기본값 바뀜을 옛 사용자에게 미루지 않는다)
-    // 2026-12-15: savings 키가 없는 설정 파일(절약 설정이 생기기 전의 옛 설정, 예: v1.2.0)은 쓰던 대로 normal 로 적어 둔다. 기본값 lean 은 설정 파일이 없는 새 데이터 폴더만 받는다
-    if (!('savings' in saved) && (fs.existsSync(this.#file('settings')) || !first)) { this.settings.savings = 'normal'; this.saveSettings(); }
+    // 2026-12-22(결정 0026 개정): 절약이 모두의 기본이다. 1.3.1 전의 데이터 폴더(savingsDefault 표시가 없음)는 처음 켤 때 한 번 lean 으로 옮긴다. 옛 설정에서는 "바꾼 적 없는 normal" 과 "고른 normal" 을
+    // 가를 수 없어 둘 다 옮긴다. 그 뒤에 사용자가 고른 값은 다시 건드리지 않는다. 옮길 때 가벼운 모드(leanLight)는 켜지 않는다
+    if (!('savingsDefault' in saved) && (fs.existsSync(this.#file('settings')) || !first)) {
+      if (saved.savings !== 'lean') { this.settings.savings = 'lean'; this.settings.leanLight = saved.leanLight === true; }
+      this.settings.savingsDefault = 1;
+      this.saveSettings();
+    }
     if (saved.savings === 'lean' && !('leanLight' in saved)) { this.settings.leanLight = true; if (fs.existsSync(this.#file('settings'))) this.saveSettings(); }
     this.usage = readJson(this.#file('usage'), { byProvider: {}, byDay: {}, limits: {} });
     // 세션 본문은 필요할 때만 읽는다(메모리 절약). 목록은 index.json + 새 파일만 한 번 읽어 맞춘다

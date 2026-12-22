@@ -118,7 +118,7 @@ export class Store {
     if (!('savingsDefault' in saved) && (fs.existsSync(this.#file('settings')) || !first)) {
       if (saved.savings !== 'lean') { this.settings.savings = 'lean'; this.settings.leanLight = saved.leanLight === true; }
       this.settings.savingsDefault = 1;
-      this.saveSettings();
+      try { this.saveSettings(); } catch { /* 설정 파일에 못 쓰면(읽기 전용) 이번 실행에만 적용하고 앱은 켠다 */ }
     }
     if (saved.savings === 'lean' && !('leanLight' in saved)) { this.settings.leanLight = true; if (fs.existsSync(this.#file('settings'))) this.saveSettings(); }
     this.usage = readJson(this.#file('usage'), { byProvider: {}, byDay: {}, limits: {} });

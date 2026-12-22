@@ -3,6 +3,7 @@ import { useEffect, useReducer } from 'preact/hooks';
 import { get, connectEvents } from './api.js';
 import { t, setLang, getLang } from './i18n/index.js';
 import { setAccountNames } from './ui.js';
+import { catalogStale } from './layers.js';
 
 export const state = {
   ready: false, error: null, connected: false,
@@ -134,8 +135,8 @@ async function resync() {
       usage: b.usage, skills: b.skills, connectors: b.connectors, plugins: b.plugins, skins: b.skins, schedules: b.schedules || [], tasks: b.tasks || [], active: new Set(b.active || []), cooldown: b.cooldown || {},
       noteDrafts: noteDraftsOf(b.agents),
     });
-    setAccountNames(state.providers);
     applyLang();
+    setProviders(b.providers);
     const keep = state.route.id;
     for (const k of Object.keys(state.sessionData)) if (k !== keep) delete state.sessionData[k];
     if (keep && state.sessions.some((x) => x.id === keep)) await loadSession(keep, true);
@@ -233,7 +234,7 @@ function handle(type, d) {
     }
     case 'usage': state.usage = d; break;
     case 'modelScores': state.modelScores = d; break; // 공개 모델 점수 받기가 끝났거나 모드가 바뀌었다(결정 0053). 라우팅 화면의 카드가 다시 읽는다
-    case 'providers': state.providers = d; setAccountNames(d); break;
+    case 'providers': setProviders(d); break;
     case 'agents': state.agents = d; break;
     case 'notes': state.noteDrafts = { ...state.noteDrafts, [d.agentId]: d.drafts || 0 }; break;
     // 목표 모드와 목표(결정 0014): 세션 요약 이벤트에는 실리지 않아서 따로 온다
@@ -294,9 +295,17 @@ export function applyLang() {
   const prev = getLang();
   setLang(state.settings.lang || navigator.language);
   document.title = t('오피스 크루');
-  if (prev !== getLang() && state.catalog) {
-    get('/api/routing/catalog').then((c) => { state.catalog = { ...c, at: Date.now() }; changed(); }).catch(() => {});
-  }
+  if (prev !== getLang()) reloadCatalog();
+}
+// AI 상태(탐지 결과)를 바꾸는 곳은 모두 이걸 쓴다: CLI 가 바뀌면(업데이트·설치) 그 CLI 의 모델 목록도 달라지니 받아 둔 목록을 다시 받는다
+export function setProviders(list) {
+  state.providers = list; setAccountNames(list);
+  if (catalogStale(state.catalog, list)) reloadCatalog();
+}
+// 받아 둔 모델 목록이 있을 때만 다시 받는다(없으면 여는 화면이 받는다)
+function reloadCatalog() {
+  if (!state.catalog) return;
+  get('/api/routing/catalog').then((c) => { state.catalog = { ...c, at: Date.now() }; changed(); }).catch(() => {});
 }
 
 export function applyTheme() {

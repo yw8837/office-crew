@@ -1,7 +1,7 @@
 // 설정(AI 계정 로그인·API 키·화면/사무실 스킨·기본값) + 사용량 화면
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Modal, Toggle, ProviderChip, providerColor, fmtTok, fmtCost, officeMod, EFFORT_LABEL, imageFileToDataURL } from '../ui.js';
-import { state, changed, toast, applyTheme, applyLang, agentById, askNotifyPermission, go } from '../state.js';
+import { state, changed, setProviders, toast, applyTheme, applyLang, agentById, askNotifyPermission, go } from '../state.js';
 import { get, post, put, patch, del } from '../api.js';
 import { PageHead } from './manage.js';
 import { Limits, usageTip } from './session.js';
@@ -39,7 +39,7 @@ function Accounts() {
     try { await post(`/api/providers/${id}/refresh`); } catch (e) { toast(e.message, 'error'); }
     setBusy((b) => ({ ...b, [id]: false }));
   };
-  const refreshAll = async () => { setBusy({ all: true }); try { state.providers = await get('/api/providers?refresh=1'); changed(); } catch (e) { toast(e.message, 'error'); } setBusy({}); };
+  const refreshAll = async () => { setBusy({ all: true }); try { setProviders(await get('/api/providers?refresh=1')); changed(); } catch (e) { toast(e.message, 'error'); } setBusy({}); };
   const addAccount = async () => {
     const name = prompt(t('추가할 ChatGPT 계정 이름(예: 회사 계정)'), t('계정 {n}', { n: (state.settings.codexAccounts || []).length + 2 }));
     if (name === null) return;

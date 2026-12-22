@@ -38,7 +38,7 @@ if (process.env.FAKE_HOLD_MS) { await sleep(Number(process.env.FAKE_HOLD_MS)); p
 const resume = val('--resume');
 if (resume && resume.startsWith('dead')) { process.stderr.write(`No conversation found with session ID: ${resume}\n`); process.exit(1); }
 const sid = resume && !args.includes('--fork-session') ? resume : `claude-sess-${randomUUID()}`; // 새 대화·갈래(fork)면 새 id(프로세스 번호와 상관없이)
-out({ type: 'system', subtype: 'init', session_id: sid, model: val('--model') || 'claude-x', tools: [], mcp_servers: [] });
+out({ type: 'system', subtype: 'init', session_id: sid, model: process.env.FAKE_INIT_MODEL || val('--model') || 'claude-x', ...(process.env.FAKE_CLI_VERSION ? { claude_code_version: process.env.FAKE_CLI_VERSION } : {}), tools: [], mcp_servers: [] });
 
 const queue = [];
 let busy = false, closed = false, turn = 0;

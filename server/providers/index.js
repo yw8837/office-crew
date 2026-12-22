@@ -9,6 +9,7 @@ import local from './local.js';
 import acp from './acp.js';
 import mock from './mock.js';
 import { tr } from '../i18n.js';
+import { versionAtLeast } from '../usage.js';
 
 export const PROVIDERS = { claude, codex, gemini, hermes, openai, local, acp, mock };
 // 화면에 보이지 않는 프로바이더: 가상 AI(mock)는 테스트용으로만 남는다(결정 0021). 저장·실행은 되지만 화면에 주는 목록(list·catalog)에는 없다
@@ -56,9 +57,18 @@ export class ProviderRegistry {
     syncCodexAccounts(store.settings?.codexAccounts || [], store.dirs?.home || '');
     // Claude 별칭이 실제로 연결된 모델(예: opus → claude-opus-5-5)을 재시작해도 기억한다
     Object.assign(observedModels, store.settings?.claudeSeen || {});
-    setObserveHook((alias, model) => {
+    setObserveHook((alias, model, cli) => {
       if (!/^[a-z]+$/.test(alias) || !/^[\w.[\]-]{1,80}$/.test(model)) return;
+      // 어느 CLI 버전에서 확인했는지도 같이(CLI 를 올리면 옛 기억을 다시 본다). 탐지는 30분에 한 번이라 그 실행이 알려 준 버전이 먼저다
+      const on = [cli, this.detected.claude?.version].find((v) => /^\d+\.\d+\.\d+[\w.+-]{0,40}$/.test(v || '')) || '';
+      // 탐지보다 먼저 CLI 가 올라간 걸 알았으면(더 새 버전일 때만: 올리기 전에 켜진 실행이 옛 버전을 알려 줘도 내리지 않는다) 그 버전으로 맞추고 화면에도 알린다(다음 탐지까지 옛 모델 목록을 보이지 않게)
+      const d = this.detected.claude;
+      const moved = !!d?.version && on !== d.version && versionAtLeast(on, d.version) === true;
+      if (moved) { this.detected.claude = { ...d, version: on, updatedFrom: d.version }; delete this.modelCache.claude; }
+      if (moved) queueMicrotask(() => this.onChange?.(this.list())); // 아래에서 기억까지 적은 뒤에
+      if (store.settings.claudeSeen?.[alias] === model && (store.settings.claudeSeenOn?.[alias] || '') === on) return;
       store.settings.claudeSeen = { ...(store.settings.claudeSeen || {}), [alias]: model };
+      store.settings.claudeSeenOn = { ...(store.settings.claudeSeenOn || {}), [alias]: on };
       try { store.saveSettings(); } catch { /* 저장 실패해도 이번 실행엔 반영됨 */ }
       delete this.modelCache.claude;
     });
@@ -106,7 +116,7 @@ export class ProviderRegistry {
     const version = this.detected[id]?.version || '';
     if (!force && !query.profile && c && Date.now() - c.at < MODEL_TTL && c.version === version) return c.list;
     let list = [];
-    try { list = await p.models(this.store.settings, query); } catch { list = c?.list || []; }
+    try { list = await p.models(this.store.settings, { ...query, version }); } catch { list = c?.list || []; }
     if (!query.profile) this.modelCache[id] = { at: Date.now(), version, list };
     return list;
   }

@@ -109,6 +109,12 @@ function near(want, supported) {
   const w = ORDER.indexOf(want);
   return [...supported].sort((a, b) => Math.abs(ORDER.indexOf(a) - w) - Math.abs(ORDER.indexOf(b) - w))[0];
 }
+// 받아 둔 모델 목록(카탈로그)이 지금 CLI 들과 어긋나는지: 목록을 받을 때의 CLI 버전과 지금 버전이 하나라도 다르면 true. 받아 둔 목록이 없으면 false(여는 화면이 새로 받는다)
+export function catalogStale(catalog, providers) {
+  if (!catalog) return false;
+  const vers = (list) => (list || []).map((p) => `${p.id}@${p.version || ''}`).sort().join();
+  return vers(catalog.providers) !== vers(providers);
+}
 // 모델 목록에서 이름에 그 낱말이 든 모델(숨은 모델은 빼고, 구형·이전 세대는 뒤로). 없으면 null
 const word = (w) => new RegExp(`(?:^|[^a-z])${w}(?:[^a-z]|$)`, 'i');
 function findModel(list, w) {

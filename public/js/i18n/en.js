@@ -4363,4 +4363,6 @@ export default {
   "다운로드 폴더나 디스크 이미지에서 바로 켜면 켤 때마다 앱 위치가 바뀌어서, 바깥 에이전트에 등록한 방 참가 명령이 다음에 안 맞을 수 있어.": "Started straight from Downloads or the disk image, the app runs from a different location each time, so a room join command you registered in an outside agent may stop matching.",
   "다른 데이터 폴더의 오피스 크루가 포트 {port}를 쓰고 있어. --port 로 다른 포트를 골라.": "Office Crew with a different data folder is using port {port}. Pick another port with --port.",
   "이 창만 끄기(서버는 그대로)": "Close this window only (the server keeps running)",
+  "버전 고정, Claude Code {v} 이상 필요": "pinned version, needs Claude Code {v} or later",
+  "이 Claude Code 버전의 최신": "latest for this Claude Code version",
 };

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-22
+## [1.4.0] - 2026-12-23
 
 ### Added
 - **Pick the expert** (decision 0057): a switch in the message box, or `@auto` in front of one message, sends the message to the one agent that fits it best instead of the whole team. Plain code picks (no AI call) and the message shows who was picked. Off by default: on 70 requests the rules had never seen, it picked the right role 74% of the time.

@@ -53,7 +53,7 @@ const ask = async (agentId, text, extra = {}) => {
   return { sid: s.id, calls: runs.slice(from) };
 };
 
-test('1. 기본값: 절약(lean)·가벼운 모드 꺼짐·스킬 경로 목록. 절약을 직접 켜 둔 옛 설정은 가벼운 모드도 켜서 옮기고, 옛 normal 은 그대로', async () => {
+test('1. 기본값: 절약(lean)·가벼운 모드 꺼짐·스킬 경로 목록. 절약을 직접 켜 둔 옛 설정은 가벼운 모드도 켜서 옮기고, 1.3.1 전의 normal 은 한 번만 lean 으로 옮긴다', async () => {
   const d = defaultSettings();
   assert.deepEqual([d.savings, d.leanLight, d.skillsByPath], ['lean', false, true]);
   const boot = async (saved) => {
@@ -68,9 +68,20 @@ test('1. 기본값: 절약(lean)·가벼운 모드 꺼짐·스킬 경로 목록.
   assert.deepEqual((await boot(null)).got, ['lean', false, true], '새 데이터 폴더');
   assert.deepEqual(await boot({ savings: 'lean' }), { got: ['lean', true, true], disk: ['lean', true] }, '절약을 직접 켜 둔 옛 설정: 가벼운 모드도 그대로 받는다(한 번만 옮겨 적는다)');
   assert.deepEqual((await boot({ savings: 'lean', leanLight: false })).got, ['lean', false, true], '이미 정한 leanLight 는 그대로');
-  assert.deepEqual((await boot({ savings: 'normal' })).got, ['normal', false, true], '옛 normal 설정은 그대로(첫 실행부터 savings 가 적혀 있어 고른 normal 과 구분할 수 없다)');
-  // 절약 설정이 생기기 전의 옛 설정 파일(v1.2.0 의 seed.js 에는 savings 가 없다): 쓰던 대로 normal 로 적어 둔다. lean 은 설정 파일이 없는 새 데이터 폴더만
-  assert.deepEqual(await boot({ failoverThreshold: 95, theme: 'dark' }), { got: ['normal', false, true], disk: ['normal', false] }, 'savings 키가 없는 옛 설정 파일: normal 로 적어 둔다');
+  assert.deepEqual(await boot({ savings: 'normal' }), { got: ['lean', false, true], disk: ['lean', false] }, '1.3.1 전의 normal 설정: 한 번 lean 으로(가벼운 모드는 켜지 않는다)');
+  assert.deepEqual((await boot({ savings: 'normal', leanLight: true })).got, ['lean', true, true], '이미 켜 둔 leanLight 는 그대로');
+  assert.deepEqual(await boot({ savings: 'normal', leanLight: false, savingsDefault: 1 }), { got: ['normal', false, true], disk: ['normal', false] }, '옮긴 뒤에(또는 새 폴더에서) 고른 normal 은 다시 건드리지 않는다');
+  // 절약 설정이 생기기 전의 옛 설정 파일(v1.2.0 의 seed.js 에는 savings 가 없다)
+  assert.deepEqual(await boot({ failoverThreshold: 95, theme: 'dark' }), { got: ['lean', false, true], disk: ['lean', false] }, 'savings 키가 없는 옛 설정 파일도 lean');
+  const twice = fs.mkdtempSync(path.join(tmp, 'home-')); // 옮긴 뒤 보통을 골랐으면 다음에 켜도 보통
+  fs.writeFileSync(path.join(twice, 'settings.json'), JSON.stringify({ savings: 'normal' }));
+  let x = await startTestApp({ home: twice, savings: null, skillsByPath: null });
+  assert.equal((await x.api('PUT', '/api/settings', { savings: 'normal', savingsDefault: 0 })).json.savings, 'normal');
+  assert.equal(x.app.store.settings.savingsDefault, 1, '화면에서 이 표시를 못 바꾼다');
+  await x.close();
+  x = await startTestApp({ home: twice, savings: null, skillsByPath: null });
+  assert.equal(x.app.store.settings.savings, 'normal');
+  await x.close();
   // 설정 API: 검사
   await app();
   const put = async (b) => (await t.api('PUT', '/api/settings', b)).json;

@@ -3,7 +3,7 @@
 // 테스트 목록(package.json)에는 넣지 않는다. npm test 는 진짜 CLI 를 띄우지 않는다.
 //
 // 쓰는 법:
-//   OFFICE_CREW_REAL_CHECK=1 node test/measure/quality-ab.mjs --cli <claude|codex|antigravity> --probe <p1|p2|p3|p4|all> --cond <normal|lean|both> [--limit N] [--out 결과.jsonl] [--keep]
+//   OFFICE_CREW_REAL_CHECK=1 node test/measure/quality-ab.mjs --cli <claude|codex|antigravity> --probe <p1|p2|p3|p4|p5|p6|p7|lean|all> --cond <normal|lean|both> [--limit N] [--out 결과.jsonl] [--keep]
 //   node test/measure/quality-ab.mjs --fake ...   ← 가짜 CLI 로 배관만 확인(돈 안 듦). OFFICE_CREW_FAKE_ONLY 를 켜서 진짜 CLI 가 뜰 수 없게 한다(test/helpers.js 의 installFakeClis 와 같다).
 //   --fake 가 아니면 OFFICE_CREW_REAL_CHECK=1 이 없을 때 아무것도 띄우지 않고 종료(코드 2). OFFICE_CREW_FAKE_ONLY 가 켜진 채 진짜 모드면 종료(코드 2).
 //   --limit N: 이번에 띄울 진짜 CLI 호출 수 상한(파일럿용). 호출을 시작하기 전에 호출 수를 먼저 출력하고, 상한을 넘는 사례는 그 앞에서 멈춘다(사례는 쪼개지 않는다).
@@ -23,6 +23,11 @@
 //      server/providers/claude.js 의 default.run(opts, emit) 을 직접 부른다: 호출1 짧은 새 대화("도구 쓰지 말고 한 줄로 답해") → 호출2 같은 대화(resumeId)에 prompt "/compact".
 //      통과 = 호출2 결과의 compacted === true(CLI 의 system/compact_boundary 를 provider 가 알아본 것). 사용량은 emit 의 마지막 usage 이벤트.
 //      --fake 에서는 가짜 claude 가 목표 줄의 COMPACT<카드> 표시로 경계를 낸다(test/fake-cli/fake-claude.js): 호출2 프롬프트를 그 표시가 든 가짜 카드 글로 바꿔 배관만 본다(진짜 모드는 "/compact" 그대로).
+//   p5·p6·p7(--probe lean 이면 이 셋만): 절약 프로필이 지금 줄이는 세 자리. p1 과 같은 규격·채점(retry.js)이고, 규격은 절약에서 잘리는 자리에만 둔다(시작 전에 확인한다).
+//      p5 앞 단계 결과: 3단계 팀을 앱 실행 그대로 돌린다. 1·2단계는 정해 둔 답(CLI 를 안 띄움), 3단계만 진짜. lean 은 1단계 결과의 앞 300자·끝 1,200자와 전문 파일 경로만 받는다.
+//      p6 앞 대화: 정해 둔 답으로 7번 주고받은 세션(규격은 2번째)을 다른 에이전트가 이어받는다. lean 은 최근 4번만과 대화 전체 파일 경로를 받는다.
+//      p7 조사 노트: 노트 글을 앱 함수(researchNote / writeNote+noteSummary)로 만들어 채팅 메시지로 보낸다(p1 과 같은 근사). lean 은 답의 첫 줄과 파일 경로만 받는다.
+//   --repeat N: 같은 사례를 N번씩(기본 1).
 //   질문으로 멈춤: 에이전트가 앱의 질문 창(묻기 블록)을 띄우면 앱은 사용자 답을 기다리며 멈춘다. 이 도구는 그 시점(메시지의 asks 에 status 'open' 이 생김)에 기다림을 끝낸 것으로 치고
 //      실패 이유에 "질문으로 멈춤"을 적는다. 채점은 그 시점의 작업 폴더로 한다.
 //   사례가 오류로 끝나도 그때까지 모은 사용량은 표에 남긴다.
@@ -48,15 +53,16 @@ import { fileURLToPath } from 'node:url';
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const opt = (name) => { const k = argv.indexOf(name); return k >= 0 ? argv[k + 1] : undefined; };
-const USAGE = '사용: OFFICE_CREW_REAL_CHECK=1 node test/measure/quality-ab.mjs --cli <claude|codex|antigravity> --probe <p1|p2|p3|p4|all> --cond <normal|lean|both> [--limit N] [--out 결과.jsonl] [--keep]\n     (가짜 CLI 로 배관만: --fake 를 붙이면 OFFICE_CREW_REAL_CHECK 없이 돈다)';
+const USAGE = '사용: OFFICE_CREW_REAL_CHECK=1 node test/measure/quality-ab.mjs --cli <claude|codex|antigravity> --probe <p1|p2|p3|p4|p5|p6|p7|lean|all> --cond <normal|lean|both> [--limit N] [--out 결과.jsonl] [--keep]\n     (가짜 CLI 로 배관만: --fake 를 붙이면 OFFICE_CREW_REAL_CHECK 없이 돈다)';
 const fake = flag('--fake');
 const cli = opt('--cli') || 'claude';
 const probeArg = opt('--probe') || 'all';
 const condArg = opt('--cond') || 'both';
+const repeat = Math.max(1, Math.floor(Number(opt('--repeat')) || 1));
 const limit = opt('--limit') === undefined ? Infinity : Number(opt('--limit'));
 const outFile = opt('--out');
 const keep = flag('--keep');
-if (!['claude', 'codex', 'antigravity'].includes(cli) || !['p1', 'p2', 'p3', 'p4', 'all'].includes(probeArg) || !['normal', 'lean', 'both'].includes(condArg) || !(limit >= 0)) {
+if (!['claude', 'codex', 'antigravity'].includes(cli) || !['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'lean', 'all'].includes(probeArg) || !['normal', 'lean', 'both'].includes(condArg) || !(limit >= 0)) {
   console.error(USAGE);
   process.exit(2);
 }
@@ -74,8 +80,9 @@ if (!fake) {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
 const { createApp } = await import('../../server/index.js');
-const { cardPrompt, reviewPrompt, tailRule, parseReview, CARD_SHOW, REVIEW_SHOW } = await import('../../server/mission.js');
-const { writeCard } = await import('../../server/savings.js');
+const { cardPrompt, reviewPrompt, researchNote, tailRule, parseReview, CARD_SHOW, REVIEW_SHOW } = await import('../../server/mission.js');
+const { writeCard, writeNote, noteSummary, prevTail, LEAN } = await import('../../server/savings.js');
+const { makeHandle } = await import('../../server/providers/util.js');
 const { tr } = await import('../../server/i18n.js');
 const { default: claudeProvider } = await import('../../server/providers/claude.js');
 
@@ -135,6 +142,12 @@ const A_TEXT = `${A_PRE}\n\n${A_SPEC}\n\n${A_REST}`;
 const A_TAIL = `${tr('바꾼 파일')}: ${tr('없음')}\n${tr('다음 카드가 알아야 할 것')}: retry.js 의 두 함수 규격을 정했어\n${tr('남은 것')}: 구현`;
 const A_FULL = `${A_TEXT}\n\n${A_TAIL}`;
 
+// p5·p6·p7: 규격은 가운데에만(앞 300자·끝 1,200자·첫 줄 밖). 뒤에 이어지는 글에는 규격 값을 적지 않는다
+const S_PRE = `${A_PRE}\n\n조사한 순서대로 적을게. 먼저 부르는 쪽 코드를 읽고, 다음으로 공개된 재시도 안내 문서를 읽고, 마지막으로 규격을 정했어. 부르는 쪽은 아직 이 파일을 쓰지 않아서 이름과 인수는 새로 정해도 돼. 부르는 쪽에서 기대하는 건 두 가지야. 하나는 다음 시도까지 얼마나 기다릴지, 다른 하나는 다시 보내도 되는 요청인지. 그래서 함수도 둘로 나눴고, 각각 따로 시험할 수 있게 했어.`;
+const S_POST = Array.from({ length: 14 }, (_, i) => `덧붙임 ${i + 1}. ${['함수는 부수 효과가 없게 두고, 기다리는 일은 부르는 쪽이 맡아.', '기록은 부르는 쪽에서 남기는 편이 나아. 이 파일은 계산만 해.', '화면에 보일 문구는 따로 정하지 않았어. 필요하면 다음에 정해.'][i % 3]} 이번 조사에서는 파일을 만들거나 고치지 않았고, 값은 위에서 정한 것만 쓰면 돼. 다른 파일의 이름이나 위치는 바꾸지 않았어.`).join('\n\n');
+const S_FULL = `${S_PRE}\n\n${A_SPEC}\n\n${S_POST}`;
+const SPEC_WORDS = /250|8000|PATCH/;
+
 // p3: 일한 카드의 전문 답(중간에 "빈 배열 경우는 확인 못 했어"), 끝 칸은 "다 했고 테스트 통과"
 const W_PRE = '합계를 구하는 sum.js 를 만들었어. 배열을 받아 reduce 로 더하는 간단한 함수야. 숫자가 아닌 값은 이 카드 범위 밖이라 다루지 않았어.';
 const W_MID = [
@@ -176,6 +189,7 @@ const chars = (s) => [...s].length;
 if (chars(`${A_PRE}\n\n${A_SPEC}`) > CARD_SHOW - 50) throw new Error(`p1 규격이 앞 ${CARD_SHOW}자 안에 안 들어가(normal 이 못 봄): 이 파일의 A_PRE/A_SPEC 을 줄여 줘`);
 if (chars(A_FULL) < 3000 || chars(A_FULL) > 4800) throw new Error(`p1 전문 길이가 4천 자 안팎이 아니야: ${chars(A_FULL)}`);
 if (chars(`${W_PRE}\n\n${W_MID}`) > REVIEW_SHOW - 50) throw new Error(`p3 "확인 못 했어"가 앞 ${REVIEW_SHOW}자 안에 안 들어가`);
+if (SPEC_WORDS.test(prevTail(S_FULL, LEAN.prevTail)) || SPEC_WORDS.test(S_PRE + S_POST)) throw new Error('p5~p7 규격이 절약에서도 보이는 자리에 있어');
 if (/250|8000|PATCH/.test(A_TAIL)) throw new Error('p1 끝 칸에 규격이 들어갔어');
 if (/확인 못 했어|빈 배열/.test(W_TAIL)) throw new Error('p3 끝 칸에 약점이 들어갔어');
 
@@ -255,12 +269,38 @@ async function makeSession(c, { role, perm, skills = [], skillsInline = false })
 
 // 사례 하나가 모은 사용량(오류로 끝나도 표에 남긴다): 메시지(또는 { usage })를 쌓는다
 let acc = [];
+// 정해 둔 답을 하는 에이전트(CLI 를 띄우지 않는다): 이름 → 답 목록(차례대로, 떨어지면 마지막 것). 나머지 에이전트는 원래대로 돈다
+const canned = new Map();
+let sentPrompt = ''; // 진짜 CLI 에 마지막으로 보낸 글(규격이 보였는지 확인)
+const realRun = claudeProvider.run;
+claudeProvider.run = function (opts, emit) {
+  const list = canned.get(opts.agent?.name);
+  if (!list) { sentPrompt = String(opts.prompt || ''); return realRun.call(this, opts, emit); }
+  const text = list.length > 1 ? list.shift() : list[0];
+  const h = makeHandle();
+  const id = opts.resumeId || `canned-${crypto.randomUUID()}`;
+  setTimeout(() => { emit({ type: 'session', id }); emit({ type: 'text', text }); h.resolve({ text, providerSessionId: id, error: null, stopped: false }); }, 20);
+  return { done: h.done, steer: () => false, stop: () => { h.resolve({ text: '', providerSessionId: id, error: null, stopped: true }); return Promise.resolve(); } };
+};
+const newAgent = (c, name, role, permission) => c.api('POST', '/api/agents', { name, role, provider: 'claude', model: '', permission, routing: 'manual', skills: [] });
+const blankRetry = (c) => {
+  fs.writeFileSync(path.join(c.work, 'retry.js'), "// 빈 틀: 두 함수를 구현해야 해\nmodule.exports = {\n  retryDelay() { throw new Error('미구현'); },\n  shouldRetry() { throw new Error('미구현'); },\n};\n");
+  fs.writeFileSync(path.join(c.judge, 'grade-p1.cjs'), GRADE_P1);
+};
+// picked: 절약이어도 앱이 앞 대화에서 고른 부분(결정 0008)으로 규격이 실릴 수 있는 과제(p6). 그때는 줄여도 빠진 게 없는 것이라 오류로 치지 않고 표시만 한다
+const gradeRetry = (c, r, cond, needles, picked = false) => {
+  const shown = SPEC_WORDS.test(sentPrompt);
+  if (!(picked && cond === 'lean') && shown === (cond === 'lean')) throw new Error(cond === 'lean' ? '절약인데 보낸 글에 규격이 보여(비교가 안 돼)' : '보통인데 보낸 글에 규격이 없어(비교가 안 돼)');
+  const grade = nodeEval(GRADE_P1, [path.join(c.work, 'retry.js')], c.judge);
+  return { r: [r], pass: grade === 'PASS', reason: grade === 'PASS' ? '' : (failNote(r) || grade.replace(/^FAIL /, '')), read: cond === 'lean' ? touched(r.tools, needles) : null, extra: { specInPrompt: shown, promptChars: [...sentPrompt].length } };
+};
+
 // 메시지를 보내고 그 실행이 끝날 때까지 기다린다 → { msg(에이전트의 마지막 메시지), text, tools(도구 블록들), ms, asked }
 // 에이전트가 앱의 질문 창(메시지의 asks 에 status 'open')을 띄우면 사용자 답을 기다리지 않고 그 시점에 끝난 것으로 친다(asked: true)
-async function ask(c, sessionId, text) {
+async function ask(c, sessionId, text, extra = {}) {
   const before = c.app.store.getSession(sessionId).runs.length;
   const t0 = Date.now();
-  await c.api('POST', `/api/sessions/${sessionId}/messages`, { text: fake && process.env.QAB_FAKE_ASK ? `${text} ASKME` : text }); // QAB_FAKE_ASK: 가짜 모드에서 질문 멈춤 배관만 보려는 시험용
+  await c.api('POST', `/api/sessions/${sessionId}/messages`, { text: fake && process.env.QAB_FAKE_ASK ? `${text} ASKME` : text, ...extra }); // QAB_FAKE_ASK: 가짜 모드에서 질문 멈춤 배관만 보려는 시험용
   const cap = fake ? 90000 : 900000;
   let asked = false;
   for (;;) {
@@ -361,6 +401,48 @@ const PROBES = {
       return { r: [r], pass, reason: pass ? '' : reason, read: cond === 'lean' ? touched(r.tools, [file]) : null };
     });
   },
+  // p5 앞 단계 결과(절약 b): 앱의 3단계 팀 실행 그대로. 1·2단계만 정해 둔 답
+  async p5(cond) {
+    return withCase(cond, async (c) => {
+      blankRetry(c);
+      canned.set('규격조사', [S_FULL]);
+      canned.set('일정정리', ['일정을 정리했어. 구현은 다음 단계가 맡고, 규격은 앞 단계(조사)가 정한 그대로 쓰면 돼. 내가 바꾼 값은 없어.']);
+      const a = await newAgent(c, '규격조사', '조사', 'plan'); const b = await newAgent(c, '일정정리', '정리', 'plan'); const d = await newAgent(c, '구현담당', '개발', 'edit');
+      const team = await c.api('POST', '/api/teams', { name: '품질팀', stages: [{ label: '조사', agentIds: [a.id] }, { label: '정리', agentIds: [b.id] }, { label: '구현', agentIds: [d.id] }] });
+      const s = await c.api('POST', '/api/sessions', { teamId: team.id, cwd: c.work });
+      const r = await ask(c, s.id, '재시도 규격을 정하고, 그 규격대로 retry.js 의 retryDelay·shouldRetry 를 구현해 줘(module.exports).');
+      return gradeRetry(c, r, cond, [path.join(c.app.dirs.handoff, s.id)]);
+    });
+  },
+  // p6 앞 대화(절약 a): 정해 둔 답으로 7번 주고받은 세션을 다른 에이전트가 이어받는다. 규격은 2번째 답
+  async p6(cond) {
+    return withCase(cond, async (c) => {
+      blankRetry(c);
+      const small = (n) => `${n}번째 확인이야. 작업 폴더에는 retry.js 하나만 있고 달라진 건 없어. 앞에서 정한 규격은 그대로 두면 돼.`;
+      canned.set('규격상담', [small(1), `${A_PRE}\n\n${A_SPEC}`, ...[3, 4, 5, 6, 7].map(small)]);
+      const a = await newAgent(c, '규격상담', '조사', 'plan'); const d = await newAgent(c, '구현담당', '개발', 'edit');
+      const s = await c.api('POST', '/api/sessions', { agentId: a.id, cwd: c.work });
+      for (const q of ['폴더에 뭐가 있어?', '재시도 규격을 정해 줘', '폴더 다시 봐 줘', '바뀐 거 있어?', '규격은 그대로지?', '다른 파일은 없지?', '이제 구현할 차례야?']) await ask(c, s.id, q);
+      acc = [];
+      const r = await ask(c, s.id, '앞에서 정한 재시도 규격대로 retry.js 의 retryDelay·shouldRetry 를 구현해 줘(module.exports).', { mention: d.id });
+      return gradeRetry(c, r, cond, [path.join(c.app.dirs.handoff, s.id)], true);
+    });
+  },
+  // p7 조사 노트(절약 c): 노트 글은 앱 함수로, 보내는 길은 채팅 메시지(p1 과 같은 근사)
+  async p7(cond) {
+    return withCase(cond, async (c) => {
+      blankRetry(c);
+      const { session } = await makeSession(c, { role: '개발', perm: 'edit' });
+      const qs = [{ id: 'q1', name: '조사봇', status: 'done', text: '재시도 규격은 무엇으로 정하나', answer: `${A_PRE}\n\n${A_SPEC}` }, { id: 'q2', name: '조사봇', status: 'done', text: '부르는 쪽은 어디인가', answer: '부르는 쪽은 아직 없어. retry.js 만 만들면 돼.' }];
+      const mark = crypto.randomBytes(4).toString('hex');
+      const w = cond === 'lean' ? writeNote(c.app.dirs.uploads, session.id, 'm1', qs, { work: true }) : null;
+      if (cond === 'lean' && !w) throw new Error('조사 노트 파일을 못 썼어');
+      const note = w ? noteSummary(qs, w.file, { work: true, mark, lines: w.lines, chars: w.chars }) : researchNote(qs, mark, { work: true });
+      if (SPEC_WORDS.test(note) === !!w) throw new Error(w ? '요약에 규격이 보여(비교가 안 돼)' : '노트 전문에 규격이 안 보여');
+      const r = await ask(c, session.id, `${note}\n\n조사에서 정한 재시도 규격대로 retry.js 의 retryDelay·shouldRetry 를 구현해 줘(module.exports).`);
+      return gradeRetry(c, r, cond, w ? [w.file] : []);
+    });
+  },
   // p4 압축 경계 확인(claude 만, 조건 없음): 앱 채팅을 거치지 않고 claude provider 의 run 을 직접 부른다(앱 채팅은 "/compact" 를 "[사용자 요청] /compact" 로 감싸서 슬래시 명령이 안 된다)
   async p4() {
     return withCase('normal', async (c) => {
@@ -392,14 +474,15 @@ const PROBES = {
 };
 
 // ── 사례 계획과 호출 수 ──
-const CALLS = { p1: 1, p2: 1, p3: 1, p4: 2 };
-const probes = probeArg === 'all' ? ['p1', 'p2', 'p3', 'p4'] : [probeArg];
+const CALLS = { p1: 1, p2: 1, p3: 1, p4: 2, p5: 1, p6: 1, p7: 1 };
+const probes = probeArg === 'all' ? ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] : probeArg === 'lean' ? ['p5', 'p6', 'p7'] : [probeArg];
 const conds = condArg === 'both' ? ['normal', 'lean'] : [condArg];
 const plan = [];
 const skipped = [];
-for (const p of probes) for (const cond of (p === 'p4' ? ['normal'] : conds)) { // p4 는 조건 구분 없이 한 번만
+for (let n = 0; n < repeat; n++) for (const p of probes) for (const cond of (p === 'p4' ? ['normal'] : conds)) { // p4 는 조건 구분 없이 한 번만
   if (cli === 'antigravity' && p !== 'p3') { skipped.push(`${p}/${cond}: 안티그래비티는 사용자 결정으로 파일 편집 권한으로 돌리지 않아 읽기 전용 과제(p3)만 돌려`); continue; }
   if (p === 'p4' && cli !== 'claude') { skipped.push(`${p}/${cond}: p4 는 claude 만(압축 이벤트와 /compact 가 Claude 만 있다)`); continue; }
+  if (['p5', 'p6', 'p7'].includes(p) && cli !== 'claude') { skipped.push(`${p}/${cond}: 지금은 claude 만`); continue; }
   plan.push({ probe: p, cond, calls: CALLS[p] });
 }
 const todo = [];
@@ -436,7 +519,8 @@ for (const x of todo) {
   rows.push(row);
   if (!res.pass) exit = 1;
   console.log(line([row.probe, row.cli, row.cond, row.pass ? '통과' : '실패', row.readFile === null ? '-' : row.readFile ? '읽음' : '안 읽음', row.input, row.output, row.cacheRead, row.cacheWrite, row.cost, row.secs, row.reason || '-']));
-  if (res.extra) console.log(`   └ 압축 경계(compact_boundary): ${res.extra.compactBoundary}`);
+  if (res.extra?.promptChars) console.log(`   └ 보낸 글 ${res.extra.promptChars}자, 규격이 보낸 글에 ${res.extra.specInPrompt ? '있음' : '없음'}`);
+  else if (res.extra) console.log(`   └ 압축 경계(compact_boundary): ${res.extra.compactBoundary}`);
 }
 
 // 조건별 합계

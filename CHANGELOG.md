@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-22
+
+### Changed
+- **Lean is now the default for existing data folders too** (decision 0026, update of 2026-12-22). The first start of this version switches "How much text is handed on" to Lean once; if you pick Normal afterwards, it stays. Checked with real Claude Code (Opus 5.6), one run per task for each of lean's three cuts: 3 of 3 right, like Normal, with 7% fewer tokens in total. In two of them the specification was missing from the prompt and the agent found it in the file; for the earlier conversation, the excerpt the app picks already held it. That is a small sample; Codex and other AIs weren't checked. In goal runs the app sends about a third less text.
+
+### Added
+- **Claude Opus 5.6 and Sonnet 5.6** in the Claude model list. The Opus and Sonnet aliases show 5.6 when Claude Code is 2.1.354 or later, the first version that has them; with an older Claude Code they keep showing 5.5, because that is what the CLI runs. If a run shows that your Claude Code still uses 5.5 (for example, an organization that hasn't turned 5.6 on), the list keeps 5.5. Both can also be picked as pinned versions (5.5 stays there too), and with an older Claude Code the pinned entry says which version it needs. The context meter knows both models' 1M window. Office Crew doesn't update Claude Code for you.
+
+### Fixed
+- Desktop app: a small "Starting…" window appears while the server starts. The first start after installing can take long (about 10 seconds from an SSD and over a minute from a USB drive on one test PC), and until now nothing showed during that time.
+- Opus and Sonnet names after a Claude Code update to 2.1.354 or later: a 5.5 remembered from a run on an older Claude Code no longer hides 5.6. Before, the list would have kept showing 5.5 until that alias ran again.
+- An open window loads the model lists again when a CLI's version changes. Before, it kept the old list until you pressed refresh or reloaded the window.
+- "(my default)" also appears on a pinned Claude version when your Claude Code settings name a version that no alias points to.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added
@@ -311,7 +325,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/yw8837/office-crew/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/yw8837/office-crew/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/yw8837/office-crew/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/yw8837/office-crew/compare/v1.0.0...v1.1.0

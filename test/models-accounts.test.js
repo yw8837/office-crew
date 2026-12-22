@@ -8,6 +8,7 @@ import { startTestApp } from './helpers.js';
 import claude, { claudeModelName, observedModels } from '../server/providers/claude.js';
 import { makeCodex, codexName } from '../server/providers/codex.js';
 import { resolveRoute, pickModel, aiKey, baseProvider } from '../server/routing.js';
+import { catalogStale } from '../public/js/layers.js';
 import { pickFallback } from '../server/failover.js';
 import { readCodexLimits } from '../server/providers/codex.js';
 import { parseFrontmatter, descKey } from '../server/catalog.js';
@@ -18,6 +19,7 @@ after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `oc-${name}-`));
 
 test('Claude 모델 이름: Claude Code 처럼 버전으로', () => {
+  assert.equal(claudeModelName('claude-opus-5-6'), 'Opus 5.6');
   assert.equal(claudeModelName('claude-opus-5-5'), 'Opus 5.5');
   assert.equal(claudeModelName('claude-fable-5-1[1m]'), 'Fable 5.1 (1M)');
   assert.equal(claudeModelName('claude-haiku-4-5-20251001'), 'Haiku 4.5');
@@ -36,11 +38,137 @@ test('Claude 모델 목록: Claude Code 쪽 정보가 없을 때 앱이 아는 �
     const by = (id) => list.find((m) => m.id === id);
     assert.equal(by('fable').resolved, 'claude-fable-5-2');
     assert.match(by('fable').label, /^Fable 5\.2/);
-    assert.match(by('opus').label, /^Opus 5\.5/);
-    for (const id of ['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5']) assert.ok(by(id), `${id} 를 직접 고를 수 있다`);
+    assert.match(by('opus').label, /^Opus 5\.6/);
+    assert.match(by('sonnet').label, /^Sonnet 5\.6/);
+    assert.match(by('haiku').label, /^Haiku 5\.5/);
+    for (const id of ['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5']) assert.ok(by(id), `${id} 를 직접 고를 수 있다`);
   } finally {
     Object.assign(observedModels, seen);
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Claude 모델 목록: Opus·Sonnet 5.6 은 Claude Code 2.1.354 부터, CLI 를 올리면 옛 버전에서 확인한 기억보다 새 버전을 먼저 보여 준다', async () => {
+  const dir = tmp('claude-ver');
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  const seen = { ...observedModels };
+  for (const k of Object.keys(observedModels)) delete observedModels[k];
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  const look = async (version, settings = {}) => {
+    const list = await claude.models(settings, { version });
+    return Object.fromEntries(list.map((m) => [m.id, m]));
+  };
+  try {
+    let m = await look('2.1.353');
+    assert.deepEqual([m.opus.resolved, m.sonnet.resolved, m.haiku.resolved, m.fable.resolved], ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2']);
+    assert.match(m['claude-opus-5-6'].label, /2\.1\.354/, '옛 CLI 에서는 필요한 버전을 이름에 적는다');
+    assert.doesNotMatch(m['claude-opus-5-5'].label, /2\.1\.354/);
+    m = await look('2.1.354');
+    assert.deepEqual([m.opus.resolved, m.sonnet.resolved], ['claude-opus-5-6', 'claude-sonnet-5-6']);
+    assert.doesNotMatch(m['claude-opus-5-6'].label, /2\.1\.354/);
+    assert.equal('need' in m['claude-opus-5-6'], false, '안에서만 쓰는 칸은 내보내지 않는다');
+
+    observedModels.opus = 'claude-opus-5-5'; // 옛 CLI 에서 확인한 기억(버전 기록이 없던 옛 설정 포함)
+    assert.equal((await look('2.1.346')).opus.resolved, 'claude-opus-5-5');
+    assert.equal((await look('2.1.354')).opus.resolved, 'claude-opus-5-6', '버전 기록 없음');
+    assert.equal((await look('2.1.354', { claudeSeenOn: { opus: '2.1.346' } })).opus.resolved, 'claude-opus-5-6', '옛 버전에서 확인');
+    m = await look('2.1.354', { claudeSeenOn: { opus: '2.1.354' } }); // 관리자가 5.6 을 안 켠 조직처럼 새 CLI 에서도 5.5 로 돈 경우
+    assert.equal(m.opus.resolved, 'claude-opus-5-5', '지금 버전에서 확인한 것은 그대로 믿는다');
+    assert.equal((await look('2.1.355', { claudeSeenOn: { opus: '2.1.354' } })).opus.resolved, 'claude-opus-5-5', '5.6 을 아는 버전끼리 올린 것이면 기억을 버리지 않는다');
+    observedModels.opus = 'claude-opus-5-6'; // CLI 를 2.1.354 전으로 되돌린 경우
+    m = await look('2.1.346', { claudeSeenOn: { opus: '2.1.354' } });
+    assert.equal(m.opus.resolved, 'claude-opus-5-5');
+    assert.match(m.opus.description, /이 Claude Code 버전의 최신/, '옛 CLI 의 모델을 앱이 아는 최신이라고 하지 않는다');
+    observedModels.opus = 'claude-opus-6';
+    assert.equal((await look('2.1.400', { claudeSeenOn: { opus: '2.1.399' } })).opus.resolved, 'claude-opus-6', '앱이 아는 것보다 새 모델이면 기억을 쓴다');
+  } finally {
+    for (const k of Object.keys(observedModels)) delete observedModels[k];
+    Object.assign(observedModels, seen);
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Claude 모델 목록: 기본 모델을 버전까지 적어 두면, 그 버전으로 이어지는 별칭이 없을 때 고정 항목에 내 기본 표시와 노력이 붙는다', async () => {
+  const dir = tmp('claude-pin');
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  const seen = { ...observedModels };
+  for (const k of Object.keys(observedModels)) delete observedModels[k];
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  try {
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'claude-opus-5-5', effortLevel: 'high' }));
+    const mine = async (version) => (await claude.models({}, { version })).filter((m) => m.mine).map((m) => [m.id, m.label, m.defaultEffort]);
+    assert.deepEqual(await mine('2.1.346'), [['opus', 'Opus 5.5 (내 기본)', 'high']]);
+    assert.deepEqual(await mine('2.1.354'), [['claude-opus-5-5', 'Opus 5.5 (버전 고정, 내 기본)', 'high']]);
+  } finally {
+    Object.assign(observedModels, seen);
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('열린 화면의 모델 목록: 목록을 받을 때와 CLI 버전이 달라졌을 때만 다시 받고, AI 상태를 바꾸는 화면 코드는 모두 그 확인을 거친다', () => {
+  const at = (claude, codex = '1.0.0') => [{ id: 'claude', version: claude, loggedIn: true }, { id: 'codex', version: codex }];
+  assert.equal(catalogStale(null, at('2.1.354')), false, '받아 둔 목록이 없으면 여는 화면이 받는다');
+  assert.equal(catalogStale({ providers: at('2.1.354') }, at('2.1.354').reverse()), false, '순서만 다르면 그대로');
+  assert.equal(catalogStale({ providers: at('2.1.346') }, at('2.1.354')), true);
+  assert.equal(catalogStale({ providers: at('2.1.354') }, at('2.1.354', '1.1.0')), true, '다른 CLI 도');
+  assert.equal(catalogStale({ providers: at('') }, at('2.1.354')), true, '탐지가 끝나기 전에 받은 목록');
+  const read = (f) => fs.readFileSync(new URL(`../public/js/${f}`, import.meta.url), 'utf8');
+  const src = read('state.js');
+  assert.match(src, /case 'providers': setProviders\(d\); break;/);
+  assert.match(src, /setProviders\(b\.providers\)/, '다시 연결될 때도');
+  assert.equal(src.match(/state\.providers = /g).length, 1, 'setProviders 안에서만 바꾼다');
+  assert.doesNotMatch(read('views/settings.js'), /state\.providers = /);
+});
+
+test('Claude 모델 기억: 탐지한 CLI 버전이 목록에 쓰이고, 실행이 알려 준 모델과 CLI 버전이 설정에 같이 남는다', async () => {
+  const { providers, store } = t.app;
+  const dir = tmp('claude-hook');
+  const env = Object.fromEntries(['CLAUDE_CONFIG_DIR', 'FAKE_INIT_MODEL', 'FAKE_CLI_VERSION'].map((k) => [k, process.env[k]]));
+  const before = { detected: providers.detected.claude, seen: store.settings.claudeSeen, on: store.settings.claudeSeenOn, models: { ...observedModels } };
+  for (const k of Object.keys(observedModels)) delete observedModels[k];
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  const label = async () => (await providers.models('claude')).find((m) => m.id === 'opus').resolved;
+  const run = (model, cli) => new Promise((resolve, reject) => {
+    process.env.FAKE_INIT_MODEL = model;
+    if (cli) process.env.FAKE_CLI_VERSION = cli; else delete process.env.FAKE_CLI_VERSION;
+    const h = claude.run({ agent: { model: 'opus', permission: 'plan' }, prompt: '안녕', cwd: dir, tmpDir: dir, settings: store.settings }, () => {});
+    Promise.resolve(h.done || h.promise || h).then(resolve, reject);
+  });
+  try {
+    providers.detected.claude = { ...(before.detected || {}), version: '2.1.346' };
+    assert.equal(await label(), 'claude-opus-5-5', '탐지한 버전이 목록까지 전해진다');
+    providers.detected.claude = { ...providers.detected.claude, version: '2.1.354' };
+    assert.equal(await label(), 'claude-opus-5-6');
+
+    await run('claude-opus-5-5'); // CLI 가 버전을 안 알려 주면 탐지한 버전
+    assert.deepEqual([store.settings.claudeSeen.opus, store.settings.claudeSeenOn.opus], ['claude-opus-5-5', '2.1.354']);
+    assert.equal(await label(), 'claude-opus-5-5');
+
+    providers.detected.claude = { ...providers.detected.claude, version: '2.1.346' }; // CLI 를 막 올려 탐지가 아직 옛 버전일 때의 실행
+    await run('claude-opus-5-5', '2.1.355');
+    assert.equal(store.settings.claudeSeenOn.opus, '2.1.355', '같은 모델이라도 새 CLI 버전이면 다시 적는다(실행이 알려 준 버전이 먼저)');
+    assert.equal(await label(), 'claude-opus-5-5');
+
+    providers.detected.claude = { ...providers.detected.claude, version: '2.1.346' }; // 같은 때에 5.6 으로 돌면 다음 탐지를 기다리지 않고 바로 5.6
+    const told = t.events.length;
+    await run('claude-opus-5-6', '2.1.354');
+    assert.equal(await label(), 'claude-opus-5-6');
+    const ev = t.events.slice(told).filter((e) => e.type === 'providers').at(-1);
+    const p = ev?.data.find((x) => x.id === 'claude');
+    assert.deepEqual([p?.version, p?.updatedFrom], ['2.1.354', '2.1.346'], '열린 화면에도 바뀐 버전을 알린다');
+    await run('claude-opus-5-5', '2.1.346'); // CLI 를 올리기 전에 켜진 실행이 뒤늦게 옛 버전을 알려 준 경우
+    assert.equal(providers.detected.claude.version, '2.1.354', '탐지한 버전을 거꾸로 내리지 않는다');
+    assert.equal(await label(), 'claude-opus-5-6');
+  } finally {
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    for (const k of Object.keys(observedModels)) delete observedModels[k];
+    Object.assign(observedModels, before.models);
+    providers.detected.claude = before.detected;
+    store.settings.claudeSeen = before.seen; store.settings.claudeSeenOn = before.on;
+    delete providers.modelCache.claude;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -55,7 +183,7 @@ test('Claude 모델 목록: 내 기본(settings.json)·서버가 준 추가 목�
     let list = await claude.models();
     const by = (id) => list.find((m) => m.id === id);
     assert.deepEqual(list.filter((m) => !m.legacy).map((m) => m.id), ['opus', 'fable', 'sonnet', 'haiku'], 'Claude Code 고르기와 같은 순서');
-    assert.equal(by('opus').label, 'Opus 5.5 (내 기본)');
+    assert.equal(by('opus').label, 'Opus 5.6 (내 기본)');
     assert.equal(by('opus').defaultEffort, 'high');
     assert.equal(by('opus').recommendedEffort, 'medium');
     assert.equal(by('fable').resolved, 'claude-fable-5-1[1m]');
@@ -132,9 +260,10 @@ test('Codex 추가 계정 API: 계정 폴더·설정 복사·프로바이더 등
   assert.equal(ag.status, 200);
   assert.equal(ag.json.provider, providerId);
   // 설정 저장으로 계정 목록을 덮지 못한다
-  await t.api('PUT', '/api/settings', { codexAccounts: [], claudeSeen: { opus: 'evil' } });
+  await t.api('PUT', '/api/settings', { codexAccounts: [], claudeSeen: { opus: 'evil' }, claudeSeenOn: { opus: 'evil' } });
   assert.equal(t.app.store.settings.codexAccounts.length, 1);
   assert.notEqual(t.app.store.settings.claudeSeen?.opus, 'evil');
+  assert.notEqual(t.app.store.settings.claudeSeenOn?.opus, 'evil');
   assert.equal((await t.api('PATCH', `/api/accounts/codex/${id}`, { name: '새 이름' })).status, 200);
   assert.equal((await t.api('GET', '/api/providers')).json.find((x) => x.id === providerId).label, 'ChatGPT · Codex (새 이름)');
   const d = await t.api('DELETE', `/api/accounts/codex/${id}`);

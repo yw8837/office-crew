@@ -58,8 +58,8 @@ export function pickForecast(byWindow, now = Date.now()) {
 // 맥락 창 크기를 아는 모델(공개 모델 목록 기준). CLI 가 결과에 창 크기를 알려 주면 그 값이 먼저다. 없는 모델은 % 를 보이지 않는다(추측 금지)
 export const CONTEXT_WINDOWS = {
   'claude-fable-5-2': 1e6, 'claude-fable-5-1': 1e6, 'claude-fable-5': 1e6,
-  'claude-opus-5-5': 1e6, 'claude-opus-5': 1e6, 'claude-opus-4-8': 1e6, 'claude-opus-4-7': 1e6, 'claude-opus-4-6': 1e6,
-  'claude-sonnet-5-5': 1e6, 'claude-sonnet-5': 1e6, 'claude-sonnet-4-6': 1e6,
+  'claude-opus-5-6': 1e6, 'claude-opus-5-5': 1e6, 'claude-opus-5': 1e6, 'claude-opus-4-8': 1e6, 'claude-opus-4-7': 1e6, 'claude-opus-4-6': 1e6,
+  'claude-sonnet-5-6': 1e6, 'claude-sonnet-5-5': 1e6, 'claude-sonnet-5': 1e6, 'claude-sonnet-4-6': 1e6,
   'claude-haiku-5-5': 1e6, 'claude-haiku-4-5': 2e5,
 };
 // 모델 이름 → 창 크기(토큰). reported: CLI 가 알린 값. 날짜 꼬리(-20251001)는 떼고, [1m] 꼬리는 100만으로 본다. 모르면 null

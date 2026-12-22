@@ -1,7 +1,7 @@
 // 설정(AI 계정 로그인·API 키·화면/사무실 스킨·기본값) + 사용량 화면
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Modal, Toggle, ProviderChip, providerColor, fmtTok, fmtCost, officeMod, EFFORT_LABEL, imageFileToDataURL } from '../ui.js';
-import { state, changed, toast, applyTheme, applyLang, agentById, askNotifyPermission, go } from '../state.js';
+import { state, changed, setProviders, toast, applyTheme, applyLang, agentById, askNotifyPermission, go } from '../state.js';
 import { get, post, put, patch, del } from '../api.js';
 import { PageHead } from './manage.js';
 import { Limits, usageTip } from './session.js';
@@ -39,7 +39,7 @@ function Accounts() {
     try { await post(`/api/providers/${id}/refresh`); } catch (e) { toast(e.message, 'error'); }
     setBusy((b) => ({ ...b, [id]: false }));
   };
-  const refreshAll = async () => { setBusy({ all: true }); try { state.providers = await get('/api/providers?refresh=1'); changed(); } catch (e) { toast(e.message, 'error'); } setBusy({}); };
+  const refreshAll = async () => { setBusy({ all: true }); try { setProviders(await get('/api/providers?refresh=1')); changed(); } catch (e) { toast(e.message, 'error'); } setBusy({}); };
   const addAccount = async () => {
     const name = prompt(t('추가할 ChatGPT 계정 이름(예: 회사 계정)'), t('계정 {n}', { n: (state.settings.codexAccounts || []).length + 2 }));
     if (name === null) return;
@@ -361,7 +361,7 @@ function Defaults() {
             <li>${t('앞 단계 결과는 바로 앞 단계만 전문, 그보다 앞 단계는 앞 {h}자와 끝 {n}자, 전문 파일 경로만', { h: PREV_HEAD.toLocaleString(locale()), n: (PREV_TAIL - PREV_HEAD).toLocaleString(locale()) })}</li>
           </ul>
           ${t('목표의 일 카드는 절약 여부와 상관없이 앞 카드의 끝 칸(5줄)만 받고, 그 카드 답의 전문은 파일 경로로 읽어 올 수 있어. 기준 판정(검수)도 같아. 줄인 곳은 에이전트에게 한 줄로 알려.')}
-          ${s.savings !== 'normal' && html`<div class="warnbox" role="note" style="margin-top:6px">${t('절약은 줄인 글을 에이전트가 파일로 읽어 와야 해서, 안 읽고 답하면 답이 조금 나빠질 수 있어. 답의 질이 얼마나 달라지는지는 재 보지 않았어.')}</div>`}</div></div>
+          ${s.savings !== 'normal' && html`<div class="warnbox" role="note" style="margin-top:6px">${t('절약에서는 줄인 글을 에이전트가 파일로 읽어 와. 진짜 Claude 로 줄이는 세 자리를 한 번씩 재 보니 보통과 똑같이 다 맞혔고 파일도 스스로 열어 봤어(그중 앞 대화는 앱이 골라 실은 부분에 답이 이미 있었어). 과제가 적어서 모든 일에서 같다는 뜻은 아니고, 파일을 안 읽고 답하면 빠뜨릴 수 있어.')}</div>`}</div></div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.leanLight === true} onChange=${(v) => saveSettings({ leanLight: v })} title=${t('절약일 때 가벼운 모드 쓰기')} /><b>${t('절약일 때 가벼운 모드 쓰기')}</b></div>
       <div class="hint">${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)를 Claude·Codex 의 가벼운 모드로 돌려. 가벼운 모드는 이 PC 의 CLI 에 깔린 전역 CLAUDE.md·플러그인·훅을 싣지 않는데, 에이전트가 그 내용을 다시 읽어 올 길이 없어서 기본은 꺼 뒀어. 커넥터나 "웹 브라우저 쓰기"가 붙은 실행에는 쓰지 않아.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.skillsByPath !== false} onChange=${(v) => saveSettings({ skillsByPath: v })} title=${t('스킬은 파일 경로로 주기')} /><b>${t('스킬은 파일 경로로 주기')}</b></div>

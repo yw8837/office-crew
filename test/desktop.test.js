@@ -81,6 +81,11 @@ test('데스크톱 창 보안: node 기능을 페이지에 열지 않고, 이 �
   assert.ok(src.indexOf('bindLang(') < src.indexOf('await probe(port)'));
   assert.ok(src.indexOf('requestSingleInstanceLock') < src.indexOf('  logToFile(home); //'));
   // 기록 파일은 순환 객체에도 던지지 않는 util.format 으로, 스트림 오류는 삼킨다
+  // 켜는 동안 안내 창: 서버 코드를 읽기 전에 띄우고, 본 창이 뜨면 없앤다. 스크립트는 끈다
+  assert.match(src, /await openSplash\(tr\)\.catch\(/, '안내 창을 못 띄워도 앱은 켠다');
+  assert.ok(src.indexOf('await openSplash(tr)') > 0 && src.indexOf('await openSplash(tr)') < src.indexOf("'server', 'index.js'"));
+  assert.match(src, /win\.show\(\); if \(splash && !splash\.isDestroyed\(\)\) splash\.destroy\(\);/);
+  assert.match(src, /sandbox: true, nodeIntegration: false, webSecurity: true, javascript: false/);
   assert.match(src, /util\.format\(\.\.\.a\)/);
   assert.match(src, /out\.on\('error'/);
 });

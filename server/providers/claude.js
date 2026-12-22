@@ -6,10 +6,11 @@ import crypto from 'node:crypto';
 import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuick, authEnv, browserEnvUnset } from './util.js';
 import { TurnFeeder } from './feeder.js';
 import { tr } from '../i18n.js';
+import { versionAtLeast } from '../usage.js';
 import { LOGIN_FILES, APP_SECRET_FILES } from '../secret-name.js';
 
 // 별칭(opus·sonnet·haiku·fable)은 Claude Code가 항상 최신 모델로 연결해 줘서 업데이트가 자동 반영된다.
-// 화면에는 Claude Code 모델 고르기처럼 "Opus 5.5" 식 버전을 보여 준다. 버전은 ① 실제 실행에서 확인한 모델(설정에 기억)
+// 화면에는 Claude Code 모델 고르기처럼 "Opus 5.6" 식 버전을 보여 준다. 버전은 ① 실제 실행에서 확인한 모델(설정에 기억)
 // ② Claude Code 가 서버에서 받아 둔 추가 모델 목록 ③ 이 앱이 아는 최신 버전 순으로 정한다
 const ALIASES = [
   { id: 'opus', label: 'Opus', tier: 'top' },
@@ -17,8 +18,24 @@ const ALIASES = [
   { id: 'sonnet', label: 'Sonnet', tier: 'balanced' },
   { id: 'haiku', label: 'Haiku', tier: 'fast' },
 ];
-const KNOWN = { opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+const KNOWN = { opus: 'claude-opus-5-6', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' };
+// Opus·Sonnet 5.6 은 Claude Code 2.1.354 부터(그 CLI 의 변경 기록, 2026-12-22 확인). 그 전 버전에서는 별칭이 5.5 로 이어진다
+const NEED_5_6 = '2.1.354';
+const KNOWN_BEFORE = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' };
+// 이 CLI 버전이 5.6 전이면 그 별칭이 이어지던 모델, 아니면 undefined
+const beforeFor = (alias, version) => (versionAtLeast(version, NEED_5_6) === false ? KNOWN_BEFORE[alias] : undefined);
+// 실행에서 확인한 기억(seen)을 지금 CLI 버전에서도 믿을지. on: 그 기억을 적은 CLI 버전(없으면 '').
+// 별칭이 가리키는 모델이 바뀐 버전을 사이에 두고 CLI 가 올라가거나 내려갔을 때만, 지금 아는 모델과 어긋나는 쪽을 버린다.
+// 같은 쪽이면(예: 2.1.354 → 2.1.355) 관리자가 5.6 을 안 켜 5.5 로 도는 경우도 있으니 기억을 그대로 믿는다
+function trustSeen(alias, seen, version, on) {
+  if (!seen || !version) return !!seen;
+  const before = beforeFor(alias, version);
+  if (on && beforeFor(alias, on) === before) return true;
+  return before ? !newerModel(seen, before) : !newerModel(KNOWN[alias], seen);
+}
 const FIXED = [
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', tier: 'top', legacy: true, need: NEED_5_6 },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', tier: 'balanced', legacy: true, need: NEED_5_6 },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'top', legacy: true },
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'balanced', legacy: true },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', tier: 'fast', legacy: true },
@@ -34,6 +51,14 @@ export function claudeModelName(id = '') {
   const m = String(id).match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i);
   if (!m) return String(id);
   return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}${m[4] ? ' (1M)' : ''}`;
+}
+
+// 같은 계열에서 a 가 b 보다 새 버전인지(claude-opus-5-6 > claude-opus-5-5). 이름을 못 읽으면 false
+function newerModel(a, b) {
+  const v = (id) => String(id).match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/i);
+  const x = v(a), y = v(b);
+  if (!x || !y || x[1] !== y[1]) return false;
+  return Number(x[2]) - Number(y[2]) > 0 || (x[2] === y[2] && Number(x[3] || 0) > Number(y[3] || 0));
 }
 
 // 웹 검색·가져오기 도구 이벤트에 붙이는 화면 언어와 무관한 표시(오케스트레이터가 메시지의 웹 호출 수를 센다, 결정 0017 개정)
@@ -111,15 +136,18 @@ export default {
     };
   },
 
-  async models() {
+  // version: 지금 깔린 Claude Code 버전(탐지 결과). 모르면 최신으로 본다
+  async models(settings, { version = '' } = {}) {
     const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
     const prefs = claudePrefs();
     const base = (id) => String(id || '').replace(/\[1m\]$/i, '');
     const aliases = ALIASES.map((m) => {
       // 서버가 준 추가 목록(예: claude-fable-5-1[1m])에 같은 계열이 있으면 그 버전
       const fromCli = prefs.extra.map((x) => String(x?.value || '')).find((v) => v.startsWith(`claude-${m.id}-`));
-      const resolved = observedModels[m.id] || fromCli || KNOWN[m.id];
-      const source = observedModels[m.id] ? tr('실행에서 확인') : fromCli ? tr('Claude Code 목록') : tr('앱이 아는 최신');
+      const before = beforeFor(m.id, version);
+      const seen = trustSeen(m.id, observedModels[m.id], version, settings?.claudeSeenOn?.[m.id]) ? observedModels[m.id] : '';
+      const resolved = seen || fromCli || before || KNOWN[m.id];
+      const source = seen ? tr('실행에서 확인') : fromCli ? tr('Claude Code 목록') : before ? tr('이 Claude Code 버전의 최신') : tr('앱이 아는 최신');
       const mine = prefs.model === m.id || base(prefs.model) === base(resolved);
       // 네 화면(Claude Code)에선 기본 모델에 전체 노력 설정(effortLevel)이 쓰여서 그 값을 기본으로 본다
       const myEffort = mine ? (prefs.effort || prefs.perModel?.[base(resolved)]?.effortLevel || '') : '';
@@ -129,7 +157,12 @@ export default {
         defaultEffort: myEffort, recommendedEffort: 'medium', mine,
       };
     });
-    return [...aliases, ...FIXED.map((m) => ({ ...m, efforts, label: `${claudeModelName(m.id)} (${tr('버전 고정')})` }))];
+    return [...aliases, ...FIXED.map(({ need, ...m }) => {
+      const pin = need && versionAtLeast(version, need) === false ? tr('버전 고정, Claude Code {v} 이상 필요', { v: need }) : tr('버전 고정');
+      // Claude Code 기본 모델을 버전까지 적어 두었고 그 버전으로 이어지는 별칭이 없으면 여기에 내 기본 표시를 붙인다
+      const mine = !aliases.some((a) => a.mine) && base(prefs.model) === m.id;
+      return { ...m, efforts, label: `${claudeModelName(m.id)} (${pin}${mine ? `, ${tr('내 기본')}` : ''})`, ...(mine ? { mine, defaultEffort: prefs.effort || prefs.perModel?.[m.id]?.effortLevel || '' } : {}) };
+    })];
   },
 
   run(opts, emit) {
@@ -212,9 +245,9 @@ export default {
             emit({ type: 'session', id: ev.session_id });
             emit({ type: 'meta', model: ev.model });
             mainModel = typeof ev.model === 'string' ? ev.model : '';
-            if (agent.model && ev.model && agent.model !== ev.model && observedModels[agent.model] !== ev.model) {
+            if (agent.model && ev.model && agent.model !== ev.model) {
               observedModels[agent.model] = ev.model;
-              onObserve?.(agent.model, ev.model);
+              onObserve?.(agent.model, ev.model, typeof ev.claude_code_version === 'string' ? ev.claude_code_version : ''); // 이 실행의 CLI 버전(없으면 앱이 탐지한 버전을 쓴다)
             }
           } else if (ev.subtype === 'compact_boundary') compacted = true; // 대화가 압축됐다: 앱이 앞서 보낸 블록 기록이 더는 맞지 않는다(Claude 만 이 이벤트를 낸다)
           else if (ev.subtype === 'api_retry') emit({ type: 'notice', text: tr('API 재시도 중… ({n}/{max})', { n: ev.attempt ?? '', max: ev.max_retries ?? '' }) });

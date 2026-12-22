@@ -128,6 +128,8 @@ test('3. 맥락 %: 아는 모델만(모르는 모델은 null), CLI 가 알린 �
   assert.equal(contextWindow('claude-haiku-4-5'), 2e5);
   assert.equal(contextWindow('claude-haiku-4-5-20251001'), 2e5, '날짜 꼬리');
   assert.equal(contextWindow('claude-opus-5-5'), 1e6);
+  assert.equal(contextWindow('claude-opus-5-6'), 1e6);
+  assert.equal(contextWindow('claude-sonnet-5-6'), 1e6);
   assert.equal(contextWindow('claude-sonnet-4-5[1m]'), 1e6);
   assert.equal(contextWindow('gpt-5.1-codex'), null, '모르는 모델은 추측하지 않는다');
   assert.equal(contextWindow('mystery', 300000), 300000, 'CLI 가 알린 값');

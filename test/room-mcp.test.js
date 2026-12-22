@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 방 참가 프로그램의 MCP 처리(결정 0035): 앱 없이 handle 만 부른다(가짜 call). 옛 판(initialize)과 지금 판(요청마다 _meta)을 같은 처리기가 받는다. AI 사용량 0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

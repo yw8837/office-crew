@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 진행자 답의 대화 이어 쓰기(결정 0031 개정 2026-12-11): 한 목표 안에서 카드 질문에 답하는 진행자 차례는 앞 답과 같은 CLI 대화를 이어 간다.
 // 모델·노력·권한·지시·확정 목표 가운데 하나라도 다르거나, 앞 답이 깨끗하게 끝나지 않았으면 새 대화. 진행자의 세션 대화와 섞이지 않는다. 가짜 CLI, 실제 AI 사용량 0
 import { test, after } from 'node:test';

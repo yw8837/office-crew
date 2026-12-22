@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 한국어 괄호 조사 고르기: '{name}이(가)'처럼 자리 뒤에 붙은 괄호 조사를, 그 자리에 실제로 들어갈 말의 끝소리로 골라 준다.
 // 화면(t)과 서버(tr)가 같이 쓴다. 다른 언어 사전 문장에는 이런 꼴이 없어서 영향이 없다.
 // 끝소리를 모르는 말(기호로 끝남, 빈 값)이면 원래 괄호 꼴을 그대로 둔다

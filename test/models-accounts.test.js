@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 모델 이름·노력(CLI 와 같게), Codex 추가 계정, 스킬 머리말 읽기·한글 설명 — 가짜 CLI만 씀(실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 본문 검색(POST /api/search 본문 { q }, server/search.js, public/js/body-search.js): 제목에 없는 낱말을 본문에서 찾고, 글자 그대로(대소문자 무시·정규식 아님) 찾으며,
 // 상한(질의어 길이·낱말 수·세션 수·세션당 발췌·읽는 양)을 지키고, 메모리에서 내려간 세션도 파일에서 찾되 캐시에 올리지 않고, 발췌의 비밀을 가린다.
 // 임시 데이터 폴더와 가짜 CLI 만 쓴다(실제 AI 사용량 0)

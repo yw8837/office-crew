@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억을 실행에 연결: 끝난 대화가 쌓이고, 같은 작업 폴더의 다른 세션에서 관련 조각이 출처와 함께 들어간다(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

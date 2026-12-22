@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트용 가짜 안티그래비티 CLI(agy): `agy usage --json` 과 `agy --version` 만 흉내 낸다(실제 AI 호출·로그인 파일 읽기 없음)
 // 출력 모양은 실제 agy 의 로그인된 상태 출력(2026-12-14)을 줄인 것이다. 환경변수로 다른 경우를 흉내 낸다:
 //   FAKE_AGY_MODE=ok(기본)      Gemini 묶음은 쓴 기록, Claude·GPT 묶음은 쓰지 않음(초기화 시각 1970-01-01)

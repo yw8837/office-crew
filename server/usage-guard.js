@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 요금 가드(결정 0050): 스스로 이어 가기(결정 0045)가 다음 목표를 시작하기 전에, 그 목표에 쓸 팀의 AI마다 구독 한도를 본다.
 // 근거는 앱이 이미 받은 값뿐(CLI 스트림의 한도 이벤트, 하루 몫 dayBudget, 구독 한도 % 상한 0026). AI 호출 없음.
 // - 5시간 창(그 밖의 짧은 창도): 상한 이상이면 위험. 다만 곧(SOON) 초기화되면 남은 걸 써도 되니 막지 않는다

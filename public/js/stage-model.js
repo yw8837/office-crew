@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 흐름 무대(세션 화면 위쪽 그림)의 모델. DOM 없이 실행·실시간 상태·목표·질문에서 "그릴 것"을 만든다.
 // 화면(views/stage.js)과 테스트(test/stage-model.test.js)가 같이 쓴다.
 // 단계 이름·에이전트 이름·목표 글·말한 내용은 바깥 글이라 글 그대로 담고, 화면은 글자로만 넣는다(HTML 로 넣지 않는다)

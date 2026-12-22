@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 계정 한도 다시 읽기(AI 호출 없음): Codex 기록 지켜보기, 안티그래비티 실행 뒤 다시 확인, 사용량 창의 "한도 지금 확인"
 // - Codex: 1분마다 Codex 홈마다 최근 rollout 파일들의 수정 시각만 보고, 더 새 파일이 생겼을 때만 그 기록에서 한도를 읽는다.
 //   앱 밖에서 쓴 Codex CLI·Codex 앱도 같은 <CODEX_HOME>/sessions 에 쓰니 그 사용도 잡힌다

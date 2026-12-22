@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사이드바 "기다리는 일": 세션 요약의 attention 이 실행 상태(승인·결정 대기, 끝남)를 따라간다(가짜 모델, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

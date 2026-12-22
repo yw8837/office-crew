@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // handoff 폴더의 파일을 다시 쓸 때 링크를 따라가지 않는다(검사 뒤 고침). 이 폴더들(stages/·research/…/cards/·_skills/·대화 파일의 local/·cloud/)은 CLI 에 열리고
 // Codex·Claude 에선 쓰기도 되니, 에이전트가 파일·폴더를 바깥 링크로 바꿔 둘 수 있다. 앱이 다시 써도 바깥 파일은 그대로여야 한다. 실제 AI 사용량 0
 import { test, after } from 'node:test';

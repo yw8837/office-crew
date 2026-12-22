@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 자동 라우팅: 역할 + 프로필(경제·균형·최고)에 맞춰, 지금 쓸 수 있는 AI 중에서 모델·노력을 고른다
 // 모델 등급(tier): fast(빠르고 저렴) · balanced(일반) · top(최상) · local(내 PC)
 
@@ -44,11 +46,12 @@ export function aiKey(a = {}) {
 }
 
 // 역할 이름 → 역할 종류(넓은 판정)와 새 에이전트 권한 기본값의 좁은 판정은 화면과 같이 쓰는 역할 틀 모듈에 있다(결정 0043)
+import { tr } from './i18n.js';
 import { roleKind, isResearchRole } from '../public/js/role-presets.js';
 import { layerFor, layerShift, layerPick, layersOf } from '../public/js/layers.js';
 export { roleKind, isResearchRole };
 
-// 역할별 후보: [프로바이더, 등급, 프로필별 노력]. 앞에서부터, 로그인된 것 중 첫 번째를 쓴다
+// 역할별 후보: [프로바이더, 등급, 프로필별 노력]. 앞에서부터, 로그인된 것 중 첫 번째를 쓴다. AI 순서는 public/js/role-presets.js 의 ROLE_AIS 와 같다(test/one-ai.test.js 가 본다)
 const E = (economy, balanced, best) => ({ economy, balanced, best });
 const CANDIDATES = {
   research: [['claude', 'balanced', E('low', 'medium', 'high')], ['codex', 'balanced', E('low', 'medium', 'high')], ['gemini', 'balanced', E('low', 'medium', 'high')], ['openai', 'balanced', E('low', 'medium', 'high')], ['local', 'local', E('low', 'medium', 'high')]],
@@ -169,6 +172,11 @@ function pickRoute(agent, ctx) {
         effort: clampEffort(efforts[profile], supported),
         reason: `${kind}·${profile} → ${pid}/${m.label || m.id}`,
       };
+    }
+    // 로그인만 하고 아직 한 번도 안 돌린 Codex 는 모델 목록이 없다(옛 이름만 남는다). 다른 AI 도 없으면 모델을 정하지 않고 맡긴다: Codex 가 자기 기본 모델을 쓴다
+    for (const [pid, , efforts] of ordered) {
+      if (baseProvider(pid) !== 'codex' || !ready.has(pid) || !allow([pid])) continue;
+      return { provider: pid, model: '', modelLabel: tr('기본 모델'), effort: clampEffort(efforts[profile], ['low', 'medium', 'high']), reason: `${kind}·${profile} → ${pid}` };
     }
     return null;
   };

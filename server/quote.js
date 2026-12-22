@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프롬프트·방 과제에 넣는 바깥·에이전트 글(결정 0035·0038): JSON 문자열로 감싸 글 하나가 한 줄이 되게 한다(줄바꿈·따옴표는 이스케이프돼서
 // 꼬리표 줄이나 끝 표식을 새 줄로 만들지 못한다). JSON.stringify 가 그대로 두는 줄 나눔 글자(U+2028·U+2029·U+0085·U+001C~001E)도 이스케이프한다
 const BREAKS = /[\u2028\u2029\u0085\u001c-\u001e]/g;

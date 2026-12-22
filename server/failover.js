@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 자동 이어받기: 한 AI의 사용량·한도가 바닥나면 작업을 멈추지 않고, 여유 있는 다른 AI가 이어받게 한다
 import path from 'node:path';
 import { resolveRoute, roleKind, baseProvider, pickModel, clampEffort } from './routing.js';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프롬프트 줄이기(결정 0023): 에이전트마다 고정한 시스템 지시, 이어 가는 Claude 대화에 바뀐 역할 노트 알리기,
 // 이어 가는 회의 차례는 새로 나온 말만, 회의 차례는 스킬 본문 없이, 긴 세션의 보통 회의는 새 대화로(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
@@ -6,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startTestApp, HEAD_STARTS } from './helpers.js';
 import { PROVIDERS } from '../server/providers/index.js';
+import { toolsNote } from '../server/outer-tools.js';
 
 let t;
 let skillId = '';
@@ -218,15 +221,15 @@ test('2-2. 이어 가는 대화가 받지 못한 앞머리(묻기 안내·규칙
   const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: ag.id })).json;
   const claude = async (text) => { const from = mark(); await say(s.id, text); return calls(from).find((c) => nameOf(c.system) === ag.name); };
   try {
-    // 묻기를 끈 채 대화를 연다: 앞머리는 규칙 파일 줄만
+    // 묻기를 끈 채 대화를 연다: 앞머리는 규칙 파일 줄과 외부 도구 안내(결정 0056)만
     t.app.store.settings.agentAsks = false;
     const c1 = await claude('첫 요청');
-    assert.ok(!c1.resumed && c1.texts[0].startsWith(`${RULES_FILE}\n\n[사용자 요청]`), c1.texts[0].slice(0, 80));
-    assert.deepEqual(S(s.id).convSent[ag.id].head, ['rules']);
+    assert.ok(!c1.resumed && c1.texts[0].startsWith(`${RULES_FILE}\n${toolsNote()}\n\n[사용자 요청]`), c1.texts[0].slice(0, 80));
+    assert.deepEqual(S(s.id).convSent[ag.id].head, ['rules', 'tools']);
     // 묻기를 켠 차례: 그 대화는 묻기 안내를 못 받았으니 그것만 붙는다(규칙 파일 줄은 이미 받았다)
     t.app.store.settings.agentAsks = true;
     const c2 = await claude('두 번째 요청');
-    assert.ok(c2.resumed && c2.texts[0].startsWith(ASK) && !c2.texts[0].includes(RULES_FILE), c2.texts[0].slice(0, 80));
+    assert.ok(c2.resumed && c2.texts[0].startsWith(ASK) && !c2.texts[0].includes(RULES_FILE) && !c2.texts[0].includes(toolsNote()), c2.texts[0].slice(0, 80));
     assert.ok(c2.texts[0].includes('```\n\n[사용자 요청]\n두 번째 요청'), '묻기 안내 다음 빈 줄 하나 뒤에 본문');
     const c3 = await claude('세 번째 요청');
     assert.ok(c3.resumed && noHead(c3.texts[0]), '받은 뒤로는 안 붙는다');

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 측정(scripts/bench-goals.js)이 돌리는 작은 과제들. 개인 정보 없음, 글은 이 저장소를 위해 새로 쓴 것.
 // 과제마다: 작업 폴더에 미리 넣을 파일(seed), 요청 글, 목표 카드(조건마다 같은 기준으로 비교하려고 확인할 때 이 값으로 고쳐서 확정한다),
 // 그리고 코드가 파일만 읽어서 하는 자동 확인(auto: 기준마다 true/false). 자동 확인은 에이전트가 만든 코드를 실행하지 않는다

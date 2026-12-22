@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의 차례 정하기와 판정 읽기: 반대편 고르기, 차례 순서, 진행자 답 끝의 ```oc-verdict 블록 읽기(질문 블록 oc-ask 와 같은 규칙).
 // 회의 중 조사: 차례 답 끝의 ```oc-check 블록 읽기, 조사하러 갈 사람 고르기
 // 회의 정체(결정 0028): 차례 답의 "입장:" 줄 읽기, 반대편을 뺀 차례 발언자의 입장이 앞 바퀴와 그대로인지(그 바퀴에 조사 답이 왔으면 정체가 아니다)

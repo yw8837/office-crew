@@ -64,6 +64,12 @@ To wait for something in a test, use `waitFor(condition, { timeout, what })` fro
 - **Never render agent output as raw HTML.** Go through the existing markdown renderer (`public/js/markdown.js`), which escapes first.
 - **Spawn CLIs without a shell.** Use `spawnCli`/`runQuick` from `server/providers/util.js`. They resolve `.cmd` wrappers on Windows and avoid shell injection.
 - Keep changes focused. Unrelated refactors belong in separate PRs.
+- Every source file starts with two comment lines (after a `#!` line if there is one); `test/hygiene.test.js` checks it:
+
+  ```js
+  // Copyright (C) 2026 yw8837 and Office Crew contributors
+  // SPDX-License-Identifier: AGPL-3.0-only
+  ```
 
 ## Adding a provider adapter
 

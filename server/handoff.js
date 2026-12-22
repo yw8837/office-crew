@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 인수인계: 다른 AI가 이 세션을 이어받을 때 앞 대화를 건네는 방법들(AI 호출 없음).
 // - handoff/<세션>/import.jsonl : 불러온 대화의 원문 전체(화면에는 최근 것만 보이므로 따로 둔다)
 // - handoff/<세션>/cloud/conversation.md, local/conversation.md : 받는 AI에 맞춘 대화 전체(크면 여러 파일로 나눈다).

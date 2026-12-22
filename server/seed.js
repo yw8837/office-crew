@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 import { tr } from './i18n.js';
 
 // 첫 실행 기본 데이터(첫 실행 때의 화면 언어로 만든다): 기본 팀(조사-소네트 → 정리-솔 → 분석-오푸스 하이 → 빌드-오푸스 X하이), 자동 라우팅 팀.
@@ -32,6 +34,8 @@ export function defaultSettings() {
     limitCap: 90,               // 구독 한도 % 상한: 목표가 새 일을 시작하기 전에 그 일을 돌 AI의 한도 창이 이 % 이상이면 묻는다(0이면 끔. 결정 0026)
     savings: 'lean',            // 넘겨주는 글의 양: lean(절약, 기본. 줄인 글은 파일로 두고 경로를 알려 준다: 앞 대화 절반·조사 노트·앞 단계 결과·앞 카드 결과. 결정 0026) | normal(지금까지대로)
     savingsDefault: 1,          // 절약 기본값을 받은 데이터 폴더라는 표시(서버가 적는다. 없으면 켤 때 한 번 lean 으로 옮긴다. 결정 0026)
+    cliTools: 'need',           // 사용자의 Claude Code 에 연결된 외부 도구(MCP 서버): need(필요할 때만, 기본) | all(늘 전부). 결정 0056
+    cliHooks: 'safe',           // 사용자의 Claude Code 훅: safe(안전 검사 훅이 없을 때와 읽기 전용 실행에서만 끈다, 기본) | all(늘 켠다). 결정 0056
     leanLight: false,           // 절약일 때 한 번만 도는 읽기 전용 글쓰기 차례를 CLI 의 가벼운 모드로(켜야만. 전역 CLAUDE.md·플러그인·훅을 못 읽어 와서 기본은 끔. 결정 0026)
     skillsByPath: true,         // 스킬은 본문 대신 이름·설명·파일 경로 목록으로(파일을 읽을 수 있는 AI 에. 끄면 본문을 그대로 싣는다. 결정 0023)
     stallMinutes: 30,           // 출력이 이만큼 없으면 멈춘 걸로 보고 끈다(도구가 도는 중엔 4배, 0이면 끔)

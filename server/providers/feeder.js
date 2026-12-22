@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // stdin 스트림 JSON으로 여러 턴을 넣는 CLI(Claude)용: 보낸 메시지가 모두 소비되고 턴이 끝나면 stdin을 닫는다
 export class TurnFeeder {
   constructor(child, encode) {

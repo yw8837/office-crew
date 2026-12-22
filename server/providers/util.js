@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // CLI 실행 공통 도구: 셸 없이 실제 실행 파일을 찾아 띄우고, 줄 단위로 읽고, 프로세스 트리를 끈다
 import fs from 'node:fs';
 import path from 'node:path';

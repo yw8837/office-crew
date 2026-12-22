@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 조사 차례의 웹 검색(결정 0017 개정): 목표의 훑어보기·조사 차례, 회의 중 조사(저장된 권한이 읽기 전용·기본일 때), 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행에만
 // Codex 는 -c web_search="live"(읽기 전용 샌드박스는 그대로), Claude 는 --allowedTools WebSearch WebFetch 와 루프백 주소의 WebFetch 거부가 붙는다.
 // 바깥 글을 읽는 실행(noWeb)·방 실행에는 Codex 에 web_search="disabled" 를 붙이고, 일 단계·일 카드·쓰기 권한 실행·인수인계 메모에는 아무것도 붙이지 않는다. 설정 "조사 차례 웹 검색"을 끄면 어디에도 안 붙는다.

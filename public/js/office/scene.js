@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 벡터 아이소메트릭 사무실 씬: 바닥·벽·구역(자료실/정보검색실/휴게실/회의실/서버실/개발실)·책상
 import {
   el, pts, uid, projector, planeX, planeY, planeF, box, cylinder, floorShadow, setDetail,

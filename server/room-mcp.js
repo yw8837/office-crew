@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 방 참가 프로그램(결정 0035): 바깥 에이전트(MCP 클라이언트)가 띄우는 표준 입출력 MCP 서버. `office-crew room --port <포트>` 로 돈다.
 // 런타임 의존성 없이 JSON-RPC 를 한 줄에 하나씩 직접 쓴다(ACP 어댑터처럼). 하는 일은 방 도구 일곱을 켜져 있는 앱 서버의
 // 방 전용 길(http://127.0.0.1:<포트>/api/room-bridge/<도구>, 참가 코드는 X-Room-Code 머리글)로 넘기는 것뿐이다. 앱 토큰·데이터 폴더·설정은 읽지 않는다.

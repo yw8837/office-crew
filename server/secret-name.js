@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 비밀값 이름 판별(설정 화면의 가리기와 불러온 대화의 도구 입력 가리기가 같이 쓴다)
 import os from 'node:os';
 import path from 'node:path';

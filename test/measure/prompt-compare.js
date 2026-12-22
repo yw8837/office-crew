@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // test/measure/prompt-audit.js 가 남긴 calls.jsonl(호출마다 프롬프트·시스템 지시 원문) 두 벌을 똑같은 셈으로 견준다(결정 0023의 표). 테스트 목록에는 넣지 않는다.
 // 사용: node test/measure/prompt-compare.js <바꾸기 전 출력 폴더> <바꾼 뒤 출력 폴더> [표를 쓸 파일]
 // 같은 코드의 프로필 둘(prompt-audit.js --savings normal / lean, 결정 0026)도 이걸로 견준다: 앞이 normal, 뒤가 lean

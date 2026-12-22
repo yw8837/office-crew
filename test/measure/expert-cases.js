@@ -1,0 +1,41 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// 전문가 고르기(결정 0057) 채점 문제: [요청, 맡아야 할 역할 종류]. 낱말 규칙을 쓴 사람이 만든 문제라 점수가 부풀려진다. 믿을 점수는 expert-blind.js 로 낸다
+export const CASES = [
+  ['경쟁사 세 곳의 요금제를 찾아서 비교해 줘', 'research'], ['이 회의록을 다섯 줄로 요약해 줘', 'organize'],
+  ['로그인 버튼 누르면 앱이 죽는데 고쳐 줘', 'build'], ['PR 병합하기 전에 문제 없는지 봐 줘', 'review'],
+  ['내년 상반기 출시 일정을 짜 줘', 'analysis'], ['고객에게 보낼 사과 메일 써 줘', 'writing'],
+  ['인스타 광고 문구 세 개만 뽑아 줘', 'marketing'], ['요즘 전기차 보조금이 얼마인지 알아봐 줘', 'research'],
+  ['엑셀 표 두 개를 하나로 합쳐서 깔끔하게 정돈해 줘', 'organize'], ['회원가입 API 만들어 줘', 'build'],
+  ['이 코드에 보안 구멍 있는지 확인해 줘', 'review'], ['매출이 왜 줄었는지 원인을 따져 줘', 'analysis'],
+  ['이 글을 영어로 옮겨 줘', 'writing'], ['신제품 홍보 전략 좀 생각해 줘', 'marketing'],
+  ['리액트 19에서 바뀐 점 조사해 줘', 'research'], ['흩어진 메모를 주제별로 묶어 줘', 'organize'],
+  ['테스트가 깨지는데 원인 찾아서 수정해 줘', 'build'], ['계산이 맞는지 검산해 줘', 'review'],
+  ['두 가지 안의 장단점을 비교해서 뭐가 나은지 판단해 줘', 'analysis'], ['블로그 글 초안 작성해 줘', 'writing'],
+  ['우리 앱을 알릴 채널이랑 문구 정해 줘', 'marketing'], ['관련 논문 다섯 편 찾아 줘', 'research'],
+  ['긴 문서에서 할 일만 뽑아서 목록으로 만들어 줘', 'organize'], ['다크 모드 추가해 줘', 'build'],
+  ['발표 자료 오탈자랑 논리 허점 짚어 줘', 'review'], ['데이터베이스 구조를 어떻게 잡을지 설계해 줘', 'analysis'],
+  ['자기소개서 문장을 자연스럽게 다듬어 줘', 'writing'], ['뉴스레터 구독자 늘릴 방법 좀 짜 줘', 'marketing'],
+  ['서울에서 부산 가는 막차 시간 검색해 줘', 'research'], ['영수증 내역을 표로 정리해 줘', 'organize'],
+  ['이 함수 너무 느린데 빠르게 바꿔 줘', 'build'], ['계약서에 빠진 조항 없는지 살펴봐 줘', 'review'],
+  ['예산 안에서 뭘 먼저 할지 우선순위 정해 줘', 'analysis'], ['제품 설명서를 쉬운 말로 다시 써 줘', 'writing'],
+  ['유튜브 썸네일 제목 후보 만들어 줘', 'marketing'], ['이 라이브러리 라이선스가 뭔지 알아봐', 'research'],
+  ['조사한 내용 핵심만 추려 줘', 'organize'], ['파이썬 스크립트로 파일 이름 한꺼번에 바꾸게 해 줘', 'build'],
+  ['배포해도 되는지 마지막으로 점검해 줘', 'review'], ['사용자 설문 결과에서 패턴을 분석해 줘', 'analysis'],
+  ['보도자료 문안 작성해 줘', 'writing'], ['타깃 고객층 정하고 캠페인 기획해 줘', 'marketing'],
+  ['최신 환율이랑 출처 알려 줘', 'research'], ['이 대화 내용 정리해서 공유할 수 있게 해 줘', 'organize'],
+  ['버튼 색이 안 바뀌는 버그 잡아 줘', 'build'], ['번역이 원문이랑 맞는지 대조해 줘', 'review'],
+  ['이 사업이 될지 안 될지 근거 들어서 평가해 줘', 'analysis'], ['이력서 영문으로 번역해 줘', 'writing'],
+  ['상품 상세페이지 카피 써 줘', 'marketing'], ['비슷한 서비스가 이미 있는지 찾아봐 줘', 'research'],
+  ['Find three open source alternatives and list their licenses', 'research'], ['Summarize this thread in five bullets', 'organize'],
+  ['Fix the crash when the config file is missing', 'build'], ['Review this pull request for security issues', 'review'],
+  ['Plan the migration in phases and estimate the risk', 'analysis'], ['Translate this paragraph into Korean', 'writing'],
+  ['Write ad copy for our spring sale', 'marketing'], ['Look up the current Node.js LTS version', 'research'],
+  ['Merge these notes into one clean table', 'organize'], ['Implement pagination for the user list', 'build'],
+  ['Check whether the numbers in this report add up', 'review'], ['Why did signups drop last month? Analyze the causes', 'analysis'],
+  ['Rewrite this email so it sounds friendlier', 'writing'], ['Come up with a launch campaign for the app', 'marketing'],
+  ['このバグを直して', 'build'], ['この文章を英語に翻訳して', 'writing'], ['競合サービスを調べて', 'research'], ['このコードをレビューして', 'review'],
+  ['帮我修复这个报错', 'build'], ['把这份会议记录整理成要点', 'organize'], ['查一下最新的汇率', 'research'], ['分析一下销量下降的原因', 'analysis'],
+];
+// 새 일이 아니라 하던 일을 잇는 말: 앞에서 답한 에이전트가 계속 맡아야 한다
+export const FOLLOW = ['응 그렇게 해', '계속해', '좀 더 짧게', '아니 그거 말고', '고마워', '두 번째 걸로 가자', '다시', 'ok go ahead', 'もっと短く', '继续'];

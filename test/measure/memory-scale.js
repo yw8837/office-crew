@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억 규모 실측(결정 0004). 테스트 목록에는 넣지 않는다: 손으로 돌려 숫자를 다시 잴 때 쓴다(npm run bench:memory -- --mb 40 --dir <폴더>).
 // AI 를 부르지 않고 앱·CLI 도 띄우지 않는다: 씨앗을 정한 합성 대화를 server/memory.js 의 ProjectMemory 에 실행이 끝날 때와 같은 방식(add)으로 넣고,
 // 실행이 넣을 기억을 고를 때와 같은 방식(주제 메모 먼저, 남은 양으로 search)으로 찾는다. 사용자 데이터 폴더는 쓰지 않는다.

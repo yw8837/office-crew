@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 윈도우 알림 영역(트레이) 아이콘: 앱 창을 닫아도 서버는 계속 돌므로, 다시 열고 끌 자리를 트레이에 둔다.
 // 의존성 없이 윈도우에 기본으로 있는 PowerShell 과 .NET Windows Forms 의 NotifyIcon 을 숨은 창으로 띄운다.
 // 아이콘 메뉴의 "열기"·"끄기"는 표준 출력의 한 줄(open·quit)로 실행기에 알린다.

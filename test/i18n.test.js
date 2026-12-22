@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 다국어 누락 방지: 소스의 t('…')/tr('…') 원문 키가 en·zh·ja 사전에 모두 있고, {변수}가 원문과 같은지 검사한다
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

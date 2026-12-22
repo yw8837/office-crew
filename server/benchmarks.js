@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 공개 모델 점수·가격(결정 0053). 사용자가 켰을 때만 쓴다(설정 benchFetch, 기본 off):
 //   off   — 아무것도 받지 않고 받아 둔 자료도 쓰지 않는다
 //   key   — 바깥 접속을 늘리지 않는다. OpenRouter 키로 이미 부르는 /models 응답(server/providers/openai.js)에서 가격·점수만 남긴다

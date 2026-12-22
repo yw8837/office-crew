@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // ACP(Agent Client Protocol) 표준 에이전트 어댑터: ACP 를 지원하는 CLI 라면 무엇이든 같은 방식으로 붙인다
 // (Gemini CLI --acp, Hermes acp, OpenCode, Goose, Qwen Code 등). 줄 단위 JSON-RPC 2.0 over stdio.
 // 에이전트의 '모델' 칸 = 쓸 ACP 에이전트 id(설정 → API 키·로컬 모델 → ACP 에이전트)

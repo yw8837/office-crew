@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 로그인 만료·미로그인 오류에 다시 로그인하는 길을 붙이고, 그 AI 의 계정 상태를 다시 탐지한다(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

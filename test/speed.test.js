@@ -1,9 +1,12 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 속도 고친 것(결정 0041)을 지키는 시험(AI 사용량 0). 숫자 측정은 test/measure/speed.js(npm run bench:speed)
 // - 화면 파일 캐시: 앱 셸이 버전 태그 붙은 주소(/v/<태그>/...)로 파일을 받게 하고, 그 주소는 오래 캐시한다. 태그 없는 주소는 ETag 로 다시 확인한다
 // - 스트리밍 중 저장 간격: 큰 세션만 늘어나고, 다른 저장과 끄기는 그대로 빠르다
 // - 화면: 세션 목록 줄은 바뀐 줄만 다시 그리고, 도는 세션 점은 크기·투명도만 애니메이션한다
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { beat, BEAT_FOR } from '../public/js/beat.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -145,7 +148,7 @@ test('스트리밍 중 저장: 큰 세션만 간격이 늘고(최대 4초), 더 
   } finally { st.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('화면: 세션 목록 줄은 값이 그대로면 다시 그리지 않고, 도는 세션 점은 그림자 대신 크기·투명도를 바꾼다', () => {
+test('화면: 세션 목록 줄은 값이 그대로면 다시 그리지 않고, 계속 보이는 작은 표시는 무한 애니메이션을 쓰지 않는다', () => {
   const read = (rel) => fs.readFileSync(new URL(`../public/${rel}`, import.meta.url), 'utf8');
   const main = read('js/main.js');
   const scu = main.match(/class SessionRow extends Component \{\s*shouldComponentUpdate\(np\) \{([^\n]*)\}/)?.[1] || '';
@@ -153,7 +156,23 @@ test('화면: 세션 목록 줄은 값이 그대로면 다시 그리지 않고, 
   assert.ok(main.includes('${pinned.map(sessionRow)}') && main.includes('${rest.map(sessionRow)}'), '고정·최근 목록 둘 다 SessionRow 로');
   assert.ok(!/<\$\{SessionItem\} key=/.test(main), 'SessionItem 을 목록에서 바로 그리지 않는다');
   const css = read('css/app.css');
-  const pulse = css.match(/@keyframes pulse \{([^\n]*)\}/)?.[1] || '';
-  assert.ok(pulse && !/box-shadow/.test(pulse) && /transform/.test(pulse) && /opacity/.test(pulse), `pulse: ${pulse}`);
-  assert.match(css, /\.sess \.dot::after \{[^}]*animation: pulse/);
+  // 무한 애니메이션은 7px 점 하나라도 화면을 주사율로 계속 그리게 한다(js/beat.js 의 느린 박자로 바꿨다). 마을·사무실 그림(office.css)은 크게 볼 때만 뜬다
+  for (const f of ['css/app.css', 'css/stage.css']) assert.doesNotMatch(read(f), /animation:[^;}]*infinite/, `${f} 에 무한 애니메이션이 없다`);
+  assert.match(css, /\[data-beat="1"\] \.sess \.dot::after \{ transform: [^}]*opacity: /);
+  assert.match(css, /\[data-beat="1"\] \.spin \{ transform: rotate\(90deg\); \}/);
+  assert.match(css, /\[data-beat="2"\], \[data-beat="3"\]\) \.msg\.streaming/);
+  // 움직임 줄이기: 남은 애니메이션도 한 번으로 끝낸다(길이만 .01ms 로 줄인 무한 반복은 쉬지 않고 다시 그린다)
+  assert.match(css, /prefers-reduced-motion: reduce\) \{[^}]*animation-duration: \.01ms !important; animation-iteration-count: 1 !important;/s);
+  // 흐르는 답의 글 조각은 모아서 그린다
+  assert.match(read('js/state.js'), /changed\(type === 'delta' \? DELTA_MS : 16\)/);
+});
+
+test('느린 박자: 표시가 있을 때만 0~3 을 돌고, 창이 가려졌거나 움직임 줄이기면 그대로 둔다', () => {
+  const doc = (has, hidden = false) => ({ hidden, querySelector: (q) => { assert.equal(q, BEAT_FOR); return has ? {} : null; }, documentElement: { dataset: {} } });
+  const d = doc(true);
+  assert.deepEqual([1, 2, 3, 4, 5].map(() => { beat(d); return d.documentElement.dataset.beat; }), ['1', '2', '3', '0', '1']);
+  for (const [x, reduced] of [[doc(false), false], [doc(true, true), false], [doc(true), true]]) { assert.equal(beat(x, reduced), false); assert.equal(x.documentElement.dataset.beat, undefined); }
+  d.documentElement.dataset.beat = '3';
+  beat(d, true);
+  assert.equal(d.documentElement.dataset.beat, undefined, '도는 중에 움직임 줄이기를 켜면 흐려진 채 굳지 않고 처음 모양으로');
 });

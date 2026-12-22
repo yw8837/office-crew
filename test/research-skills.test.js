@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 조사 역할 에이전트에 조사 스킬(agent-reach, insane-search)을 기본으로 켠다(가짜 스킬 폴더, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

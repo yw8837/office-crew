@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // English dictionary: Korean source text → English
 export default {
   // ── 공개 모델 점수·가격(결정 0053) ──
@@ -667,9 +669,7 @@ export default {
   '검색 결과 없음': 'No results',
   '세션이 없어. 새 세션을 만들어봐.': 'No sessions yet. Start a new one.',
   '확인 중': 'Checking',
-  '{n}개 CLI 사용 가능': '{n} CLIs ready',
-  '오피스 크루에 온 걸 환영해': 'Welcome to Office Crew',
-  '기본 팀으로 시작': 'Start with the default team',
+  '{n}개 CLI 사용 가능': 'CLIs ready: {n}',
   '서버에 연결할 수 없어': "Can't reach the server",
   '오피스 크루 준비 중…': 'Getting Office Crew ready…',
   '서버 연결 끊김 — 다시 연결 중…': 'Disconnected from server — reconnecting…',
@@ -955,7 +955,7 @@ export default {
   // ── 자동 이어받기 (routing.js·orchestrator) ──
   "{time}까지 쉬는 중": "resting until {time}",
   "자동 이어받기": "Automatic handoff",
-  "어떤 AI가 사용량 한도에 걸리면 작업을 멈추지 않고, 여유 있는 다른 AI가 같은 역할로 지금까지 쓴 내용을 이어받아 끝내.": "When an AI hits its usage limit, the work doesn't stop: another AI with headroom takes the same role and finishes from where it left off.",
+  "어떤 AI가 사용량 한도에 걸리거나 로그인돼 있지 않으면, 쓸 수 있는 다른 AI가 같은 역할을 맡아 끝내. 하던 일이 있으면 그 내용부터 이어 가.": "If an AI hits its usage limit or isn't signed in, another AI you can use takes the same role and finishes. Work already done is carried over.",
   "미리 피하는 기준": "Avoid in advance at",
   "다 찼을 때만": "Only when full",
   "사용률 {n}% 이상": "{n}% used or more",
@@ -4366,4 +4366,27 @@ export default {
   "버전 고정, Claude Code {v} 이상 필요": "pinned version, needs Claude Code {v} or later",
   "이 Claude Code 버전의 최신": "latest for this Claude Code version",
   "켜는 중이야. 설치하고 처음 켤 때는 조금 걸려.": "Starting… The first start after installing takes a little longer.",
+  "하던 일을 잇는 말로 보여서 앞에서 답한 에이전트가 맡았어": "This looked like a follow-up, so the agent who answered before takes it",
+  "요청에 가장 맞는 에이전트를 앱이 골랐어(AI 호출 없음)": "The app picked the agent that fits this request best (no AI call)",
+  "보내는 말마다 가장 알맞은 에이전트 한 명을 앱이 골라서 맡겨. 고르는 데 AI 를 부르지 않아. @알아서 를 앞에 붙이면 그 말만.": "For each message you send, the app picks the one agent that fits best. Picking doesn't call an AI. Start a message with @auto to do it just once.",
+  "전문가 고르기": "Pick the expert",
+  "외부 도구는 필요할 때만 켜기": "Turn on outside tools only when needed",
+  "Claude 로 도는 에이전트는 붙여 둔 커넥터만 켜고 시작해. 내 Claude Code 에 연결된 다른 외부 도구(메일·문서 같은 MCP 서버)가 꼭 필요하면 에이전트가 청하고, 앱이 그 답에서만 켰다가 끝나면 꺼. Claude Code 사용자 설정에 등록한 서버 이름을 요청에 적으면 처음부터 켜. 켤 때는 연결된 것이 모두 켜져. 한 PC 에서 재 보니 꺼 두면 실행마다 약 2만 토큰이 덜 들고 더 빨리 시작했어.": "Agents on Claude start with only the connectors attached to them. If other outside tools connected to your Claude Code (MCP servers such as mail or documents) are really needed, the agent asks, and the app turns them on for that answer only, then off again. Naming a server registered in your Claude Code user settings turns them on from the start. When they are turned on, all connected ones come on. On one PC, leaving them off used about 20,000 fewer tokens per run and started faster.",
+  "에이전트 실행에서는 내 훅 끄기(안전할 때만)": "Turn off my hooks in agent runs (only when safe)",
+  "내 Claude Code 에 걸어 둔 훅이 에이전트 답마다 돌면 그만큼 늦어져. 모든 훅이 시작·끝·알림 때만 도는 것이고 플러그인도 없다고 확인된 때만 꺼(답이 끝날 때 검사하는 Stop 훅도 꺼져). 확인이 안 되면 켜 둬. 내가 직접 쓰는 Claude Code 는 그대로야.": "Hooks set in your Claude Code slow every agent answer down when they run each time. They are turned off only when it is confirmed that all of them just run at the start, at the end or for notifications, and that there are no plugins. That includes hooks that check a finished answer (Stop). If that can't be confirmed, they stay on. The Claude Code you use yourself isn't affected.",
+  "expertMode 는 true 나 false 여야 해.": "expertMode must be true or false.",
+  "외부 도구: 지금은 이 에이전트에 붙인 커넥터만 켜져 있어. 사용자의 Claude Code 에 연결된 다른 외부 도구(메일·문서·디자인 같은 MCP 서버)가 이 일에 꼭 필요할 때만, 답 맨 끝에 아래 블록 하나를 쓰고 거기서 멈춰. 앱이 켜서 같은 대화로 이어 줘. 없어도 되면 청하지 마.": "Outside tools: only the connectors attached to this agent are on now. Only if another outside tool connected to the user's Claude Code (an MCP server such as mail, documents or design) is essential for this job, write the one block below at the very end of your answer and stop there. The app turns them on and continues this conversation. Don't ask if you can do without them.",
+  "외부 도구를 켰어(이 답에서만). 도구 목록에서 필요한 것만 찾아 쓰고, 하던 일을 이어서 끝내. 필요한 도구가 없거나 거부되면 그렇다고 적고 할 수 있는 데까지 해.": "The outside tools are on for this answer only. Find and use only the ones you need, and finish the job you were doing. If the tool you need isn't there or is refused, say so and do what you can.",
+  "이 일에 필요하다고 해서 외부 도구를 켰어: {why}": "Outside tools were turned on because this job needs them: {why}",
+  "이 일에 필요하다고 해서 외부 도구를 켰어.": "Outside tools were turned on because this job needs them.",
+  "무슨 일을 맡길까?": "What should the team do?",
+  "아직 쓸 수 있는 AI가 없어. Claude Code나 Codex 중 하나만 연결하면 바로 시작할 수 있어.": "No AI is ready yet. Connect Claude Code or Codex and you can start right away. One of them is enough.",
+  "AI 연결하기": "Connect an AI",
+  "기본 에이전트가 맡아.": "The default agent takes it.",
+  "예: 이 폴더의 README를 읽고 고칠 점을 표로 정리해줘": "For example: Read this folder's README and list what to fix in a table",
+  "팀이나 작업 폴더부터 고르기": "Choose the team or work folder first",
+  "더 보기": "More",
+  "연결 안 된 AI: {names}. 연결된 다른 AI가 대신 맡아.": "Not connected: {names}. Another connected AI covers for them.",
+  "{from}에 로그인돼 있지 않아서 이번엔 {to}({model})가 맡아.": "{from} isn't signed in, so {to} ({model}) takes this one.",
+  '{n}명은 고를 모델이 아직 없어서 그대로 뒀어': '{n} agents have no model to pick yet, so they stay as they are',
 };

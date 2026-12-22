@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 키보드·초점 판단(순수 함수). DOM 을 직접 만지지 않고 넘겨받은 값만 본다 → test/ui-static.test.js 가 가짜 객체로 시험한다
 
 // app.css 의 덮는 사이드바·덮는 오른쪽 패널 폭과 같아야 한다(시험이 대조한다)

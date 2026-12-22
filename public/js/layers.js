@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 층 표(결정 0046): 일의 층(예: 조사 / 정리·작업 / 코딩·고급)마다 하는 일 한 줄, 맡는 역할 종류(역할 틀 0043 의 kind), AI(프로바이더)별 모델·노력을 한 장에 둔다.
 // 설정 JSON 의 settings.layers 에 저장한다(사용자가 저장하기 전에는 없다: 그때는 자동 라우팅·등급 추정이 지금까지처럼 모델 이름으로 추정한다).
 // 층 수는 고정하지 않는다(사용자가 더하고 빼고 순서를 바꾼다). 위가 가벼운 층, 아래가 무거운 층이다(경제·최고 프로필이 한 층씩 옮겨 가고, 사다리 등급을 어림할 때 이 순서를 쓴다).
@@ -76,6 +78,12 @@ export function layerShift(layers, layer, profile = 'balanced') {
 export function layerPick(layer, provider) {
   const p = layer?.picks?.[provider] || layer?.picks?.[baseOf(provider)];
   return p && p.model ? p : null;
+}
+
+// 층 표가 이 에이전트의 차례에 쓸 수 있는 AI 이름들(없으면 빈 배열). 역할별 기본 후보에 없는 AI 도 층에 적어 두면 맡을 수 있다
+export function layerAis(layers, agent) {
+  const l = layerShift(layers, layerFor(layers, agent), agent?.routingProfile || 'balanced');
+  return Object.keys(l?.picks || {}).filter((pid) => layerPick(l, pid));
 }
 
 // 층 순서 → 사다리 등급 1~4(결정 0024·0027): 맨 위(가장 가벼운) 층 1, 맨 아래 4, 사이는 고르게. 층이 하나면 2

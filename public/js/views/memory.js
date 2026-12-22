@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억 보기: 작업 폴더별로 쌓인 대화 원문을 찾아본다(AI 사용량 0). 지난 대화 넣기·낡음 표시·주제 메모(결정 0004 개정)
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, fmtTok } from '../ui.js';

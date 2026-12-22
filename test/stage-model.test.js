@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 흐름 무대(세션 화면 위쪽 그림)의 모델(public/js/stage-model.js). DOM 없이 장면마다 입력을 만들어 그릴 것을 검사하고,
 // 서버가 실제로 만드는 실행 모양(단계표 실행·승인 대기·목표 판정 대기·한도 대기)은 가짜 CLI 로 돌려 얻는다(실제 AI 사용량 0)
 import { test, after } from 'node:test';

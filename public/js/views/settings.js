@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 설정(AI 계정 로그인·API 키·화면/사무실 스킨·기본값) + 사용량 화면
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Modal, Toggle, ProviderChip, providerColor, fmtTok, fmtCost, officeMod, EFFORT_LABEL, imageFileToDataURL } from '../ui.js';
@@ -366,6 +368,10 @@ function Defaults() {
       <div class="hint">${t('한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)를 Claude·Codex 의 가벼운 모드로 돌려. 가벼운 모드는 이 PC 의 CLI 에 깔린 전역 CLAUDE.md·플러그인·훅을 싣지 않는데, 에이전트가 그 내용을 다시 읽어 올 길이 없어서 기본은 꺼 뒀어. 커넥터나 "웹 브라우저 쓰기"가 붙은 실행에는 쓰지 않아.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.skillsByPath !== false} onChange=${(v) => saveSettings({ skillsByPath: v })} title=${t('스킬은 파일 경로로 주기')} /><b>${t('스킬은 파일 경로로 주기')}</b></div>
       <div class="hint">${t('스킬 본문 대신 이름·한 줄 설명·SKILL.md 경로 목록을 보내고, 에이전트가 쓸 때 그 파일을 읽어. 경로는 스킬 폴더의 복사본(앱 데이터 폴더)이라 에이전트가 고쳐도 원본은 그대로야. 파일을 읽을 수 없는 AI(이어 가는 Codex 대화, 안티그래비티 CLI 가 아닌 ACP 에이전트 포함)와 2MB 를 넘는 스킬은 본문을 그대로 실어. 끄면 모든 AI 에 본문을 싣고, 에이전트마다 따로 끌 수도 있어.')}</div>
+      <div class="row" style="margin-top:14px"><${Toggle} checked=${s.cliTools !== 'all'} onChange=${(v) => saveSettings({ cliTools: v ? 'need' : 'all' })} title=${t('외부 도구는 필요할 때만 켜기')} /><b>${t('외부 도구는 필요할 때만 켜기')}</b></div>
+      <div class="hint">${t('Claude 로 도는 에이전트는 붙여 둔 커넥터만 켜고 시작해. 내 Claude Code 에 연결된 다른 외부 도구(메일·문서 같은 MCP 서버)가 꼭 필요하면 에이전트가 청하고, 앱이 그 답에서만 켰다가 끝나면 꺼. Claude Code 사용자 설정에 등록한 서버 이름을 요청에 적으면 처음부터 켜. 켤 때는 연결된 것이 모두 켜져. 한 PC 에서 재 보니 꺼 두면 실행마다 약 2만 토큰이 덜 들고 더 빨리 시작했어.')}</div>
+      <div class="row" style="margin-top:14px"><${Toggle} checked=${s.cliHooks !== 'all'} onChange=${(v) => saveSettings({ cliHooks: v ? 'safe' : 'all' })} title=${t('에이전트 실행에서는 내 훅 끄기(안전할 때만)')} /><b>${t('에이전트 실행에서는 내 훅 끄기(안전할 때만)')}</b></div>
+      <div class="hint">${t('내 Claude Code 에 걸어 둔 훅이 에이전트 답마다 돌면 그만큼 늦어져. 모든 훅이 시작·끝·알림 때만 도는 것이고 플러그인도 없다고 확인된 때만 꺼(답이 끝날 때 검사하는 Stop 훅도 꺼져). 확인이 안 되면 켜 둬. 내가 직접 쓰는 Claude Code 는 그대로야.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.cliSkillTrim === true} onChange=${(v) => saveSettings({ cliSkillTrim: v })} title=${t('CLI 의 스킬 목록 줄이기')} /><b>${t('CLI 의 스킬 목록 줄이기')}</b></div>
       <div class="hint">${t('Claude 로 도는 모든 에이전트에 적용돼: 그 에이전트에 붙이지 않은 Claude 스킬 폴더의 스킬은 Claude Code 에 이름만 싣게 해(설명은 빼). 기본은 꺼짐.')} ${t('앱이 실행마다 만드는 임시 설정 파일에만 넣고 내 Claude Code 설정 파일은 고치지 않아. 마켓플레이스 플러그인 스킬은 줄지 않아. 스킬 90개로 한 번 재 보니 호출 하나의 입력이 77,777 → 72,618 토큰이었어.')}</div>
       <div class="row" style="margin-top:14px"><${Toggle} checked=${s.autoHandoff === true} onChange=${(v) => saveSettings({ autoHandoff: v })} title=${t('인수인계 메모 자동 작성')} /><b>${t('인수인계 메모 자동 작성')}</b></div>
@@ -383,7 +389,7 @@ function Defaults() {
 }
 
 // 계정 사용 원칙(정보 탭·첫 화면 공용). onOk 를 주면 "확인" 버튼이 붙는다
-const POLICY_URL = { ko: 'README.ko.md#-계정-사용-원칙', en: 'README.md#-using-your-accounts', zh: 'README.zh-CN.md#-账号使用原则', ja: 'README.ja.md#-アカウント利用の原則' };
+const POLICY_URL = { ko: 'docs/guide/details.ko.md#계정-사용-원칙', en: 'docs/guide/details.md#account-rules', zh: 'docs/guide/details.zh-CN.md#账号使用原则', ja: 'docs/guide/details.ja.md#アカウント利用の原則' };
 export function PolicyNotice({ onOk }) {
   const url = `https://github.com/yw8837/office-crew/blob/main/${POLICY_URL[getLang()] || POLICY_URL.en}`;
   return html`<div class="card">

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 역할 배분(결정 0047): 계획 프롬프트 명단의 사실, 담당을 다른 팀원으로 바꾸기, "계획 보고 시작"(기본 꺼짐).
 // 가짜 CLI 만 쓴다(실제 AI 사용량 0). 고정 시간 잠자기 없이 waitFor 로만 기다린다
 import { test, after, beforeEach } from 'node:test';

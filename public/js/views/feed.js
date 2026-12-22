@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 피드 화면: 모든 세션의 끝남·질문·막힘을 한 목록으로(목록 판단은 ../feed.js). 줄을 누르거나 Enter·Space 로 그 세션을 연다
 import { html, ago } from '../ui.js';
 import { state, go, changed } from '../state.js';

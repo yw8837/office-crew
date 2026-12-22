@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // "토큰 절약(절약 프로필: 끝 칸 + 전문 파일 경로, 스킬은 경로만)이 답 품질을 떨어뜨리지 않는가"를 진짜 AI CLI 로 싸게, 사람 손 없이 자동 채점하는 손 도구(사람이 돌린다).
 // 같은 과제를 두 조건으로 돌려 짝 비교한다: normal(전문·스킬 본문을 프롬프트에 싣기) vs lean(끝 칸 + 전문 파일 경로, 스킬은 경로만). AI 채점은 없고 전부 코드가 채점한다.
 // 테스트 목록(package.json)에는 넣지 않는다. npm test 는 진짜 CLI 를 띄우지 않는다.

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 한도 소진 예측과 대화 맥락 %(결정 0050). 서버(server/usage.js)와 화면이 같이 쓰는 순수 함수다.
 // 근거는 앱이 이미 받은 값뿐: CLI 스트림의 한도 이벤트에서 본 사용률 변화, CLI 가 알린 호출별 입력 토큰과 맥락 창 크기.
 // 모르는 것은 지어내지 않는다(기록이 모자라면 예측 없음, 창 크기를 모르는 모델은 % 없음)

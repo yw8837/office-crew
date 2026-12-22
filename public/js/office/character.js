@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 치비 캐릭터 SVG 리그(앞/뒷모습, 앉기/서기/걷기, 표정·소품 레이어)
 // 원점 = 발밑 중앙, 위쪽이 -y. 키 약 90px.
 // 그리기 함수는 빌더 h(tag, attrs, ...kids) 를 받아 DOM(el) 과 문자열(svgStr) 양쪽에 재사용한다.

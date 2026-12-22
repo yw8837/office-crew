@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 읽기 전용 흐름도(결정 0030): 목표 하나(세션의 mission·실행·메시지)를 마디와 선으로. DOM 없는 순수 함수라 화면(views/flowmap.js)과 시험(test/flow-graph.test.js)이 같이 쓴다.
 // 마디: 목표 잡기 → 조사 → 준비 회의 → 계획 → 카드들(물결마다 한 줄) 또는 팀의 일 단계 → 검수 → 완주 보고. 옆 마디: 회의에서 사용자에게 물은 것, 한도 대기,
 // 교차 검수(결정 0032)의 레드팀 검수와 판정 카드.

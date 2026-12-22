@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 윈도우 트레이 아이콘(bin/tray.js): 진짜 PowerShell 은 띄우지 않고 가짜 spawn 으로 넘기는 값과 메뉴 신호 처리를 본다
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

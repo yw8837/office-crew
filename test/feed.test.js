@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 피드(public/js/feed.js): 모든 세션의 끝남·질문·막힘을 한 목록으로. 가짜 세션 값으로 순서·고정·빠지는 것을 보고,
 // 서버가 주는 세션 목록 값(attention·preview·previewRole·updatedAt)만으로 되는지 가짜 CLI 로 한 번 돌려 본다(실제 AI 사용량 0)
 import { test, after } from 'node:test';

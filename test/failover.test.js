@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 자동 이어받기: 한도 초과 판별, 쉬는 시간, 한도 임박, 이어받을 AI 선택
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

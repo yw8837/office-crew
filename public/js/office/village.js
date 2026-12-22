@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 벡터 아이소메트릭 마을 씬: 주민(에이전트)은 쉬면 자기 집에 들어가 있고, 일하면 회사로 출근한다.
 // 도구별 목적지 — 읽기=도서관, 검색=전망탑, 실행=작업장, 계획·긴 생각=광장 분수.
 // 씬 인터페이스는 buildVectorScene 과 같다(+ houses: 주민 칸마다 집 하나, opts.away 칸은 null).

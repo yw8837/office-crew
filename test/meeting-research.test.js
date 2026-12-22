@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의 중 조사: 차례 답 끝의 ```oc-check 질문 블록 → 팀의 조사 역할이 한 번 찾아 옴 → 다음 차례부터 표시로 감싼 참고 자료로.
 // 질문 블록 읽기·조사 담당 고르기·화면에서 블록 감추기(순수 함수)와 회의 흐름(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

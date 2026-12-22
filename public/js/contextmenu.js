@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 우클릭 메뉴: 브라우저 기본 메뉴(새로 고침·인쇄·검사…) 대신 누른 자리에 맞는 앱 메뉴를 띄운다.
 // 글 입력칸은 붙여넣기·맞춤법 때문에 브라우저 메뉴를 그대로 두고, Shift+우클릭은 언제나 브라우저 메뉴다.
 import { state, changed, toast, agentById } from './state.js';

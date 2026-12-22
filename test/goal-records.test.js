@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 모드의 구멍과 기록(결정 0022): 대목마다 받는 블록 표, 에이전트마다의 배정 기록(요청한 AI·실제로 돈 AI·이유),
 // 한도가 줄면 부가 일부터 멈추기(회의 중 조사), 실패를 종류로 적기(막힘 블록의 종류·넘겨받음·보통 오류), 화면의 도움 함수, 묻고 할 일 지시 한 줄.
 // 가짜 CLI 만 쓴다(실제 AI 사용량 0)
@@ -86,7 +88,7 @@ async function teamCards(tag) {
 
 test('1. 대목마다 받는 블록 표(순수 함수): 실제로 쓰는 블록만, 표에 없는 블록을 찾고, 대목마다 프롬프트가 보여 주는 블록은 표 안에 있다', () => {
   assert.deepEqual(Object.keys(BLOCK_ACCEPTS).sort(), ['cards', 'find', 'fork', 'goal', 'lead', 'meet', 'meeting', 'plan', 'questions', 'research', 'review', 'scan', 'work']); // fork·lead·meet: 두 갈래 요약, 진행자 답, 작은 회의(결정 0031). find: 다음 목표 찾기(결정 0045)
-  assert.deepEqual([...BLOCK_NAMES].sort(), ['oc-ask', 'oc-blocked', 'oc-cards', 'oc-check', 'oc-goal', 'oc-lead', 'oc-learned', 'oc-meet', 'oc-next', 'oc-research', 'oc-review', 'oc-verdict']);
+  assert.deepEqual([...BLOCK_NAMES].sort(), ['oc-ask', 'oc-blocked', 'oc-cards', 'oc-check', 'oc-goal', 'oc-lead', 'oc-learned', 'oc-meet', 'oc-next', 'oc-research', 'oc-review', 'oc-tools', 'oc-verdict']);
   assert.ok(!BLOCK_NAMES.includes(['oc', 'plan'].join('-')), '쓰이지 않는 이름은 없다'); // 조각을 잇는다: 위생 검사의 계획 문서 이름 무늬
   assert.deepEqual(blocksIn('앞\n```oc-cards\n{}\n```\n```oc-ask\n{}\n```\n```oc-cards\n{}\n```'), ['oc-cards', 'oc-ask'], '같은 블록은 한 번');
   assert.deepEqual(foreignBlocks('review', '```oc-research\n{}\n```\n\n```oc-review\n{}\n```'), ['oc-research']);

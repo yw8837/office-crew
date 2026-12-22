@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 import { normLang } from './i18n.js';
 
 // 내장 스킨 4종(마을 + 사무실 3종). custom 스킨은 { type:'image', image, width, height, desks, spots } 또는 { type:'village', homeImage }

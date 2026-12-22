@@ -1,3 +1,5 @@
+# Copyright (C) 2026 yw8837 and Office Crew contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 name: rerun unacquired jobs
 # When GitHub's hosted runners run short (most often macOS), a test job ends as cancelled without running a single step
 # ("The job was not acquired by Runner") and the whole run fails. This re-runs such a run once, only when every failed or

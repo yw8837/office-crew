@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억 더하기(결정 0004 개정): 지난 대화 넣기, 낡음 표시, 주제 메모가 실행에 들어가는 방식(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

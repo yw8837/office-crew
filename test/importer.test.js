@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 불러오기(importer) 테스트: 임시 폴더에 실제 형식을 흉내 낸 가짜 Claude·Codex 기록을 만들어 검증한다
 // (실제 사용자 기록 복사·실제 CLI 실행 없음)
 import { test, before, after } from 'node:test';

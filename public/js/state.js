@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 전역 상태 + 서버 이벤트 반영. 변경은 requestAnimationFrame 으로 묶어서 한 번만 다시 그린다
 import { useEffect, useReducer } from 'preact/hooks';
 import { get, connectEvents } from './api.js';
@@ -20,14 +22,19 @@ export const state = {
 
 const subs = new Set();
 const evSubs = new Set();
-let scheduled = false;
+let timer = null;
+let due = 0;
 let version = 0;
-// requestAnimationFrame 은 창이 가려지면 멈추므로 타이머로 묶는다(약 60fps, 백그라운드에서도 갱신)
-export function changed() {
+// requestAnimationFrame 은 창이 가려지면 멈추므로 타이머로 묶는다(백그라운드에서도 갱신).
+// ms: 이만큼까지 모았다가 한 번에 그린다. 보통은 16(약 60fps), 흐르는 답의 글 조각은 DELTA_MS(읽는 데 차이가 없고 그리는 일은 줄어든다). 더 급한 변경이 오면 앞당긴다
+const DELTA_MS = 100;
+export function changed(ms = 16) {
   version++;
-  if (scheduled) return;
-  scheduled = true;
-  setTimeout(() => { scheduled = false; for (const fn of subs) fn(); }, 16);
+  const at = Date.now() + ms;
+  if (timer && due <= at) return;
+  clearTimeout(timer);
+  due = at;
+  timer = setTimeout(() => { timer = null; for (const fn of subs) fn(); }, ms);
 }
 // Preact 밖에서 상태 변경을 지켜볼 때(열린 메뉴를 사이드바가 닫히면 같이 닫기 등)
 export function watch(fn) { subs.add(fn); return () => subs.delete(fn); }
@@ -333,7 +340,7 @@ export async function boot() {
     connectEvents((type, d) => {
       handle(type, d);
       for (const fn of evSubs) { try { fn(type, d); } catch (e) { console.error(e); } }
-      changed();
+      changed(type === 'delta' ? DELTA_MS : 16);
     }, (ok) => {
       const was = state.connected;
       state.connected = ok;

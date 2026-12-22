@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 앱을 끌 때 CLI 프로세스 트리를 끝까지 끄고 나서 끝난다(윈도: taskkill 이 끝나길, ACP: 그 프로세스가 끝나길 기다린다).
 // 기다리지 않고 앱 프로세스가 끝나면 Node 가 taskkill 과 직계 자식을 같이 끝내 그 아래 CLI(손자)가 남았다.
 // 시험의 가짜 claude 는 래퍼(.cmd)를 풀어 node 로 바로 뜬다(앱의 직계 자식). 손자 경로는 5번(HOLDKID: 가짜 CLI 가 자식을 하나 더 띄운다)이 본다.

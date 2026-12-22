@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로바이더 목록과 탐지 결과 캐시
 import claude, { observedModels, setObserveHook } from './claude.js';
 import codex, { makeCodex } from './codex.js';

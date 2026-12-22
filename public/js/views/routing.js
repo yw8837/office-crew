@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 라우팅 보드: 모든 에이전트의 AI·모델·노력·권한을 한 표에서 드롭다운으로 정한다(기본은 자동, 필요할 때만 직접)
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab, fmtTok } from '../ui.js';
@@ -94,6 +96,7 @@ export function RoutingPage() {
     try {
       const r = await post('/api/routing/apply', { mode, profile });
       toast(mode === 'auto' ? t('{n}명을 자동 라우팅({profile})으로 바꿨어', { n: r.changed.length, profile: PROFILE_LABEL[profile][0] }) : t('{n}명에게 지금 자동값을 고정했어 — 이제 직접 고칠 수 있어', { n: r.changed.length }), 'ok');
+      if (r.skipped?.length) toast(t('{n}명은 고를 모델이 아직 없어서 그대로 뒀어', { n: r.skipped.length }));
     } catch (e) { toast(e.message, 'error'); }
   };
 
@@ -120,18 +123,17 @@ export function RoutingPage() {
       <label class="row small" style="gap:6px"><input type="checkbox" checked=${legacy} onChange=${(e) => setLegacy(e.target.checked)} /> ${t('구형·고정 모델도 보기')}</label>
     </div>
 
+    <div class="list rtable">
+      <div class="rrow rhead"><span>${t('에이전트')}</span><span>${t('방식')}</span><span>AI</span><span>${t('모델')}</span><span>${t('노력')}</span><span>${t('권한')}</span></div>
+      ${agents.map((a) => html`<${RoutingRow} key=${a.id} a=${a} legacy=${legacy} preview=${preview[a.id]} />`)}
+    </div>
+    <div class="hint" style="margin:10px 0 18px">${t('자동: 실행할 때마다 로그인된 AI 중에서 역할(조사·정리·분석·빌드·검수·글쓰기)에 맞는 모델·노력을 골라. 검수는 빌드와 다른 AI로 교차 확인해. 각 AI가 업데이트되면 새 모델이 목록에 자동으로 나타나.')}</div>
     <${FailoverCard} />
     <${LevelRouteCard} />
     <${ModelScoresCard} />
     <${LimitCapCard} />
     <${TransientCard} />
     <${BudgetCard} />
-
-    <div class="list rtable">
-      <div class="rrow rhead"><span>${t('에이전트')}</span><span>${t('방식')}</span><span>AI</span><span>${t('모델')}</span><span>${t('노력')}</span><span>${t('권한')}</span></div>
-      ${agents.map((a) => html`<${RoutingRow} key=${a.id} a=${a} legacy=${legacy} preview=${preview[a.id]} />`)}
-    </div>
-    <div class="hint" style="margin-top:10px">${t('자동: 실행할 때마다 로그인된 AI 중에서 역할(조사·정리·분석·빌드·검수·글쓰기)에 맞는 모델·노력을 골라. 검수는 빌드와 다른 AI로 교차 확인해. 각 AI가 업데이트되면 새 모델이 목록에 자동으로 나타나.')}</div>
   </div></div>`;
 }
 
@@ -152,7 +154,7 @@ function RoutingRow({ a, legacy, preview }) {
   };
   return html`<div class="rrow">
     <span class="row" style="gap:8px;min-width:0"><${Avatar} agent=${a} size=${28} /><span style="min-width:0"><b class="ellipsis">${a.name}</b><div class="small muted">${a.role || t('역할 없음')}</div></span></span>
-    <span><select class="select sm" value=${auto ? 'auto' : 'manual'} onChange=${(e) => saveAgent(a, e.target.value === 'auto' ? { routing: 'auto' } : { routing: 'manual', ...(preview ? { provider: preview.provider, model: preview.model, effort: preview.effort } : {}) })}>
+    <span><select class="select sm" value=${auto ? 'auto' : 'manual'} onChange=${(e) => saveAgent(a, e.target.value === 'auto' ? { routing: 'auto' } : { routing: 'manual', ...(preview?.model ? { provider: preview.provider, model: preview.model, effort: preview.effort } : {}) })}>
       <option value="auto">${t('자동')}</option><option value="manual">${t('직접')}</option></select></span>
     ${auto ? html`
       <span><select class="select sm" value=${a.routingProfile || 'balanced'} onChange=${(e) => saveAgent(a, { routingProfile: e.target.value })}>
@@ -217,7 +219,7 @@ export function RoutingFields({ a, set, setMany }) {
     <div class="field"><label>${t('라우팅')}</label>
       <div class="seg">
         <button class=${auto ? 'on' : ''} onClick=${() => set('routing', 'auto')}>✨ ${t('자동 (추천)')}</button>
-        <button class=${!auto ? 'on' : ''} onClick=${() => setMany({ routing: 'manual', ...(preview ? { provider: preview.provider, model: preview.model, effort: preview.effort } : {}) })}>${t('직접 설정')}</button>
+        <button class=${!auto ? 'on' : ''} onClick=${() => setMany({ routing: 'manual', ...(preview?.model ? { provider: preview.provider, model: preview.model, effort: preview.effort } : {}) })}>${t('직접 설정')}</button>
       </div>
     </div>
     ${auto ? html`
@@ -356,7 +358,7 @@ function FailoverCard() {
   return html`<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
     <${Toggle} checked=${on} onChange=${(v) => save({ failover: v })} title=${t('자동 이어받기')} />
     <div style="flex:1;min-width:240px"><b>⚡ ${t('자동 이어받기')}</b>
-      <div class="hint">${t('어떤 AI가 사용량 한도에 걸리면 작업을 멈추지 않고, 여유 있는 다른 AI가 같은 역할로 지금까지 쓴 내용을 이어받아 끝내.')}</div></div>
+      <div class="hint">${t('어떤 AI가 사용량 한도에 걸리거나 로그인돼 있지 않으면, 쓸 수 있는 다른 AI가 같은 역할을 맡아 끝내. 하던 일이 있으면 그 내용부터 이어 가.')}</div></div>
     <label class="row small" style="gap:6px">${t('미리 피하는 기준')}
       <select class="select sm" value=${String(st.failoverThreshold || 95)} disabled=${!on} onChange=${(e) => save({ failoverThreshold: Number(e.target.value) })}>
         ${[...new Set([80, 90, 95, 99, 100, th])].sort((a, b) => a - b).map((n) => html`<option value=${String(n)}>${n === 100 ? t('다 찼을 때만') : t('사용률 {n}% 이상', { n })}</option>`)}</select></label>

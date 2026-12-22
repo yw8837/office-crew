@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 오른쪽 패널의 "흐름도" 탭(결정 0030): 목표 하나를 읽기 전용 그림으로. 마디·선·자리는 public/js/flow-graph.js(순수 함수)가 정하고 여기서는 SVG 로 그리기만 한다(그리기 라이브러리 없음).
 // 마디를 누르거나(Enter·Space) 고르면 채팅에서 그 메시지로 간다(진행 기록 탭과 같은 jump). 화살표 키로 옆·위아래 마디, Home·End 로 처음·끝.
 // 색은 앱 테마 변수만 쓰고(어두운 테마를 따라간다), 상태는 기호·낱말·테두리 모양으로도 보인다. 그릴 너비는 패널의 실제 너비라 좁은 창에서도 가로로 넘치지 않는다

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 러너를 못 받은 실행만 한 번 다시 돌리는 판정(scripts/rerun-unacquired.js 의 decide). 네트워크·GitHub 없이 가짜 실행·job JSON 으로 본다.
 // job 모양은 실제 "The job was not acquired by Runner" 실행의 /attempts/1/jobs 응답을 따랐다: 결론 cancelled, steps 빈 배열, runner_id 0, runner_name 빈 값. 실행 전체 결론은 failure
 import { test } from 'node:test';

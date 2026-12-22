@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 일 카드 난이도(결정 0052): 진행자가 카드에 적은 난이도(level)를 코드가 다시 보고 적용할 난이도를 정한다.
 // 서버(server/mission.js 가 다시 내보낸다. 자동 라우팅의 시작 단계)와 화면(계획 카드의 난이도 이름표)이 같은 규칙을 쓴다. DOM 도 번역도 없다
 

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // handoff 안의 파일을 링크를 따라가지 않고 쓰고 지운다(조사 노트·카드 결과·앞 단계 결과·대화 파일). Node.js 내장 모듈만 쓴다
 import fs from 'node:fs';
 import path from 'node:path';

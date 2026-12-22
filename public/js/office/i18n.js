@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사무실 렌더러 문구 사전(ko/en/zh/ja). 모르는 언어는 en, 지정하지 않으면 ko.
 
 export const LANGS = ['ko', 'en', 'zh', 'ja'];

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사무실 렌더러 본체: 상태 → 위치/포즈, 걷기(rAF는 이동 중에만), 깊이 정렬, handoff, 서브에이전트, 카메라
 import { el, NS } from './iso.js';
 import { resolveSkin } from './skins.js';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 칸반 보드: 카드를 팀에게 맡기면 세션 상태에 따라 칸이 저절로 옮겨 간다. 완료만 사람이 정한다
 import { useState } from 'preact/hooks';
 import { html, Icon, Modal, ago } from '../ui.js';

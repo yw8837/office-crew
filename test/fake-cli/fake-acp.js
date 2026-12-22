@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트용 가짜 ACP 에이전트: 줄 단위 JSON-RPC 로 initialize → session/new → session/prompt 를 흉내 낸다(실제 AI 호출 없음)
 // 환경변수로 더 흉내 낸다:
 //   FAKE_ACP_KINDS="execute,delete,none,…"  정해 준 kind 를 차례로 권한 요청하고 답을 결과 글에 적는다(none = kind 없음)

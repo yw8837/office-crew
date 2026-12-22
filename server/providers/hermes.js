@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // Nous Research Hermes Agent 어댑터: hermes -z(한 번 실행) + --usage-file 로 사용량 집계
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +42,7 @@ export default {
 
   async detect() {
     const v = await runQuick('hermes', ['--version']);
-    if (v.code === -1) return { installed: false, note: tr('Hermes Agent 미설치') };
+    if (v.code === -1) return { installed: false, out: true, note: tr('Hermes Agent 미설치') };
     const s = await runQuick('hermes', ['status'], 40000);
     const st = hermesStatus(s.out);
     statusCache = { at: Date.now(), model: st.model, provider: st.provider };

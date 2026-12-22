@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정의 전역 켜기·허용 도메인, 세션 오른쪽 패널의 "브라우저" 탭, 도구 블록의 작은 그림.
 // 탭은 에이전트가 찍은 화면(스크린샷)을 보여 주고, 진짜 브라우저 방식으로 브라우저를 쓰는 동안에는 그 브라우저의 실시간 화면도 보여 준다(결정 0040)
 import { useEffect, useRef, useState } from 'preact/hooks';

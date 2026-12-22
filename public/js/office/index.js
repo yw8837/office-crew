@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사무실 렌더러 진입점(ES 모듈, 의존성 없음)
 //   createOffice(container, { skin, reducedMotion, onSelect }) -> office
 //   createOffice 옵션 lang('ko'|'en'|'zh'|'ja'), quality('full'|'lite'|'static') / office.setLanguage(lang), office.setQuality(q)

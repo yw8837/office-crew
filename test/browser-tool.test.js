@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 웹 브라우저 쓰기(결정 0029): 에이전트 스위치 → 앱이 만든 내장 커넥터(Playwright MCP), 출력 폴더의 그림 → 세션의 브라우저 화면.
 // 진짜 MCP 서버·npx·브라우저는 띄우지 않는다. 가짜 Claude·Codex 가 신호어 BROWSE 를 받으면 브라우저 도구 이벤트를 내고, 받은 MCP 설정의 출력 폴더에 작은 PNG 를 쓴다
 import { test, before, after } from 'node:test';

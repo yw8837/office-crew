@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 스킬 폴더의 복사본(2026-12-15): 스킬을 경로로 줄 때 원본 폴더를 CLI 에 열지 않는다(--add-dir 는 읽기만이 아니라 쓰기도 열어서,
 // Claude 의 파일 편집 허용 권한은 그 폴더의 수정·삭제·이동을 묻지 않고 허락한다). 대신 데이터 폴더(handoff/_skills/<스킬>)에 복사본을 두고 그 SKILL.md 를 가리킨다.
 // - 비밀 이름 규칙(secret-name.js)에 맞는 파일·폴더, 심볼릭 링크, .git 은 복사하지 않는다(스킬 폴더 자체가 링크인 것은 사용자가 건 것이라 따라간다)

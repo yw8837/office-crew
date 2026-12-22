@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사용량 표시(오른쪽 아래 고정): 어느 화면에서든 계정 한도와 오늘 쓴 토큰을 본다. 누르면 펼쳐진다.
 // 오늘 토큰은 실행 중 계속 오르고, 한도 %는 마지막으로 받은 값이다(GPT 는 Codex 기록이 바뀌면 1분 안에, Antigravity 는 실행 뒤와 확인 단추로, Claude 는 앱에서 Claude 가 돌 때만)
 import { useState, useRef, useEffect } from 'preact/hooks';

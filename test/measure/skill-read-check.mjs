@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 진짜 AI CLI 하나로 "스킬을 파일 경로로만 줘도 에이전트가 그 파일을 읽는가"를 확인하는 손 도구(사람이 돌린다). 결정 0023 개정(2026-12-14)의 스킬 경로 목록을 진짜 CLI 로 확인하는 자리.
 // 테스트 목록(package.json)에는 넣지 않는다. npm test 는 진짜 CLI 를 띄우지 않는다.
 //

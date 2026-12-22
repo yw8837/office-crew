@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사용자가 올린 그림 값 정리: 래스터 data URL(PNG·JPEG·WEBP·GIF)만, 길이 상한까지만 저장한다
 // (화면에서 256px 로 줄여 올리므로 보통 수십~백여 KB. 화면을 거치지 않은 큰 값으로 앱이 느려지는 걸 막는 용도)
 

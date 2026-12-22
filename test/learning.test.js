@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 스스로 배우기(결정 0044): 공부하기(읽기 전용 한 번 실행으로 출처 붙은 초안), 대화에서 고쳐 준 말과 목표 검수 불합격에서 뽑은 초안,
 // 받은 항목의 도움·해로움 세기. 초안은 받기 전엔 다음 일에 안 들어간다(가짜 CLI·가짜 내 PC 모델 서버, 실제 AI 사용량 0)
 import { test, after } from 'node:test';

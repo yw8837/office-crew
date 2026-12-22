@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 진짜 AI CLI 차단 가드(OFFICE_CREW_FAKE_ONLY): 테스트 앱(startTestApp)에선 가짜 CLI 폴더 밖의 실행 파일을 띄우지 않는다.
 // 과거 실수 재현: 새 데이터 폴더의 기본 팀(claude·codex 에이전트)으로 목표를 돌리면 PATH 의 진짜 CLI가 뜰 수 있었다.
 // 진짜 CLI 대신 "PATH 에 있는 진짜 CLI 흉내"(실행되면 표시 파일만 남기는 node 스크립트)를 써서, 가드가 그걸 막는지 본다

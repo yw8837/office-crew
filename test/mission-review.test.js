@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 모드 2a-2(결정 0015): 새 눈 검수. 검수자 고르기와 기준 판정으로 대신할 단계, 판정 블록(oc-review)을 받는 조건,
 // 한 번 실행(세션의 CLI 대화·사용량 누적·역할 노트 기록·기억을 건드리지 않음), 되돌림, 판정 뒤 묻기, 호출 상한(가짜 CLI, 실제 AI 사용량 0)
 import { test, after } from 'node:test';

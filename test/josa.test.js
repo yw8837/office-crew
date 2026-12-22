@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 한국어 괄호 조사 고르기(public/js/i18n/josa.js): 들어갈 말의 끝소리로 이/가·을/를·은/는·과/와·(으)로를 고른다
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 방(결정 0035): 이 PC 에서 도는 바깥 에이전트(MCP 를 쓰는 CLI·편집기)가 참가 코드로 들어와 글을 읽고 쓰고, 사용자가 맡긴 과제를 받아 보고하는 곳.
 // 참가 코드는 방 하나·참가자 하나에만 통하고(끊으면 바로 거절), 앱 토큰과 다른 값이다. 방 전용 길(server/index.js 의 /api/room-bridge/)은 bridge 만 부른다.
 // 참가 코드는 해시만 저장한다: "참가 명령 복사"를 누를 때마다 새 코드를 만들어 복사할 글에만 싣고, 그 참가자의 옛 코드는 그때 막힌다.

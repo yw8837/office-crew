@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 완주 보고(결정 0025)의 글줄: 화면(views/mission.js 의 ReportCard)과 서버(server/report.js 의 기억에 넣는 글 판)가 같은 함수로 만든다(두 곳의 말이 어긋나지 않게).
 // DOM 이 없고 번역 함수(t: 화면, tr: 서버)를 받아서 쓴다. 키는 같은 사전(public/js/i18n)에 있다
 

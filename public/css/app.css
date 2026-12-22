@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 yw8837 and Office Crew contributors | SPDX-License-Identifier: AGPL-3.0-only */
 /* 오피스 크루 — 앱 스타일 (라이트/다크) */
 :root, [data-theme="light"] {
   --bg: #f6f5f2; --panel: #ffffff; --panel-2: #faf9f6; --panel-3: #f1efea; --border: #e6e2db; --border-2: #d9d4cb;
@@ -62,15 +63,18 @@ a { color: var(--link); }
 .side-actions .side-new { flex: 1; margin: 0; min-width: 0; }
 .side-search { margin: 0 12px 8px; }
 .side-search input { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
-.side-list { flex: 1; overflow: auto; padding: 2px 8px 8px; }
+.side-list { flex: 1 0 120px; min-height: 0; overflow: auto; padding: 2px 8px 8px; }
 .side-label { font-size: 11.5px; color: var(--faint); font-weight: 700; padding: 10px 8px 4px; text-transform: uppercase; letter-spacing: .3px; }
 .sess { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px; cursor: pointer; color: var(--text-2); position: relative; }
 .sess:hover { background: var(--panel-3); }
 .sess.on { background: var(--panel); box-shadow: var(--shadow); color: var(--text); }
 .sess .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
-/* 도는 세션 점: 둘레 고리만 커지며 흐려진다. 크기·투명도만 바꿔 합성기가 그리게 한다(그림자 애니메이션은 매 프레임 메인 스레드에서 스타일·그리기를 다시 했다, 결정 0041) */
+/* 도는 세션 점: 둘레 고리만 커지며 흐려진다. 무한 애니메이션 대신 느린 박자(js/beat.js, 1초에 4번)로 바꾼다 */
 .sess .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
-.sess .dot::after { content: ""; position: absolute; inset: -3px; border: 3px solid var(--accent-soft); border-radius: 50%; animation: pulse 1.4s infinite; pointer-events: none; }
+.sess .dot::after { content: ""; position: absolute; inset: -3px; border: 3px solid var(--accent-soft); border-radius: 50%; pointer-events: none; }
+[data-beat="1"] .sess .dot::after { transform: scale(1.2); opacity: .6; }
+[data-beat="2"] .sess .dot::after { transform: scale(1.4); opacity: .2; }
+[data-beat="3"] .sess .dot::after { transform: scale(1.2); opacity: .6; }
 .sess.attn .attn-ic { flex: none; width: 18px; text-align: center; font-size: 13px; }
 .sess.attn .t small { display: block; font-size: 11.5px; color: var(--faint); }
 .attn-label { display: flex; align-items: center; gap: 6px; }
@@ -99,9 +103,11 @@ a { color: var(--link); }
 .hit-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; }
 .hit mark { background: var(--warn-soft); color: inherit; font-weight: 700; border-radius: 3px; box-shadow: inset 0 -2px 0 var(--warn); }
 .hit-more { padding: 0 9px; }
-.side-nav { border-top: 1px solid var(--border); padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
-.nav { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px; cursor: pointer; color: var(--text-2); font-size: 13px; border: 0; background: none; text-align: left; }
+.side-nav { flex: 0 1 auto; min-height: 0; overflow-y: auto; border-top: 1px solid var(--border); padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.nav { display: flex; align-items: center; gap: 8px; padding: 7px 6px; border-radius: 8px; cursor: pointer; color: var(--text-2); font-size: 13px; border: 0; background: none; text-align: left; }
 .nav:hover { background: var(--panel-3); }
+.nav-more { grid-column: 1 / -1; color: var(--muted); }
+.nav-tri { width: 17px; text-align: center; flex: none; }
 .nav.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 700; }
 .side-foot { padding: 8px 14px 12px; font-size: 12px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .pdot { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; background: var(--panel-3); font-size: 11.5px; cursor: pointer; border: 0; }
@@ -194,6 +200,12 @@ a { color: var(--link); }
 .chat { flex: 1; overflow: auto; min-height: 0; scroll-behavior: auto; }
 .chat-inner { max-width: 800px; margin: 0 auto; padding: 18px 22px 30px; }
 .empty { text-align: center; padding: 50px 20px; color: var(--muted); }
+.home { max-width: 720px; margin: 0 auto; }
+.home .composer { text-align: left; margin-top: 16px; }
+.home-more { justify-content: center; margin-top: 14px; flex-wrap: wrap; }
+.ai-gap { max-width: 860px; margin: 0 auto 8px; }
+.home .ai-gap { margin-top: 8px; }
+.home-none { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; text-align: left; margin-top: 12px; }
 .empty h2 { color: var(--text); margin: 8px 0 6px; font-size: 22px; letter-spacing: -.3px; }
 .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 620px; margin: 22px auto 0; text-align: left; }
 .starter { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); cursor: pointer; font-size: 13px; color: var(--text-2); }
@@ -223,7 +235,8 @@ button.starter { width: 100%; text-align: left; line-height: inherit; }
 .msg-body.folded::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 70px; background: linear-gradient(to bottom, transparent, var(--panel)); pointer-events: none; }
 .fold-btn { margin-top: 8px; padding: 5px 12px; border-radius: 99px; border: 1px solid var(--border-2); background: var(--panel-2); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
 .fold-btn:hover { border-color: var(--accent); }
-.msg.streaming .msg-body > :last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--accent); margin-left: 3px; vertical-align: -2px; border-radius: 2px; animation: blink 1s steps(2) infinite; }
+.msg.streaming .msg-body > :last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--accent); margin-left: 3px; vertical-align: -2px; border-radius: 2px; }
+:is([data-beat="2"], [data-beat="3"]) .msg.streaming .msg-body > :last-child::after { opacity: 0; }
 .msg-foot { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
 .msg-foot .act { opacity: 0; transition: opacity .15s; }
 .msg:hover .msg-foot .act { opacity: 1; }
@@ -237,7 +250,10 @@ button.starter { width: 100%; text-align: left; line-height: inherit; }
 .blk pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--border); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--panel); }
 .blk.thinking > summary { color: var(--muted); font-style: italic; }
 .blk .st { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none; }
-.spin { width: 12px; height: 12px; border: 2px solid var(--border-2); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; }
+.spin { width: 12px; height: 12px; border: 2px solid var(--border-2); border-top-color: var(--accent); border-radius: 50%; display: inline-block; }
+[data-beat="1"] .spin { transform: rotate(90deg); }
+[data-beat="2"] .spin { transform: rotate(180deg); }
+[data-beat="3"] .spin { transform: rotate(270deg); }
 .notice { font-size: 13px; color: var(--text-2); padding: 2px 4px; }
 /* 회의 중 조사: 차례 글 아래의 "확인 필요" 줄, 조사 결과 위의 "누구의 질문" 줄 */
 .msg-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 6px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
@@ -299,6 +315,9 @@ button.starter { width: 100%; text-align: left; line-height: inherit; }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 26px; max-height: 260px; padding: 4px 4px; line-height: 1.55; font-size: 14.5px; }
 .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
 .composer-bar .grow { flex: 1; }
+/* 오른쪽 패널을 열어 입력칸이 좁아지면 단축키 안내를 빼서 보내기 단추가 다음 줄로 밀리지 않게 한다 */
+.composer-wrap { container: composer / inline-size; }
+@container composer (max-width: 760px) { .composer-bar .kbd { display: none; } }
 .send { width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; cursor: pointer; flex: none; }
 .send:disabled { background: var(--border-2); cursor: not-allowed; }
 .send.stop { background: var(--text); }
@@ -474,9 +493,6 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .toast.ok { background: var(--ok); color: #fff; }
 .conn-lost { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: var(--err); color: #fff; padding: 5px 14px; border-radius: 99px; font-size: 12.5px; font-weight: 700; z-index: 90; }
 
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes blink { 50% { opacity: 0; } }
-@keyframes pulse { 50% { transform: scale(1.46); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(4px); } }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
@@ -500,7 +516,8 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
   .hide-sm { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  /* 반복 횟수도 1 로: 무한 반복에 길이만 .01ms 로 줄이면 멈추는 게 아니라 화면을 쉬지 않고 다시 그린다(한 PC 실측: 답이 흐르는 동안 그리기 프로세스가 CPU 한 코어의 21~30%) */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
 }
 
 /* 칸반 보드 */
@@ -627,7 +644,7 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .goal-sec ol, .goal-sec ul { margin: 2px 0 0; padding-left: 20px; }
 .goal-edit { display: flex; flex-direction: column; gap: 8px; }
 .goal-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.goal-toggle { gap: 6px; flex: none; }
+.goal-toggle { gap: 6px; flex: none; margin-left: 6px; }
 .goal-toggle .goal-word { cursor: pointer; user-select: none; }
 .goal-why { max-width: 280px; }
 .right-tabs { flex-wrap: wrap; }

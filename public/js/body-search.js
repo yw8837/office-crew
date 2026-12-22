@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 본문 검색(사이드바 검색의 "본문에서 찾은 것")의 질의어 규칙과 상한. DOM 없음: 서버(server/search.js)와 화면(views/search.js)이 같이 쓴다.
 // 글자 그대로 찾는다(정규식 아님, 대소문자 무시). 여러 낱말이면 프로젝트 기억 검색(server/memory.js)의 "낱말 수의 대부분" 규칙처럼
 // 낱말마다 따로 찾아, 낱말 수의 60%(올림, 적어도 2개. 낱말이 하나면 그 하나) 이상이 든 메시지만 맞은 것으로 본다

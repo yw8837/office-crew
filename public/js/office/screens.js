@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 책상 모니터 화면 내용(상태별). 좌표는 모니터 평면의 로컬 px(원점 = 베젤 왼쪽 위)
 import { el, rng } from './iso.js';
 

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 휴대폰 알림: 승인·결정 대기, 에이전트의 질문, 작업 끝·실패를 사용자가 정한 주소로 보낸다(기본 꺼짐). 정상으로 끝난 일은 끌 수 있다(결정 0049).
 // 밖으로 나가는 알림이라 상태와 팀·에이전트·단계 이름, 숫자만 보낸다. 세션 제목은 첫 메시지로 자동으로 지어져 대화 내용이 들어 있을 수 있어 보내지 않는다
 import { tr } from './i18n.js';

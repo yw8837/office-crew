@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // CI 묶음 확인(.github/workflows/test.yml 의 checks 작업): `npm pack --dry-run --json` 이 고른 파일 목록을 본다. 아무것도 만들거나 올리지 않는다.
 // - 들어가면 안 되는 것: package.json 의 files 에 없는 경로, 테스트·스크립트·CI 설정·에이전트 안내·결정 기록·개인 문서(docs/REQUIREMENTS.md) 같은 것
 // - 꼭 들어가야 하는 것: 아래 MUST(files 와 따로 고정한 목록. files 에서 항목이 빠져도 잡는다), files 에 적은 파일, bin 이 가리키는 파일,

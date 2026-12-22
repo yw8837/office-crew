@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 앱이 비정상으로 꺼져도(강제 종료·전원) 띄워 둔 CLI가 남아 사용량을 쓰지 않게, 실행 중인 CLI를 파일에 적어 두고 다음 시작 때 정리한다.
 // 파일은 앱 프로세스마다 하나(<pid>.json). 다른 앱이 아직 살아 있으면 그 파일은 건드리지 않는다.
 // 정리할 때 프로세스 정보를 못 읽은 기록은 주인 PID 가 이름에 없는 파일(unread-<무작위>.json)로 옮겨 시작할 때마다 다시 본다

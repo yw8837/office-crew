@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 팀 구성(결정 0046): 층 표(층 더하기·빼기·순서·저장, 제안 값, 새 에이전트·라우팅·등급 추정에 쓰기)와
 // 목표 보고 팀 편성 제안 카드(늘리기·줄이기, 만들기를 눌러야 반영, 읽기 전용을 못 거는 AI 는 안 부름, 호출 수). 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

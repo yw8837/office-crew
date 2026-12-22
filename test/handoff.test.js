@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 불러온 세션을 다른 AI가 이어받기: 앞 대화에서 고른 부분, 대화 전체 파일, 인수인계 메모, 불러온 대화의 프로젝트 기억
 // (가짜 기록·가짜 CLI·가짜 내 PC 모델 서버, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

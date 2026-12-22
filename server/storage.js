@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 저장공간: 데이터 폴더 용량 보기 + 확인 후 정리(안 쓰는 첨부, 주인 없는 작업 폴더, 오래된 세션)
 import fs from 'node:fs';
 import path from 'node:path';

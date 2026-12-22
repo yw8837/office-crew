@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // Claude Code CLI 어댑터: claude -p 스트림 JSON 양방향(작업 중 지시 추가 가능)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +9,7 @@ import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuic
 import { TurnFeeder } from './feeder.js';
 import { tr } from '../i18n.js';
 import { versionAtLeast } from '../usage.js';
+import { hooksOff, hookFiles } from '../outer-tools.js';
 import { LOGIN_FILES, APP_SECRET_FILES } from '../secret-name.js';
 
 // 별칭(opus·sonnet·haiku·fable)은 Claude Code가 항상 최신 모델로 연결해 줘서 업데이트가 자동 반영된다.
@@ -93,11 +96,11 @@ const ruleRoot = (p) => `//${path.resolve(p).replace(/\\/g, '/').replace(/^([A-Z
 // skillOverrides(결정 0054, 설정 cliSkillTrim 을 켰을 때만 오케스트레이터가 준다): Claude Code 가 스스로 싣는 사용자 스킬 목록에서 이 에이전트에 안 붙인 스킬은 이름만("name-only").
 // 문서(스킬·설정, 2026-12-17 확인): 값은 "on"·"name-only"·"user-invocable-only"·"off", 키는 스킬 이름, 없는 스킬은 "on", --settings 는 사용자·프로젝트·로컬 설정보다 위이고 관리자 설정보다 아래,
 // 마켓플레이스 플러그인 스킬에는 안 먹는다. 사용자 설정 파일과 겹칠 때 객체를 키마다 합치는지는 문서에 없어 확인 못 했다(사용자 파일은 읽지도 쓰지도 않는다)
-function crewSettings(appHome, skillOverrides = null) {
+function crewSettings(appHome, skillOverrides = null, noHooks = false) {
   const app = ruleRoot(appHome);
   const paths = [...LOGIN_FILES.map((f) => `//**/${f}`), ...APP_SECRET_FILES.map((f) => `${app}/${f}`)]; // 목록은 secret-name.js 한곳(파일 보기와 같이 쓴다)
   if (process.env.CODEX_HOME) paths.push(`${ruleRoot(process.env.CODEX_HOME)}/auth.json`);
-  return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) }, ...(skillOverrides && Object.keys(skillOverrides).length ? { skillOverrides } : {}) });
+  return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) }, ...(skillOverrides && Object.keys(skillOverrides).length ? { skillOverrides } : {}), ...(noHooks ? { disableAllHooks: true } : {}) });
 }
 
 function resultText(content) {
@@ -114,23 +117,34 @@ function encode(text, images) {
   return { type: 'user', message: { role: 'user', content } };
 }
 
+// 결과는 냈지만 아직 꺼지는 중인 CLI(대화 id → 꺼지면 풀리는 Promise). 대화 기록을 다 쓰기 전에 같은 대화를 잇지 않게
+const exiting = new Map();
+const EXIT_MAX_MS = 15000;
+// p 가 끝나거나 ms 가 지나면 풀린다
+export const atMost = (p, ms) => { let k; return Promise.race([p, new Promise((r) => { k = setTimeout(r, ms); })]).finally(() => clearTimeout(k)); };
+// 부르면 그 자리에서 끝나는 도구(뒤에서 계속 도는 일이 없다). 여기 없는 도구를 쓴 차례는 CLI 가 다 꺼진 뒤에 끝낸다
+const QUICK_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TodoWrite', 'ToolSearch']);
+
 export default {
-  id: 'claude', label: 'Claude', get sub() { return tr('Claude Code CLI · 구독 로그인'); }, kind: 'cli', color: '#d97757',
+  id: 'claude',
+  // 손자 프로세스가 출력을 쥐고 있으면 닫힘이 안 올 수 있어 상한을 둔다
+  settled: (id) => { const p = exiting.get(id); return p ? atMost(p, EXIT_MAX_MS + 3000) : null; }, label: 'Claude', get sub() { return tr('Claude Code CLI · 구독 로그인'); }, kind: 'cli', color: '#d97757',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, browser: true, skillRead: true }, // browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다(결정 0029)
   login: { command: 'claude', get hint() { return tr('열린 터미널에서 /login 을 입력해 로그인해줘.'); } },
 
+  // out: 못 쓴다고 확인된 때만 참(미설치, 키 없음, 로그인 안 됨이라고 답함). 시간 초과나 읽지 못한 답은 모르는 것이라 넣지 않는다(다른 AI 로 넘기는 기준, 결정 0022)
   async detect(settings) {
     const auth = authEnv(settings, 'claude');
     const v = await runQuick('claude', ['--version']);
-    if (v.code === -1) return { installed: false, note: tr('Claude Code CLI 미설치 (npm i -g @anthropic-ai/claude-code)') };
+    if (v.code === -1) return { installed: false, out: true, note: tr('Claude Code CLI 미설치 (npm i -g @anthropic-ai/claude-code)') };
     const version = v.out.trim().split(/\s+/)[0] || '';
-    if (auth.mode === 'apikey') return { installed: true, version, loggedIn: auth.hasKey, authMode: 'apikey', account: tr('API 키 · 사용한 만큼 과금'), note: auth.hasKey ? '' : tr('API 키를 입력해줘 (설정 → API 키)') };
+    if (auth.mode === 'apikey') return { installed: true, version, loggedIn: auth.hasKey, out: !auth.hasKey, authMode: 'apikey', account: tr('API 키 · 사용한 만큼 과금'), note: auth.hasKey ? '' : tr('API 키를 입력해줘 (설정 → API 키)') };
     const a = await runQuick('claude', ['auth', 'status'], 15000, { unset: auth.unset });
     let info = {};
     try { info = JSON.parse(a.out); } catch { /* 형식이 다르면 비움 */ }
     return {
-      installed: true, version, loggedIn: !!info.loggedIn, authMode: 'login',
+      installed: true, version, loggedIn: !!info.loggedIn, out: info.loggedIn === false, authMode: 'login',
       account: info.email ? `${info.email} · ${info.subscriptionType || info.authMethod || ''}` : '',
       note: info.loggedIn ? '' : tr('로그인 필요'),
     };
@@ -176,7 +190,7 @@ export default {
     // 받아 온 저장소를 읽기만 시켜도 그 저장소 설정의 훅이 돌 수 있다
     if (agent.permission === 'plan') args.push('--setting-sources', 'user');
     const settingsFile = path.join(tmpDir, `settings-${crypto.randomUUID()}.json`);
-    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir), opts.skillOverrides));
+    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir), opts.skillOverrides, opts.settings?.cliHooks !== 'all' && hooksOff(hookFiles(claudeDir(), cwd, agent.permission), claudeDir())));
     args.push('--settings', settingsFile); // JSON 을 명령줄에 직접 넣지 않으려고 파일로 넘긴다
     let sysFile = null;
     if (system) {
@@ -188,7 +202,8 @@ export default {
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     // 공부하기(결정 0044, opts.strictMode): 웹 글을 읽는 실행이라 사용자가 CLI 설정(.mcp.json·~/.claude.json·플러그인)에 넣은 MCP 서버를 싣지 않는다.
     // 문서(CLI 참조, 2026-12-10 확인): --strict-mcp-config 는 그런 설정의 서버를 건너뛰고 --mcp-config 로 준 것만 싣는다(관리자 managed-mcp.json 은 따로)
-    if (opts.strictMode) args.push('--strict-mcp-config');
+    // outerTools false(결정 0056): 에이전트에 붙인 커넥터만 켠다. 사용자의 MCP 서버를 다 켜면 실행마다 몇 초와 2만 토큰쯤이 더 든다(한 PC 실측)
+    if (opts.strictMode || opts.outerTools === false) args.push('--strict-mcp-config');
     // 앱이 붙인 내장 커넥터(결정 0029): 고른 도구만 도구 이름마다 묻지 않고 쓰게 하고(앱은 권한 질문을 받지 못한다), 위험 도구는 Claude 의 도구 목록에서 빼고,
     // 파일을 쓰는 인자(filename)를 준 호출은 거부한다(인자 규칙은 설정 파일에선 건너뛰어서 --disallowedTools 로만 준다). 전부 허용(건너뛰기)에서는 허용 목록이 아무것도 줄이지 않아 차단 목록만 남는다
     const deny = [];
@@ -218,16 +233,19 @@ export default {
 
     const h = makeHandle();
     const auth = authEnv(opts.settings, 'claude');
-    const child = spawnCli('claude', args, { cwd, env: auth.env, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
+    const child = spawnCli('claude', args, { cwd, env: { ...auth.env, OFFICE_CREW_AGENT: '1' }, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
     const feeder = new TurnFeeder(child, encode);
     const tools = new Map();
     let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false, compacted = false;
+    let bg = false; // 결과 뒤에도 더 나올 수 있는 도구를 썼는지(QUICK_TOOLS 밖의 도구 전부: 명령은 오래 걸리면 저절로 뒤로 넘어가고, CLI 는 그 끝을 기다렸다가 한 번 더 답한다)
+    let over = false; // 결과를 받고 이 차례를 이미 끝냈는지(그 뒤 출력은 버린다)
     let mainModel = ''; // 대화 맥락 %(결정 0050): 결과의 모델별 사용량에서 주 모델의 맥락 창 크기를 찾는다
 
     onLines(child.stdout, (line) => {
       const ev = parseJsonLine(line);
-      if (!ev) return;
+      if (!ev || over) return;
       if (ev.parent_tool_use_id) {
+        bg = true;
         // 서브에이전트 활동은 도구 블록으로만 보여준다. parent: 그 서브에이전트를 띄운 주 에이전트의 도구 호출(Task·Agent) id. 화면이 지금 도는 서브에이전트 수를 센다
         const content = ev.message?.content;
         const parent = String(ev.parent_tool_use_id);
@@ -267,6 +285,7 @@ export default {
           const cu = ev.message?.usage;
           if (cu) { const n = (cu.input_tokens || 0) + (cu.cache_read_input_tokens || 0) + (cu.cache_creation_input_tokens || 0); if (n > 0) emit({ type: 'context', tokens: n }); }
           for (const b of ev.message?.content || []) {
+            if (b.type === 'tool_use' && !QUICK_TOOLS.has(b.name)) bg = true;
             if (b.type === 'tool_use' && !tools.has(b.id)) { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: b.name, input: b.input, status: 'running', ...webMark(b.name) }); }
           }
           break;
@@ -297,6 +316,17 @@ export default {
           if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) errorMsg = (typeof ev.result === 'string' && ev.result) || ev.subtype || tr('실행 오류');
           else errorMsg = null;
           feeder.result();
+          // 결과를 받았고 더 보낼 말도 없으면 CLI 가 다 꺼지기를 기다리지 않고 이 차례를 끝낸다(끄는 데 1~2초, 결정 0056). 커넥터나 외부 도구를 켠 실행(브라우저 프로필 등을 놓아야 한다),
+          // 명령·하위 에이전트를 쓴 실행, 도중에 추가 지시를 받은 실행, 오류는 지금처럼 다 꺼진 뒤에. 같은 대화를 이을 때는 꺼지기를 기다린다(settled)
+          if (feeder.closed && feeder.sent === 1 && !stopped && !errorMsg && !bg && !mcpConfigPath && (opts.strictMode || opts.outerTools === false)) {
+            over = true;
+            const gone = new Promise((r) => { child.once('close', r); });
+            if (sessionId) { exiting.set(sessionId, gone); gone.then(() => { if (exiting.get(sessionId) === gone) exiting.delete(sessionId); }); }
+            const late = setTimeout(() => killTree(child), EXIT_MAX_MS);
+            late.unref?.();
+            gone.then(() => clearTimeout(late));
+            h.resolve({ text, providerSessionId: sessionId, error: null, stopped: false, ...(compacted ? { compacted: true } : {}) });
+          }
           break;
         }
         default: break;

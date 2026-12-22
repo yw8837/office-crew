@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 서버 통신: 토큰 헤더, JSON, 업로드, SSE(자동 재연결)
 import { t } from './i18n/index.js';
 

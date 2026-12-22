@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 작업 폴더 파일 보기(결정 0051): 세션 오른쪽 패널의 "파일" 탭. 그 세션의 작업 폴더를 트리로 보고, 파일을 누르면 아래에 미리보기(읽기 전용).
 // 마크다운은 앱의 안전한 마크다운(markdown.js)으로, 코드·글은 그대로, 그림은 img 로만(svg 도 img 라 스크립트가 돌지 않는다).
 // 비밀로 보이는 파일은 내용을 보여 주지 않고, 바이너리는 "미리보기 없음". 폴더는 누를 때 읽는다(.git·node_modules 는 "접어 둠" 표시)

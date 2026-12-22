@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억: 대화 원문을 잘게 쪼개 디스크에 쌓고, 요청과 관련된 조각만 정해진 양만큼 꺼낸다.
 // - 원문 조각(chunks-*.jsonl)은 덧붙이기만 한다. 고치거나 지우지 않는다(요약으로 바꿔 치우지 않는다 = 잃지 않는다)
 // - 색인(idx/)은 원문에서 언제든 다시 만들 수 있는 사본이다. 깨지면 rebuild() 한다

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 역할 노트: 에이전트마다 "이 역할이 하는 일"과 배운 것(항목)을 데이터 폴더의 notes/<agentId>.json 파일 하나에 둔다(결정 0013).
 // - 사용자가 쓴 항목만 바로 확정이다. 에이전트·바깥 자료에서 온 항목은 언제나 초안으로 들어오고, 사용자가 받아야 다음 일에 들어간다
 // - 지우지 않는다(보관). 모든 변경은 기록(log)에 전·후 값과 함께 남고, 하나씩 되돌릴 수 있다

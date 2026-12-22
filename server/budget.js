@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 하루 예산: 주간 한도를 하루 이틀에 다 쓰지 않게, 하루에 쓸 몫을 정해 두고 속도가 빠르면 노력을 낮춘다.
 // 숫자는 전부 주간 창 사용률(%포인트)이고, 주간 기록이 없는 AI는 건드리지 않는다
 const DAY = 86400e3;

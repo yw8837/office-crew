@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 진행자에게 질문(결정 0031): 일 카드 답 끝의 oc-lead 블록 → 카드는 "진행자에게 질문 중" → 진행자가 한 번 실행·읽기 전용으로 답 → 카드 담당이 같은 대화를 이어 간다(카드 시작 수에 안 센다).
 // 진행자가 사람이 정할 일이라 보면 oc-ask 로 사용자에게(질문 창, 답은 mission.decided), 팀이 짧게 의논해야 풀리면 oc-meet 로 작은 회의를 청한다(사용자가 허락해야 열린다).
 // 가짜 CLI, 실제 AI 사용량 0

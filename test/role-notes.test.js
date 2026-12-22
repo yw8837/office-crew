@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 역할 노트: 사용자가 쓴 항목만 바로 확정, 에이전트·바깥 자료 항목은 초안으로 들어와 받아야 다음 일에 들어간다.
 // 기록과 되돌리기, 프롬프트에 넣을 항목 고르기(가짜 CLI, 실제 AI 사용량 0)
 import { test, after } from 'node:test';

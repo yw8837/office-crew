@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 속도 측정용 서버(test/measure/speed.js 가 fork 로 띄운다. 혼자 돌리지 않는다).
 // 부모가 홈 폴더(HOME·USERPROFILE)를 측정 폴더로 바꿔 띄워서 사용자의 진짜 홈·데이터 폴더를 읽지 않는다.
 // startTestApp(임시 폴더의 가짜 CLI, 진짜 CLI 차단, 탐지 끔)으로 BENCH_HOME 의 합성 데이터를 열고, IPC 로 포트·토큰·시간·CPU·메모리를 알린다

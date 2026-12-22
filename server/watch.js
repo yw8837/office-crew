@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 터미널 세션 구경: 내가 터미널에서 돌리는 Claude Code·Codex 세션의 기록 파일 끝만 따라 읽어 지금 뭘 하는지 보여 준다.
 // CLI 를 실행하지 않고 AI 도 부르지 않는다(사용량 0). 파일은 읽기만 한다. 화면을 보는 동안만 돈다.
 // 기록은 각 CLI 의 내부 형식이라 버전마다 바뀔 수 있다. 모르는 줄은 건너뛴다

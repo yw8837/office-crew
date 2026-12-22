@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 커스텀 스킨 편집기: 배경 이미지 + 책상 좌표 + 특수 위치 (문구는 i18n 사전)
 import { tr, normLang, LANGS } from './i18n.js';
 

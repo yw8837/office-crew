@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 측정(npm run bench:meeting · npm run bench:models). 테스트 목록 밖, 손으로 돌린다.
 //  meeting: 같은 과제를 목표 모드로 "준비 회의 없음"과 "준비 회의 있음"(결정 0017)으로 돌려 결과·사용량을 비교한다
 //  models : 기획(진행자) 모델과 실행(개발) 모델을 큰/작은 모델로 바꾼 네 조합으로 같은 과제를 돌린다

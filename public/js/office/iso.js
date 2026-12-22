@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 아이소메트릭(2:1) 투영, SVG 생성, 색 계산 헬퍼 — 의존성 없음
 
 export const NS = 'http://www.w3.org/2000/svg';

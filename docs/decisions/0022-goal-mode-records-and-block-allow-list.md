@@ -16,6 +16,10 @@ The table gains three steps and two names: task cards also take `oc-lead` (askin
 
 `route.why` gains `raised`: the first turn of a task card's new owner after the user handed the card to a higher tier. That reason alone doesn't add a `route` log line, because the `raise` line written when the card was handed over already says it; with other reasons the line names it too.
 
+## Revision (2026-12-22): an agent whose AI isn't signed in
+
+`route.why` gains `signed-out`: the agent's own AI is known to be unusable (`out` in the detection result: not installed, API-key mode without a key, or its CLI answered "not logged in"), so another connected AI that can do the role took the turn. It follows the automatic handoff setting (`failover`). Right before the run the app checks that AI again, unless the last check is under 10 seconds old. Not knowing isn't enough: after a timeout or an answer the app can't read, the agent's own AI runs as before. Work meant for the user's own server or PC never moves this way: local models, API-key profiles (including local addresses without a key), a Codex whose settings name another model provider or a profile, and an installed Hermes or Gemini CLI are never `out` for a missing sign-in. If no other AI can do the role, the agent's own AI runs and shows its error, as before. Without this, a person with one AI could not finish the default team, whose agents use Claude and Codex.
+
 ## Revision 2026-11-26: a meeting asks inside its verdict block
 
 ([0028](0028-stalled-meetings-and-asking-the-user.md)) The table is unchanged: meeting turns still take `oc-verdict` and `oc-check`, and `oc-ask` stays limited to the goal turn and work steps. A chair that needs the user writes `verdict: "ask"` with a question and choices inside `oc-verdict`, in a verdict or at the end of its conclusion; it is a value of a block the step already takes, not a new block, so no table row and no `block` log line are added. The comment above `BLOCK_ACCEPTS` says so.

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의 단계: 각자 의견(서로 못 봄) → 한 명씩 차례 발언(반대편이 맨 앞) → 바퀴마다 진행자 판정 → 진행자 결론.
 // 바퀴·사용량 상한, 회의 끝내기, 다음 단계에는 결론만(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

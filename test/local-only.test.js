@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 내 PC 모델하고만 나눈 말은 앱이 실행 중에 꺼졌다 켜져도 클라우드 AI로 넘어가지 않는다(가짜 CLI·가짜 내 PC 모델 서버, 실제 AI 사용량 0)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

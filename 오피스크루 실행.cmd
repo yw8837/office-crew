@@ -1,4 +1,6 @@
 @echo off
+rem Copyright (C) 2026 yw8837 and Office Crew contributors
+rem SPDX-License-Identifier: AGPL-3.0-only
 chcp 65001 >nul
 title 오피스 크루
 cd /d "%~dp0"

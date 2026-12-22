@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 에이전트가 사용자에게 묻기: 답 끝의 oc-ask 블록 → 선택 카드 → 답을 받아 같은 답 안에서 이어 가기(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

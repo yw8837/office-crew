@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 고정 프롬프트 크기 지키기(결정 0025): 목표 모드가 호출마다 붙이는 고정 지시를 실제로 조립하는 함수의 결과로 잰다(사전의 키가 아니라. 옛 키가 사전에 남아 있어도 옛 문구를 재지 않게).
 // 값이 들어가는 자리(목표·기준 글, 참석자의 말, 결과)는 비우거나 빼고, 항목마다 한국어·영어 글자 수가 test/prompt-baseline.json 의 값 + 여유를 넘으면 실패한다
 // (호출 수 × 크기로 몰래 불어나지 않게). 의도한 증가면 기준값 파일의 그 항목을 올린다(hygiene-baseline.json 과 같은 방식).

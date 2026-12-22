@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 데스크톱 앱(결정 0055): 일렉트론 안에서 스크립트 CLI·방 참가 명령이 앱 exe 를 다시 띄우지 않는지, 창 보안 설정, 빌드 설정.
 // 일렉트론은 띄우지 않는다(파일을 읽고 함수만 부른다). 진짜 AI CLI 도 돌지 않는다. AI 사용량 0
 import { test } from 'node:test';

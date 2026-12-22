@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프로젝트 기억: 원문을 잃지 않고, 출처를 붙여, 정해진 양만 꺼내고, 관련 없으면 비운다(AI 호출 없음)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // CI 화면 확인(.github/workflows/test.yml 의 checks 작업): 가짜 CLI 로 서버를 띄우고 헤드리스 Chrome·Edge 로 첫 화면을 열어
 // 콘솔 오류·잡히지 않은 예외·실패한 요청이 0개인지 본다. AI 를 부르지 않는다.
 // - 서버는 test/helpers.js 의 startTestApp 으로 띄운다: 임시 데이터 폴더, 가짜 CLI 만(OFFICE_CREW_FAKE_ONLY), CLI 탐지 끔. 진짜 AI CLI 는 뜨지 않는다

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사무실 그림(public/js/office)을 Node 에서 돌려 보는 작은 가짜 DOM·타이머·프레임. 의존성 없음.
 // 그림이 쓰는 만큼만 흉내 낸다: 요소 만들기·붙이기·속성·class·style·글자. 크기는 늘 0(화면 맞춤은 건너뛴다)
 class FakeText {

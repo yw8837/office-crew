@@ -1,9 +1,13 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 화면: 사무실(실시간) + 채팅 + 입력창 + 진행 바 + 승인/오류 카드 + 에이전트 상세
 import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, Avatar, ProviderChip, PROVIDER_SHORT, STATE_LABEL, EFFORT_LABEL, fmtTok, fmtCost, fmtDur, usageTotal, officeMod, agentModelText, PERM_LABEL, Toggle } from '../ui.js';
-import { onActivate, nextIndex } from '../a11y.js';
-import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang } from '../state.js';
+import { onActivate, nextIndex, NARROW_RIGHT } from '../a11y.js';
+import { aiGap } from '../role-presets.js';
+import { layerAis } from '../layers.js';
+import { state, changed, toast, agentById, nameById, teamById, latestRun, onServerEvent, loadSession, uiLang, go } from '../state.js';
 import { get, post, patch, upload, uploadUrl } from '../api.js';
 import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
@@ -36,6 +40,15 @@ export const sessionAgents = (s) => {
   for (const id of Object.keys(state.live[s.id] || {})) ids.add(id);
   return [...ids].map(agentById).filter(Boolean);
 };
+
+// 보내기 전에 보이는 안내: 맡을 AI 가 없는 에이전트는 경고로, 다른 AI 가 대신 맡을 에이전트는 한 줄로(첫 화면과 세션 입력칸이 같이 쓴다)
+export function AiGap({ gap }) {
+  const names = (list) => list.map((a) => (a.routing === 'auto' ? a.name : `${a.name}(${state.providers.find((p) => p.id === a.provider)?.label})`)).join(', ');
+  const link = html`<a href="#" onClick=${(e) => { e.preventDefault(); state.ui.settingsTab = 'accounts'; go('settings'); }}>${t('AI 계정 확인')}</a>`;
+  if (gap.stuck.length) return html`<div class="warnbox ai-gap">⚠ ${names(gap.stuck)} — ${t('로그인(또는 API 키)이 필요해 보여.')} ${link}</div>`;
+  if (gap.covered.length) return html`<div class="small muted ai-gap">${t('연결 안 된 AI: {names}. 연결된 다른 AI가 대신 맡아.', { names: names(gap.covered) })} ${link}</div>`;
+  return null;
+}
 
 // 작성 중(실제 토큰 보고 전)인 메시지는 추정 출력 토큰(estOutput)을 더해 실시간으로 보여준다
 function addUsage(u, m) {
@@ -468,7 +481,7 @@ class Message extends Component {
       return html`<div class="msg user"><div>
         <div class="bubble">
           ${m.attachments?.length ? html`<div class="att">${m.attachments.map((a) => html`<${AttThumb} a=${a} />`)}</div>` : ''}
-          ${ag && html`<span class="mention">@${ag.name} </span>`}${m.text}
+          ${ag && html`<span class="mention" title=${m.expert ? (m.expert.follow ? t('하던 일을 잇는 말로 보여서 앞에서 답한 에이전트가 맡았어') : t('요청에 가장 맞는 에이전트를 앱이 골랐어(AI 호출 없음)')) : ''}>${m.expert ? '✨ ' : ''}@${ag.name} </span>`}${m.text}
         </div>
         <div class="msg-foot meta" style="justify-content:flex-end">${m.status === 'queued' ? html`<span class="chip warn">${t('대기열 — 지금 작업 끝나면 실행')}</span>` : ''}${m.missionNote ? html`<span class="chip" title=${t('목표가 도는 동안 보낸 말이라 그 뒤에 시작하는 단계들에 추가 지시로 들어가')}>${t('추가 지시')}</span>` : ''}${m.nextOf ? html`<span class="chip" title=${t('지난 목표의 다음 일 제안에서 "이걸로 새 목표"를 눌러 만든 요청이야(직접 쓴 말이 아니야).')}>${t('다음 일 제안에서 고름')}</span>` : ''}${m.autoOf ? html`<span class="chip accent" title=${t('스스로 이어 가기가 사용자 확인 없이 만든 요청이야(직접 쓴 말이 아니야).')}>${t('스스로 이어 감 {n}', { n: m.autoOf.n })}</span>` : ''}
           ${!m.nextOf && !m.autoOf && html`<span class="act">
@@ -705,9 +718,9 @@ function Chat({ s, run }) {
       }
     }
     if (el && grow.current) { el.scrollTop += el.scrollHeight - grow.current; grow.current = 0; }
-    else if (el && stick.current) el.scrollTop = el.scrollHeight;
+    else if (el && stick.current && s.messages.length) el.scrollTop = el.scrollHeight; // 빈 세션의 안내는 위부터 보인다(아래에서 세션이 바뀔 때 한 번)
   });
-  useEffect(() => { setShown(CHAT_WINDOW); setFind(null); jump.current = null; stick.current = true; const el = ref.current; if (el) el.scrollTop = el.scrollHeight; }, [s.id]);
+  useEffect(() => { setShown(CHAT_WINDOW); setFind(null); jump.current = null; stick.current = true; const el = ref.current; if (el) el.scrollTop = s.messages.length ? el.scrollHeight : 0; }, [s.id]);
   // 사무실 게시판의 결론 카드를 누르면 그 메시지로 간다(위의 세션 바뀜 처리 뒤에 둬야 갓 그린 채팅에서도 가려던 곳이 지워지지 않는다)
   useEffect(() => { const id = state.ui.jumpTo; if (!id) return; state.ui.jumpTo = null; goTo(id); });
   // Ctrl+F: 브라우저 찾기 대신 대화에서 찾기를 연다(브라우저 찾기는 화면에 그린 40개만 본다)
@@ -726,7 +739,7 @@ function Chat({ s, run }) {
   // 찾기 칸이 그려지는 즉시 포커스를 준다(그 전에 친 글자가 입력칸으로 새지 않게)
   const findOpen = !!find;
   useLayoutEffect(() => { if (findOpen) ref.current?.querySelector('.chat-find input')?.focus(); }, [findOpen]); // 그린 직후 바로(화면이 가려져 있어도 늦지 않게)
-  const onScroll = (e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const onScroll = (e) => { if (!s.messages.length) return; const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
   // 펼쳐 둘 답: 가장 최근 실행의 마지막 단계 결과와 회의 결론, 그리고 대화의 맨 마지막 답. 나머지 긴 답은 접는다
   const lastRun = s.runs[s.runs.length - 1];
   const lastAgent = s.messages.findLast((m) => m.role === 'agent');
@@ -791,13 +804,12 @@ function Welcome({ s }) {
   const team = s.teamId ? teamById(s.teamId) : null;
   const agent = !team ? agentById(s.agentId || state.settings.defaultAgentId) : null;
   const starters = [
-    [`🔎 ${t('시장 조사')}`, t('요즘 1인 창업 아이템 트렌드를 조사하고 정리해줘')],
-    [`🧠 ${t('분석·계획')}`, t('내 블로그 방문자를 늘릴 방법을 분석하고 실행 계획을 세워줘')],
-    [`🛠 ${t('빌드')}`, t('할 일 목록 웹페이지(HTML 한 파일)를 만들어줘')],
-    [`📄 ${t('문서 정리')}`, t('첨부한 자료를 핵심만 표로 정리해줘')],
+    [t('시장 조사'), t('요즘 1인 창업 아이템 트렌드를 조사하고 정리해줘')],
+    [t('분석·계획'), t('내 블로그 방문자를 늘릴 방법을 분석하고 실행 계획을 세워줘')],
+    [t('빌드'), t('할 일 목록 웹페이지(HTML 한 파일)를 만들어줘')],
+    [t('문서 정리'), t('첨부한 자료를 핵심만 표로 정리해줘')],
   ];
   return html`<div class="empty">
-    <div style="font-size:40px">🏢</div>
     <h2>${team ? t('{name}이(가) 출근했어', { name: team.name }) : t('{name}와 대화', { name: agent?.name || t('에이전트') })}</h2>
     <div>${team ? team.stages.map((st, i) => html`${i ? ' → ' : ''}<b>${st.label}</b>(${st.agentIds.map((id) => agentById(id)?.name).filter(Boolean).join('+')})`) : t('맨 위에서 팀이나 에이전트를 바꿀 수 있어.')}</div>
     <div class="small" style="margin-top:6px">${t('Ctrl+V로 이미지 붙여넣기')} · <b>@</b> ${t('특정 에이전트 지정')} · <b>/</b> ${t('스킬 실행')}</div>
@@ -911,6 +923,10 @@ function Composer({ s, run }) {
   const goalOn = !!s.goalMode;
   const working = s.mission && ['active', 'waiting'].includes(s.mission.status); // 이때 보낸 말(@이름 없이)은 그 뒤에 시작하는 단계들의 추가 지시가 된다
   const drafting = s.mission?.status === 'drafting' && active; // 이때 보낸 말(@이름 없이)은 모드와 상관없이 진행자에게 바로 들어간다
+  // 전문가 고르기(결정 0057): 켜면 보내는 말마다 앱이 알맞은 에이전트 한 명을 고른다
+  const setExpert = async (on) => {
+    try { await patch(`/api/sessions/${s.id}`, { expertMode: on }); if (state.sessionData[s.id]) state.sessionData[s.id].expertMode = on; changed(); } catch (e) { toast(e.message, 'error'); }
+  };
   const setGoal = async (on) => {
     if (goalBusy) return;
     setGoalBusy(true);
@@ -929,12 +945,21 @@ function Composer({ s, run }) {
   useEffect(() => { if (state.ui.draft) { setText(state.ui.draft); state.ui.draft = null; setTimeout(() => ta.current?.focus(), 0); } });
   // 우클릭 메뉴의 '지시하기': 받는 에이전트를 정하고 입력칸으로 간다
   useEffect(() => { if (state.ui.mentionTo) { setMention(state.ui.mentionTo); state.ui.mentionTo = null; setTimeout(() => ta.current?.focus(), 0); } });
-  useEffect(() => {
+  const fitBox = () => {
     const el = ta.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(260, el.scrollHeight)}px`;
-  }, [text]);
+    el.style.overflowY = el.scrollHeight > 260 ? 'auto' : 'hidden'; // 다 보이는데 스크롤 막대가 나오지 않게
+  };
+  useEffect(fitBox, [text]);
+  // 창이나 오른쪽 패널 때문에 칸의 폭이 바뀌면 줄 수가 달라지니 다시 잰다(높이만 바뀐 것은 이 함수가 바꾼 것이다)
+  useEffect(() => {
+    let w = ta.current?.clientWidth;
+    const ro = new ResizeObserver(() => { const now = ta.current?.clientWidth; if (now && now !== w) { w = now; fitBox(); } });
+    if (ta.current) ro.observe(ta.current);
+    return () => ro.disconnect();
+  }, []);
 
   const addFiles = async (files) => {
     for (const f of files) {
@@ -954,7 +979,7 @@ function Composer({ s, run }) {
   const items = useMemo(() => {
     if (!pop) return [];
     const q = pop.q.toLowerCase();
-    if (pop.kind === '@') return state.agents.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.role || '').includes(q)).slice(0, 12).map((a) => ({ id: a.id, label: a.name, desc: `${a.role || ''} · ${a.model || ''}`, agent: a }));
+    if (pop.kind === '@') return state.agents.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.role || '').includes(q)).slice(0, 12).map((a) => ({ id: a.id, label: a.name, desc: [a.role, a.model].filter(Boolean).join(' · '), agent: a }));
     return state.skills.filter((k) => !q || k.name.toLowerCase().includes(q)).slice(0, 30).map((k) => ({ id: k.id, label: `/${k.name}`, desc: k.description, skill: k }));
   }, [pop?.kind, pop?.q, state.agents, state.skills]);
 
@@ -1051,15 +1076,12 @@ function Composer({ s, run }) {
   const target = s.teamId ? teamById(s.teamId) : null;
   // 이번에 일할 에이전트 중 로그인·설치가 안 된 AI 경고
   const workers = mAgent ? [mAgent] : sessionAgents({ ...s, messages: [] });
-  const notReady = workers.filter((a) => { const p = state.providers.find((x) => x.id === a.provider); return p && !p.checking && !p.loggedIn; });
+  const gap = aiGap(workers, state.providers, state.settings.failover !== false, (a) => layerAis(state.settings.layers, a));
 
   return html`<div class="composer-wrap">
     <${AskPanel} s=${s} />
     ${s.mission?.status === 'cut' && html`<${CutBox} s=${s} m=${s.mission} compact=${true} />`}
-    ${notReady.length > 0 && !active && html`<div class="warnbox" style="max-width:860px;margin:0 auto 8px">
-      ⚠ ${notReady.map((a) => `${a.name}(${state.providers.find((p) => p.id === a.provider)?.label})`).join(', ')} — ${t('로그인(또는 API 키)이 필요해 보여.')}
-      <a href="#" onClick=${(e) => { e.preventDefault(); state.ui.settingsTab = 'accounts'; import('../state.js').then((m) => m.go('settings')); }}>${t('AI 계정 확인')}</a>
-    </div>`}
+    ${!active && html`<${AiGap} gap=${gap} />`}
     <div class=${`composer${drag ? ' drag' : ''}`}
       onDragOver=${(e) => { e.preventDefault(); setDrag(true); }} onDragLeave=${() => setDrag(false)}
       onDrop=${(e) => { e.preventDefault(); setDrag(false); addFiles([...e.dataTransfer.files]); }}>
@@ -1081,6 +1103,7 @@ function Composer({ s, run }) {
         <div class="row goal-toggle" title=${t('켜면 보낸 요청을 진행자가 먼저 목표 카드(목표·합격 기준)로 만들고, 네가 확인한 뒤에 팀이 그 목표를 들고 일해. @이름으로 보낸 말은 지금처럼 실행돼.')}>
           <${Toggle} key=${goalKey} checked=${goalOn} disabled=${goalBusy} title=${t('목표까지')} onChange=${setGoal} /><span class="small goal-word" aria-hidden="true" onClick=${() => { if (!goalBusy) setGoal(!goalOn); }}>${t('목표까지')}</span>
         </div>
+        ${!goalOn && !mAgent && !s.scheduleId && !s.taskId && html`<div class="row goal-toggle" title=${t('보내는 말마다 가장 알맞은 에이전트 한 명을 앱이 골라서 맡겨. 고르는 데 AI 를 부르지 않아. @알아서 를 앞에 붙이면 그 말만.')}><${Toggle} checked=${!!s.expertMode} title=${t('전문가 고르기')} onChange=${setExpert} /><span class="small goal-word" aria-hidden="true" onClick=${() => setExpert(!s.expertMode)}>${t('전문가 고르기')}</span></div>`}
         ${goalWhy && html`<span class="small muted goal-why" role="status">${goalWhy}</span>`}
         ${mAgent && html`<span class="chip accent">@${mAgent.name}<button type="button" class="x" title=${t('빼기')} aria-label=${t('빼기')} onClick=${() => setMention(null)}>✕</button></span>`}
         ${active && !((working || (drafting && goalOn)) && !mAgent) && html`<div class="seg mode-chip" title=${t('작업 중에 보내는 메시지 처리 방법')}>
@@ -1176,12 +1199,16 @@ function UseBreakdown({ s }) {
 }
 
 // ── 오른쪽 패널 ──
+// 오른쪽 패널 여닫기. 대화를 덮는 좁은 창에서 여닫은 것은 저장하지 않는다(넓은 창에서 고른 대로 돌아오게)
+export function setRight(open) {
+  state.ui.right = open;
+  if (!matchMedia(NARROW_RIGHT).matches) localStorage.setItem('ui.right', open ? '1' : '0');
+  changed();
+}
 // 오른쪽 패널 닫기(패널의 닫기 단추·덮는 패널의 Esc): 초점이 패널 안에 있었으면 윗줄의 패널 단추로 옮긴다(사라진 패널에 초점이 남지 않게)
 export function closeRightPanel() {
   const inside = document.activeElement?.closest?.('.right');
-  state.ui.right = false;
-  localStorage.setItem('ui.right', '0');
-  changed();
+  setRight(false);
   if (inside) document.querySelector('.main .top .right-toggle')?.focus();
 }
 
@@ -1392,7 +1419,7 @@ function TopBar({ s }) {
         </div>
       </div>`}
     </div>
-    <button class=${`icon-btn right-toggle${state.ui.right ? ' on' : ''}`} title=${t('오른쪽 패널(팀 현황·사용량)')} aria-label=${t('오른쪽 패널(팀 현황·사용량)')} aria-expanded=${state.ui.right ? 'true' : 'false'} onClick=${() => { state.ui.right = !state.ui.right; localStorage.setItem('ui.right', state.ui.right ? '1' : '0'); changed(); }}><${Icon} name="panel" /></button>
+    <button class=${`icon-btn right-toggle${state.ui.right ? ' on' : ''}`} title=${t('오른쪽 패널(팀 현황·사용량)')} aria-label=${t('오른쪽 패널(팀 현황·사용량)')} aria-expanded=${state.ui.right ? 'true' : 'false'} onClick=${() => setRight(!state.ui.right)}><${Icon} name="panel" /></button>
   </div>`;
 }
 

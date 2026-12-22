@@ -1,3 +1,5 @@
+# Copyright (C) 2026 yw8837 and Office Crew contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 name: desktop
 # Desktop installers (decision 0055). A tag v* builds Windows, macOS and Linux installers and attaches them, with a
 # SHA256SUMS.txt and a build provenance attestation (`gh attestation verify <file> --repo <owner>/<repo>`), to the GitHub

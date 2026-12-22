@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 채팅 화면의 작은 계산: 번호 목록 이어 쓰기, 대화에서 찾기
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

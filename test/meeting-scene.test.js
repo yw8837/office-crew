@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의 장면(사무실 그림) 계산: 조사하러 간 사람 고르기. 그림 자체는 자동 테스트가 없어 DOM 없이 도는 계산만 본다
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

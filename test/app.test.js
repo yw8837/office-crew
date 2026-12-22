@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 통합 테스트: 실제 HTTP API + 실제 어댑터 코드 + 가짜 CLI(실측 출력 형식) — 실제 AI 사용량 0
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

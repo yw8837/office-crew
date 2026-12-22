@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 준비된 카드 미리 시작(결정 0037): 물결(단계표)은 그대로 두고, 지금 물결이 도는 동안 기다린 카드가 깨끗하게 끝났고 담당이 비어 있고 파일이 겹치지 않는
 // 뒤 물결 카드를 코드가 조용히 먼저 시작한다. 결과 판정·질문은 그 카드의 물결 차례에. 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, after } from 'node:test';

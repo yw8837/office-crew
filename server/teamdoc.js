@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 문서로 팀 짜기(결정 0024): 채팅에서 글 문서(.md·.markdown·.txt)를 붙여 "이걸로 팀 짜 줘"라고 하면 팀 제안 카드를 낸다.
 // - 알아보기(detectTeamDoc)는 AI 없이 낱말 규칙(네 언어). 알아본 말은 보통 실행을 하지 않고, 쓰는 사람(세션 팀의 진행자 → 세션 기본 에이전트 → 설정 기본 에이전트,
 //   가상 AI 는 건너뛴다) 혼자인 실행 하나가 한 번 실행(읽기 전용, 대화 id·기억·역할 노트 없음)으로 답 맨 끝에 oc-team 블록을 쓴다

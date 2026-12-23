@@ -1,3 +1,5 @@
+# Copyright (C) 2026 yw8837 and Office Crew contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 name: test
 on:
   # A branch push runs the tests only on main; a pull request runs them once for its branch

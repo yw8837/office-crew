@@ -1,3 +1,5 @@
+# Copyright (C) 2026 yw8837 and Office Crew contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 name: Feature request
 description: Suggest an idea or improvement
 title: "[Feature]: "
@@ -6,7 +8,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. Please check the [Roadmap](https://github.com/yw8837/office-crew#%EF%B8%8F-roadmap) and [existing issues](https://github.com/yw8837/office-crew/issues) first. A 👍 on an existing request also counts as a vote.
+        Thanks for the idea. Please check the [existing issues](https://github.com/yw8837/office-crew/issues) first. A 👍 on an existing request also counts as a vote.
         한국어·中文·日本語로 작성해도 괜찮습니다.
 
   - type: textarea

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 정리(결정 0049)와 "기다리는 일" 차례 흐름의 화면 판단. DOM·앱 상태 없이 세션 목록 값만 본다(test/session-tidy.test.js)
 // 세션 목록 값: { id, title, preview, pinned, updatedAt, attention: { kind, runId, since } | null, tidy: { state, at, until? } | null }
 

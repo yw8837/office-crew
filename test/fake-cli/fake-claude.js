@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트용 가짜 claude: 실측한 stream-json 형식을 그대로 흉내 낸다(실제 AI 호출 없음)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,6 +70,7 @@ function treeUsage(req) {
 }
 // 정상 종료: 누적을 저장하고 끝낸다(앱이 프로세스를 끄면 여기를 지나지 않는다)
 function exitNormally() {
+  if (process.env.FAKE_EXIT_MS && !exitNormally.late) { exitNormally.late = true; setTimeout(exitNormally, Number(process.env.FAKE_EXIT_MS)); return; } // 결과를 낸 뒤 늦게 꺼지는 CLI 흉내
   if (cumulOn && running && cumulFile) fs.writeFileSync(cumulFile, JSON.stringify({ ...savedCumul(), [sid]: running }));
   process.exit(0);
 }
@@ -498,6 +501,8 @@ async function pump() {
     // ASKME: 사용자에게 선택지를 묻고 멈춘다. 답을 받으면 이어서 쓴다. ASKMORE 는 답을 받아도 계속 묻고, ASKBAD 는 형식을 틀린다
     : text.includes('[사용자 답변]') && !text.includes('ASKMORE') ? ['답 받았어. ', '이어서 진행했어']
     : /ASKME|ASKMORE/.test(text) ? ['먼저 확인할게.\n\n', '```oc-ask\n{"questions":[{"header":"범위","question":"' + (text.includes('ASKMORE') ? 'ASKMORE ' : '') + '어디까지 할까?","options":[{"label":"전부 (추천)","description":"처음부터 끝까지"},{"label":"일부만","description":"앞부분만"}],"multi":false},{"question":"무엇을 넣을까?","options":["표","그림","요약"],"multi":true}]}\n```']
+    : text.includes('TOOLSAMPLE') ? ['예시는 이래.\n\n```oc-tools\n{"why":"예시"}\n```\n\n', '아래가 진짜 답이야.\n\n```js\nconst important = 1;\n```'] // 가운데의 예시 블록
+    : /NEEDTOOLS/.test(text) ? ['조금 찾아볼게.\n\n', '```oc-tools\n{"why":"노션 문서를 봐야 해"}\n```'] // 외부 도구를 청하고 멈춘다(결정 0056)
     : text.includes('ASKBAD') ? ['```oc-ask\n{"questions":[{"question":"보기가 하나뿐","options":["하나"]}]}\n```']
     : text.includes('도구를 더 쓰지 말고') ? ['조사 결과 ', '정리했어'] : text.includes('EMPTYANSWER') ? [] : ['안녕', '하세요 ', `turn${turn}`]);
   // LONGANSWER(이번 요청): 보통 답을 길게(앞에 LONGHEAD, 가운데 2,500자, 끝에 LONGTAIL). 앞 단계 결과의 끝부분만 넘기는지 보려고(결정 0026)
@@ -683,6 +688,15 @@ async function pump() {
     // 사용률 없이 한도 종류와 초기화 시각(4시간 뒤)만 오는 거절 이벤트
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 4 * 3600 } });
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Claude AI usage limit reached', session_id: sid, usage: {} });
+  } else if (req.includes('LATEBG')) {
+    // 오래 걸려서 저절로 뒤로 넘어간 명령: 첫 결과를 낸 뒤 그 명령이 끝나기를 기다렸다가 한 번 더 답한다(문서 tools-reference·headless 의 설명을 흉내)
+    const ok = () => out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5 } });
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `lb${turn}`, name: 'Bash', input: { command: 'npm test' } }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `lb${turn}`, content: 'Command was moved to the background' }] } });
+    ok();
+    await sleep(800);
+    out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' 테스트 결과: 3건 실패.' } } });
+    ok();
   } else if (req.includes('LIMITSPAM')) {
     // 초기화 시각 없는 거절 이벤트가 연달아 온 뒤 정상 종료(쉬는 목록 알림이 매번 나가면 안 됨)
     for (let k = 0; k < 5; k++) { out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } }); await sleep(5); }

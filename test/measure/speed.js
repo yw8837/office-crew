@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 속도 재기(npm run bench:speed). AI 를 부르지 않고 테스트 목록에도 없다. 손으로 돌린다.
 // 세션 10·100·500개짜리 합성 데이터(test/measure/speed-data.js)를 임시 폴더에 만들고, 규모마다 잰다:
 //  (가) 서버 프로세스 시작 → 첫 /api/bootstrap 응답까지와 그 크기(세션 목록 index.json 이 없을 때 한 번, 있을 때 여러 번의 중앙값)

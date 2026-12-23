@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // ACP 표준 에이전트: 가짜 ACP 에이전트로 초기화·세션·스트리밍·도구·파일 읽기 범위·권한·취소를 검증(실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 앱 뼈대: 사이드바(세션·메뉴) + 메인 화면 라우팅 + 오른쪽 패널 + 토스트 + 단축키
 import { render, Component } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -20,8 +22,11 @@ import { HelpPage } from './views/help.js';
 import { ImportModal } from './views/import.js';
 import { t, setLang, getLang } from './i18n/index.js';
 import { installContextMenu } from './contextmenu.js';
+import { startBeat } from './beat.js'; // 작은 진행 표시의 느린 박자
 import { NARROW_SIDE, NARROW_RIGHT, escTarget, onActivate } from './a11y.js';
-import { closeRightPanel } from './views/session.js';
+import { closeRightPanel, setRight, AiGap } from './views/session.js';
+import { aiGap } from './role-presets.js';
+import { layerAis } from './layers.js';
 import { sidebarGroups, waitingQueue, nextWaiting, needCount, needsAnswer, windowTitle, tidyOf, isNextKey, typingTarget } from './session-tidy.js';
 import { tidyItems, whenText, renameSession, removeSession } from './tidy-actions.js';
 
@@ -29,17 +34,32 @@ import { tidyItems, whenText, renameSession, removeSession } from './tidy-action
 const narrow = () => matchMedia(NARROW_SIDE).matches;
 
 const NAV = () => [
-  ['feed', 'menu', t('세션 피드')], ['agents', 'bot', t('에이전트')], ['board', 'board', t('칸반 보드')], ['routing', 'spark', t('라우팅')], ['teams', 'users', t('팀 배치')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['rooms', 'msg', t('방')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
-  ['plugins', 'puzzle', t('플러그인')], ['usage', 'chart', t('사용량')], ['settings', 'gear', t('설정')],
+  ['feed', 'menu', t('세션 피드')], ['board', 'board', t('칸반 보드')], ['agents', 'bot', t('에이전트')], ['teams', 'users', t('팀 배치')], ['settings', 'gear', t('설정')],
 ];
+// 가끔 쓰는 화면은 "더 보기"에 접어 둔다(세션 목록이 쓸 자리를 넓힌다). 그 가운데 하나를 보고 있으면 저절로 펼친다
+const NAV_MORE = () => [
+  ['routing', 'spark', t('라우팅')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['rooms', 'msg', t('방')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
+  ['plugins', 'puzzle', t('플러그인')], ['usage', 'chart', t('사용량')],
+];
+
+// 첫 화면에서 적은 말로 바로 시작한다. 보내다 막히면 적은 말을 새 세션의 입력칸에 남긴다. → 세션을 만들었는지
+async function startWith(text) {
+  state.ui.homeText = '';
+  const s = await newSession();
+  if (!s) { state.ui.homeText = text; changed(); return false; }
+  try { await post(`/api/sessions/${s.id}/messages`, { text }); } catch (e) { state.ui.draft = text; changed(); toast(e.message, 'error'); }
+  return true;
+}
 
 export async function newSession(extra = {}) {
   try {
     const s = await post('/api/sessions', extra);
     state.sessions = [{ ...s, messageCount: 0, preview: '' }, ...state.sessions.filter((x) => x.id !== s.id)];
+    if (state.ui.homeText?.trim()) { state.ui.draft = state.ui.homeText; state.ui.homeText = ''; } // 첫 화면에 적던 글은 새 세션의 입력칸으로
     go('session', s.id);
     if (narrow()) state.ui.side = false;
-  } catch (e) { toast(e.message, 'error'); }
+    return s;
+  } catch (e) { toast(e.message, 'error'); return null; }
 }
 
 // 마지막으로 보던 세션(설정·라우팅 같은 다른 화면에 가 있어도 기억한다). 지워졌으면 없음
@@ -173,6 +193,9 @@ function Sidebar() {
     const openNow = !!q.trim() || !!state.ui[key];
     return html`<button type="button" class="side-label side-fold" aria-expanded=${openNow ? 'true' : 'false'} onClick=${() => { state.ui[key] = !state.ui[key]; changed(); }}><span aria-hidden="true">${openNow ? '▾' : '▸'}</span> ${label} <span class="muted">${rows.length}</span></button>${openNow && rows.map(sessionRow)}`;
   };
+  const navItem = ([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`;
+  // 접어 두어도 보고 있는 화면의 항목은 남긴다(어디에 있는지 보이게)
+  const moreOpen = state.ui.navMore ?? localStorage.getItem('ui.navMore') === '1';
   const okCount = state.providers.filter((p) => p.loggedIn && p.kind === 'cli').length;
   const waiting = q ? [] : attentionList(state.sessions);
   // 지금 보고 있는 세션의 결과·오류는 본 걸로 친다
@@ -196,7 +219,9 @@ function Sidebar() {
       ${q.trim() && html`<${BodySearch} q=${state.ui.search} />`}
     </div>
     <div class="side-nav">
-      ${NAV().map(([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`)}
+      ${NAV().map(navItem)}
+      <button type="button" class="nav nav-more" aria-expanded=${moreOpen ? 'true' : 'false'} onClick=${() => { state.ui.navMore = !moreOpen; localStorage.setItem('ui.navMore', state.ui.navMore ? '1' : '0'); changed(); }}><span class="nav-tri" aria-hidden="true">${moreOpen ? '▾' : '▸'}</span>${t('더 보기')}</button>
+      ${NAV_MORE().filter(([v]) => moreOpen || v === state.route.view).map(navItem)}
     </div>
     <div class="side-foot">
       ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
@@ -209,14 +234,33 @@ function Sidebar() {
 function Home() {
   // 시작 단추는 팀을 정하지 않는다: 서버가 설정의 새 세션 기본 팀으로 만든다. 그 팀이 없으면(팀 없이로 두었거나 지운 팀) 기본 에이전트 한 명이라 "새 세션"
   const tm = state.teams.find((x) => x.id === state.settings.defaultTeamId);
-  return html`<div class="page"><div class="page-inner"><div class="empty">
-    <div style="font-size:52px">🏢</div>
-    <h2>${t('오피스 크루에 온 걸 환영해')}</h2>
-    <p>${t('Claude·ChatGPT(Codex)·Gemini·Hermes·로컬 모델을 한 사무실에 모아 팀으로 일 시켜봐.')}</p>
-    <div class="row" style="justify-content:center;margin-top:16px;flex-wrap:wrap">
-      <button class="btn primary" title=${tm ? tm.name : undefined} onClick=${() => newSession()}>${tm ? html`👥 ${t('기본 팀으로 시작')}` : html`<${Icon} name="plus" /> ${t('새 세션')}`}</button>
-      <button class="btn" onClick=${openImport}>⬇️ ${t('하던 세션 불러오기')}</button>
-      <button class="btn" onClick=${() => go('settings')}>🔑 ${t('AI 계정 확인')}</button>
+  const text = state.ui.homeText || ''; // 다른 화면에 갔다 와도 적던 글이 남게 화면 밖에 둔다
+  const setText = (v) => { state.ui.homeText = v; changed(); };
+  const [busy, setBusy] = useState(false);
+  const ready = state.providers.filter((p) => p.loggedIn);
+  const none = !ready.length && state.providers.length > 0 && !state.providers.some((p) => p.checking);
+  const crew = tm ? tm.stages.flatMap((x) => x.agentIds) : [state.settings.defaultAgentId];
+  const gap = aiGap([...new Set(crew)].map(agentById).filter(Boolean), state.providers, state.settings.failover !== false, (a) => layerAis(state.settings.layers, a));
+  const send = async () => { const v = (state.ui.homeText || '').trim(); if (!v || busy) return; setBusy(true); if (!(await startWith(v))) setBusy(false); };
+  const accounts = () => { state.ui.settingsTab = 'accounts'; go('settings'); };
+  return html`<div class="page"><div class="page-inner"><div class="empty home">
+    <h2>${t('무슨 일을 맡길까?')}</h2>
+    ${none
+      ? html`<div class="warnbox home-none"><span>${t('아직 쓸 수 있는 AI가 없어. Claude Code나 Codex 중 하나만 연결하면 바로 시작할 수 있어.')}</span><button class="btn sm primary" onClick=${accounts}>${t('AI 연결하기')}</button></div>`
+      : html`<p>${tm ? `${tm.name}: ${tm.stages.map((x) => x.label).join(' → ')}` : t('기본 에이전트가 맡아.')}</p><${AiGap} gap=${gap} />`}
+    <div class="composer">
+      <textarea rows="3" autofocus value=${text} aria-label=${t('무슨 일을 맡길까?')} placeholder=${t('예: 이 폴더의 README를 읽고 고칠 점을 표로 정리해줘')} onInput=${(e) => setText(e.target.value)}
+        onKeyDown=${(e) => { if (e.key === 'Enter' && !e.isComposing && (state.settings.sendOnEnter !== false ? !e.shiftKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }}></textarea>
+      <div class="composer-bar">
+        <span class="small muted">${ready.map((p) => p.label).join(' · ')}</span><span class="grow"></span>
+        <span class="kbd hide-sm">${state.settings.sendOnEnter !== false ? t('Enter 보내기 · Shift+Enter 줄바꿈') : t('Ctrl+Enter 보내기')}</span>
+        <button class="send" title=${t('보내기')} aria-label=${t('보내기')} disabled=${!text.trim() || busy} onClick=${send}><${Icon} name="send" /></button>
+      </div>
+    </div>
+    <div class="row home-more">
+      <button class="btn" onClick=${() => newSession()}>${t('팀이나 작업 폴더부터 고르기')}</button>
+      <button class="btn" onClick=${openImport}>${t('하던 세션 불러오기')}</button>
+      ${!none && html`<button class="btn" onClick=${accounts}>${t('AI 계정 확인')}</button>`}
     </div>
     ${!state.settings.policySeen && html`<div style="max-width:640px;margin:24px auto 0;text-align:left"><${PolicyNotice} onOk=${() => put('/api/settings', { policySeen: true }).catch((e) => toast(e.message, 'error'))} /></div>`}
   </div></div></div>`;
@@ -227,7 +271,7 @@ function App() {
   useEffect(() => {
     const k = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); newSession(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); state.ui.right = !state.ui.right; changed(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); setRight(!state.ui.right); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); state.ui.side = !state.ui.side; changed(); }
       // 다음 기다리는 일(결정 0049): 글을 쓰는 중이거나 창·메뉴가 떠 있으면 그쪽 키로 둔다
       else if (isNextKey(e, { typing: typingTarget(document.activeElement), modal: !!document.querySelector('.backdrop, .ctx-menu, [role=dialog], [role=menu]') }) && !e.defaultPrevented && queueNext()) { e.preventDefault(); goNext(); }
@@ -304,10 +348,16 @@ function App() {
 }
 
 if (narrow()) state.ui.side = false;
+// 좁은 창에서는 오른쪽 패널이 대화를 덮는다: 닫은 채 시작하고, 창이 좁아지면 닫고 넓어지면 저장된 선택으로 돌린다
+const overlay = matchMedia(NARROW_RIGHT);
+const fitPanel = () => { state.ui.right = !overlay.matches && localStorage.getItem('ui.right') !== '0'; };
+fitPanel();
+overlay.addEventListener('change', () => { fitPanel(); changed(); });
 setLang(navigator.language); // 설정을 받기 전(부팅·연결 오류 화면)엔 브라우저 언어
 render(html`<${App} />`, document.getElementById('app'));
 installContextMenu();
 boot();
+startBeat();
 
 // Ctrl+휠로 화면 전체가 커졌다 작아지는 것을 막는다(마을은 휠만으로 확대·축소한다). Ctrl +/-/0 은 그대로 둔다
 addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });

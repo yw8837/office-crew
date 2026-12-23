@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 가상 AI 어댑터: 실제 AI 호출 없이(사용량 0) 생각→도구→타이핑 흐름을 흉내 낸다. 테스트용이다.
 // 화면의 AI 목록에는 나오지 않는다(결정 0021. 예전의 데모 팀·데모 에이전트는 없앴다). API로 provider: 'mock' 에이전트를 만들면 돈다
 import fs from 'node:fs';

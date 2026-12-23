@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // HTTP 서버: 정적 파일 + REST API + SSE. 127.0.0.1 전용, Host/Origin 검사, 토큰 필수
 import http from 'node:http';
 import fs from 'node:fs';
@@ -774,9 +776,11 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (b.goalMode) { const why = orch.missionProblem(s, nextTeam); if (why) throw new HttpError(400, why); }
       else if (alive(s.mission)) throw new HttpError(409, tr('목표가 살아 있는 동안에는 목표 모드를 끌 수 없어. 목표 카드를 닫거나 끊긴 목표를 버린 뒤에 꺼 줘.'));
     }
+    if ('expertMode' in b && typeof b.expertMode !== 'boolean') throw new HttpError(400, tr('expertMode 는 true 나 false 여야 해.'));
     const wasGoal = !!s.goalMode;
     for (const k of ['title', 'teamId', 'agentId', 'cwd', 'pinned']) if (k in b) s[k] = b[k];
     if ('goalMode' in b) s.goalMode = b.goalMode;
+    if ('expertMode' in b) { if (b.expertMode) s.expertMode = true; else delete s.expertMode; } // 전문가 고르기(결정 0057)
     if ('tidy' in b) store.setTidy(s, tidy);
     // 목표 모드를 켠 채 쓸 수 없는 팀(팀 없음·섞인 팀)으로 바꾸면 목표 모드를 끈다. 화면이 알릴 수 있게 그 이유를 응답에 싣는다(goalModeOff)
     const offWhy = teamChanged && s.goalMode && !('goalMode' in b) ? orch.missionProblem(s) : '';
@@ -784,7 +788,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     store.saveSessionNow(s);
     bus.emit('session', store.sessionMeta(s));
     if (wasGoal !== !!s.goalMode) orch.emitMission(s, true);
-    return { ...store.sessionMeta(s), goalMode: !!s.goalMode, ...(offWhy ? { goalModeOff: offWhy } : {}) };
+    return { ...store.sessionMeta(s), goalMode: !!s.goalMode, expertMode: !!s.expertMode, ...(offWhy ? { goalModeOff: offWhy } : {}) };
   });
   route('DELETE', '/api/sessions/([\\w-]+)', async (req, url, [id]) => {
     if (orch.ctx.has(id)) {
@@ -1128,6 +1132,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if ('savings' in b) b.savings = b.savings === 'lean' ? 'lean' : 'normal';
     if ('leanLight' in b) b.leanLight = b.leanLight === true;
     if ('skillsByPath' in b) b.skillsByPath = b.skillsByPath !== false;
+    if ('cliTools' in b) b.cliTools = b.cliTools === 'all' ? 'all' : 'need';
+    if ('cliHooks' in b) b.cliHooks = b.cliHooks === 'all' ? 'all' : 'safe';
     if ('cliSkillTrim' in b) b.cliSkillTrim = b.cliSkillTrim === true; // CLI 스킬 목록 줄이기(결정 0054, 기본 꺼짐)
     if ('transientRetry' in b) b.transientRetry = b.transientRetry !== false; // 일시 장애 1번 자동 다시(결정 0030, 기본 켬)
     if ('autoHandoff' in b) b.autoHandoff = b.autoHandoff === true;
@@ -1338,19 +1344,19 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const profile = ['economy', 'balanced', 'best'].includes(b.profile) ? b.profile : 'balanced';
     const ids = Array.isArray(b.agentIds) && b.agentIds.length ? b.agentIds : store.all('agents').filter((a) => a.provider !== 'mock').map((a) => a.id);
     const cat = b.mode === 'fill' ? await providers.catalog() : null;
-    const changed = [];
+    const changed = [], skipped = [];
     for (const id of ids) {
       const a = store.get('agents', id);
       if (!a || a.provider === 'mock') continue;
       if (b.mode === 'fill') {
         const r = resolveRoute({ ...a, routingProfile: profile }, cat);
-        if (!r) continue;
+        if (!r?.model) { skipped.push(id); continue; } // 고를 AI 나 모델 목록이 아직 없으면 자동으로 둔다(빈 모델을 고정하지 않는다)
         store.upsert('agents', { ...a, routing: 'manual', routingProfile: profile, provider: r.provider, model: r.model, effort: r.effort });
       } else store.upsert('agents', { ...a, routing: 'auto', routingProfile: profile });
       changed.push(id);
     }
     bus.emit('agents', store.all('agents'));
-    return { changed };
+    return { changed, skipped };
   });
 
   // ── 방(결정 0035): 화면 쪽(앱 토큰). 바깥 에이전트는 아래 방 전용 길(/api/room-bridge/)로만 들어온다 ──

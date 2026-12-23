@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 앱 안 도움말: 주제 목록 + 주제마다 요점 몇 줄 + 그 화면으로 가는 단추. 자세한 설명은 저장소의 docs/guide 사용 설명서
 // 사이드바 메뉴를 늘리지 않으려고 사이드바 아래의 작은 "도움말" 링크로만 연다(main.js)
 import { html } from '../ui.js';

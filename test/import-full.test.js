@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 불러오기 전체 싣기: 도구 입력·출력, 하위 에이전트 기록, 생각 글, 이미지, 프로젝트 단위 불러오기, 앞 대화 더 보기·전체 보기, 주입 방어
 // (시험이 만든 합성 Claude Code·Codex 기록과 가짜 CLI만 쓴다. 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

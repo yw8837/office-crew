@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 검수 강화: 검수 역할은 결론이 아니라 직접 확인한 증거로 판정하라는 지침을 받고,
 // 검수 대상(빌드)을 만든 AI가 그대로 검수하면 "같은 AI 검수"로 알린다(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';

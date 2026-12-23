@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 합격 기준 도중에 바꾸기(결정 0014 개정 2026-12-09): 도는 목표의 기준을 더하기·고치기·빼기. 지금 차례는 그대로 끝내고 다음 차례 경계부터 새 기준을 쓴다.
 // 다음 차례 프롬프트에 바뀐 것을 표식 안에 알리고, 기준 판정(교차 검수 포함)과 완주 보고가 새 기준을 쓴다. 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, after } from 'node:test';

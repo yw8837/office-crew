@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 안전한 마크다운 → HTML. 원문은 전부 이스케이프한 뒤 허용한 태그만 만든다(에이전트 출력의 HTML/스크립트는 실행되지 않음)
 import { t } from './i18n/index.js';
 

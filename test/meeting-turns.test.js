@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의 차례 순수 함수: 반대편 고르기, 차례 순서, 판정 블록 읽기
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

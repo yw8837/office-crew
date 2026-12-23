@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 마을 밖에 두기(결정 0048): 갈 곳 판단(순수 함수), 그림의 실제 동작(가짜 DOM 위에서 createOffice), 서버 설정 저장·검증·정리, 화면 연결.
 // 가짜 CLI 만 쓴다(AI 호출 0). 고정 시간 잠자기 없음: 그림 시험은 가짜 타이머·프레임으로 시간을 보낸다
 import { test, after } from 'node:test';

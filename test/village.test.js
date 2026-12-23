@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 크루 마을 스킨·아바타 종류: 사용자가 올린 그림은 래스터(data:image/png 등)만 받고, 기본 스킨은 마을
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

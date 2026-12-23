@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 서버 다국어: 화면과 같은 사전(public/js/i18n)을 써서 오류·알림·에이전트 지침을 설정 언어로 바꾼다
 import en from '../public/js/i18n/en.js';
 import zh from '../public/js/i18n/zh.js';

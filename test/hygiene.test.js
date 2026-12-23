@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 저장소 위생: 반복된 실수를 글 지시 대신 검사로 막는다.
 // (1) 추적 파일에 개인 정보(사용자 폴더 경로·개인 메일·로컬 드라이브 경로)와 내부 작업 흔적(.omc 경로, 내부 설계 번호, 내부 계획 문서 이름)이 없는지
 // (2) 테스트의 고정 시간 잠자기 개수가 기준값(test/hygiene-baseline.json)보다 늘지 않는지(줄이는 건 환영, 기준값을 낮춘다)
@@ -126,4 +128,16 @@ test('5. ratchet: 테스트의 고정 시간 잠자기가 기준값보다 늘지
   assert.ok(total <= baseline.fixedSleeps,
     `고정 시간 잠자기가 ${baseline.fixedSleeps}개 → ${total}개로 늘었어. 새로 넣은 잠자기를 test/helpers.js 의 waitFor(조건, { timeout, what }) 로 바꿔.\n파일별: ${JSON.stringify(per)}`);
   if (total < baseline.fixedSleeps) t.diagnostic(`잠자기가 ${baseline.fixedSleeps}개 → ${total}개로 줄었어. test/hygiene-baseline.json 의 fixedSleeps 를 ${total} 로 낮춰 줘.`);
+});
+
+test('6. 우리가 쓴 소스 파일은 모두 앞머리에 저작권·라이선스 표시가 있다(public/vendor 의 남의 코드는 빼고)', () => {
+  const files = execFileSync('git', ['ls-files', '-z', '-c', '-o', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\0')
+    .filter((f) => /\.(js|mjs|css|html|cmd|vbs|nsh|yml)$/.test(f) && !/(^|\/)vendor\//.test(f) && fs.existsSync(path.join(root, f)));
+  assert.ok(files.length > 200, `${files.length}개`);
+  const miss = files.filter((f) => {
+    const b = fs.readFileSync(path.join(root, f)).subarray(0, 1200);
+    const head = b.toString(b[0] === 0xff && b[1] === 0xfe ? 'utf16le' : 'utf8');
+    return !head.includes('SPDX-License-Identifier: AGPL-3.0-only') || !head.includes('Copyright (C) ');
+  });
+  assert.deepEqual(miss, [], '파일 맨 앞(실행 줄 다음)에 두 줄을 넣어: "// Copyright (C) <해> yw8837 and Office Crew contributors", "// SPDX-License-Identifier: AGPL-3.0-only"');
 });

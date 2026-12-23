@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 헛도는 에이전트: 출력은 계속 나오는데 같은 알림·같은 도구 호출만 되풀이하면 끄고, 다시 시도하면 새 대화로 시작한다(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

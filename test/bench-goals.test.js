@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 측정 스크립트(scripts/bench-goals.js: npm run bench:meeting · bench:models)가 가짜 CLI 로 끝까지 돌고 표(마크다운·JSON)를 내는지.
 // 진짜 CLI 는 띄우지 않는다: --real 은 --yes 없이 어림만 찍고 멈추는지만 보고, 모든 자식 프로세스에 OFFICE_CREW_FAKE_ONLY 를 켜 둔다(가짜 CLI 폴더 밖은 못 띄움)
 import { test, after } from 'node:test';

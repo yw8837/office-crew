@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 불러오기 창: Claude Code·Codex CLI에서 하던 대화를 골라 앱 세션으로 가져온다(원래 기록은 읽기만)
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Modal, Icon, ProviderChip, Toggle, ago } from '../ui.js';

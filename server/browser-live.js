@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 실시간 보기(결정 0040): 진짜 브라우저 방식(결정 0034)에서 Playwright MCP 가 띄우는 브라우저에 원격 디버깅 포트를 하나 더 열게 하고(--config 의 launchOptions.args),
 // 앱이 그 포트에 DevTools 프로토콜(CDP)로 따로 붙어 화면 스트림(Page.startScreencast)을 받아 세션 오른쪽 패널의 "브라우저" 탭에 흘려 보낸다.
 // 포트는 브라우저가 고른다(--remote-debugging-port=0, 127.0.0.1). 앱은 그 브라우저가 앱 전용 프로필 폴더에 쓰는 DevToolsActivePort 파일로 포트를 안다(화면·로그·프롬프트에 내지 않는다).

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 작업 폴더 파일 보기(결정 0051): 세션의 작업 폴더 안만 읽기 전용으로. 경로 탈출(.., 절대 경로, 링크·정션)·다른 세션 폴더 거부,
 // 큰 글 자르기, 비밀 파일 내용 숨김, 바이너리·그림 처리, 기존 보호(토큰·Origin), 쓰기 없음. 가짜 CLI 앱, 실제 AI 사용량 0
 import { test, before, after } from 'node:test';

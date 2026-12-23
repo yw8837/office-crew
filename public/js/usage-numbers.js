@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사용량 숫자(결정 0026): 화면과 서버가 같은 함수로 센다(서버의 회의 사용량 상한 meetingSpend 도 이 weighted 를 부른다).
 // DOM 이 없는 순수 함수라 테스트와 서버(server/orchestrator.js)가 그대로 부른다(public/js/mission-numbers.js 와 같은 방식)
 

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 교차 검수(결정 0032): 목표 카드에서 켜는 선택. 검증 검수자와 레드팀 검수자가 서로의 글을 보지 않고(각자 새 대화, 읽기 전용) 판정하고,
 // 코드가 기준마다 합친다(둘 다 합격 = 합격, 확인할 수 있는 근거가 있는 불합격 = 불합격, 한쪽만 근거 없이 불합격 = 엇갈림 → 판정 카드).
 // 가짜 CLI 로만(실제 AI 사용량 0). 신호어는 test/fake-cli/fake-claude.js 의 REDFAILEV·REDFAILNOEV·REDOMIT·REDBAD·REDERR·REDEXTRA·REDLEAD·REDQUOTA·

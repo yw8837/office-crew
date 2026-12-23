@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // OpenAI 호환 API 어댑터: OpenAI·OpenRouter(Hermes·Grok 등)·Nous Portal·xAI·Gemini API·Ollama·LM Studio
 import fs from 'node:fs';
 import { makeHandle, mimeOf, guessTier } from './util.js';
@@ -17,6 +19,9 @@ function headers(p) {
   return h;
 }
 
+// 이 에이전트가 쓰는 프로필의 주소가 이 PC 인지(LM Studio 같은 내 PC 서버를 API 프로필로 붙인 경우)
+export const localProfile = (settings, agent) => isLocal(profileOf(settings, agent)?.baseUrl);
+
 // 받은 /models 응답을 공개 모델 점수 모듈에 넘기는 훅(결정 0053의 key 모드: 이미 하는 요청의 응답만 쓰고 접속을 늘리지 않는다).
 // 넘기는 건 응답 본문과 프로필 주소뿐(키·헤더는 넘기지 않는다). ifCurrent: 그 함수가 지금 훅일 때만 바꾼다(앱을 닫을 때)
 let modelsHook = null;
@@ -31,7 +36,7 @@ export default {
   async detect(settings) {
     const ready = (settings?.apiProfiles || []).filter((p) => p.apiKey || isLocal(p.baseUrl));
     const keyed = ready.filter((p) => p.apiKey).map((p) => p.name);
-    return { installed: true, version: '', loggedIn: keyed.length > 0, account: keyed.length ? keyed.join(', ') : '', note: keyed.length ? '' : tr('설정 → API 키에서 키를 넣으면 사용 가능(로컬 Ollama 등은 키 없이)') };
+    return { installed: true, version: '', loggedIn: keyed.length > 0, ...(ready.length && !keyed.length ? { keyless: true } : {}), account: keyed.length ? keyed.join(', ') : '', note: keyed.length ? '' : tr('설정 → API 키에서 키를 넣으면 사용 가능(로컬 Ollama 등은 키 없이)') };
   },
 
   async models(settings, query = {}) {

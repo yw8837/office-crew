@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 자동 라우팅 엔진: 역할·프로필·로그인 상태에 따른 선택, 노력 단계 보정, 교차 검수
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

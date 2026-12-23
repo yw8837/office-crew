@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 독립 코드 검토에서 재현된 문제들의 재발 방지 테스트(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

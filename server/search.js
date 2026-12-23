@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 본문 검색: 모든 세션의 사용자 말·에이전트 답의 글(text)에서 질의어를 글자 그대로(대소문자 무시) 찾아 세션별로 묶는다.
 // - 찾는 곳은 채팅의 "대화에서 찾기"(public/js/chat-tools.js 의 findInMessages)와 같다: role 이 user·agent 인 메시지의 text, 인수인계 요청 말은 뺀다.
 //   도구 블록(입력·출력)·생각 블록·첨부 내용·앱 알림·카드는 찾지 않는다

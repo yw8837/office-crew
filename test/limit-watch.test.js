@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 계정 한도 다시 읽기(server/limit-watch.js): Codex 기록 지켜보기, 확인 단추(POST /api/usage/refresh), 안티그래비티 실행 뒤 다시 확인.
 // Codex 기록은 startTestApp 이 정한 임시 CODEX_HOME 에만 만든다(이 PC 의 ~/.codex 는 읽지 않는다). agy 는 가짜(test/fake-cli/fake-agy.js)
 import { test, before, after } from 'node:test';

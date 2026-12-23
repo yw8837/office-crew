@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // SSE 이벤트 허브: 브라우저 여러 개가 같은 이벤트를 받는다
 export class Bus {
   constructor() {

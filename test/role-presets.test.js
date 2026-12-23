@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 역할 틀(결정 0043): 역할마다 기본 권한·붙는 스킬·웹 검색·목표 모드에서 맡는 일 카드 종류를 한 표(public/js/role-presets.js)에 두고 서버와 화면이 같이 쓴다.
 // 새 에이전트는 화면에서 역할을 고를 때만 틀이 채워지고(서버 API 는 조사 틀만, 지금까지와 같다), 이미 있는 에이전트는 "틀 적용"을 눌렀을 때만 바뀐다.
 // 카드 배정이 틀·권한과 어긋나면 계획 카드가 경고만 한다(가짜 CLI, 실제 AI 사용량 0)

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 칸반 보드: 할 일 카드를 팀(또는 에이전트 한 명)에게 맡기면 세션 상태에 따라 칸이 저절로 옮겨 간다.
 // 칸: 할 일(아직 안 맡김) → 진행 중(일하는 중) → 확인 필요(승인·오류·끝난 결과) → 완료(사람이 완료를 눌렀을 때만)
 import fs from 'node:fs';

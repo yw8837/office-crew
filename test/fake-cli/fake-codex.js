@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트용 가짜 codex: exec --json 이벤트 형식(실측) 흉내
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';

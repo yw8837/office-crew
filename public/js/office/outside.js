@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 마을 밖에 둔 주민(결정 0048)의 갈 곳 판단. DOM 없음(시험: test/village-out.test.js)
 // 밖에 둔 주민은 쉬는 동안(쉼·꺼짐·일 끝나고 쉬러 감) 마을에 없고, 일을 시작하거나 확인을 기다리거나 오류면 문으로 들어온다.
 

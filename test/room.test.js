@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 방(결정 0035): 방 전용 길(참가 코드만), 도구 일곱, 상한, 과제 규칙, 연결 프로그램(자식 프로세스로 띄워 가짜 MCP 클라이언트로 줄 단위 JSON-RPC),
 // "답하게 하기"·"과제 초안 쓰게 하기"(가짜 CLI 인자 기록). 진짜 AI CLI 는 돌지 않는다(startTestApp 의 가짜 전용 검사). AI 사용량 0
 import { test, before, after } from 'node:test';

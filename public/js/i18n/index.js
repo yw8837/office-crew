@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 화면 다국어: 원문(한국어)을 키로 쓰고, 언어별 사전에 없으면 원문을 그대로 보여준다
 // 사용: t('새 세션'), t('{name}에게 보내기', { name })
 import en from './en.js';

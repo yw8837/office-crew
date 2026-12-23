@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 공용 UI 부품: 아이콘, 모달, 토글, 아바타, 숫자 포맷, 라벨
 import { h } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';

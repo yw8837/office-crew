@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 앞 카드 결과의 전문을 파일로(결정 0026 개정 2026-12-11, 2026-12-14): 뒤 카드는 앞 카드의 끝 칸과 파일 경로만 받는다(절약 설정과 상관없이. 끝 칸이 없는 옛 카드의 긴 결과는 절약일 때 끝 800자와 경로).
 // 파일 도구가 없는 AI·이어 가는 Codex 대화·내 PC 모델이 답한 카드·파일을 못 쓸 때는 끝 칸 + 앞부분을 프롬프트로(지금까지처럼). 가짜 CLI, 실제 AI 사용량 0
 import { test, after } from 'node:test';

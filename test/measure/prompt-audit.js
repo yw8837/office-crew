@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 프롬프트 크기 실측(결정 0023의 표). 테스트 목록에는 넣지 않는다: 손으로 돌려 숫자를 다시 잴 때 쓴다.
 // startTestApp(가짜 CLI, 임시 데이터 폴더, OFFICE_CREW_FAKE_ONLY)으로 앱을 띄우고, 프로바이더 run 을 감싸 호출마다 프롬프트·시스템 지시를 그대로 적는다.
 // 실제 AI CLI 는 띄우지 않고(가짜 CLI 밖의 명령은 막힌다), 사용자 설정 폴더(~/.claude 등)도 쓰지 않는다. 저장소 파일은 고치지 않는다.

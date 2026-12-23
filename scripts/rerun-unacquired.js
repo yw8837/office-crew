@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // "러너를 못 받은" 실행만 한 번 다시 돌릴지 판정한다(.github/workflows/rerun-unacquired.yml 이 부른다). 런타임 의존성 없이 Node 내장(fetch)만 쓴다.
 // GitHub 의 호스트 러너가 모자라면 job 이 step 하나 없이 cancelled 로 끝나고("The job was not acquired by Runner"), 실행 전체는 failure 가 된다.
 // 판정(decide): 다시 돌리는 건 아래가 모두 맞을 때뿐이다

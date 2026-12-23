@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표의 일 카드를 방의 바깥 에이전트에게 맡기기(결정 0038): 계획 카드에서 담당 바꾸기 → 그 카드 차례에 방 과제(요약만) → 바깥 보고(자료) → 이어가기.
 // 가짜 CLI 와 가짜 MCP 클라이언트(연결 프로그램을 자식 프로세스로 띄워 줄 단위 JSON-RPC, 방 시험과 같은 방식)만 쓴다. AI 사용량 0, 고정 시간 잠자기 없음
 import { test, after } from 'node:test';

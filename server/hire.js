@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 대화에서 "에이전트 한 명 더 영입해" 같은 말을 알아채고 영입 초안을 만든다.
 // AI를 쓰지 않는다(낱말 규칙). 알아챈 것은 제안일 뿐이고, 사용자가 카드에서 영입을 눌러야 에이전트가 생긴다.
 //

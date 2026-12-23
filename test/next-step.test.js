@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 다음 일 제안(결정 0042): 끝난 목표의 완주 보고 재료(못 채운 기준·막힌 카드·검수가 본 남은 일·카드의 남은 것)로 코드가 제안 카드를 띄우고(AI 호출 없음),
 // "이걸로 새 목표"는 목표 카드 초안만 채운다(사용자가 확인해야 시작). 제안이 없으면 카드 없이 진행 기록 한 줄. 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, after } from 'node:test';

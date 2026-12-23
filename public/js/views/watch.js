@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 터미널 세션 구경: 터미널에서 돌리는 Claude Code·Codex 세션이 사무실에서 움직인다(사용량 0, 기록 파일만 읽음)
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, ago, officeMod, STATE_LABEL } from '../ui.js';

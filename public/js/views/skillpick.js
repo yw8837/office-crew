@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 에이전트 스킬 고르기: 역할 추천 · 이 AI의 스킬 · 선택됨 · 전체를 탭으로, 한글 설명과 함께 체크해서 고른다
 import { useState } from 'preact/hooks';
 import { html } from '../ui.js';

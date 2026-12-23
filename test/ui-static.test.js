@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 화면의 키보드·초점·대비·좁은 창 고친 것을 지키는 시험(브라우저 없이 CSS·화면 JS 를 읽고, 판단 함수는 가짜 객체로 부른다. AI 사용량 0)
 // 레이아웃 자체(넘침·겹침)는 브라우저에서만 볼 수 있어서 여기서는 그 고침이 빠지지 않았는지 본다
 import { test } from 'node:test';

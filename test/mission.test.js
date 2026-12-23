@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 모드 2a-1(결정 0014): 목표 카드 초안 → 사용자 확인(본 것과 저장된 것 대조) → 확정 목표·기준을 들고 팀 단계표 한 번.
 // 추가 지시, 진행 기록, 끊김 표시와 버리기, 섞인 팀 막기, 목표 모드를 끄면 그대로(가짜 CLI, 실제 AI 사용량 0)
 import { test, after } from 'node:test';
@@ -10,6 +12,7 @@ import { bindLang } from '../server/i18n.js';
 import { parseGoal, cleanGoal, sameCard, pickLead, mixedLocal, logLine, cutMission, alive, newMission, goalWarn, LOG_MAX } from '../server/mission.js';
 import { hideGoal } from '../public/js/chat-tools.js';
 import { suspicious } from '../server/notes.js';
+import { toolsNote } from '../server/outer-tools.js';
 import { startTestApp, freePort, addMockTeam, MOCK, promptBody } from './helpers.js';
 
 bindLang(() => 'ko'); // 순수 함수의 문구(한국어 원문)를 검사한다
@@ -154,7 +157,7 @@ const MOVED = (l, i, all) => l.startsWith('작업 폴더에 CLAUDE.md') || i >= 
 const CWD_LINE = (l) => l.startsWith('작업 폴더: ');
 const OFF_SYSTEM_NOW = (name, role) => { const all = OFF_SYSTEM(name, role).split('\n').filter((l, i, x) => !MOVED(l, i, x)); return [...all.filter((l) => !CWD_LINE(l)), '', '## 작업 폴더', ...all.filter(CWD_LINE)].join('\n'); };
 const OFF_HEAD = OFF_SYSTEM('', '').split('\n').filter(MOVED).join('\n');
-const OFF_PROMPTS_NOW = OFF_PROMPTS.map((p) => `${OFF_HEAD}\n\n${p}`);
+const OFF_PROMPTS_NOW = OFF_PROMPTS.map((p) => `${OFF_HEAD}\n${toolsNote()}\n\n${p}`); // 외부 도구 안내(결정 0056)는 목표 모드와 상관없이 붙는다
 
 test('2. 끄면 그대로: 목표 모드가 꺼진 세션의 프롬프트·시스템 지시가 예전과 글자까지 같고(결정 0023 의 자리 옮김만), 검수 단계도 그대로 돈다. 켰다 끈 세션도 같다. 목표 모드 세션의 @이름 요청은 보통 실행', async () => {
   const t = await app();

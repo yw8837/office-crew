@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 절약 프로필의 가벼운 모드(결정 0026 개정 2026-11-28): 절약 프로필이면 한 번만 도는 읽기 전용 글쓰기 차례(두 갈래 요약·진행자 답·작은 회의)만
 // CLI 의 가벼운 모드(Claude --safe-mode, Codex --disable <기능>)로 돌린다. 문서로 팀 짜기 초안·조사·훑어보기·조사 질문·계획·기준 판정·회의 차례·일 단계·일 카드·보통 채팅은 그대로.
 // 가짜 CLI, 실제 AI 사용량 0

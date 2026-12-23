@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 웹 브라우저 쓰기(결정 0029): 에이전트의 "웹 브라우저 쓰기" 스위치를 앱이 만든 내장 커넥터(Microsoft Playwright MCP) 하나로 붙이고,
 // 그 서버의 출력 폴더에 생긴 그림 파일을 세션의 브라우저 화면으로 기록한다.
 // 앱은 브라우저도 MCP 서버도 직접 띄우지 않는다: 사용자의 CLI(Claude Code·Codex)가 npx 로 서버를 띄운다. 앱의 package.json 의존성은 그대로 0(결정 0001)

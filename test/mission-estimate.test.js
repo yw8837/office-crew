@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 모드(결정 0019): 시작 전 호출 어림(범위), 끝난 뒤 실제 호출 수, 받은 구독 한도 기록의 % 줄, 한도에 걸려 멈췄을 때의 한도 대기(초기화 뒤 이어서).
 // 가짜 CLI 만 쓴다(실제 AI 사용량 0). 한도가 풀린 것은 가짜 CLI 기록 옆의 ".lift" 파일로 흉내 낸다(test/fake-cli/fake-claude.js 의 WORKQUOTA·REVIEWQUOTA).
 // 자동 이어서의 기다림은 OFFICE_CREW_QUOTA_RESUME_MS 로 줄인다(초기화 시각은 그대로 보인다)

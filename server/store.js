@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // JSON 파일 저장소: 컬렉션은 파일 1개, 세션은 세션마다 파일 1개
 import fs from 'node:fs';
 import path from 'node:path';

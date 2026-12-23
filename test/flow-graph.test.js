@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 읽기 전용 흐름도(결정 0030)의 모델·자리 잡기·키보드 이동(public/js/flow-graph.js). DOM 없이 목표 기록(mission·실행·메시지)에서 마디와 선을 만들고,
 // 좁은 창에서도 가로로 넘치지 않게 자리를 잡는지, 색 말고 글자·모양으로도 상태가 갈리는지, 화살표 키로 옆·위아래 마디로 가는지 본다
 import { test } from 'node:test';

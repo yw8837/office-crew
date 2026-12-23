@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 예약 작업: 정해 둔 요일·시각에 팀(또는 에이전트 한 명)이 알아서 출근해서 일한다
 import { useState } from 'preact/hooks';
 import { html, Icon, Modal, Toggle, ago } from '../ui.js';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 일 카드 난이도 맞춤(결정 0052): 카드 난이도 읽기(levelOf), 난이도 사다리(levelStep), 노력 올리기(raiseEffort·resolveRoute 의 effortUp),
 // 앱 수준에서 켜기·기록만·고정 에이전트, 판정 뒤 올리기(근거에 카드 파일 이름이 나올 때만, 걸린 기준이 확인 못 함뿐이면 안 올림). 가짜 CLI 만 쓴다(실제 AI 사용량 0)
 import { test, before, after } from 'node:test';

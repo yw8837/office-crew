@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 터미널 세션 구경: 기록 파일 끝을 따라 읽어 상태를 만든다(파일만 읽음, CLI 실행 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

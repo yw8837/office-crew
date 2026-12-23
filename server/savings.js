@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // "절약" 프로필(결정 0026): 설정 savings 가 'lean' 이면 에이전트에게 넘겨주는 글을 줄인다(기본은 lean, 2026-12-22 부터 옛 데이터 폴더도). normal 은 줄이지 않는다.
 // - 처음 맡는 에이전트의 [이전 대화]는 설정한 수의 절반(올림, 최소 1)
 // - 목표의 조사 노트는 파일로 두고(목표마다 데이터 폴더의 handoff/<세션>/research/<목표>/work/·meeting/), 파일 도구가 있는 AI 에는 요약 + 경로만. 파일 도구가 없으면 지금처럼 전문

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 모드(결정 0014): 세션에 살아 있는 목표 하나(session.mission)와 그걸 다루는 순수 함수들.
 // - 진행자가 쓴 목표 카드 초안(답 맨 끝의 ```oc-goal 블록)을 읽고 다듬는다(질문 블록 oc-ask 와 같은 규칙: 글 맨 끝의 블록만)
 // - 사용자가 본 카드와 저장된 초안을 글자까지 대조한다(확인한 값만 지시가 된다)
@@ -364,14 +366,14 @@ export function reviewCard(team, agents, plan) {
 // 사용자에게 묻는 블록(oc-ask)은 물을 수 있는 차례(목표 잡기, 일 단계·일 카드)만 받는다. 한 번 실행(훑어보기·조사 질문·조사·회의 차례·계획·검수)은 oc-ask 로 묻지 못한다.
 // 회의의 진행자는 판정 블록(oc-verdict) 안의 ask 값과 질문·보기로 사용자에게 묻는다(판정에서, 또는 결론 대신. 결정 0028). 회의 차례가 받는 블록 이름은 그대로다(새 블록이 아니라 판정 블록의 값)
 export const BLOCK_ACCEPTS = Object.freeze({
-  goal: ['oc-goal', 'oc-ask'], // 목표 잡기: 목표 카드, 사용자에게 묻기
+  goal: ['oc-goal', 'oc-ask', 'oc-tools'], // 목표 잡기: 목표 카드, 사용자에게 묻기
   scan: [], // 훑어보기
   questions: ['oc-research'], // 조사 질문 뽑기
   research: [], // 조사(질문 하나, 회의 중 조사 포함)
   meeting: ['oc-verdict', 'oc-check'], // 회의 차례(준비 회의·목표의 팀 회의 단계): 진행자 판정, 차례 발언 끝의 조사 질문
   plan: ['oc-cards'], // 일 카드의 계획
-  work: ['oc-blocked', 'oc-ask'], // 팀 단계표의 일 단계: 막힘 출구, 사용자에게 묻기
-  cards: ['oc-blocked', 'oc-ask', 'oc-lead', 'oc-learned'], // 일 카드: 막힘 출구, 사용자에게 묻기, 진행자에게 묻기(결정 0031), 일하면서 배운 것(결정 0044 개정)
+  work: ['oc-blocked', 'oc-ask', 'oc-tools'], // 외부 도구 청하기(결정 0056)는 이어 갈 수 있는 차례면 받는다. 팀 단계표의 일 단계: 막힘 출구, 사용자에게 묻기
+  cards: ['oc-blocked', 'oc-ask', 'oc-lead', 'oc-learned', 'oc-tools'], // 일 카드: 막힘 출구, 사용자에게 묻기, 진행자에게 묻기(결정 0031), 일하면서 배운 것(결정 0044 개정)
   review: ['oc-review'], // 기준 판정
   fork: [], // 두 갈래의 한 장 요약(결정 0031): 블록을 받지 않는다(한 번 실행, 묻지 못한다)
   lead: ['oc-ask', 'oc-meet'], // 진행자 답(결정 0031): 사람이 정할 일이면 사용자에게 묻기(코드가 질문 창으로), 작은 회의 청하기

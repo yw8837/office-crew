@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 안정화: 멈춘 실행 감시, 이어 말할 때 놓친 대화 전달(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

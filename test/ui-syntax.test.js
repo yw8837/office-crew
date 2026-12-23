@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 화면 JS 파일이 브라우저에서 모듈로 읽히는지(문법 오류 하나면 앱 전체가 "준비 중"에서 멈춘다)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 마을 밖에 두기(결정 0048): 설정의 villageOut(에이전트 id 목록)을 읽고 바꾼다. 우클릭 메뉴·에이전트 편집·마을 구석 목록이 같이 쓴다
 import { state, changed, toast } from './state.js';
 import { get, post } from './api.js';

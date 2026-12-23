@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트용 가짜 gemini: -o stream-json 이벤트 형식 흉내(실제 AI 호출 없음). 받은 인자와 프롬프트를 적어 둔다
 import fs from 'node:fs';
 

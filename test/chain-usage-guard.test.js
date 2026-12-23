@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 요금 가드·한도 소진 예측·대화 맥락 %(결정 0050). 가짜 CLI 만 쓴다(실제 AI 사용량 0). 고정 sleep 없이 waitFor 로 기다린다
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

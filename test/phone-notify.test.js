@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 휴대폰 알림: 내 PC 안의 가짜 수신 서버로만 보낸다(외부 전송 0, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

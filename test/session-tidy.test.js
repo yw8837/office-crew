@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 정리(결정 0049): 끝냄·미루기·보관의 저장·검사·깨우기, 기다리는 일에서 빼기, 옛 데이터, 폰 알림 스위치와 기다림 한 줄.
 // 서버는 가짜 CLI·가상 모델로만(실제 AI 사용량 0), 화면 판단은 DOM 없는 순수 함수로 본다
 import { test, before, after, beforeEach } from 'node:test';

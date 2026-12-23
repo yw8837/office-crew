@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 마크다운 렌더러: 에이전트 출력의 HTML·스크립트가 실행 가능한 태그로 나오면 안 된다
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

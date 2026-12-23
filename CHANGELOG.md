@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-23
+
+### Added
+- **Pick the expert** (decision 0057): a switch in the message box, or `@auto` in front of one message, sends the message to the one agent that fits it best instead of the whole team. Plain code picks (no AI call) and the message shows who was picked. Off by default: on 70 requests the rules had never seen, it picked the right role 74% of the time.
+- Every source file now states its copyright and license (`SPDX-License-Identifier: AGPL-3.0-only`), and a test checks new files.
+- `npm run bench:latency`: measures what the app itself adds to an answer and to a team run, with test CLIs only.
+
+### Changed
+- **Narrow windows show your conversation first:** below 1180 px the side panel used to open on top of the chat. It now starts closed there and comes back when the window is wide again.
+- **Start from the first screen:** type what you need and press Enter; the default team starts. If no AI is connected yet, it says so and links to the accounts screen.
+- **Shorter sidebar menu:** the five everyday screens stay visible, the other nine are under **More**, which leaves more room for your sessions. A new session no longer says the same thing twice.
+- **Shorter README** in all four languages: what the app is for, three steps to start, and what was measured. Installer notes, the full feature list, account rules and security moved to `docs/guide/details.md`.
+- **Outside tools only when needed** (decision 0056): agents on Claude start with only their own connectors. If a job needs another tool connected to your Claude Code, the agent asks and all of them are turned on for that answer only. On one PC this saved about 20,000 tokens per call. An agent that relied on such a tool now needs one extra call; attach it as a connector, name it in the request if it is registered in your Claude Code user settings, or turn the setting off in Settings → Defaults.
+- **Your Claude Code hooks are skipped in agent runs when that is safe:** only when every hook you have is one that can't stop an action before it happens (such as `SessionStart`, `Stop` or `Notification`) and no plugin, and no skill or agent file with its own hooks, is found. This includes `Stop` hooks that check finished answers. The setting is in Settings → Defaults.
+- **One AI is enough for the default team:** an agent set to an AI that isn't installed or signed in is now covered by another connected AI that can do its role, and the answer says so. Before, the team stopped at that agent. This follows the **Automatic handoff** switch, and never moves work from a local model or an API-key profile. Codex can also take over before it has ever saved its model list; it then uses its own default model. The first screen and the message box say who is covered and who would stop.
+- The routing screen shows the agent table first and the options below it.
+- Faster answers with Claude: a turn that ran no command and no subagent ends when the result arrives, not when the CLI process is gone. With a test CLI that needs 1.5 seconds to exit, a three-stage team went from 5.5 seconds to about 1.
+
+### Fixed
+- **The app used a quarter to a third of a CPU core while agents worked,** because three small animations made the window redraw all the time; with "reduce motion" on it was no better. They now change four times a second. Measured on one PC: 26 to 37% before, 12 to 16% after.
+- The message box grows again when its width changes, so long text is no longer cut off after the side panel opens. In a narrow message box the send button stays on the same line as the other buttons.
+
 ## [1.3.1] - 2026-12-22
 
 ### Changed
@@ -325,7 +347,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/yw8837/office-crew/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/yw8837/office-crew/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/yw8837/office-crew/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/yw8837/office-crew/compare/v1.1.0...v1.2.0

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // Gemini CLI 어댑터(API 키 방식). 개인 Google 계정 로그인은 지원이 끝나서 GEMINI_API_KEY 를 쓴다
 import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, runQuick } from './util.js';
 import { tr } from '../i18n.js';
@@ -20,7 +22,7 @@ export default {
 
   async detect(settings) {
     const v = await runQuick('gemini', ['--version']);
-    if (v.code === -1) return { installed: false, note: tr('Gemini CLI 미설치') };
+    if (v.code === -1) return { installed: false, out: true, note: tr('Gemini CLI 미설치') };
     const key = settings?.apiKeys?.gemini || process.env.GEMINI_API_KEY;
     return {
       installed: true, version: v.out.trim(), loggedIn: !!key, account: key ? tr('API 키 설정됨') : '',

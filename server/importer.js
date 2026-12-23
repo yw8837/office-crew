@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 불러오기: Claude Code·Codex CLI가 남긴 대화 기록(jsonl)을 찾아 목록을 만들고, 대화를 앱 메시지 형태로 읽는다.
 // 원래 기록 파일은 읽기만 한다(쓰기·이동·삭제 없음). 런타임 의존성 없음(node 기본 모듈만).
 import fs from 'node:fs';

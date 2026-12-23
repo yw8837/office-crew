@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 문서로 팀 짜기(결정 0024): 알아보기(낱말 규칙), 초안 쓰기(한 번 실행), 정리(코드), 팀 제안 카드, 승인(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

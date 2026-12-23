@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 로컬 모델 어댑터: 내 PC에서 도는 Ollama·LM Studio·llama.cpp·vLLM·Jan 서버를 자동으로 찾아 설치된 모델을 쓴다
 // (모두 OpenAI 호환 /v1/chat/completions 를 지원 → openai 어댑터의 실행부를 그대로 재사용)
 import openai from './openai.js';

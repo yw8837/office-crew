@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 흐름 무대: 나눠 보기에서 세션 화면 위쪽 그림. 단계가 왼쪽에서 오른쪽으로 "역"이 되고, 일감 카드는 쥔 사람 옆에,
 // 내가 답해야 하는 곳은 길 위의 "문"으로 보인다. 접으면 한 줄 띠(StageStrip). 모델은 stage-model.js(DOM 없음)
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -288,7 +290,7 @@ function Top({ m, small, onCollapse, foldRef }) {
     ${c && html`<span class=${`stg-calls${c.cap && c.used >= c.cap ? ' over' : ''}`}>${t('호출 {used}/{cap}', c)}</span>`}
   </span>`;
   const right = pillShown ? html`<${Pill} m=${m} compact=${small} />`
-    : !small && html`<span class="stg-now"><${Badge} info=${{ cls: m.now.cls, icon: m.now.icon, text: m.now.text }} hidden=${true} /><span class="t" title=${m.now.text}>${m.now.text}</span></span>`;
+    : !small && !(g.kind === 'none' && m.now.icon === 'moon') && html`<span class="stg-now"><${Badge} info=${{ cls: m.now.cls, icon: m.now.icon, text: m.now.text }} hidden=${true} /><span class="t" title=${m.now.text}>${m.now.text}</span></span>`;
   return html`<div class="stg-top">
     <span class="stg-goal">${goal}</span>${meta}${right}
     <button type="button" class="stg-fold" ref=${foldRef} title=${t('위쪽 그림 접기 (채팅만 보기)')} aria-label=${t('위쪽 그림 접기 (채팅만 보기)')} onClick=${onCollapse}><${Ico} n="up" /></button>

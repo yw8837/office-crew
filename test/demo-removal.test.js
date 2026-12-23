@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 데모 팀·데모 에이전트를 없애고 가상 AI(mock)를 화면 목록에서 숨긴 것(결정 0021):
 // 새 설치 시드에 데모가 없다 / 옛 데이터의 이전 처리(규칙마다, 두 번 돌아도 같고, 한 번 돈 뒤에는 다시 돌지 않는다) / 화면에 주는 목록에 mock 이 없다(저장·실행은 된다).
 // 가짜 CLI 와 가상 AI 만 쓴다(실제 AI 사용량 0)

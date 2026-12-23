@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 오피스 크루 실행기: 서버를 켜고 앱 창(Edge/Chrome --app)을 연다
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사용량 집계(토큰·비용)와 계정 한도(5시간·주간 %) 관리
 import { readCodexLimits } from './providers/codex.js';
 import { noteWeekly, dayBudget } from './budget.js';

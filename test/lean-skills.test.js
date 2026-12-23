@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 스킬을 필요한 것만(결정 0054). 가짜 CLI·가짜 스킬 폴더, 실제 AI 사용량 0
 // 1) 낱말 겹침 점수(BM25): 한국어·영어, 한글 조사·어미는 빼고, 점수 0 이면 핀만, 핀은 늘, 6개 이하면 고르지 않음
 // 2) 붙은 스킬 6개 이하: 시스템 지시의 스킬 목록이 지금과 같은 꼴(앞머리 후보 없음)

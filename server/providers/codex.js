@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // OpenAI Codex CLI 어댑터: codex exec --json (ChatGPT 구독 로그인). 한도는 로컬 rollout 기록에서 읽는다
 import fs from 'node:fs';
 import os from 'node:os';
@@ -102,6 +104,15 @@ export function doctorProvider(doctorOut) {
   return { id: /^[A-Za-z0-9_-]{1,64}$/.test(v) && !BUILTIN_PROVIDERS.has(v) ? v : null };
 }
 
+// config.toml 이 OpenAI 말고 다른 제공자를 기본으로 정했는지. 프로필을 쓰면 어느 제공자인지 여기서 알 수 없어서 정한 것으로 본다. 파일이 없으면 거짓, 못 읽으면 참
+export function ownProvider(home) {
+  let cfg;
+  try { cfg = fs.readFileSync(path.join(home, 'config.toml'), 'utf8'); } catch (e) { return e.code !== 'ENOENT'; }
+  const top = cfg.split(/^\s*\[/m)[0];
+  const id = top.match(/^\s*model_provider\s*=\s*["']([^"']*)["']/m)?.[1];
+  return (!!id && id !== 'openai') || /^\s*profile\s*=/m.test(top);
+}
+
 // models_cache.json(models() 가 읽는 Codex 의 모델 목록 캐시)이 그 모델을 Responses Lite 라고 했는지. 모델을 안 정했거나 목록에 없으면 false(모름)
 export function liteModel(model, home = defaultCodexHome()) {
   if (!model) return false;
@@ -134,8 +145,8 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
   async detect(settings) {
     const auth = authEnv(settings, 'codex');
     const v = await runQuick('codex', ['--version']);
-    if (v.code === -1) return { installed: false, note: tr('Codex CLI 미설치') };
-    if (auth.mode === 'apikey' && name) return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: false, authMode: 'apikey', account: '', note: tr('추가 계정은 구독 로그인에서만 써. API 키 모드는 기본 Codex 에서 써줘.') };
+    if (v.code === -1) return { installed: false, out: true, note: tr('Codex CLI 미설치') };
+    if (auth.mode === 'apikey' && name) return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: false, out: true, authMode: 'apikey', account: '', note: tr('추가 계정은 구독 로그인에서만 써. API 키 모드는 기본 Codex 에서 써줘.') };
     // 기본 제공자 id 읽기(결정 0017 개정): 계정마다, 배경에서(탐지는 안 기다린다), 45초 상한. 읽으면 앱을 다시 켤 때까지 그 값을 쓰고,
     // 못 읽으면(실행 실패·시간 초과·보고서 아님) 모르는 채로 두고 다음 탐지(30분마다·새로고침)에서 다시 읽는다.
     // --network-only 는 설정 읽기·네트워크 환경·제공자 HTTP·웹소켓 핸드셰이크만 본다(모델 요청 없음). 보고서는 Codex 가 가린 JSON 이고 그중 제공자 id 하나만 메모리에 둔다.
@@ -149,11 +160,13 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
           if (got) customProvider = got.id; else providerRead = null;
         }, () => { providerRead = null; });
     }
-    if (auth.mode === 'apikey') return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: auth.hasKey, authMode: 'apikey', account: tr('API 키 · 사용한 만큼 과금'), note: auth.hasKey ? '' : tr('API 키를 입력해줘 (설정 → API 키)') };
+    if (auth.mode === 'apikey') return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn: auth.hasKey, out: !auth.hasKey, authMode: 'apikey', account: tr('API 키 · 사용한 만큼 과금'), note: auth.hasKey ? '' : tr('API 키를 입력해줘 (설정 → API 키)') };
     const s = await runQuick('codex', ['login', 'status'], 15000, { env: homeEnv, unset: auth.unset });
     const txt = `${s.out}\n${s.err}`;
     const loggedIn = /logged in/i.test(txt) && !/not logged in/i.test(txt);
-    return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn, authMode: 'login', account: loggedIn ? txt.trim().split('\n').pop() : '', note: loggedIn ? '' : tr('로그인 필요') };
+    // keyless: Codex 설정에 다른 제공자(사내 서버, 내 PC 의 Ollama 등)를 정해 두면 ChatGPT 로그인 없이도 돈다. 그러면 못 쓰는 AI 로 보지 않는다
+    const keyless = !loggedIn && (!!customProvider || ownProvider(codexHome()));
+    return { installed: true, version: v.out.trim().split(/\s+/).pop(), loggedIn, out: !loggedIn && !keyless && /not logged in/i.test(txt), ...(keyless ? { keyless } : {}), authMode: 'login', account: loggedIn ? txt.trim().split('\n').pop() : '', note: loggedIn ? '' : tr('로그인 필요') };
   },
   // 탐지가 띄운 기본 제공자 읽기(끝나면 풀리는 약속, 아직 안 띄웠거나 읽기에 실패했으면 null). 시험이 기다릴 때 쓴다
   get providerRead() { return providerRead; },

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 진짜 브라우저 실시간 보기(결정 0040): 설정 파일·포트 파일 읽기, 웹소켓 클라이언트, 화면 스트림(보는 동안만 붙기), 앱 라우트와 실행 연결.
 // 진짜 브라우저·npx·AI CLI 는 띄우지 않는다. 브라우저 대신 이 시험이 띄우는 가짜 CDP 끝점(127.0.0.1 의 작은 웹소켓 서버)을 쓴다
 import { test, before, after } from 'node:test';

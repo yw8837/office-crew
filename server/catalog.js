@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 스킬·커넥터(MCP)·플러그인(묶음) 관리. 각 CLI에 이미 설치된 스킬·커넥터도 찾아서 보여준다
 import fs from 'node:fs';
 import os from 'node:os';
@@ -233,6 +235,12 @@ export class Catalog {
     const f = path.join(this.dirs.tmp, `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.json`);
     fs.writeFileSync(f, JSON.stringify({ mcpServers }, null, 2));
     return f;
+  }
+
+  // 사용자의 Claude Code 에 등록된 MCP 서버 이름만(요청에 이름이 적혔는지 보는 데 쓴다. 결정 0056). 10초 동안 다시 읽지 않는다
+  claudeServerNames() {
+    if (!this.serverNames || Date.now() - this.serverNames.at > 10000) this.serverNames = { at: Date.now(), list: this.existingConnectors().filter((c) => c.source === 'claude').map((c) => c.name) };
+    return this.serverNames.list;
   }
 
   // 각 CLI에 이미 등록된 커넥터(읽기 전용 표시)

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 에이전트가 사용자에게 묻기: 답 끝의 ```oc-ask 블록을 읽어 선택 카드로 띄우고, 고른 답을 그 에이전트에게 돌려준다.
 // CLI의 질문 도구를 가로채지 않는다(어느 CLI에서나 같은 방식으로 통하게 글로 약속한 형식만 쓴다).
 import { tr } from './i18n.js';

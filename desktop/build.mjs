@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 데스크톱 앱 빌드(결정 0055): 저장소의 앱 파일을 stage/ 에 모으고 electron-builder 로 설치 파일을 만든다.
 // node build.mjs              지금 운영체제용 설치 파일(윈도우 setup.exe · 맥 dmg · 리눅스 AppImage·deb)을 ../dist/desktop 에
 // node build.mjs --stage-only stage/ 만 만든다(npm start 로 창을 띄워 볼 때)

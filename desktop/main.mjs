@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 오피스 크루 데스크톱 앱(결정 0055): 소스 실행과 같은 서버를 이 프로세스 안에서 켜고, 일렉트론 창 하나로 보여 준다.
 // 빌드할 때 build.mjs 가 이 파일을 stage/ 에 server·public·bin 과 나란히 복사한다(그래서 ./server 를 바로 부른다).
 // 창은 이 앱의 주소(127.0.0.1:포트)만 연다. 바깥 주소는 기본 브라우저로 넘기고, 창 안에서는 node 기능을 쓰지 않는다(sandbox·contextIsolation).

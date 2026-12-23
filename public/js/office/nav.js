@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 격자 A* 경로 탐색(0.5 타일 격자, 8방향, 시야 기반 경로 단순화)
 
 export function makeGridNav(W, D, obstacles, cell = 0.5) {

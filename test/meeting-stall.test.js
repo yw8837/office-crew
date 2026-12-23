@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 회의가 헛도는 걸 코드가 알아채기(결정 0028): 입장 줄 읽기(positionOf), 반대편을 뺀 참석자의 입장이 앞 바퀴와 그대로면 판정 없이 결론(정체),
 // 진행자 판정의 ask(사용자에게 묻기)와 그 답을 확정 지시로 넣기(보통 회의·목표 회의·긴 세션 회의·끊긴 뒤 이어서). 가짜 CLI, 실제 AI 사용량 0
 import { test, after } from 'node:test';

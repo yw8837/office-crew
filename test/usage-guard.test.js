@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사용량을 보고 지키기(결정 0026): 사용량 나눠 보기와 환산(서버와 화면이 같은 함수), 세션의 종류별·에이전트별 사용량, 캐시 적중률, 에이전트의 고정 글 크기,
 // 목표의 구독 한도 % 상한(새 일을 시작하기 전에 묻기), "절약" 프로필(앞 대화 절반·조사 노트 파일·앞 단계 결과 끝부분).
 // 가짜 CLI 만 쓴다(실제 AI 사용량 0). 한도 기록은 앱이 받은 기록(store.usage.limits)에 직접 넣거나 가짜 Claude 의 NEARLIMIT(5시간 창 97%)로 만든다

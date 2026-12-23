@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 자동 이어받기: 한도에 걸린 AI 대신 다른 AI가 이어서 끝내기(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

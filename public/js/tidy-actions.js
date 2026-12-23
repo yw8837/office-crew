@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 정리(결정 0049)의 메뉴 항목과 바꾸기: 사이드바의 더보기 메뉴와 우클릭 메뉴가 같은 항목을 쓴다. 바꾼 직후 몇 초간 "되돌리기" 토스트(초점은 그 단추로)
 import { toast } from './state.js';
 import { patch, del } from './api.js';

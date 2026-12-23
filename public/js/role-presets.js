@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 역할 틀(결정 0043): 역할마다 기본 권한·붙는 스킬·웹 검색·목표 모드에서 맡는 일 카드 종류·짧은 설명을 한 표에 둔다.
 // 화면(에이전트 편집의 틀 채우기·"틀 적용", 계획 카드의 배정 경고)과 서버(새 에이전트의 조사 기본값, 조사 차례 웹 검색, 라우팅의 역할 종류)가 같은 모듈을 쓴다.
 // DOM 이 없고, 글은 번역 함수(t: 화면, tr: 서버)를 받아서 만든다(키는 같은 사전 public/js/i18n)
@@ -12,6 +14,28 @@ export function roleKind(role = '') {
   if (/분석|계획|기획|설계|analy|plan|design|分析|计划|設計|計画|企画|企划|策划|规划/.test(r)) return 'analysis';
   if (/글|작성|번역|write|writ|translat|写作|翻译|執筆|翻訳/.test(r)) return 'writing';
   return 'general';
+}
+
+// 역할 종류마다 대신 맡을 수 있는 AI 계열(앞에서부터. server/routing.js 의 후보 순서와 같다)
+export const ROLE_AIS = Object.freeze({
+  research: ['claude', 'codex', 'gemini', 'openai', 'local'], organize: ['codex', 'claude', 'openai', 'local'], analysis: ['claude', 'codex', 'openai', 'local'],
+  build: ['claude', 'codex', 'local'], review: ['codex', 'claude', 'local'], writing: ['claude', 'codex', 'openai', 'local'], general: ['claude', 'codex', 'openai', 'local'],
+});
+// 자기 AI 가 연결돼 있지 않은 에이전트를 둘로 가른다: covered(다른 AI 가 대신 맡는다) · stuck(그대로면 멈출 수 있다). 실행 때의 규칙(server/orchestrator.js 의 #route)과 같은 후보로 본다.
+// providers: 화면이 받은 AI 목록(out: 못 쓴다고 확인됨, keyless: 로그인 없이도 돈다). 아직 확인 중인 AI 가 있으면 모른다고 보고 넣지 않는다. failover: 이어받기 설정(끄면 대신 맡지 않는다)
+// more(agent): 층 표에 적혀 있어서 더 맡을 수 있는 AI 이름들
+export function aiGap(agents, providers, failover = true, more = () => []) {
+  const out = { covered: [], stuck: [] };
+  const on = new Set(providers.filter((p) => p.loggedIn).flatMap((p) => [p.id, p.base || p.id]));
+  const checking = providers.some((p) => p.checking);
+  for (const a of agents) {
+    const can = [...(ROLE_AIS[roleKind(a.role)] || ROLE_AIS.general), ...more(a)].some((id) => on.has(id));
+    if (a.routing === 'auto') { if (!can && !checking) out.stuck.push(a); continue; }
+    const p = providers.find((x) => x.id === a.provider);
+    if (!p || p.checking || p.loggedIn || p.keyless || (checking && !can)) continue;
+    (failover && can && p.out ? out.covered : out.stuck).push(a);
+  }
+  return out;
 }
 
 // 새 에이전트의 권한 기본값("자동 판단")을 정하는 좁은 판정: 조사·리서치 낱말만 본다(검색·search 등은 빼고). 위 roleKind 의 넓은 판정은 라우팅·스킬 기본값·웹 검색용으로 그대로 쓴다

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 읽기 전용 실행의 훅 차단·로그인 파일 거부·이전 결과 구획·남은 CLI 정리·하루 예산(가짜 CLI, 실제 AI 사용량 0)
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +65,8 @@ test('Claude 실행에는 항상 로그인 파일 읽기 거부 설정이 붙고
     const home = path.resolve(t.root, 'home').replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/^\/+/, '');
     for (const f of ['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**']) assert.ok(deny.includes(`Read(//${home}/${f})`), f); // browser-profile: 진짜 브라우저 방식의 앱 전용 프로필(결정 0034)
     assert.ok(!deny.some((d) => d.includes('**/accounts/')));
-    assert.ok(!fs.existsSync(lastArgs('claude')[lastArgs('claude').indexOf('--settings') + 1]));
+    const file = lastArgs('claude')[lastArgs('claude').indexOf('--settings') + 1];
+    await t.waitFor(() => !fs.existsSync(file), 10000, 'CLI 가 꺼지면 임시 설정 파일을 지움'); // 답은 결과를 받으면 끝나고, 파일은 CLI 가 꺼질 때 지운다(결정 0056)
   }
 });
 

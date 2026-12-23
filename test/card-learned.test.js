@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 일 카드에서 배운 것(결정 0044의 2026-12-11 개정): 카드 답의 선택 블록 oc-learned → 담당의 역할 노트 초안. AI 호출을 더 하지 않고, 없거나 깨져도 카드 결과는 그대로다.
 // 가짜 CLI 만 쓴다(실제 AI 사용량 0, 고정 시간 잠자기 없음)
 import { test, after } from 'node:test';

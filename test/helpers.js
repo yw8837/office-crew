@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 테스트 공통: 임시 데이터 폴더 + 가짜 CLI를 PATH 맨 앞에 두고 앱을 띄운다
 import fs from 'node:fs';
 import os from 'node:os';

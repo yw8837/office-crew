@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 사이드바 검색의 "본문에서 찾은 것"(세션 본문 검색): 검색 칸에 친 말로 모든 세션의 사용자 말·에이전트 답을 서버(POST /api/search, 본문 { q })에서 찾는다.
 // 질의어 규칙·상한은 ../body-search.js(서버와 같은 함수). 치기를 멈추고 SEARCH_DELAY 뒤에 한 번 묻고, 새 글자를 치면 묻던 요청을 취소하며
 // 늦게 온 옛 응답은 번호(latestGate)로 버린다. 결과를 누르면(Enter·Space) 그 세션을 열고 그 메시지로 가서(진행 기록·흐름도와 같은 jump) 초점도 그 메시지로 옮긴다

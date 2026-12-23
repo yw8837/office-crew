@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 브라우저 방식(결정 0034): 진짜 브라우저 + 앱 전용 프로필(profile), 창 없는 일회용 브라우저(isolated), Aside(aside).
 // 진짜 브라우저·npx·aside·AI CLI 는 띄우지 않는다. 설치 찾기·띄우기·명령 찾기는 startTestApp 의 browserEnv 로 바꿔 끼운다(기본은 "없음")
 import { test, before, after } from 'node:test';

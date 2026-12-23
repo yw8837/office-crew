@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 속도 측정용 합성 데이터(npm run bench:speed 가 쓴다. AI 호출 없음, 테스트 목록 밖).
 // 데이터 폴더에 에이전트·팀·세션(메시지 수십~수천 개 섞어서)·칸반 카드·역할 노트·프로젝트 기억을 만들고,
 // 가짜 홈 폴더에 스킬(SKILL.md)을 만든다. 같은 seed 면 같은 데이터가 나온다

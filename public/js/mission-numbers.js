@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 목표 카드의 숫자(결정 0019): 호출 어림을 고른 값으로 더하기, 앱이 이미 받은 구독 한도 기록에서 보일 창 고르기.
 // 화면 코드와 떨어져 있어 서버(server/mission.js 의 estimateCalls)와 테스트가 같은 함수를 부른다(서버와 화면 값이 어긋나지 않게)
 

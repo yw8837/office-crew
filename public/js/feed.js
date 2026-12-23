@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 세션 피드(사이드바 메뉴의 한 화면): 모든 세션의 끝남·질문·막힘을 한 목록으로. DOM 없이 세션 목록 값만 본다(test/feed.test.js)
 // "기다리는 일"(사이드바 위)은 지금 봐야 할 것만 추리고, 이 목록은 본 것·지난 것까지 다 보여 준다
 

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 안티그래비티 로그인 확인·할당량: 공식 `agy usage --json` 을 탐지에서만 부르고(가짜 agy, test/fake-cli/fake-agy.js),
 // 결과를 로그인 상태·설정 카드 알림·사용량 표시(한도 'antigravity'·'antigravity-cg', 'acp' 로는 넣지 않음)로 옮기는지 본다. 진짜 agy 는 띄우지 않는다
 import { test, before, after } from 'node:test';

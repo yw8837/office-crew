@@ -1,3 +1,5 @@
+// Copyright (C) 2026 yw8837 and Office Crew contributors
+// SPDX-License-Identifier: AGPL-3.0-only
 // 한도 소진 예측 줄과 대화 맥락 %(결정 0050). 계산은 public/js/usage-forecast.js 의 순수 함수(서버와 같은 함수)
 import { html, ProviderChip } from '../ui.js';
 import { state, toast } from '../state.js';

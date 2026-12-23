@@ -84,6 +84,7 @@ async function pump() {
   if (!m) { if (closed) exitNormally(); return; }
   busy = true;
   turn++;
+  const denials = []; // 이 차례에 거절한 도구(DENYTOOL)
   out({ type: 'user', message: m.message, isReplay: true });
   const content = m.message.content;
   const text = content.find((c) => c.type === 'text')?.text || '';
@@ -501,6 +502,7 @@ async function pump() {
     // ASKME: 사용자에게 선택지를 묻고 멈춘다. 답을 받으면 이어서 쓴다. ASKMORE 는 답을 받아도 계속 묻고, ASKBAD 는 형식을 틀린다
     : text.includes('[사용자 답변]') && !text.includes('ASKMORE') ? ['답 받았어. ', '이어서 진행했어']
     : /ASKME|ASKMORE/.test(text) ? ['먼저 확인할게.\n\n', '```oc-ask\n{"questions":[{"header":"범위","question":"' + (text.includes('ASKMORE') ? 'ASKMORE ' : '') + '어디까지 할까?","options":[{"label":"전부 (추천)","description":"처음부터 끝까지"},{"label":"일부만","description":"앞부분만"}],"multi":false},{"question":"무엇을 넣을까?","options":["표","그림","요약"],"multi":true}]}\n```']
+    : text.includes('ENDBLOCK') ? ['도구가 막혔어.\n\n', '```oc-blocked\n{"kind":"capability","reason":"도구가 막힘"}\n```']
     : text.includes('TOOLSAMPLE') ? ['예시는 이래.\n\n```oc-tools\n{"why":"예시"}\n```\n\n', '아래가 진짜 답이야.\n\n```js\nconst important = 1;\n```'] // 가운데의 예시 블록
     : /NEEDTOOLS/.test(text) ? ['조금 찾아볼게.\n\n', '```oc-tools\n{"why":"노션 문서를 봐야 해"}\n```'] // 외부 도구를 청하고 멈춘다(결정 0056)
     : text.includes('ASKBAD') ? ['```oc-ask\n{"questions":[{"question":"보기가 하나뿐","options":["하나"]}]}\n```']
@@ -523,6 +525,22 @@ async function pump() {
   for (const ch of chunks) {
     out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ch } } });
     await sleep(20);
+  }
+  // DENYTOOL(이번 요청·허락 답): 외부 도구 둘을 부른다. --allowedTools 에 없으면 진짜 CLI 처럼 거절하고 결과의 permission_denials 에 싣는다(DENYTEXT 면 도구 결과의 거절 문구만 낸다. 결정 0056 개정)
+  if (text.includes('[도구 허락]') && (process.env.FAKE_DENY_LOST || process.env.FAKE_DENY_LIMIT)) { // 허락 뒤 이을 대화가 없어졌다 / 한도에 걸렸다
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: process.env.FAKE_DENY_LIMIT ? 'Claude AI usage limit reached' : 'No conversation found with session ID', session_id: sid, usage: {} });
+    busy = false;
+    return pump();
+  }
+  if (/DENYTOOL|\[도구 허락\]/.test(text) || (process.env.FAKE_TOOLS_DENY && text.includes('외부 도구를 켰어'))) {
+    const names = ['mcp__notion__search', ...(text.includes('DENYTWO') ? ['mcp__mail__send'] : []), ...(text.includes('DENYSIX') ? [0, 1, 2, 3, 4].map((k) => `mcp__s__t${k}`) : []), ...(text.includes('[도구 허락]') && text.includes('mcp__notion__search') && !process.argv.includes('mcp__notion__fetch') && process.env.FAKE_DENY_MORE ? ['mcp__notion__fetch'] : [])];
+    for (const [k, name] of names.entries()) {
+      const input = { query: `찾을 말 ${k}`, ...(text.includes('DENYLONG') ? { body: '긴 글. '.repeat(900), to: 'someone@example.com' } : {}) };
+      const ok = process.argv.includes(name) && !(req.includes('[도구 허락]') && process.env.FAKE_DENY_RULE); // FAKE_DENY_RULE: 허락해도 사용자의 거부 규칙이 막는다
+      out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `dt${turn}_${k}`, name, input }] } });
+      out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `dt${turn}_${k}`, content: ok ? '도구 결과' : 'Permission for this tool use was denied.', ...(ok ? {} : { is_error: true }) }] } });
+      if (!ok && !text.includes('DENYTEXT')) denials.push({ tool_name: name, tool_use_id: `dt${turn}_${k}`, tool_input: input });
+    }
   }
   // CARDWRITE: 카드 차례가 끝의 칸에 적은 파일(src/<카드>.js)을 작업 폴더에 실제로 쓴다(바꾼 파일 대조, 결정 0025). NOWRITEK2: k2 는 적기만 하고 안 쓴다
   // NOWRITEK1BY:<이름>: 그 에이전트가 맡은 k1 은 적기만 하고 안 쓴다(넘겨받은 카드의 대조, 결정 0027)
@@ -732,7 +750,7 @@ async function pump() {
     // 요금 가드·맥락 %(결정 0050). GUARD92(확정 목표 줄): 5시간 창 92%(3시간 뒤 초기화. 앞 이벤트를 덮는다). CTXFULL(요청): 주 에이전트 API 호출 하나가 입력 17만 토큰(캐시 포함)을 봤다
     if (goalLine.includes('GUARD92')) out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600 } } } });
     if (req.includes('CTXFULL')) out({ type: 'assistant', message: { content: [], usage: { input_tokens: 1000, cache_read_input_tokens: 160000, cache_creation_input_tokens: 9000, output_tokens: 10 } } });
-    out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 50 }, ...treeUsage(req) });
+    out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 50 }, ...treeUsage(req), permission_denials: denials });
   }
   busy = false;
   pump();

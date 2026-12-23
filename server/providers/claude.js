@@ -9,7 +9,7 @@ import { spawnCli, onLines, parseJsonLine, killTree, makeHandle, mimeOf, runQuic
 import { TurnFeeder } from './feeder.js';
 import { tr } from '../i18n.js';
 import { versionAtLeast } from '../usage.js';
-import { hooksOff, hookFiles } from '../outer-tools.js';
+import { hooksOff, hookFiles, REFUSED } from '../outer-tools.js';
 import { LOGIN_FILES, APP_SECRET_FILES } from '../secret-name.js';
 
 // 별칭(opus·sonnet·haiku·fable)은 Claude Code가 항상 최신 모델로 연결해 줘서 업데이트가 자동 반영된다.
@@ -227,6 +227,8 @@ export default {
       args.push('--allowedTools', 'WebSearch', 'WebFetch');
       deny.push('WebFetch(domain:127.0.0.1)', 'WebFetch(domain:localhost)', 'WebFetch(domain:[::1])');
     }
+    // 사용자가 이 답에서만 허락한 외부 도구(결정 0056 개정). 위의 거부 규칙과 사용자의 거부 규칙이 늘 이긴다
+    if (opts.allowTools?.length) args.push('--allowedTools', ...opts.allowTools);
     if (deny.length) args.push('--disallowedTools', ...deny);
     for (const d of addDirs) args.push('--add-dir', d);
     if (agent.light) args.push('--safe-mode');
@@ -239,6 +241,13 @@ export default {
     let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false, compacted = false;
     let bg = false; // 결과 뒤에도 더 나올 수 있는 도구를 썼는지(QUICK_TOOLS 밖의 도구 전부: 명령은 오래 걸리면 저절로 뒤로 넘어가고, CLI 는 그 끝을 기다렸다가 한 번 더 답한다)
     let over = false; // 결과를 받고 이 차례를 이미 끝냈는지(그 뒤 출력은 버린다)
+    // 허락이 없어 거절된 외부 도구 호출(결정 0056 개정: 앱이 사용자에게 묻는다). 도구 결과의 거절 문구(Claude Code 2.1.354 의 진짜 기록에서 확인)와
+    // 결과의 permission_denials(공식 문서) 가운데 어느 쪽으로 와도 읽는다
+    const calls = new Map(); // 외부 도구 호출 id → { tool_name, tool_input }
+    const refused = new Map();
+    const noteCall = (b) => { if (String(b.name).startsWith('mcp__')) calls.set(b.id, { tool_name: b.name, tool_input: b.input }); };
+    const noteRefusal = (b) => { if (b.is_error && calls.has(b.tool_use_id) && resultText(b.content).startsWith(REFUSED)) refused.set(b.tool_use_id, calls.get(b.tool_use_id)); };
+    const deniedOut = () => (refused.size ? { denied: [...refused.values()] } : {});
     let mainModel = ''; // 대화 맥락 %(결정 0050): 결과의 모델별 사용량에서 주 모델의 맥락 창 크기를 찾는다
 
     onLines(child.stdout, (line) => {
@@ -250,8 +259,9 @@ export default {
         const content = ev.message?.content;
         const parent = String(ev.parent_tool_use_id);
         if (ev.type === 'assistant' && Array.isArray(content)) {
-          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true, parent, ...webMark(b.name) }); }
+          for (const b of content) if (b.type === 'tool_use') { tools.set(b.id, b.name); noteCall(b); emit({ type: 'tool', id: b.id, name: `↳ ${b.name}`, input: b.input, status: 'running', sub: true, parent, ...webMark(b.name) }); }
         } else if (ev.type === 'user' && Array.isArray(content)) {
+          for (const b of content) if (b.type === 'tool_result') noteRefusal(b);
           for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: `↳ ${tools.get(b.tool_use_id) || 'tool'}`, status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), sub: true, parent, ...webMark(tools.get(b.tool_use_id)) });
         }
         return;
@@ -286,6 +296,7 @@ export default {
           if (cu) { const n = (cu.input_tokens || 0) + (cu.cache_read_input_tokens || 0) + (cu.cache_creation_input_tokens || 0); if (n > 0) emit({ type: 'context', tokens: n }); }
           for (const b of ev.message?.content || []) {
             if (b.type === 'tool_use' && !QUICK_TOOLS.has(b.name)) bg = true;
+            if (b.type === 'tool_use') noteCall(b);
             if (b.type === 'tool_use' && !tools.has(b.id)) { tools.set(b.id, b.name); emit({ type: 'tool', id: b.id, name: b.name, input: b.input, status: 'running', ...webMark(b.name) }); }
           }
           break;
@@ -294,6 +305,7 @@ export default {
           const content = ev.message?.content;
           const isToolResult = Array.isArray(content) && content.some((b) => b.type === 'tool_result');
           if (isToolResult) {
+            for (const b of content) if (b.type === 'tool_result') noteRefusal(b);
             for (const b of content) if (b.type === 'tool_result') emit({ type: 'tool', id: b.tool_use_id, name: tools.get(b.tool_use_id), status: b.is_error ? 'error' : 'done', output: resultText(b.content).slice(0, 4000), ...webMark(tools.get(b.tool_use_id)) });
           } else feeder.ack(); // --replay-user-messages: 보낸 메시지가 소비됨
           break;
@@ -307,6 +319,7 @@ export default {
           break;
         }
         case 'result': {
+          for (const d of Array.isArray(ev.permission_denials) ? ev.permission_denials : []) if (d?.tool_name) refused.set(d.tool_use_id || `${d.tool_name}#${refused.size}`, d);
           const u = ev.usage || {};
           // usage 는 주 에이전트 몫만이라 하위 에이전트까지 든 modelUsage 와 비용 누적도 그대로 싣는다. 이번 몫 계산은 오케스트레이터가 한다(결정 0012)
           emit({ type: 'usage', input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cost: ev.total_cost_usd || 0,
@@ -325,7 +338,7 @@ export default {
             const late = setTimeout(() => killTree(child), EXIT_MAX_MS);
             late.unref?.();
             gone.then(() => clearTimeout(late));
-            h.resolve({ text, providerSessionId: sessionId, error: null, stopped: false, ...(compacted ? { compacted: true } : {}) });
+            h.resolve({ text, providerSessionId: sessionId, error: null, stopped: false, ...deniedOut(), ...(compacted ? { compacted: true } : {}) });
           }
           break;
         }
@@ -340,7 +353,7 @@ export default {
       fs.rmSync(settingsFile, { force: true });
       const err = stopped ? null : (errorMsg || (code !== 0 ? (stderr.trim().split('\n').slice(-3).join(' ') || tr('종료 코드 {code}', { code })) : null));
       // errorFrom: 오류를 결과 이벤트가 아니라 stderr 끝줄에서 만들었다(로그인 판정을 CLI 고유 문구로 좁힌다, failover.js 의 isLoginError)
-      h.resolve({ text, providerSessionId: sessionId, error: err, stopped, ...(compacted ? { compacted: true } : {}), ...(err && !errorMsg && stderr.trim() ? { errorFrom: 'stderr' } : {}) });
+      h.resolve({ text, providerSessionId: sessionId, error: err, stopped, ...deniedOut(), ...(compacted ? { compacted: true } : {}), ...(err && !errorMsg && stderr.trim() ? { errorFrom: 'stderr' } : {}) });
     });
 
     // 이어 간 대화는 첫 요청 때 기록한 시스템 지시를 압축 전까지 그대로 쓴다(Claude Code CLI 문서 "System prompt flags in resumed conversations").

@@ -4,9 +4,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { startTestApp } from './helpers.js';
+import { startTestApp, tempDir } from './helpers.js';
 import claude, { claudeModelName, observedModels } from '../server/providers/claude.js';
 import { makeCodex, codexName } from '../server/providers/codex.js';
 import { resolveRoute, pickModel, aiKey, baseProvider } from '../server/routing.js';
@@ -18,7 +17,7 @@ import { parseFrontmatter, descKey } from '../server/catalog.js';
 let t;
 before(async () => { t = await startTestApp(); });
 after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } });
-const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `oc-${name}-`));
+const tmp = (name) => tempDir(`oc-${name}-`);
 
 test('Claude 모델 이름: Claude Code 처럼 버전으로', () => {
   assert.equal(claudeModelName('claude-opus-5-6'), 'Opus 5.6');
@@ -331,7 +330,7 @@ test('앱 끄기 API: 실행기가 넘긴 끄기 함수만 부르고, 없으면 
   assert.deepEqual((await t.api('POST', '/api/quit')).json, { ok: false }, '테스트 앱은 실행기 없이 켰다');
   const { createApp } = await import('../server/index.js');
   let quits = 0;
-  const app = createApp({ home: fs.mkdtempSync(path.join(os.tmpdir(), 'oc-quit-')), port: 0, detect: false, onQuit: () => { quits++; } });
+  const app = createApp({ home: tempDir('oc-quit-'), port: 0, detect: false, onQuit: () => { quits++; } });
   const port = await app.listen(0);
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/quit`, { method: 'POST', headers: { 'X-Office-Token': app.token, 'Content-Type': 'application/json' }, body: '{}' });

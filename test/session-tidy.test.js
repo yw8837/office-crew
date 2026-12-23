@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { startTestApp, addMockTeam, MOCK, freePort, waitFor } from './helpers.js';
-import { Store, cleanTidy, wakeTidy, attentionOf } from '../server/store.js';
+import { startTestApp, tempDir, addMockTeam, MOCK, freePort, waitFor } from './helpers.js';
+import { Store, cleanTidy, wakeTidy } from '../server/store.js';
 import { waitLine } from '../server/notify.js';
 import { tidyOf, sidebarGroups, waitingQueue, nextWaiting, needCount, needsAnswer, windowTitle, snoozeUntil, isNextKey, typingTarget, rankOf } from '../public/js/session-tidy.js';
 
@@ -374,7 +374,7 @@ test('미루기 보기의 깰 시각과 다음 단축키(순수)', () => {
 
 // 임시 폴더의 저장소(앱과 따로): 세션 파일과 목록 파일을 직접 써서 재시작·깨진 파일을 만든다
 const tmpStore = (files, index) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-tidy-wake-'));
+  const home = tempDir('office-crew-tidy-wake-');
   const sessions = path.join(home, 'sessions');
   fs.mkdirSync(sessions);
   for (const [id, text] of Object.entries(files)) fs.writeFileSync(path.join(sessions, `${id}.json`), typeof text === 'string' ? text : JSON.stringify(text));

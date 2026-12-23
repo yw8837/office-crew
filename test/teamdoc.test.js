@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startTestApp, freePort } from './helpers.js';
 import { createApp } from '../server/index.js';
-import { detectTeamDoc, docFiles, cleanTeamDraft, parseTeam, teamPrompt, readDocs, teamWriter, sameDraft, DOC_CHARS, MODELS_PER_TIER } from '../server/teamdoc.js';
+import { detectTeamDoc, docFiles, cleanTeamDraft, parseTeam, teamPrompt, readDocs, sameDraft, DOC_CHARS, MODELS_PER_TIER } from '../server/teamdoc.js';
 import { BLOCK_ACCEPTS, BLOCK_NAMES, foreignBlocks } from '../server/mission.js';
 import { PROVIDERS } from '../server/providers/index.js';
 

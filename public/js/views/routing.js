@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 라우팅 보드: 모든 에이전트의 AI·모델·노력·권한을 한 표에서 드롭다운으로 정한다(기본은 자동, 필요할 때만 직접)
 import { useEffect, useState } from 'preact/hooks';
-import { html, Icon, Avatar, ProviderChip, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab, fmtTok } from '../ui.js';
+import { html, Icon, Avatar, PERM_LABEL, EFFORT_LABEL, providerColor, PROVIDER_SHORT, Toggle, radioKeyDown, radioTab, fmtTok } from '../ui.js';
 import { state, changed, toast } from '../state.js';
 import { get, post, put, del } from '../api.js';
 import { PageHead } from './manage.js';

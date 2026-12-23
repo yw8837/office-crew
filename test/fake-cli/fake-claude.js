@@ -540,6 +540,10 @@ async function pump() {
       out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `dt${turn}_${k}`, name, input }] } });
       out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `dt${turn}_${k}`, content: ok ? '도구 결과' : 'Permission for this tool use was denied.', ...(ok ? {} : { is_error: true }) }] } });
       if (!ok && !text.includes('DENYTEXT')) denials.push({ tool_name: name, tool_use_id: `dt${turn}_${k}`, tool_input: input });
+      if (!ok && text.includes('DENYTHENOK')) { // 거절된 뒤 다시 불러서 됐다(자동 판단 권한 등)
+        out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `dr${turn}_${k}`, name, input }] } });
+        out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `dr${turn}_${k}`, content: '도구 결과' }] } });
+      }
     }
   }
   // CARDWRITE: 카드 차례가 끝의 칸에 적은 파일(src/<카드>.js)을 작업 폴더에 실제로 쓴다(바꾼 파일 대조, 결정 0025). NOWRITEK2: k2 는 적기만 하고 안 쓴다

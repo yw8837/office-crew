@@ -10,7 +10,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/index.js';
 import { bindLang } from '../server/i18n.js';
-import { meetingRecord, recordMeeting, planEstimate, reviewPrompt, resumePoint, MEET_VALUE_MAX, MEET_ITEMS, MEETINGS_MAX, FILES_COUNT } from '../server/mission.js';
+import { meetingRecord, recordMeeting, planEstimate, resumePoint, MEET_VALUE_MAX, MEET_ITEMS, MEETINGS_MAX, FILES_COUNT } from '../server/mission.js';
 import { sumEstimate } from '../public/js/mission-numbers.js';
 import { conclusionParts, cardText } from '../public/js/office/meeting.js';
 import { tailFiles, tailClaims, proofCheck, changedSet, gitState, gitDiffNames } from '../server/proof.js';

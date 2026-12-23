@@ -7,7 +7,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { startTestApp, freePort } from './helpers.js';
+import { startTestApp, tempDir, freePort } from './helpers.js';
 import { createApp } from '../server/index.js';
 
 // 가짜 내 PC 모델 서버(OpenAI 호환). hold 를 켜면 답을 붙잡아 둔다(실행 중 상태를 만들려고)
@@ -108,7 +108,7 @@ test('실행 중·대기열에 있던 내 PC 모델용 말: 앱이 꺼졌다 켜
 test('앱을 정상으로 끌 때: 실행 중이던 내 말은 그때 기억에 들어가고, 다시 켜도 두 번 들어가지 않는다', async () => {
   const t = await startTestApp();
   const local = fakeLocal();
-  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-quit-'));
+  const vault = tempDir('oc-quit-');
   const home = path.join(t.root, 'home');
   let app2 = null;
   try {

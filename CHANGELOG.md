@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-24
+
+### Fixed
+- The card that asks about an outside tool now warns you when that tool already ran earlier in the same run, for example before you pressed **Retry**, so the same message isn't sent twice without you noticing. Tested with a test CLI, not yet with a real Claude.
+- An instruction you add while an answer is running now goes to the AI that takes over at a usage limit together with the request, not after it has finished the old version.
+- That instruction is no longer lost when the answer has to restart in a new conversation, or when an AI that can't resume a conversation asks you a question.
+
+### Changed
+- Removed code and translations nothing used. Tests no longer leave temporary folders behind.
+
 ## [1.4.1] - 2026-12-23
 
 ### Fixed
@@ -352,7 +362,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/yw8837/office-crew/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/yw8837/office-crew/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/yw8837/office-crew/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/yw8837/office-crew/compare/v1.3.0...v1.3.1

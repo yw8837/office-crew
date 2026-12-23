@@ -245,7 +245,6 @@ function face(h, skin, withVariants = true) {
 }
 
 // ── 크리처·이미지 주민 ─────────────────────────────────────────────
-export const AVATAR_KINDS = ['person', 'creature', 'image'];
 export const CREATURE_SPECIES = ['puff', 'ears', 'horn'];
 const IMG_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 

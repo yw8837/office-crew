@@ -61,7 +61,36 @@ test('외부 도구를 허락하며 보낸 추가 지시는, 그 호출이 한�
     await t.waitFor(() => S().runs.at(-1)?.endedAt || S().runs.at(-1)?.hold, 20000, '실행 종료');
   } finally { delete process.env.FAKE_DENY_LIMIT; }
   assert.equal(S().messages.at(-1).provider, 'codex');
-  assert.ok(t.fakeLog().slice(from).some((l) => l.cli === 'codex' && String(l.prompt).includes('받는 사람은 B 야')), '이어받은 AI 가 추가 지시를 받는다');
+  const codex = t.fakeLog().slice(from).filter((l) => l.cli === 'codex' && l.prompt);
+  assert.ok(String(codex[0].prompt).includes('받는 사람은 B 야'), '이어받은 AI 가 첫 요청에서 바로 추가 지시를 받는다');
+  assert.equal(codex.length, 1, '나중에 또 전달하지 않는다');
+  assert.equal(S().messages.at(-1).blocks.filter((b) => b.kind === 'notice' && b.text.includes('추가 지시로 이어서 진행')).length, 1, '알림도 한 번');
+});
+
+test('이어하기를 못 하는 AI 가 이어받아 질문해도, 답을 받은 뒤의 요청에 추가 지시가 남는다', async () => {
+  const reg = t.app.providers;
+  const kept = { detected: reg.detected, cache: reg.modelCache };
+  reg.detected = { claude: { installed: true, loggedIn: true }, gemini: { installed: true, loggedIn: true } };
+  reg.modelCache = { claude: kept.cache.claude, gemini: { at: Date.now(), version: '', list: [{ id: 'gemini-x', label: 'Gemini X', tier: 'top' }] } };
+  process.env.FAKE_DENY_LIMIT = '1';
+  process.env.FAKE_GEMINI_ASK = '1';
+  try {
+    const a = (await t.api('POST', '/api/agents', { name: '정정Y', role: '조사', provider: 'claude', model: 'opus', effort: 'high' })).json;
+    const sid = (await t.api('POST', '/api/sessions', { teamId: null, agentId: a.id })).json.id;
+    const S = () => t.app.store.getSession(sid);
+    const open = () => S().messages.flatMap((m) => m.asks || []).find((x) => x.status === 'open');
+    const from = t.fakeLog().length;
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL 메일 보내 줘' });
+    const one = await t.waitFor(open, 15000, '허락 카드');
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'steer', agentId: a.id, text: '받는 사람은 B 야' });
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'answer', askId: one.id, answers: [{ picked: [0] }] });
+    const two = await t.waitFor(() => { const x = open(); return x && x.id !== one.id && x; }, 15000, 'Gemini 의 질문');
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'answer', askId: two.id, answers: [{ picked: [0] }] });
+    await t.waitFor(() => S().runs.at(-1)?.endedAt || S().runs.at(-1)?.hold, 20000, '실행 종료');
+    const gem = t.fakeLog().slice(from).filter((l) => l.cli === 'gemini' && l.prompt);
+    assert.equal(gem.length, 2);
+    for (const l of gem) assert.ok(l.prompt.includes('받는 사람은 B 야'));
+  } finally { delete process.env.FAKE_DENY_LIMIT; delete process.env.FAKE_GEMINI_ASK; reg.detected = kept.detected; reg.modelCache = kept.cache; }
 });
 
 test('쉬는 중인 AI 를 직접 지정한 에이전트는 실행 전에 다른 AI 로 돌린다 → 해제하면 원래대로', async () => {

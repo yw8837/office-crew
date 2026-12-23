@@ -11,7 +11,7 @@ import { bindLang } from '../server/i18n.js';
 import { cardPrompt, CARD_SHOW, CARD_END, readHint, HINT_LINES, HINT_CHARS } from '../server/mission.js';
 import { writeCard, dropNotes } from '../server/savings.js';
 import { PROVIDERS } from '../server/providers/index.js';
-import { startTestApp, promptBody } from './helpers.js';
+import { startTestApp } from './helpers.js';
 
 bindLang(() => 'ko');
 let t = null;

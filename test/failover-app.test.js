@@ -47,6 +47,23 @@ test('Claude 가 한도에 걸리면 Codex 가 지금까지 쓴 내용을 받아
   assert.equal(s.sessionProvider[a.id], 'codex');
 });
 
+test('외부 도구를 허락하며 보낸 추가 지시는, 그 호출이 한도에 걸려 다른 AI 가 이어받아도 전달된다(결정 0056 개정)', async () => {
+  const a = (await t.api('POST', '/api/agents', { name: '정정X', role: '조사', provider: 'claude', model: 'opus', effort: 'high' })).json;
+  const sid = (await t.api('POST', '/api/sessions', { teamId: null, agentId: a.id })).json.id;
+  const S = () => t.app.store.getSession(sid);
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_LIMIT = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL 메일 보내 줘' });
+    const ask = await t.waitFor(() => S().messages.flatMap((m) => m.asks || []).find((x) => x.status === 'open'), 15000, '허락 카드');
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'steer', agentId: a.id, text: '받는 사람은 B 야' });
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'answer', askId: ask.id, answers: [{ picked: [0] }] });
+    await t.waitFor(() => S().runs.at(-1)?.endedAt || S().runs.at(-1)?.hold, 20000, '실행 종료');
+  } finally { delete process.env.FAKE_DENY_LIMIT; }
+  assert.equal(S().messages.at(-1).provider, 'codex');
+  assert.ok(t.fakeLog().slice(from).some((l) => l.cli === 'codex' && String(l.prompt).includes('받는 사람은 B 야')), '이어받은 AI 가 추가 지시를 받는다');
+});
+
 test('쉬는 중인 AI 를 직접 지정한 에이전트는 실행 전에 다른 AI 로 돌린다 → 해제하면 원래대로', async () => {
   t.app.orch.cooldown.mark('claude', { reason: 'limit' });
   const { s } = await runOnce({ name: '분석X', role: '분석', provider: 'claude', model: 'opus', effort: 'high' }, '분석해줘');

@@ -745,6 +745,9 @@ pre.raw { background: var(--code-bg); padding: 10px 12px; border-radius: 10px; f
 .ask-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--text-2); }
 .ask-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
 .ask-question { font-weight: 700; font-size: 15px; line-height: 1.5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ask-question .chip { white-space: normal; overflow-wrap: anywhere; }
+.ask-detail > div { overflow-wrap: anywhere; }
+.ask-detail pre { margin: 4px 0 0; padding: 8px 10px; max-height: clamp(60px, calc(100vh - 672px), 24vh); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.5; background: var(--panel-2); border-radius: 10px; }
 .ask-rows { display: flex; flex-direction: column; gap: 4px; max-height: 38vh; overflow: auto; }
 .ask-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 14px; line-height: 1.45; }
 .ask-row:hover:not(:disabled), .ask-row:focus-visible { border-color: var(--accent); }

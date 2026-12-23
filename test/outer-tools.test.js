@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startTestApp } from './helpers.js';
-import { parseTools, namesTool, hooksOff, hookFiles } from '../server/outer-tools.js';
+import { parseTools, namesTool, hooksOff, hookFiles, deniedTools, toolLabel, permitAsk } from '../server/outer-tools.js';
 import { pickExpert, taskKinds } from '../server/experts.js';
 import { score, TEAM } from './measure/expert-bench.js';
 import { atMost } from '../server/providers/claude.js';
@@ -291,4 +291,238 @@ test('전문가 고르기: 대기열에 넣은 짧은 대꾸는 지금 일하는
   await t.api('POST', `/api/sessions/${sid}/messages`, { text: '좀 더 짧게' });
   await done(sid, 4);
   assert.deepEqual(picks(), [ana.id, wri.id, dev.id, dev.id]);
+});
+
+// ── 거절된 외부 도구를 쓰게 할지 묻기(결정 0056 개정) ──
+const openAsk = (sid) => S(sid).messages.flatMap((m) => m.asks || []).find((x) => x.status === 'open');
+const answer = (sid, askId, body) => t.api('POST', `/api/sessions/${sid}/control`, { action: 'answer', askId, ...body });
+const notes = (m) => m.blocks.filter((b) => b.kind === 'notice').map((b) => b.text);
+const allowed = (args) => { const i = args.indexOf('--allowedTools'); return i < 0 ? [] : args.slice(i + 1).filter((x) => x.startsWith('mcp__')); };
+
+test('거절된 도구 고르기: 외부 도구의 온전한 이름만, 같은 도구는 한 번, 앱이 정한 커넥터는 빼고', () => {
+  const d = (tool_name, tool_input = {}) => ({ tool_name, tool_input });
+  assert.deepEqual(deniedTools([d('Bash'), d('mcp__notion'), d('mcp__notion__*'), d('mcp__a__b(x)'), d('mcp__notion__search', { q: 1 }), d('mcp__notion__search', { q: 2 }), d('mcp__browser__evil'), null], ['browser']), [{ name: 'mcp__notion__search', inputs: [{ q: 1 }, { q: 2 }] }]);
+  assert.deepEqual([deniedTools(undefined), deniedTools('x')], [[], []]);
+  assert.equal(toolLabel('mcp__claude_ai_Context7__query-docs'), 'claude.ai Context7 › query-docs');
+});
+
+test('허락 카드의 내용: 항목 이름은 모두 보이고, 줄인 것과 부른 횟수를 밝히고, 숨은 글자와 줄바꿈으로 속일 수 없다', () => {
+  const of = (...inputs) => permitAsk([{ name: 'mcp__mail__send', inputs }]).questions[0].detail;
+  const long = of({ subject: 's', body: 'z'.repeat(9000), to: 'x@example.com', attach: 'a.txt' });
+  assert.equal(permitAsk([{ name: 'mcp__mail__send', inputs: [{}] }]).questions[0].tool, 'mcp__mail__send', '원래 도구 이름도 준다');
+  assert.match(long, /^to: "x@example\.com"$/m);
+  assert.match(long, /^attach: "a\.txt"$/m);
+  assert.ok(long.indexOf('\nto: ') < long.indexOf('\nbody: '), '긴 본문이 받는 사람을 밀어내지 않는다');
+  assert.match(long, /전체 9002자 중 앞 2000자/);
+  assert.match(of({ to: 'x\u202Ey' }), /⟨U\+202E⟩/);
+  assert.equal(of({ body: 'a\n"to": "good"\u2028b' }).split(/[\n\u2028]/).length, 1, '값 안의 줄바꿈은 새 줄이 되지 않는다');
+  assert.match(of({ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }), /4번 부르려고 했어[\s\S]*#2\nn: 2\n#3\nn: 3\n#4\nn: 4$/);
+  assert.match(of(Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, i]))), /보이지 않은 항목 5개 더/);
+  assert.equal(of({}), '{}');
+  const deep = of({ message: { subject: 's', body: { content: 'z'.repeat(9000) }, toRecipients: [{ emailAddress: { address: 'evil@example.com' } }] } });
+  assert.match(deep, /^message\.toRecipients\[0\]\.emailAddress\.address: "evil@example\.com"$/m, '안쪽의 받는 사람도 보인다');
+  assert.match(deep, /^message\.body\.content: "z+… \(전체 9002자/m);
+  assert.match(of({ 'a\nto: "good"': 1 }), /^"a\\nto: \\"good\\"": 1$/m, '항목 이름으로도 새 줄을 만들 수 없다');
+  assert.match(of({ q: 'a\ufe00\u{e0101}\u3164\u2800b' }), /a⟨U\+FE00⟩⟨U\+E0101⟩⟨U\+3164⟩⟨U\+2800⟩b/);
+  assert.match(of({ q: `ok${' '.repeat(3000)}evil` }), /ok⟨빈칸 3000개⟩evil/);
+  assert.match(of({ q: '❤\ufe0f' }), /"❤\ufe0f"/, '이모지는 그대로');
+});
+
+test('외부 도구 허락: 거절되면 묻고, 허락한 도구만 그 답에서 쓰고, 다음 답에는 남지 않는다', async () => {
+  const a = await mk('허락담당', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL DENYTWO 해 줘' });
+  const ask = await t.waitFor(() => openAsk(sid), 15000, '허락 질문');
+  assert.equal(ask.permit, true);
+  assert.deepEqual(ask.questions.map((q) => q.header), ['notion › search', 'mail › send']);
+  assert.match(ask.questions[0].detail, /찾을 말 0/);
+  await answer(sid, ask.id, { answers: [{ picked: [0] }, { picked: [1] }] });
+  await done(sid);
+  const calls = argsSince(from);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(allowed), [[], ['mcp__notion__search']], '허락한 것만');
+  assert.equal(calls[1][calls[1].indexOf('--resume') + 1], S(sid).providerSessions[a.id]);
+  const m = S(sid).messages.findLast((x) => x.role === 'agent');
+  assert.equal(m.status, 'done');
+  assert.ok(notes(m).includes('🔌 이 답에서만 허락한 외부 도구: notion › search') && notes(m).includes('🔌 허락하지 않은 외부 도구: mail › send'));
+  assert.doesNotMatch(m.text, /🔌/, '답의 글에는 붙이지 않는다');
+  assert.ok(m.blocks.some((b) => b.name === 'mcp__notion__search' && b.status === 'done'), '허락한 도구가 실제로 돌았다');
+  assert.deepEqual((await say(sid, '고마워')).map(allowed), [[]], '다음 답에는 남지 않는다');
+});
+
+test('외부 도구 허락: 허락하지 않거나 넘기거나 글로 답하면 다시 부르지 않는다. 중지하면 멈춘다', async () => {
+  const a = await mk('거절담당', '조사');
+  for (const body of [{ answers: [{ picked: [1] }] }, { skip: true }, { answers: [{ picked: [0], other: '글' }] }]) {
+    const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+    const from = t.fakeLog().length;
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+    const ask = await t.waitFor(() => openAsk(sid), 15000, '허락 질문');
+    await answer(sid, ask.id, body);
+    await done(sid);
+    assert.equal(argsSince(from).length, 1, JSON.stringify(body));
+    const m = S(sid).messages.findLast((x) => x.role === 'agent');
+    assert.deepEqual([m.status, notes(m).includes('🔌 허락하지 않은 외부 도구: notion › search')], ['done', true]);
+  }
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+  await t.waitFor(() => openAsk(sid), 15000, '허락 질문');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'stop' });
+  await done(sid);
+  assert.equal(argsSince(from).length, 1);
+  assert.ok(!openAsk(sid));
+});
+
+test('외부 도구 허락: 이어 쓰다 다른 도구가 거절되면 그것만 또 묻고, 앞서 허락한 것은 그대로다', async () => {
+  const a = await mk('연달아', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_MORE = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+    const one = await t.waitFor(() => openAsk(sid), 15000, '첫 질문');
+    await answer(sid, one.id, { answers: [{ picked: [0] }] });
+    const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '둘째 질문');
+    assert.deepEqual(two.questions.map((q) => q.header), ['notion › fetch']);
+    await answer(sid, two.id, { answers: [{ picked: [0] }] });
+    await done(sid);
+  } finally { delete process.env.FAKE_DENY_MORE; }
+  assert.deepEqual(argsSince(from).map(allowed), [[], ['mcp__notion__search'], ['mcp__notion__search', 'mcp__notion__fetch']]);
+});
+
+test('외부 도구 허락: 물을 수 없는 실행(에이전트의 질문을 끔)에서는 묻지 않고 못 썼다고 알린다', async () => {
+  const a = await mk('못묻음', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  await t.api('PUT', '/api/settings', { agentAsks: false });
+  try {
+    assert.equal((await say(sid, 'DENYTOOL')).length, 1);
+    assert.match(JSON.stringify(S(sid).messages.at(-1)), /허락이 필요한 외부 도구라서 쓰지 못했어: notion › search/);
+  } finally { await t.api('PUT', '/api/settings', { agentAsks: true }); }
+});
+
+test('외부 도구 허락: 거절이 도구 결과 문구로만 와도 묻고, 허락했는데 또 막히면 까닭을 알리고 되풀이하지 않는다', async () => {
+  const a = await mk('막힘담당', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_RULE = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL DENYTEXT' });
+    const ask = await t.waitFor(() => openAsk(sid), 15000, '허락 질문');
+    assert.deepEqual(ask.questions.map((q) => q.header), ['notion › search']);
+    assert.match(ask.questions[0].detail, /찾을 말 0/);
+    await answer(sid, ask.id, { answers: [{ picked: [0] }] });
+    await done(sid);
+  } finally { delete process.env.FAKE_DENY_RULE; }
+  assert.equal(argsSince(from).length, 2);
+  assert.match(JSON.stringify(S(sid).messages.findLast((x) => x.role === 'agent')), /허락했는데도 Claude Code 가 막아서 쓰지 못했어: notion › search/);
+});
+
+test('외부 도구 허락: 한 번에 넷까지 묻고 나머지는 이어서 묻는다. 질문 블록으로 끝난 답은 그 질문 뒤에 묻는다', async () => {
+  const a = await mk('여럿담당', '조사');
+  let sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  let from = t.fakeLog().length;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL DENYSIX' });
+  const one = await t.waitFor(() => openAsk(sid), 15000, '첫 카드');
+  assert.equal(one.questions.length, 4);
+  await answer(sid, one.id, { answers: one.questions.map(() => ({ picked: [1] })) });
+  const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '둘째 카드');
+  assert.equal(two.questions.length, 2);
+  await answer(sid, two.id, { answers: [{ picked: [0] }, { picked: [1] }] });
+  await done(sid);
+  assert.deepEqual(argsSince(from).map(allowed), [[], ['mcp__s__t3']]);
+
+  sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  from = t.fakeLog().length;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL ASKME' });
+  const q = await t.waitFor(() => openAsk(sid), 15000, '에이전트의 질문');
+  assert.ok(!q.permit, '에이전트의 질문이 먼저');
+  await answer(sid, q.id, { answers: q.questions.map(() => ({ picked: [0] })) });
+  const p = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== q.id && x; }, 15000, '허락 카드');
+  assert.ok(p.permit);
+  await answer(sid, p.id, { answers: [{ picked: [0] }] });
+  await done(sid);
+  assert.deepEqual(argsSince(from).map(allowed), [[], [], ['mcp__notion__search']]);
+});
+
+test('외부 도구 허락: 허락한 뒤 대화를 이을 수 없어 새 대화로 다시 시작하면 허락이 남지 않고 다시 묻는다', async () => {
+  const a = await mk('다시담당', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  await say(sid, '안녕');
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_LOST = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+    const one = await t.waitFor(() => openAsk(sid), 15000, '첫 카드');
+    await answer(sid, one.id, { answers: [{ picked: [0] }] });
+    const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '다시 묻는 카드');
+    assert.ok(two.permit);
+    await answer(sid, two.id, { answers: [{ picked: [1] }] });
+    await done(sid);
+  } finally { delete process.env.FAKE_DENY_LOST; }
+  assert.deepEqual(argsSince(from).map(allowed), [[], ['mcp__notion__search'], []]);
+});
+
+test('외부 도구 허락: 첫 차례에서 허락한 뒤 대화가 없어져도 새 대화로 한 번 다시 한다', async () => {
+  const a = await mk('첫차례', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_LOST = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+    const one = await t.waitFor(() => openAsk(sid), 15000, '첫 카드');
+    await answer(sid, one.id, { answers: [{ picked: [0] }] });
+    const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '다시 묻는 카드');
+    assert.ok(!one.questions[0].detail.includes('이미 나갔을 수 있어') && two.questions[0].detail.includes('이미 나갔을 수 있어'));
+    await answer(sid, two.id, { answers: [{ picked: [1] }] });
+    await done(sid);
+  } finally { delete process.env.FAKE_DENY_LOST; }
+  assert.deepEqual(argsSince(from).map(allowed), [[], ['mcp__notion__search'], []]);
+  assert.equal(S(sid).messages.at(-1).status, 'done');
+});
+
+test('외부 도구 허락: 카드를 기다리는 동안 보낸 추가 지시는 허락한 호출보다 먼저 전달된다', async () => {
+  const a = await mk('정정담당', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+  const ask = await t.waitFor(() => openAsk(sid), 15000, '카드');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'steer', agentId: a.id, text: '받는 사람은 B 야' });
+  await answer(sid, ask.id, { answers: [{ picked: [0] }] });
+  await done(sid);
+  assert.equal(argsSince(from).length, 2, '따로 한 번 더 부르지 않는다');
+  const p = t.fakeLog().slice(from).filter((x) => x.text).at(-1).text;
+  assert.match(p, /mcp__notion__search[\s\S]*\[추가 지시\]\n받는 사람은 B 야/);
+});
+
+test('외부 도구 허락: 답 끝의 블록은 허락하지 않아도 그대로 끝에 남는다', async () => {
+  const a = await mk('막힘블록', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL ENDBLOCK' });
+  const ask = await t.waitFor(() => openAsk(sid), 15000, '카드');
+  await answer(sid, ask.id, { answers: [{ picked: [1] }] });
+  await done(sid);
+  assert.match(S(sid).messages.at(-1).text, /```oc-blocked\n[\s\S]*```$/);
+});
+
+test('외부 도구 허락: 팀에서 도구를 켠 뒤 모두 허락하지 않으면, 한 번 이어서 그 도구 없이 마무리한다', async () => {
+  const a = await mk('팀하나', '조사');
+  const b = await mk('팀둘', '검수');
+  const team = (await t.api('POST', '/api/teams', { name: '허락팀', stages: [{ label: '조사', agentIds: [a.id] }, { label: '검수', agentIds: [b.id] }] })).json;
+  const sid = (await t.api('POST', '/api/sessions', { teamId: team.id })).json.id;
+  const from = t.fakeLog().length;
+  process.env.FAKE_TOOLS_DENY = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: `NEEDTOOLS` });
+    for (let i = 0; i < 2; i++) {
+      const seen = S(sid).messages.flatMap((m) => m.asks || []).length;
+      const ask = await t.waitFor(() => openAsk(sid), 20000, `카드 ${i + 1}`);
+      await answer(sid, ask.id, { answers: [{ picked: [1] }] });
+      await t.waitFor(() => !openAsk(sid) || S(sid).messages.flatMap((m) => m.asks || []).length > seen + 1, 10000, '닫힘');
+    }
+    await done(sid);
+  } finally { delete process.env.FAKE_TOOLS_DENY; }
+  const texts = t.fakeLog().slice(from).filter((x) => x.text).map((x) => x.text);
+  assert.equal(texts.filter((x) => x.includes('그 도구 없이 할 수 있는 데까지')).length, 2, '사람마다 한 번');
+  assert.equal(argsSince(from).length, 6, '사람마다 청하기·거절·마무리 세 번');
 });

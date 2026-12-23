@@ -139,14 +139,18 @@ test('4. 실행: 기억이 켜져 있으면 일 단계의 도구 오류·단계 
   assert.equal(fs.existsSync(file), false, '기억이 꺼져 있으면 failures.json 을 만들지 않는다');
   // 기억 켬: 첫 목표
   t.app.store.settings.memory = true;
-  const s1 = await goal(team, cwd, 'TOOLERR');
+  t.app.store.settings.agentAsks = false; // 허락 카드가 뜨지 않게(DENYTOOL: 허락이 없어 거절된 외부 도구)
+  const s1 = await goal(team, cwd, 'TOOLERR DENYTOOL');
   await ended(s1);
+  t.app.store.settings.agentAsks = true;
   await t.waitFor(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).items.length > 0, 10000, 'failures.json');
   let saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(saved.version, 1);
   const tool = saved.items.find((x) => x.line.includes('ENOENT'));
   assert.ok(tool, JSON.stringify(saved));
   assert.equal(tool.tool, 'Read');
+  assert.ok(S(s1).messages.some((m) => (m.blocks || []).some((b) => b.name === 'mcp__notion__search' && b.status === 'error')), '외부 도구가 거절됐다');
+  assert.ok(!JSON.stringify(saved).includes('mcp__notion__search'), '허락이 없어 거절된 외부 도구는 실패로 세지 않는다');
   assert.ok(!tool.line.includes(cwd) && tool.line.includes('[path]'), '경로는 지운 줄');
   assert.deepEqual(tool.goals, [S(s1).mission.id]);
   // 두 번째 목표: 이 목표의 프롬프트에는 아직 안 들어간다(앞 목표는 하나뿐)

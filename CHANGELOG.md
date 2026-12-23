@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-23
+
+### Fixed
+- **Outside tools that need your permission can now be used** (decision 0056). In 1.4.0 an agent could turn outside tools on, but Claude Code refused any tool that needs permission, because agent runs have no screen to ask on. The app now shows the tool and what the agent wants to send, and asks you. If you allow it, only that tool works, and only for that answer. Scheduled runs can't ask, so they say which tool they couldn't use, as do ordinary runs when **Agents can ask you** is off. Meeting turns and one-off runs only show the refused call. Tested with a test CLI, not yet with a real Claude.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added
@@ -347,7 +352,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/yw8837/office-crew/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/yw8837/office-crew/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/yw8837/office-crew/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/yw8837/office-crew/compare/v1.2.0...v1.3.0

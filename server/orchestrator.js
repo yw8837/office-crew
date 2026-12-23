@@ -23,7 +23,7 @@ import { isAgyEntry } from './providers/acp.js';
 import { localProfile } from './providers/openai.js';
 import { tr } from './i18n.js';
 import { pickExpert } from './experts.js'; // 전문가 고르기(결정 0057)
-import { parseTools, toolsNote, toolsReply, namesTool } from './outer-tools.js'; // 외부 도구는 필요할 때만(결정 0056)
+import { parseTools, toolsNote, toolsReply, namesTool, deniedTools, permitAsk, permitRecord, permitReply, toolLabel, PERMIT_MAX, PERMIT_ONCE, REFUSED } from './outer-tools.js'; // 외부 도구는 필요할 때만(결정 0056)
 import { ASK_MAX, parseAsk, cleanAnswers, answered, answerPrompt, answerRecord, askNote, stripAsks, answerText, answerAbout } from './ask.js';
 import { pickOpposer, turnOrder, parseVerdict, verdictBlock, CHECK_MAX, parseCheck, checkBlock, pickResearcher, stalled, MEET_ASK_MAX } from './meeting.js';
 import { writeConversation, readImported, saveImported, pickEarlier, toolNames, handoffRequest, NOTE_MAX, liveBlocks, maskShapes, importPeers } from './handoff.js';
@@ -5650,7 +5650,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
   // 회의 질문(결정 0028): ask.meeting 표시. 끊겼다 이어서 다시 묻는 질문은 앞 실행의 판정 메시지에 달리니, 지금 실행·단계를 항목에 적는다(흐름 무대가 그 실행의 질문으로 본다)
   #ask(ctx, agentId, msg, ask) {
     const { s, run } = ctx;
-    const entry = { id: newId('ask'), questions: ask.questions, from: ask.from, to: ask.to, status: 'open', at: Date.now(), ...(ask.meeting ? { meeting: true } : {}),
+    const entry = { id: newId('ask'), questions: ask.questions, from: ask.from, to: ask.to, status: 'open', at: Date.now(), ...(ask.meeting ? { meeting: true } : {}), ...(ask.permit ? { permit: true } : {}),
       ...(msg.runId !== run.id ? { runId: run.id, stageIndex: ask.stageIndex } : {}) };
     (msg.asks ||= []).push(entry);
     (run.asks ||= []).push({ id: entry.id, agentId, messageId: msg.id, at: entry.at });
@@ -6174,6 +6174,13 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     // 외부 도구(결정 0056): 이 답에서 사용자의 MCP 서버를 켰는지. 요청에 서버 이름이 적혀 있으면 처음부터 켠다. 답이 끝나면 다음 답은 다시 꺼진 채로 시작한다
     const toolsAll = this.store.settings.cliTools === 'all';
     let toolsAsked = false; // 이 답에서 이미 한 번 청해서 켰다
+    const permitted = new Set(); // 이 답에서만 쓰게 사용자가 허락한 외부 도구 이름
+    const permitSeen = new Set(); // 이 답에서 이미 물은 도구(같은 도구를 두 번 묻지 않는다)
+    const permitWait = new Map(); // 거절됐는데 아직 묻지 못한 도구: 이름 → { name, inputs }
+    const permitBefore = new Set(); // 허락했다가 오류로 거둔 도구(다시 물을 때 앞의 호출이 이미 나갔을 수 있다고 알린다)
+    let permitLost = false; // 허락 뒤 대화가 없어져 새 대화로 다시 했다(한 번만)
+    const permitBlocked = new Set(); // 허락했는데 또 막혔다고 알린 도구
+    let permitN = 0;
     let toolsOn = toolsAll || (!given && !meet && namesTool(ctx.userMsg?.text, this.catalog.claudeServerNames()));
     // 웹 검색을 켜는 실행(결정 0017 개정): 목표의 훑어보기·조사 차례(그 실행은 읽기 전용), 회의 중 조사(목표 밖 회의는 저장된 권한 그대로 돌아서 그 권한이 읽기 전용·기본일 때만),
     // 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행(한 번 실행·회의 차례·목표 실행(목표 잡기·일 단계·일 카드)·세션이 정한 덮어쓰기는 빼고).
@@ -6348,7 +6355,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           }
           if (bkey && lead.includes(sys.headParts[bkey])) sentBKey = bkey;
           const sent = lead ? `${lead}\n\n${p}` : p;
-          const raw = pv.run({ ...base, prompt: sent, resumeId: rid, forkSession }, emit);
+          const raw = pv.run({ ...base, allowTools: [...permitted], prompt: sent, resumeId: rid, forkSession }, emit);
           // 앱이 끄는 CLI(중지·건너뛰기·회의 끝내기·멈춤·헛돌기·앱 종료)는 누적을 저장하지 못할 수 있다(Claude 는 정상 종료 때만 저장).
           // 이미 결과를 낸 호출이면 그 결과로 남긴 직전 누적을 버린다(끈 뒤에 온 결과도 #settle 이 저장하지 않는다).
           // Codex 는 결과마다 대화 기록에 바로 남겨서 마지막으로 받은 누적을 그대로 둔다(#settleCodex)
@@ -6411,7 +6418,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           ctx.handles.set(agentId, { handle: h, msg, agent: ag, prov: pv, ...(once ? { once: true } : {}), ...(once?.fresh ? { freshMeet: true } : {}) });
           return h;
         };
-        return { agent: ag, prov: pv, newConv, start, chatKey, bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
+        return { agent: ag, prov: pv, newConv, start, chatKey, ownKeys: connectors.filter((c) => c.tools).map((c) => c.key), bmode, bchannel: bpick?.channel || null, light, liveOn, unasked, live: !!liveCfg && !!bc?.args?.includes('--config') };
       };
       cur = prepare(agent);
       // 배정 기록에 이번 실행을 앱이 가벼운 모드로 돌렸는지(실행 기록 내보내기가 본다, 결정 0030). 원래 가벼운 모드인 에이전트는 적지 않는다
@@ -6420,7 +6427,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       // 방식이 바뀌었으면 그 방식으로 다시 준비한다(커넥터·앞머리 줄). 내려간 까닭은 앞 알림과 다를 때만 조용한 알림으로
       let told = '';
       let liveWarned = false; // 실시간 보기를 권한 때문에 껐다는 알림은 이 답에 한 번만
-      const callCli = async (p, rid) => {
+      const callOnce = async (p, rid) => {
         if (msg.browser && cur.prov.caps.browser) {
           // 잠금 파일이 없어지길 기다리는 동안에도 중지·건너뛰기를 받게 빈 핸들을 둔다(질문 창을 기다릴 때와 같다). 기다림이 끊겼거나 그사이 중지·건너뛰기가 왔으면
           // 잡은 것을 놓고(놓은 시각은 찍지 않는다) CLI 를 띄우지 않는다
@@ -6456,14 +6463,90 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           msg.text = want.text ? `${want.text}\n\n` : '';
           this.bus.emit('message', { sessionId: s.id, message: msg });
           if (!toolsOn) this.#notice(s, msg, `🔌 ${want.why ? tr('이 일에 필요하다고 해서 외부 도구를 켰어: {why}', { why: want.why }) : tr('이 일에 필요하다고 해서 외부 도구를 켰어.')}`, true);
+          collect(r);
           toolsAsked = true;
           toolsOn = true;
           cur = prepare(cur.agent, cur.newConv);
           remember(r.providerSessionId);
           await cur.prov.settled?.(r.providerSessionId);
           if (gone()) return { ...r, stopped: true, text: msg.text }; // 켜는 사이에 중지·건너뛰기를 눌렀다
-          return await cur.start(toolsReply(), r.providerSessionId).done;
+          return await cur.start(toolsReply(askOk), r.providerSessionId).done;
         } finally { if (live || off) this.browserLive.end(msg.id); release(); if (myCard) this.#takeLearned(ctx, msg); }
+      };
+      const dropPermits = () => { for (const x of permitted) permitBefore.add(x); for (const x of [permitted, permitSeen, permitWait]) x.clear(); };
+      // 허락이 없어 거절된 외부 도구를 모은다. 물은 도구는 이 답에서 다시 묻지 않고, 허락했는데 또 막혔으면(사용자의 거부 규칙·훅) 그렇다고 알린다
+      const collect = (r) => {
+        for (const d of deniedTools(r?.denied, cur.ownKeys)) {
+          if (permitted.has(d.name)) {
+            if (permitBlocked.has(d.name)) continue;
+            permitBlocked.add(d.name);
+            this.#notice(s, msg, `🔌 ${tr('허락했는데도 Claude Code 가 막아서 쓰지 못했어: {names}. 내 Claude Code 의 거부 규칙이나 훅을 확인해 줘.', { names: toolLabel(d.name) })}`);
+          } else if (!permitSeen.has(d.name)) permitWait.set(d.name, { name: d.name, before: permitBefore.has(d.name), inputs: [...(permitWait.get(d.name)?.inputs || []), ...d.inputs] });
+        }
+      };
+      // 거절된 외부 도구가 있으면 사용자에게 묻고, 허락한 도구만 이 답에서 쓰게 해서 같은 대화로 잇는다(결정 0056 개정).
+      // 답이 에이전트의 질문(oc-ask·oc-lead)으로 끝났으면 그 질문이 먼저다(거절된 도구는 남아 있다가 그 뒤에 묻는다)
+      const callCli = async (p, rid) => {
+        let r = await callOnce(p, rid);
+        for (;;) {
+          if (once || meet) return r;
+          // 오류로 끝났으면 허락을 거둔다: 새 대화로 다시 시작하거나 다른 AI 가 이어받아 요청을 처음부터 다시 받으면, 같은 일을 두 번 하지 않게 다시 묻는다
+          if (r?.error) { dropPermits(); return r; }
+          collect(r);
+          if (!permitWait.size || !askOk || r.stopped || !r.providerSessionId || ctx.stopped || ctx.skipped.has(agentId) || parseAsk(msg.text) || parseLead(msg.text)) return r;
+          const yes = [];
+          const no = [];
+          while (permitWait.size && permitN < PERMIT_MAX) {
+            const list = [...permitWait.values()].slice(0, PERMIT_ONCE);
+            for (const d of list) { permitWait.delete(d.name); permitSeen.add(d.name); }
+            permitN += 1;
+            // 기다리는 동안에는 빈 핸들(에이전트의 질문 창을 기다릴 때와 같다)
+            ctx.handles.set(agentId, { handle: { stop() {}, steer: () => false }, msg, agent: cur.agent, prov: cur.prov });
+            const got = await this.#ask(ctx, agentId, msg, { ...permitAsk(list), from: msg.text.length, to: msg.text.length });
+            if (got.stop || ctx.stopped) return { ...r, stopped: true };
+            list.forEach((d, i) => (got.answers?.[i]?.picked[0] === 0 && !got.answers[i].other ? yes : no).push(d));
+          }
+          if (!yes.length && !no.length) return r;
+          // 고른 것은 알림으로만 남긴다: 답의 맨 끝에 있어야 읽히는 블록(oc-goal·oc-blocked)과 카드의 끝 칸 뒤에 글이 붙지 않게
+          for (const line of permitRecord(yes, no)) this.#notice(s, msg, `🔌 ${line}`);
+          const waiting = ctx.pendingSteer.get(agentId) || [];
+          const tailBlock = msg.text.match(/```oc-[a-z]+[ \t]*\r?\n(?:(?!```)[\s\S])*```\s*$/);
+          if (!yes.length) {
+            // 모두 허락하지 않았으면 답은 여기서 끝난다. 다만 거절되면 멈추라고 한 차례(toolsReply)이고 뒤에 이 답을 받는 단계·카드가 있으면, 덜 한 채 넘어가지 않게 한 번 더 이어서 마무리하게 한다
+            if (!toolsAsked || waiting.length || !(ctx.missionTurn || ctx.run.stages.length > 1) || tailBlock || hasTail(msg.text)) return r;
+          }
+          for (const d of yes) permitted.add(d.name);
+          // 이어 쓰는 답이 블록을 다시 쓰니 앞의 것은 화면에서 감춘다
+          if (tailBlock) { (msg.hidden ||= []).push({ from: tailBlock.index, to: msg.text.length }); this.bus.emit('message', { sessionId: s.id, message: msg }); }
+          // 기다리는 동안 온 추가 지시는 허락한 호출보다 먼저 읽게 같이 준다(고친 내용이 나중에 전달되면 고치기 전 것이 나간다)
+          const more = waiting.splice(0);
+          for (const x of more) this.#notice(s, msg, `📝 ${tr('추가 지시로 이어서 진행: {text}', { text: x })}`);
+          if (msg.text) { msg.text += '\n\n'; this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: '\n\n' }); }
+          remember(r.providerSessionId);
+          this.#state(s.id, agentId, 'thinking', tr('답을 받아 이어서 진행 중…'));
+          r = await callOnce(permitReply(yes, no, more), r.providerSessionId);
+          // 오래 기다린 사이 CLI 대화가 없어졌으면 새 대화로 한 번 다시 한다(허락은 거두고 다시 묻는다)
+          if (!permitLost && r.error && !r.stopped && !r.looped && !isQuotaError(r.error) && !isLoginError(r.error, { stderr: r.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(r.error)) {
+            permitLost = true;
+            dropPermits();
+            this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
+            if (conv) delete conv.id; else delete s.providerSessions[agentId];
+            if (blk) blk = { all: blk.all, bn: 0 };
+            Object.assign(ctx.talkOut.get(agentId), fullOut);
+            r = await callOnce(`${recall.text}${full}\n\n${tr('[네 이전 답변]')}\n${stripAsks(msg.text).slice(-MAX_PREV)}${more.length ? `\n\n${tr('[추가 지시]')}\n${more.join('\n')}` : ''}\n\n${tr('앞 대화를 이을 수 없어서 새로 시작했어. 네 이전 답변에 이어서 맡은 일을 끝내.')}`, null);
+          }
+          // 추가 지시를 실은 호출이 오류로 끝났으면 되돌려 둔다: 다른 AI 가 이어받은 뒤에 다시 전달된다
+          if (more.length && r.error && !r.stopped) ctx.pendingSteer.set(agentId, [...more, ...(ctx.pendingSteer.get(agentId) || [])]);
+        }
+      };
+      // 끝까지 묻지 못한 거절된 도구는 이름을 알린다
+      const tellUnasked = () => {
+        if (!permitWait.size || ctx.stopped || res?.stopped) return;
+        const names = [...permitWait.keys()].map(toolLabel).join(', ');
+        permitWait.clear();
+        this.#notice(s, msg, `🔌 ${!askOk ? tr('허락이 필요한 외부 도구라서 쓰지 못했어: {names}. 이 실행에서는 물어볼 수 없어(예약 실행이거나 에이전트의 질문을 꺼 뒀어).', { names })
+          : permitN >= PERMIT_MAX ? tr('허락을 물을 수 있는 횟수({n}번)를 넘어서 외부 도구를 쓰지 못했어: {names}', { n: PERMIT_MAX, names })
+            : tr('허락이 필요한 외부 도구를 묻지 못하고 답이 끝났어: {names}', { names })}`);
       };
       // 넘겨받은 카드(결정 0027): 카드 전용 대화를 이어 간다(그 대화를 만든 AI 와 같을 때만). 새 대화면 앞 대화는 [이전 대화]로 다시 받는다
       const owner = conv ? conv.provider : s.sessionProvider?.[agentId];
@@ -6545,6 +6628,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       const drainSteer = async () => {
       while ((!once || once.fresh) && !ctx.stopped && !res.stopped && !res.error && (ctx.pendingSteer.get(agentId) || []).length) {
         const t = ctx.pendingSteer.get(agentId).shift();
+        for (const x of [...permitSeen]) if (!permitted.has(x)) permitSeen.delete(x); // 새 지시로 그 도구를 다시 부르면 다시 묻는다
         this.#notice(s, msg, `📝 ${tr('추가 지시로 이어서 진행: {text}', { text: t })}`);
         const sep = '\n\n';
         msg.text += sep;
@@ -6641,6 +6725,7 @@ ${lead.reply}`;
       if (!asking()) await drainSteer();
       }
       await drainSteer(); // 질문을 더 받지 않고 끝난 경우에 밀린 추가 지시
+      tellUnasked();
     } catch (e) {
       res = { error: e.code === 'ENOENT' ? e.message : tr('실행 실패: {msg}', { msg: e.message }) };
     } finally {
@@ -6769,7 +6854,8 @@ ${lead.reply}`;
     const folder = this.memoryFolder(ctx.s);
     if (!folder) return;
     const list = [];
-    for (const b of msg.blocks || []) if (b.kind === 'tool' && b.status === 'error') { const k = failKey(b.output || '', b.name || ''); if (k) list.push(k); }
+    // 허락을 묻기 전에 거절된 외부 도구는 실패가 아니다(결정 0056 개정)
+    for (const b of msg.blocks || []) if (b.kind === 'tool' && b.status === 'error' && !(String(b.name).replace(/^↳\s*/, '').startsWith('mcp__') && String(b.output || '').startsWith(REFUSED))) { const k = failKey(b.output || '', b.name || ''); if (k) list.push(k); }
     const e = msg.status === 'error' ? String(msg.error || '') : '';
     const stderr = msg.errorFrom === 'stderr'; // stderr 끝줄에서 온 오류는 로그인 판정을 CLI 고유 문구로 좁힌다(failover.js)
     if (e && !ctx.halted?.has(msg.id) && !isQuotaError(e) && !isTransientError(e, { stderr }) && !isLoginError(e, { stderr }) && !envError(e) && !this.#appError(e)) { const k = failKey(e); if (k) list.push(k); }

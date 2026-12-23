@@ -54,7 +54,7 @@ server/savings.js           절약 프로필(설정 savings 'lean', 결정 0026)
 server/safe-write.js        handoff 안의 파일을 링크를 따라가지 않고 쓰고 지운다(safeWrite·safeRemove): 조사 노트·카드 결과·앞 단계 결과(savings.js)와 대화 전체 파일(conversation*.md)·그 표지(local.stamp·cloud.stamp, handoff.js)가 쓴다. 기준은 그 세션 폴더라 다른 세션 폴더로 건 정션도 따라가지 않는다. 지난번에 나눠 쓴 대화 파일은 보통 파일이나 링크 자체일 때만 지운다
 server/catalog.js           스킬·커넥터·플러그인 목록
 server/skill-pick.js        붙은 스킬이 많을 때 이번 일 후보 고르기(낱말 겹침 BM25, 한·중·일 2글자 묶음, 결정 0054)
-server/outer-tools.js       외부 도구(사용자의 MCP 서버)를 필요할 때만 켜기, 사용자의 훅을 꺼도 되는지 판단(결정 0056)
+server/outer-tools.js       외부 도구(사용자의 MCP 서버)를 필요할 때만 켜기, 허락이 없어 거절된 도구를 쓰게 할지 묻기, 사용자의 훅을 꺼도 되는지 판단(결정 0056)
 server/experts.js           전문가 고르기: 말 하나를 가장 알맞은 에이전트 한 명에게(AI 호출 없음, 결정 0057)
 server/routing.js           자동 라우팅(역할×프로필 → 프로바이더·모델·노력)
 server/benchmarks.js        공개 모델 점수·가격(결정 0053, 설정 benchFetch: off 기본·key·daily, benchUse: show·shadow): ModelScores(하루 한 번 받기 maybeRefresh·지금 받기 refreshNow 15초 간격·key 모드 takeKeyed·화면 머리 view·모델별 표 table·층 표 제안 suggest·기록만 비교 shadowLayers), 이름 맞추기 matchKey(정확히 같은 것만, 괄호 노력), 받기 getJson(키·쿠키 없음, 시간 제한·크기 상한), 정리 cleanOpenRouter·cleanArenaRows, 제안 scoreLayers(같은 AI 안에서 비기면 싼 것). 자료는 데이터 폴더 benchmarks/. fetch 는 createApp 의 scoresFetch(시험은 가짜)

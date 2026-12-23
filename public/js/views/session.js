@@ -406,7 +406,11 @@ function AskPanel({ s }) {
     if (c.i + 1 < n) set({ ans, i: c.i + 1, sel: [], other: '' });
     else post1({ answers: ans }, { ans });
   };
+  // 외부 도구 허락은 막 뜬 카드(또는 막 넘어간 다음 도구)를 두 번 누르기로 잘못 허락하지 않게, 뜨고 나서 잠깐은 누름을 받지 않는다
+  const seen = useRef({ key: '', at: 0 });
+  if (seen.current.key !== `${id}/${v.i}`) seen.current = { key: `${id}/${v.i}`, at: Date.now() };
   const pick = (k) => {
+    if (cur?.ask.permit && Date.now() - seen.current.at < 500) return;
     const c = live.current;
     const now = cur ? cur.ask.questions[c.i] : null;
     if (c.busy || c.closed || !now || k < 0 || k >= now.options.length) return;
@@ -424,7 +428,7 @@ function AskPanel({ s }) {
   };
   // 숫자 키로 고르기: 글을 쓰는 중(입력칸)이거나 다른 창이 떠 있으면 건드리지 않는다
   useEffect(() => {
-    if (!cur || v.closed) return undefined;
+    if (!cur || v.closed || cur.ask.permit) return undefined; // 외부 도구 허락은 숫자 키로 잘못 눌리지 않게 직접 고르게 한다
     const onKey = (e) => {
       // 키를 누르고 있어도 질문이 연달아 넘어가지 않게, 다른 창이나 우클릭 메뉴가 떠 있으면 그쪽 키로 둔다
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat || e.defaultPrevented) return;
@@ -441,31 +445,34 @@ function AskPanel({ s }) {
   if (!cur) return null;
   const who = cur.agent ? cur.agent.name : t('에이전트');
   if (v.closed) {
-    return html`<button type="button" class="ask-mini" onClick=${() => set({ closed: false })}>
-      🙋 ${t('질문 {n}개가 답을 기다려', { n: open.length })} <b>${t('열기')}</b>
+    return html`<button type="button" class="ask-mini" onClick=${() => { seen.current = { key: '', at: 0 }; set({ closed: false }); }}>
+      ${cur.ask.permit ? '🔌' : '🙋'} ${t('질문 {n}개가 답을 기다려', { n: open.length })} <b>${t('열기')}</b>
     </button>`;
   }
-  return html`<div class="ask-panel" role="group" aria-label=${t('에이전트의 질문')}>
+  // 외부 도구 허락(결정 0056 개정): 허락·허락 안 함만 고른다(글로 답하거나 넘기는 칸은 없다)
+  const permit = !!cur.ask.permit;
+  return html`<div class="ask-panel" role="group" aria-label=${permit ? t('외부 도구 허락') : t('에이전트의 질문')}>
     <div class="ask-head">
-      <span class="ask-who">🙋 ${t('{name}의 질문', { name: who })}${n > 1 ? html` <span class="chip">${v.i + 1}/${n}</span>` : ''}${open.length > 1 ? html` <span class="muted small">${t('뒤에 {n}개 더', { n: open.length - 1 })}</span>` : ''}</span>
+      <span class="ask-who">${permit ? `🔌 ${t('{name}: 외부 도구 허락', { name: who })}` : `🙋 ${t('{name}의 질문', { name: who })}`}${n > 1 ? html` <span class="chip">${v.i + 1}/${n}</span>` : ''}${open.length > 1 ? html` <span class="muted small">${t('뒤에 {n}개 더', { n: open.length - 1 })}</span>` : ''}</span>
       <button type="button" class="icon-btn" title=${t('접어 두기 (답은 나중에)')} aria-label=${t('접어 두기 (답은 나중에)')} onClick=${() => set({ closed: true })}>✕</button>
     </div>
     <div class="ask-question" aria-live="polite">${q.header && html`<span class="chip accent">${q.header}</span>`}<span>${q.question}</span>${q.multi && html`<span class="muted small">${t('여러 개 고를 수 있어')}</span>`}</div>
-    <div class="ask-rows" role=${q.multi ? 'group' : 'radiogroup'} aria-label=${q.question}>
-      ${q.options.map((o, k) => html`<button type="button" key=${`${v.i}-${k}`} class=${`ask-row${v.sel.includes(k) ? ' on' : ''}`} role=${q.multi ? 'checkbox' : 'radio'}
-        aria-checked=${v.sel.includes(k) ? 'true' : 'false'} aria-label=${`${k + 1}. ${o.label}${o.description ? `. ${o.description}` : ''}`} disabled=${v.busy} onClick=${() => pick(k)}>
-        <span class="ask-num" aria-hidden="true">${k + 1}</span>
+    ${q.detail && html`<div class="ask-detail" key=${`${id}-${v.i}`}><div class="muted small">${t('보내려는 내용')}${q.tool ? ` · ${q.tool}` : ''}</div><pre tabindex="0" role="group" aria-label=${`${q.header}. ${t('보내려는 내용')}`}>${q.detail}</pre></div>`}
+    <div class="ask-rows" role=${q.multi ? 'group' : 'radiogroup'} aria-label=${permit ? `${q.header}. ${q.question}` : q.question}>
+      ${q.options.map((o, k) => html`<button type="button" key=${`${id}-${v.i}-${k}`} class=${`ask-row${v.sel.includes(k) ? ' on' : ''}`} role=${q.multi ? 'checkbox' : 'radio'}
+        aria-checked=${v.sel.includes(k) ? 'true' : 'false'} aria-label=${`${permit ? `${q.header}: ` : `${k + 1}. `}${o.label}${o.description ? `. ${o.description}` : ''}`} disabled=${v.busy} onClick=${() => pick(k)}>
+        ${!permit && html`<span class="ask-num" aria-hidden="true">${k + 1}</span>`}
         <span class="ask-row-text"><b>${o.label}</b>${o.description && html`<span>${o.description}</span>`}</span>
         ${!q.multi && html`<span class="ask-go" aria-hidden="true">→</span>`}
       </button>`)}
     </div>
-    <div class="ask-foot">
+    ${(!permit || v.i > 0) && html`<div class="ask-foot">
       ${v.i > 0 && html`<button type="button" class="btn sm" disabled=${v.busy} onClick=${() => set({ i: v.i - 1, sel: [], other: '' })}>${t('이전')}</button>`}
-      <input class="input" placeholder=${t('또는 직접 답을 써')} aria-label=${t('직접 쓰는 답')} maxlength="1000" value=${v.other} disabled=${v.busy}
+      ${!permit && html`<input class="input" placeholder=${t('또는 직접 답을 써')} aria-label=${t('직접 쓰는 답')} maxlength="1000" value=${v.other} disabled=${v.busy}
         onInput=${(e) => set({ other: e.target.value })} onKeyDown=${(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendTyped(); } }} />
       <button type="button" class="btn sm" disabled=${v.busy} title=${t('답하지 않고 넘겨. 에이전트가 가정을 정해서 진행해.')} onClick=${() => post1({ skip: true }, {})}>${t('건너뛰기')}</button>
-      <button type="button" class="btn primary sm" disabled=${!canSend} onClick=${sendTyped}>${v.i + 1 < n ? t('다음') : t('보내기')}</button>
-    </div>
+      <button type="button" class="btn primary sm" disabled=${!canSend} onClick=${sendTyped}>${v.i + 1 < n ? t('다음') : t('보내기')}</button>`}
+    </div>`}
   </div>`;
 }
 
@@ -507,7 +514,7 @@ class Message extends Component {
     // 일 카드의 계획 블록(결정 0018)은 계획 카드로, 일 단계 답 끝의 막힘 블록은 "막힘: 이유" 줄로 보여 준다
     let body = m.review ? hideReview(m.text, m.reviewBlock, streaming) : m.prep?.kind === 'questions' ? hideResearch(m.text, m.researchBlock, streaming)
       : m.prep?.kind === 'plan' ? hidePlan(m.text, m.planBlock, streaming) : m.prep?.kind === 'team' ? hideTeam(m.text, m.teamBlock, streaming) // 팀 초안 블록은 팀 제안 카드로(결정 0024)
-        : hideBlocked(hideCheck(hideAsks(hideGoal(m.text, m.goalBlock, streaming), [...(m.asks || []), ...(m.leadAsks || []), ...(m.hidden || [])], streaming), m.check, streaming), m.blockedBlock, streaming);
+        : hideCheck(hideAsks(hideBlocked(hideGoal(m.text, m.goalBlock, streaming), m.blockedBlock, streaming), [...(m.asks || []), ...(m.leadAsks || []), ...(m.hidden || [])], streaming), m.check, streaming);
     if (m.card) body = hideLearned(body, streaming); // 카드 답의 배운 것 블록은 감춘다(결정 0044 개정)
     // 조사 결과: 누구의 어떤 질문에 답했는지(질문이 든 차례 글에서 찾는다)
     const asker = m.checkOf ? state.sessionData[state.currentId]?.messages.find((x) => x.id === m.checkOf) : null;

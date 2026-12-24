@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+### Added
+- **Notion mailbox** (decision 0058, More → Mailbox): an AI assistant on your phone that can write to Notion, or you, adds a row to a Notion table; the team on this PC does the task and writes the answer in that row. You read each task and press start; automatic start is a separate choice that runs read-only, without web search, on Claude or an AI without tools, up to 10 a day. Checking uses no AI. You make the Notion token yourself. Tested with a stand-in for Notion, not yet with the real service or with a real assistant.
+- **Muse Code and OpenClaw** can be added with one click under Settings → API keys & local models → ACP agents, with a link to each install guide. They need the Auto decide or Allow all permission. Added from their official documents, not yet tested with the real programs.
+
 ## [1.4.2] - 2026-12-24
 
 ### Fixed
@@ -362,7 +368,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/yw8837/office-crew/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/yw8837/office-crew/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/yw8837/office-crew/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/yw8837/office-crew/compare/v1.3.1...v1.4.0

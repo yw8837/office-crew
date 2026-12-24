@@ -109,8 +109,9 @@ export async function addMockTeam(api) {
 // savings·skillsByPath: 앱의 기본값은 절약·스킬 경로 목록이지만(2026-12-14), 기존 시험은 "지금까지대로"를 전제로 쓴 거라 시험 앱은 보통·스킬 본문으로 띄운다. 기본값 시험은 null 을 줘서 앱 기본값 그대로 띄운다
 // scoresFetch: 공개 모델 점수 받기(결정 0053)가 쓰는 fetch. 기본은 부르면 실패하는 가짜(시험이 바깥 인터넷에 닿지 않게). 보는 시험은 세는 가짜를 준다
 // 화면에서 fake-only 줄("시험 실행이라 받지 않음")을 보려면 server/benchmarks.js 의 defaultFetch 를 넘겨(이 가짜는 net 으로 보인다)
+// mailFetch: 노션 우체통(결정 0058)이 쓰는 fetch. 기본은 같은 가짜(부르면 실패)
 const noOutside = () => { throw new Error('시험에서 바깥 주소를 부르려 했어(scoresFetch 를 가짜로 바꿔 끼워 줘)'); };
-export async function startTestApp({ browserEnv = {}, home = null, record = true, watchLimits = false, savings = 'normal', skillsByPath = false, scoresFetch = noOutside } = {}) {
+export async function startTestApp({ browserEnv = {}, home = null, record = true, watchLimits = false, savings = 'normal', skillsByPath = false, scoresFetch = noOutside, mailFetch = noOutside } = {}) {
   const root = tempDir('office-crew-test-');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -129,7 +130,7 @@ export async function startTestApp({ browserEnv = {}, home = null, record = true
   // 첫 실행 기본 데이터는 OS 언어로 만들어지므로, 테스트(한국어 원문 검사)는 한국어로 고정한다
   process.env.LANG = 'ko_KR.UTF-8';
   const noLaunch = () => { throw new Error('시험에서 브라우저를 띄우려 했어(browserEnv.launch 를 바꿔 끼워 줘)'); };
-  const app = createApp({ home: home || path.join(root, 'home'), port: 0, detect: false, watchLimits, scoresFetch, browserEnv: { find: () => null, launch: noLaunch, resolve: () => null, ...browserEnv } });
+  const app = createApp({ home: home || path.join(root, 'home'), port: 0, detect: false, watchLimits, scoresFetch, mailFetch, browserEnv: { find: () => null, launch: noLaunch, resolve: () => null, ...browserEnv } });
   const port = await app.listen(await freePort());
   app.store.settings.mockSpeed = 0.05;
   if (savings) app.store.settings.savings = savings;

@@ -130,7 +130,7 @@ export default {
   // 손자 프로세스가 출력을 쥐고 있으면 닫힘이 안 올 수 있어 상한을 둔다
   settled: (id) => { const p = exiting.get(id); return p ? atMost(p, EXIT_MAX_MS + 3000) : null; }, label: 'Claude', get sub() { return tr('Claude Code CLI · 구독 로그인'); }, kind: 'cli', color: '#d97757',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, browser: true, skillRead: true }, // browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다(결정 0029)
+  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, browser: true, skillRead: true, sealed: true }, // sealed: 앱이 읽기 전용·웹 막기·사용자 MCP 서버 빼기를 다 걸 수 있다(결정 0058). browser: 내장 브라우저 커넥터의 위험 도구를 막을 수 있다(결정 0029)
   login: { command: 'claude', get hint() { return tr('열린 터미널에서 /login 을 입력해 로그인해줘.'); } },
 
   // out: 못 쓴다고 확인된 때만 참(미설치, 키 없음, 로그인 안 됨이라고 답함). 시간 초과나 읽지 못한 답은 모르는 것이라 넣지 않는다(다른 AI 로 넘기는 기준, 결정 0022)
@@ -216,6 +216,8 @@ export default {
     // 그 서버의 도구를 통째로 뺀다(문서: 이름만 쓴 거부 규칙은 도구를 목록에서 빼고, mcp__<서버> 는 그 서버의 모든 도구에 맞는다).
     // 방의 한 번 실행과 바깥 보고를 읽는 기준 판정(결정 0039, opts.noWeb)은 웹 가져오기·웹 검색도 뺀다(바깥 글을 읽는 실행이라 밖으로 보내는 길을 줄인다)
     deny.push(...(opts.roomServers || []).map((k) => `mcp__${k}`), ...(opts.strictRead || opts.noWeb ? ['WebFetch', 'WebSearch'] : []));
+    // 저절로 시작한 우체통 일(결정 0058, opts.shut): 읽기 전용이어도 사용자 설정이 미리 허용한 명령(예: Bash(curl:*))은 돌 수 있어서, 명령과 쓰기 도구를 통째로 거부한다(거부가 허용보다 먼저)
+    if (opts.shut) deny.push('Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit');
     // 조사 차례(결정 0017 개정, opts.webSearch): 웹 검색·웹 가져오기를 묻지 않고 쓰게 허용 규칙으로 준다. 문서(권한·권한 모드·CLI 참조, 2026-12-08 확인): 둘 다 승인이 필요한 도구이고,
     // plan 모드에서는 허용 규칙이 없으면 auto 모드 분류기로 가거나(쓸 수 있을 때) 승인 질문으로 가는데 --permission-prompts none 은 그 질문을 거부한다. 이름만 쓴 허용 규칙은 그 도구의 모든 호출을 허락한다.
     // 위 noWeb·strictRead(거부)와는 같이 붙지 않는다

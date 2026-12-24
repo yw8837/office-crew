@@ -43,6 +43,7 @@ import { exportRun, exportCleaner } from './report.js';
 import { searchSessions } from './search.js';
 import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.js';
 import { Rooms } from './room.js';
+import { Mailbox } from './mailbox.js'; // 노션 우체통(결정 0058)
 import { filesRoute } from './files.js'; // 작업 폴더 파일 보기(결정 0051)
 import { ModelScores, BENCH_MODES, BENCH_USES } from './benchmarks.js'; // 공개 모델 점수·가격(결정 0053)
 import { setModelsHook } from './providers/openai.js';
@@ -227,7 +228,7 @@ function openFolder(dir) {
 // watchLimits: Codex 기록을 1분마다 보는 한도 다시 읽기 타이머를 켤지(시험 앱은 기본으로 끈다. 환경변수 OFFICE_CREW_NO_LIMIT_WATCH=1 로도 끈다)
 // scoresFetch: 공개 모델 점수 받기(결정 0053)가 쓰는 fetch(시험이 가짜를 끼운다. 바깥 접속 0). 주지 않으면 점수 모듈의 기본 fetch 로,
 // 그 기본 fetch 는 가짜 CLI만 허용된 실행(OFFICE_CREW_FAKE_ONLY)이면 부를 때마다 막는다. 하루 한 번 보는 타이머는 detect 일 때만 켠다
-export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1', scoresFetch = undefined } = {}) {
+export function createApp({ home = homeDir(), port = PORT, detect = true, schedule = detect, onQuit = null, browserEnv = null, watchLimits = process.env.OFFICE_CREW_NO_LIMIT_WATCH !== '1', scoresFetch = undefined, mailFetch = undefined } = {}) {
   const dirs = dataDirs(home);
   ensureDirs(dirs);
   // 지난번에 앱이 비정상으로 꺼졌으면 그때 띄운 CLI가 남아 사용량을 쓰지 않게 끈다
@@ -280,10 +281,11 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const leakSecrets = () => {
     const st = store.settings;
     const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
-    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox?.token(),
       ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
       .map((x) => String(x ?? '')).filter((x) => x.length >= LEAK_MIN)])];
   };
+  let mailbox = null; // 아래에서 만든다(비밀값을 모으는 함수가 우체통 토큰도 같이 본다)
   const rooms = new Rooms({ dir: path.join(dirs.home, 'rooms'), bus, store, orch, dirs, secrets: leakSecrets });
   // 목표의 바깥 카드(결정 0038): 오케스트레이터가 방에 과제를 내고, 방 과제가 바뀌면 그 카드를 깨운다
   orch.rooms = rooms;
@@ -292,10 +294,12 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const secretValues = () => {
     const st = store.settings;
     const long = (o) => Object.values(o || {}).map(String).filter((v) => v.length >= 8);
-    return [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+    return [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox?.token(),
       ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
   };
   orch.secretValues = secretValues;
+  // 노션 우체통(결정 0058): 토큰은 설정이 아니라 자기 파일에 둔다(설정 응답·저장에 섞이지 않게)
+  mailbox = new Mailbox({ dir: path.join(dirs.home, 'mailbox'), store, orch, bus, home: dirs.home, fetchFn: mailFetch, secrets: secretValues, budget: (x) => scheduler.outOfBudget(x) });
   // 프로젝트 기억에 넣는 글도 내보내기 수준으로 가린다(결정 0004 개정): 설정의 비밀 값, 토큰 모양, 메일 주소, "Bearer 글자", 이름_KEY=값 꼴.
   // 경로는 바꾸지 않는다(기억의 글은 작업 폴더 안 파일 이름을 그대로 담아야 쓸모가 있다)
   memory.clean = (s) => exportCleaner({ secrets: secretValues() })(s);
@@ -329,7 +333,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     version: VERSION, home, agents: withNoteCounts(store.all('agents')), teams: store.all('teams'), sessions: store.listSessions(),
     settings: publicSettings(), providers: providers.list(), usage: usage.snapshot(), skills: catalog.skills(),
     connectors: publicConnectors(), plugins: store.all('plugins'), skins: store.all('skins'),
-    active: [...orch.ctx.keys()], cooldown: orch.restingList(), schedules: scheduler.list(), tasks: board.list(),
+    active: [...orch.ctx.keys()], cooldown: orch.restingList(), schedules: scheduler.list(), tasks: board.list(), mailbox: mailbox.view(),
   }));
 
   // 프로바이더
@@ -563,6 +567,16 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     return r;
   });
   route('DELETE', '/api/schedules/([\\w-]+)', async (req, url, [id]) => { store.remove('schedules', id); scheduler.emit(); return { ok: true }; });
+
+  // 노션 우체통(결정 0058)
+  route('GET', '/api/mailbox', () => mailbox.view());
+  route('POST', '/api/mailbox/connect', async (req) => mailbox.connect(await readJson(req)));
+  route('PUT', '/api/mailbox', async (req) => mailbox.update(await readJson(req)));
+  route('DELETE', '/api/mailbox', () => mailbox.disconnect());
+  route('POST', '/api/mailbox/check', () => mailbox.check());
+  route('POST', '/api/mailbox/items/([\\w-]+)/start', async (req, url, [id]) => mailbox.startItem(id));
+  route('POST', '/api/mailbox/items/([\\w-]+)/skip', async (req, url, [id]) => mailbox.skip(id));
+  route('POST', '/api/mailbox/items/([\\w-]+)/resend', async (req, url, [id]) => mailbox.resend(id));
 
   // 세션
   route('POST', '/api/sessions', async (req) => {
@@ -1092,7 +1106,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (b.q !== undefined && typeof b.q !== 'string') throw new HttpError(400, tr('찾을 말을 넣어줘.'));
     const st = store.settings;
     const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
-    const keys = [...new Set([token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl,
+    const keys = [...new Set([token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox.token(),
       ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
       .map((x) => String(x ?? '')).filter((x) => x.length >= 4))].sort((a, b) => b.length - a.length);
     const clean = (v) => { let x = String(v); for (const k of keys) x = x.split(k).join(mask(k)); return searchBase(x); };
@@ -1516,7 +1530,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   let markSaved;
   const saved = new Promise((r) => { markSaved = r; });
   return {
-    server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms, scores,
+    server, store, bus, orch, providers, catalog, usage, limitWatch, token, dirs, scheduler, watch, board, phone, memory, notes, rooms, scores, mailbox,
     saved: () => saved,
     listen(p = port, host = HOST) {
       return new Promise((resolve, reject) => {
@@ -1531,7 +1545,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
             providers.startAutoRefresh((list) => bus.emit('providers', list));
             scores.start(); // 공개 모델 점수(결정 0053): 하루 한 번 받기가 켜져 있고 24시간이 지났을 때만 받는다
           }
-          if (schedule) scheduler.start();
+          if (schedule && scheduler.start()) mailbox.start(); // 우체통도 데이터 폴더 하나에 하나만(예약 작업의 잠금을 같이 쓴다)
           if (watchLimits) limitWatch.start();
           resolve(actualPort);
           // 앱 셸의 modulepreload 줄을 미리 만든다: 창이 뜨는 동안 끝나 첫 화면이 기다리지 않는다(결정 0041)
@@ -1542,6 +1556,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     async close() {
       closing = true; // 새 요청부터 막는다(위 503)
       scheduler.stop();
+      mailbox.stop();
       watch.stop();
       const stopping = orch.stopAll(); // 돌던 CLI 를 끈다(끄기가 끝나면 풀린다)
       providers.stop();

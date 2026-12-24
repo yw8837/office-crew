@@ -70,8 +70,8 @@ export const SECRET_DIR = /^(?:secrets?|keys?|credentials|certs?|private)$/i;
 export const SECRET_FILE = /^id_(?:rsa|dsa|ecdsa|ed25519)(?![\w.-]*\.pub$)(?:[._-][\w.-]*)?$|^(?:auth|credentials|oauth_creds|google_accounts|token)\.json$|^(?:client_secret|service-account)[\w.-]*\.json$|^secrets?(?:\.[\w.-]+)?$|^(?:credentials|_netrc)$|\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk|kdbx|gpg|asc|tfstate(?:\.backup)?)$|\.env(?:[.-][\w.-]+)?$|^\.(?:credentials\.json|token|envrc|netrc|npmrc|pypirc|git-credentials|htpasswd|pgpass|yarnrc\.yml)$/i;
 // CLI 로그인 파일(사용자 홈 아래 CLI 설정 폴더 기준. 앞이 '' 면 어느 폴더든): Claude Code 의 읽기 거부 설정(providers/claude.js)과 파일 보기가 같이 쓴다
 export const LOGIN_FILES = Object.freeze(['.credentials.json', '.codex/auth.json', '.hermes/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json']);
-// 앱 데이터 폴더 안의 비밀(API 키가 든 설정, 접속 토큰, 추가 Codex 계정의 로그인, 진짜 브라우저 프로필, 방 폴더)
-export const APP_SECRET_FILES = Object.freeze(['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**', 'rooms/**']);
+// 앱 데이터 폴더 안의 비밀(API 키가 든 설정, 접속 토큰, 추가 Codex 계정의 로그인, 진짜 브라우저 프로필, 방 폴더, 노션 토큰이 든 우체통 폴더)
+export const APP_SECRET_FILES = Object.freeze(['settings.json', '.token', 'accounts/*/auth.json', 'browser-profile/**', 'rooms/**', 'mailbox/**']);
 // 이름 하나가 비밀 파일인가(SECRET_FILE). 앱 settings.json 처럼 흔한 이름은 이름으로 막지 않고 자리(앱 데이터 폴더·CLI 설정 폴더)로 막는다(files.js)
 export const isSecretFile = (name) => SECRET_FILE.test(String(name || ''));
 // CLI 설정 폴더(로그인 파일·대화 기록이 있는 곳): CLAUDE_CONFIG_DIR·CODEX_HOME 을 바꿨으면 그쪽도

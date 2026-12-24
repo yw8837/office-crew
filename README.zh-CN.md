@@ -60,7 +60,7 @@
 | **OpenAI Codex CLI** | 官方 CLI，使用你的 ChatGPT 账号或 OpenAI API 密钥 | Codex CLI | `codex login` |
 | **Gemini CLI** | 官方 CLI + Gemini API 密钥 | `npm i -g @google/gemini-cli` | 设置 → API 密钥·本地模型 → Gemini CLI 密钥 |
 | **Nous Hermes Agent** | 官方 CLI | Hermes Agent | `hermes model` |
-| **ACP 智能体** | Agent Client Protocol（stdio） | Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code 等 | 设置 → API 密钥·本地模型 → ACP 智能体（预设按钮） |
+| **ACP 智能体** | Agent Client Protocol（stdio） | Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code、Muse Code、OpenClaw 等 | 设置 → API 密钥·本地模型 → ACP 智能体（预设按钮） |
 | **OpenAI 兼容 API** | HTTPS API | 无 | 设置 → API 密钥·本地模型：OpenAI、OpenRouter、Nous Portal、xAI、Gemini API |
 | **本地模型** | 本机 HTTP 服务 | Ollama、LM Studio、llama.cpp、vLLM 或 Jan | 无需登录。服务运行时自动检测，其他地址可在设置中添加 |
 

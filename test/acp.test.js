@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { startTestApp } from './helpers.js';
-import acpProvider, { allowedPath, writesOutside, workList, listDepth, listBlock } from '../server/providers/acp.js';
+import acpProvider, { allowedPath, writesOutside, unprovenCli, workList, listDepth, listBlock } from '../server/providers/acp.js';
 
 let t, work;
 before(async () => {
@@ -284,6 +284,53 @@ test('안티그래비티는 "파일 편집 허용" 권한으로는 실행하지 
       const r = await runOnce(perm, '안녕', env, 'antigravity');
       assert.equal(r.m.status, 'done', `${perm}: ${r.m.error}`);
     }
+  } finally { await useFake(); }
+});
+
+test('뮤즈·오픈클로(실제 CLI 로 확인 전, 결정 0058): 프리셋이 있고, 편집 권한은 띄우지 않고, 읽기 전용은 읽기 모드를 내줄 때만 돈다', async () => {
+  const presets = (await t.api('GET', '/api/acp/presets')).json;
+  assert.deepEqual(presets.filter((p) => ['muse-code', 'openclaw'].includes(p.id)).map((p) => [p.command, ...p.args]), [['muse', 'acp'], ['openclaw', 'acp']]);
+  for (const [entry, want] of [[{ id: 'x', command: 'C:\\\\tools\\\\muse.exe' }, 'muse'], [{ id: 'x', command: '/usr/bin/openclaw' }, 'openclaw'], [{ id: 'openclaw', command: 'npx' }, 'openclaw'], [{ id: 'muse-code', command: 'x' }, 'muse'], [{ id: 'x', command: 'museum' }, null], [{ id: 'fake', command: 'fake-acp' }, null]]) assert.equal(unprovenCli(entry), want, entry.command);
+  await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'muse-code', name: 'Muse Code', command: 'fake-acp', args: '' }, { id: 'openclaw', name: 'OpenClaw', command: 'fake-acp', args: '' }] });
+  try {
+    for (const id of ['muse-code', 'openclaw']) {
+      const e = await runOnce('edit', '안녕', {}, id);
+      assert.equal(e.m.status, 'error');
+      assert.match(e.m.error, /파일 편집 허용/);
+      assert.equal(e.log.length, 0, 'CLI 를 띄우지 않는다');
+      const p = await runOnce('plan', '안녕', {}, id); // 모드를 알려 주지 않는다
+      assert.equal(p.m.status, 'error');
+      assert.match(p.m.error, /읽기 전용 모드/);
+      assert.ok(!p.log.some((l) => l.method === 'session/prompt'), '프롬프트를 보내지 않는다');
+      const bad = await runOnce('plan', '안녕', { FAKE_ACP_MODES: MODES('default'), FAKE_ACP_SETMODE_FAIL: '1' }, id);
+      assert.equal(bad.m.status, 'error');
+      assert.ok(!bad.log.some((l) => l.method === 'session/prompt'));
+      for (const [perm, env] of [['plan', { FAKE_ACP_MODES: MODES('default', ['default', 'read-only']) }], ['auto', {}], ['full', {}]]) {
+        const r = await runOnce(perm, '안녕', env, id);
+        assert.equal(r.m.status, 'done', `${id} ${perm}: ${r.m.error}`);
+      }
+    }
+  } finally { await useFake(); }
+});
+
+test('오픈클로에는 커넥터를 보내지 않고 알리고, 세션을 열기 전에 끊기면 Gateway 부터 보게 한다', async () => {
+  const c = (await t.api('POST', '/api/connectors', { name: '시험 도구', type: 'stdio', command: 'node', args: ['x.js'] })).json;
+  await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'openclaw', name: 'OpenClaw', command: 'fake-acp', args: '' }, { id: 'muse-code', name: 'Muse Code', command: 'fake-acp', args: '' }] });
+  try {
+    for (const [id, n] of [['openclaw', 0], ['muse-code', 1]]) {
+      const a = (await t.api('POST', '/api/agents', { name: `도구-${id}`, role: '조사', provider: 'acp', model: id, permission: 'auto', connectors: [c.id] })).json;
+      const from = acpLog().length;
+      const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: a.id, cwd: work })).json;
+      await t.api('POST', `/api/sessions/${s.id}/messages`, { text: '안녕' });
+      await waitEnd(s.id);
+      assert.equal(acpLog().slice(from).find((l) => l.method === 'session/new').mcpServers.length, n, id);
+      const m = t.app.store.getSession(s.id).messages.filter((x) => x.role === 'agent').at(-1);
+      assert.equal(notices(m).some((x) => /커넥터를 받지 않아서/.test(x)), n === 0, id);
+    }
+    await t.api('PUT', '/api/settings', { acpAgents: [{ id: 'openclaw', name: 'OpenClaw', command: 'claude', args: '--no-such' }] }); // 가짜 claude 는 ACP 를 몰라서 세션을 열지 못하고 끝난다
+    const r = await runOnce('auto', '안녕', {}, 'openclaw');
+    assert.equal(r.m.status, 'error');
+    assert.match(r.m.error, /openclaw gateway/);
   } finally { await useFake(); }
 });
 

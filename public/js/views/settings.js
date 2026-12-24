@@ -13,6 +13,12 @@ import { BrowserSettings } from './browser.js';
 import { onActivate } from '../a11y.js';
 import { PREV_TAIL, PREV_HEAD } from '../lean-numbers.js'; // 서버 prevTail 과 같은 값
 
+// 사용법을 따로 알려 줘야 하는 ACP 에이전트(프리셋 id → 안내와 공식 문서). 권한 규칙은 server/providers/acp.js 의 unprovenCli(결정 0058)
+const ACP_GUIDE = () => ({
+  'muse-code': { text: t('Meta 의 Muse Code. 설치한 뒤 터미널에서 muse 로 한 번 로그인해. 에이전트 권한은 "자동 판단"이나 "전부 허용"이어야 돌아. 실제 CLI 로는 아직 시험하지 못했어.'), url: 'https://dev.meta.ai/docs/muse-code' },
+  openclaw: { text: t('OpenClaw 는 Gateway(openclaw gateway)를 먼저 켜 둬야 붙어. 에이전트 권한은 "자동 판단"이나 "전부 허용"이어야 돌고, 앱의 커넥터는 못 받아. 실제 CLI 로는 아직 시험하지 못했어.'), url: 'https://docs.openclaw.ai/cli/acp' },
+});
+
 async function saveSettings(patch) {
   try { state.settings = await put('/api/settings', patch); applyTheme(); applyLang(); changed(); return true; } catch (e) { toast(e.message, 'error'); return false; }
 }
@@ -160,12 +166,13 @@ function Keys() {
       <button class="btn sm" onClick=${() => setProfiles([...profiles, { id: '', name: t('새 프로필'), baseUrl: 'https://', apiKey: '', model: '' }])}><${Icon} name="plus" /> ${t('프로필 추가')}</button>
     </div>
     <div class="card"><h4>${t('ACP 에이전트 (Agent Client Protocol)')}</h4>
-      <div class="hint" style="margin-bottom:8px">${t('ACP 표준을 지원하는 코딩 에이전트(Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose·Qwen Code 등)를 그대로 붙여. 에이전트 편집에서 AI를 ACP 에이전트로 고르고, 모델 칸에서 여기 추가한 에이전트를 골라. 로그인·요금은 각 에이전트 규정을 따라.')}</div>
+      <div class="hint" style="margin-bottom:8px">${t('ACP 표준을 지원하는 코딩 에이전트(Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose·Qwen Code·Muse Code·OpenClaw 등)를 그대로 붙여. 에이전트 편집에서 AI를 ACP 에이전트로 고르고, 모델 칸에서 여기 추가한 에이전트를 골라. 로그인·요금은 각 에이전트 규정을 따라.')}</div>
       ${acps.map((a, i) => html`<div class="row" style="margin-bottom:6px;flex-wrap:wrap">
         <input class="input" style="max-width:200px" value=${a.name} placeholder=${t('이름')} onInput=${(e) => setAcp(i, 'name', e.target.value)} />
         <input class="input mono" style="max-width:160px" value=${a.command} placeholder="gemini" onInput=${(e) => setAcp(i, 'command', e.target.value)} title=${t('명령')} />
         <input class="input mono" style="flex:1;min-width:160px" value=${Array.isArray(a.args) ? a.args.join(' ') : a.args} placeholder="--acp" onInput=${(e) => setAcp(i, 'args', e.target.value)} title=${t('인자(띄어쓰기로 구분)')} />
         <button class="icon-btn" title=${t('삭제')} aria-label=${t('삭제')} onClick=${() => setAcps(acps.filter((_, j) => j !== i))}><${Icon} name="trash" /></button>
+        ${ACP_GUIDE()[a.id] && html`<div class="hint" style="flex-basis:100%">${ACP_GUIDE()[a.id].text} <a href=${ACP_GUIDE()[a.id].url} target="_blank" rel="noopener noreferrer">${t('설치·로그인 안내')}</a></div>`}
       </div>`)}
       <div class="row wrap" style="gap:6px;margin-top:6px">
         ${presets.filter((p) => !acps.some((a) => a.id === p.id)).map((p) => html`<button class="btn sm" title=${[p.command, ...p.args].join(' ')} onClick=${() => setAcps([...acps, { id: p.id, name: p.name, command: p.command, args: p.args }])}>

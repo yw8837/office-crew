@@ -82,7 +82,7 @@ Pass options after `--`, for example `npm start -- --port 5000`.
 **More detail**
 
 - **Billing per AI:** run Claude Code and Codex on your subscription or on an official API key (pay as you go). In subscription mode, a stray `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (Claude) or `CODEX_API_KEY` in your environment is ignored, so you aren't billed by surprise. In API key mode with no key entered in the app, your environment's key or gateway token is used as is.
-- **ACP agents:** plug in any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose or Qwen Code. Tool permission requests are answered by the agent's permission level. File reads and writes the agent asks Office Crew to do are limited to the work folder (reads also to attachments); the agent's own tools follow its own sandbox and your permission level.
+- **ACP agents:** plug in any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code or OpenClaw. Tool permission requests are answered by the agent's permission level. File reads and writes the agent asks Office Crew to do are limited to the work folder (reads also to attachments); the agent's own tools follow its own sandbox and your permission level. Muse Code and OpenClaw were added from their documents and haven't been tested with the real programs: they need **Auto decide** or **Allow all**, and OpenClaw needs its Gateway running and takes no connectors.
 
 <a id="agents"></a>
 ## 3. Create agents: model, effort and permission
@@ -220,6 +220,22 @@ Open **Schedules → New schedule**: **Schedule name**, **Team or agent**, **Ins
 - **Run now** runs it at once after a confirmation that it uses AI usage. If the previous run hasn't finished, it is skipped this time too.
 
 **Not covered:** scheduled runs can't use goal mode, can't ask you questions, don't wait for a limit to reset, and always use the empty browser. An AI that used up its daily budget skips that time (Run now ignores the budget). With two apps on one data folder only one runs schedules.
+
+<a id="mailbox"></a>
+### Tasks from your phone: the Notion mailbox
+
+An AI assistant on your phone that can write to Notion (Pickle, for example), or you yourself, adds a row to a Notion table. The team on this PC does the task and writes the answer in that row.
+
+1. Open **More → Mailbox** and follow the link to Notion's developer page. Create a connection with an API token that can read, update and insert content.
+2. Make an empty Notion page and add that connection to it (**•••** → add connections).
+3. Paste the token and the page link and press **Connect**. The app makes the table "Office Crew mailbox" on that page.
+
+- **I read it, then start** (default): a new task waits on the Mailbox screen until you press **I've read it, start**. It then runs with the agents' own permissions.
+- **Automatic start:** tasks start one at a time, read-only, without connectors, outside tools or web search, up to 10 a day. Only Claude and AIs without tools (API and local models) do these tasks; they cover for other AIs in the team. The agents can still read files on this PC and write about them, so don't use it if anyone else can write in the table.
+- Checking costs no AI usage and happens only while the app runs, every 5 minutes unless you change it. A row is taken about two minutes after its last edit.
+- Answers are stored in your Notion. Saved keys, token-like text and mail addresses are masked first.
+
+**Not covered:** attached images and files, edits made after a task was fetched, asking the assistant from the app, and one table shared by two PCs. This was tested with a stand-in for Notion; whether a given assistant can add rows depends on that assistant.
 
 <a id="board"></a>
 ## 10. Kanban board

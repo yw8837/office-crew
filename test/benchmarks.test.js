@@ -357,6 +357,7 @@ test('10. 서버 코드에 박힌 바깥 주소는 정해진 곳뿐(새 바깥 �
   const allowed = {
     'benchmarks.js': ['openrouter.ai', 'datasets-server.huggingface.co'],
     'seed.js': ['api.openai.com', 'openrouter.ai', 'inference-api.nousresearch.com', 'api.x.ai', 'generativelanguage.googleapis.com'], // 사용자가 키를 넣어야 쓰이는 API 프로필 기본값
+    'mailbox.js': ['api.notion.com', 'www.notion.so'], // 노션 우체통(결정 0058): 사용자가 토큰을 넣어 연결했을 때만 부른다. www.notion.so 는 화면의 링크일 뿐
     'notify.js': ['ntfy.sh'], // 오류 글의 예시(주소는 사용자가 넣는다)
     'mock.js': ['example.test'], 'browser.js': ['example.com'],
   };

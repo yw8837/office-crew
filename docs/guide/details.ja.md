@@ -88,7 +88,7 @@ npm start
 - **自動引き継ぎ：** 作業中にある AI が使用量の上限に達すると、余裕のある別の AI が同じ役割で引き継ぎ、止まったところから仕上げます。サーバーがツールの記録から取り出した引き継ぎメモも一緒に受け取ります。 → [説明書](README.ja.md#usage)
 - **AI ごとの課金方式：** Claude Code と Codex を、ご自身のサブスクリプションで使うか、公式 API キー（従量課金）で使うかを選べます。サブスクリプションモードでは環境変数に残った `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`（Claude）・`CODEX_API_KEY` を無視するので、思わぬ課金を防げます。 → [説明書](README.ja.md#login)
 - **ChatGPT アカウントを複数：** 設定 → AI アカウントで ChatGPT アカウントを追加できます。アカウントごとに別の Codex フォルダーでログインし、使用量の上限もそれぞれ別の AI として動きます。1 つのアカウントが上限に達すると、自動引き継ぎが次のアカウントに回します。 → [説明書](README.ja.md#login)
-- **ACP エージェント：** [Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェント（Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code など）をそのまま接続できます。エージェントが Office Crew に頼むファイルの読み書きは作業フォルダー内に限ります。 → [説明書](README.ja.md#login)
+- **ACP エージェント：** [Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェント（Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code、Muse Code、OpenClaw など）をそのまま接続できます。エージェントが Office Crew に頼むファイルの読み書きは作業フォルダー内に限ります。 → [説明書](README.ja.md#login)
 - **Webブラウザを使う：** Claude・Codex のエージェントが Microsoft の Playwright MCP サーバーでページを開き、クリックし、入力し、画面を撮ります。PC の Chrome・Edge のアプリ専用プロファイル、使い捨てブラウザ、Aside AI ブラウザから選べます。Windows で Claude Code と Codex を本物のブラウザで確認し、Edge・macOS・Linux などは[決定 0034](../decisions/0034-browser-modes-real-profile-and-aside.md)に未確認として書いてあります。 → [説明書](README.ja.md#browser)
 - **外部エージェントが入れるルーム：** Office Crew が起動しないエージェント（ターミナルの Claude Code・Codex、この PC で MCP を使うエディタなど）がルームに参加し、投稿を読み書きし、あなたが任せたタスクを受け取れます。確認は偽の CLI と偽の MCP クライアントだけで、本物のクライアントでは確認していません（[決定 0035](../decisions/0035-rooms-for-outside-agents.md)）。 → [説明書](README.ja.md#rooms)
 
@@ -102,6 +102,10 @@ npm start
 - **既定ではオフです**（設定 → デフォルト）。オンにすると、終了した会話を自分の PC に原文のまま保存します。記憶は作業フォルダーごとに 1 つで、フォルダーを指定していないセッション同士は 1 つを共有します。 → [説明書](README.ja.md#memory)
 - 実行を始めるとき、依頼に関連する断片を出典（日付、セッション、誰の発言か）とともに先頭に入れます。記憶がどれだけ大きくなっても、入れる量は決まった文字数（既定 2,000 文字）を超えません。検索に AI は使わず、関連するものが見つからなければ、その旨をエージェントに伝えます。 → [説明書](README.ja.md#memory)
 - **記憶**画面で、フォルダーごとに保存された内容を確認し、検索できます。検索は意味ではなく同じ語で行います。 → [説明書](README.ja.md#memory)
+
+### Notion メールボックス
+
+- Notion に書き込めるスマホの AI アシスタント（Pickle など）やあなたが Notion の表に 1 行書くと、この PC のチームがそのタスクを行い、同じ行に答えを書きます。タスクごとに読んで開始を押します。自動で開始を選ぶと、読み取り専用・Web 検索なしで 1 日 10 件まで動きます。確認に AI の使用量はかかりません。自分で作った Notion トークンが必要です。→ [ガイド](README.ja.md#mailbox)
 
 ### 予約タスク
 

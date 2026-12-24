@@ -415,6 +415,16 @@ button.starter { width: 100%; text-align: left; line-height: inherit; }
 .gcard .tags { display: flex; gap: 5px; flex-wrap: wrap; }
 .gcard.add { border-style: dashed; align-items: center; justify-content: center; color: var(--muted); min-height: 130px; font-weight: 700; }
 .gcard.add:hover { color: var(--accent); border-color: var(--accent); }
+/* 노션 우체통(결정 0058) */
+.mail-steps { margin: 0 0 10px; padding-left: 22px; display: flex; flex-direction: column; gap: 14px; }
+.mail-say { background: var(--panel-3); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; user-select: text; }
+.mail-h { font-size: 15px; margin: 18px 0 8px; }
+.mail-item { display: flex; flex-direction: column; gap: 8px; }
+.mail-title { overflow-wrap: anywhere; }
+.mail-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 260px; overflow: auto; border-left: 3px solid var(--border-2); padding-left: 10px; }
+.mail-answer { color: var(--text-2); overflow-wrap: anywhere; }
+.mail-err { color: var(--err); overflow-wrap: anywhere; }
+.mail-warn { background: var(--warn-soft); color: var(--warn); }
 .section { margin: 26px 0 10px; font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
 .list { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
 .li-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--border); }

@@ -10,7 +10,7 @@ import { catalogStale } from './layers.js';
 export const state = {
   ready: false, error: null, connected: false,
   version: '', home: '',
-  agents: [], teams: [], sessions: [], settings: {}, providers: [], usage: {}, skills: [], connectors: [], plugins: [], skins: [], schedules: [], watch: [], tasks: [],
+  agents: [], teams: [], sessions: [], settings: {}, providers: [], usage: {}, skills: [], connectors: [], plugins: [], skins: [], schedules: [], watch: [], tasks: [], mailbox: null,
   active: new Set(),
   noteDrafts: {}, // 에이전트 id → 역할 노트의 받지 않은 초안 수(bootstrap 과 notes 이벤트)
   sessionData: {}, // id → 전체 세션
@@ -139,7 +139,7 @@ async function resync() {
     const b = await get('/api/bootstrap');
     Object.assign(state, {
       agents: b.agents, teams: b.teams, sessions: b.sessions, settings: b.settings, providers: b.providers,
-      usage: b.usage, skills: b.skills, connectors: b.connectors, plugins: b.plugins, skins: b.skins, schedules: b.schedules || [], tasks: b.tasks || [], active: new Set(b.active || []), cooldown: b.cooldown || {},
+      usage: b.usage, skills: b.skills, connectors: b.connectors, plugins: b.plugins, skins: b.skins, schedules: b.schedules || [], tasks: b.tasks || [], mailbox: b.mailbox || null, active: new Set(b.active || []), cooldown: b.cooldown || {},
       noteDrafts: noteDraftsOf(b.agents),
     });
     applyLang();
@@ -252,6 +252,13 @@ function handle(type, d) {
     case 'plugins': state.plugins = d; break;
     case 'skins': state.skins = d; break;
     case 'schedules': state.schedules = d; break;
+    case 'mailbox': {
+      const had = new Set((state.mailbox?.items || []).map((x) => x.id));
+      const fresh = d.connected && d.start === 'ask' ? d.items.filter((x) => x.status === 'new' && !had.has(x.id)) : [];
+      if (state.mailbox?.connected && fresh.length && state.route.view !== 'mailbox') toast(t('노션 우체통에 새 일이 {n}개 왔어: {title}', { n: fresh.length, title: fresh[0].title }), 'info', 6000);
+      state.mailbox = d;
+      break;
+    }
     case 'watch': state.watch = d; break;
     case 'browserLive': state.browserLive = { ...state.browserLive, [d.sessionId]: { on: !!d.on, agentId: d.agentId || null, reason: d.reason || null } }; break;
     case 'tasks': state.tasks = d; break;
@@ -331,7 +338,7 @@ export async function boot() {
     bootAt = Date.now();
     Object.assign(state, {
       version: b.version, home: b.home, agents: b.agents, teams: b.teams, sessions: b.sessions, settings: b.settings,
-      providers: b.providers, usage: b.usage, skills: b.skills, connectors: b.connectors, plugins: b.plugins, skins: b.skins, schedules: b.schedules || [], tasks: b.tasks || [],
+      providers: b.providers, usage: b.usage, skills: b.skills, connectors: b.connectors, plugins: b.plugins, skins: b.skins, schedules: b.schedules || [], tasks: b.tasks || [], mailbox: b.mailbox || null,
       active: new Set(b.active || []), cooldown: b.cooldown || {}, noteDrafts: noteDraftsOf(b.agents),
     });
     setAccountNames(state.providers);

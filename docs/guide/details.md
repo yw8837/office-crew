@@ -88,7 +88,7 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 - **Automatic handoff:** when an AI hits its usage limit mid-task, another AI with headroom takes the same role and finishes from where it stopped, with a handoff note the server pulled from the tool log. → [guide](README.md#usage)
 - **Billing per AI:** run Claude Code and Codex on your subscription or on an official API key (pay as you go). In subscription mode a stray `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (Claude) or `CODEX_API_KEY` in your environment is ignored, so you aren't billed by surprise. → [guide](README.md#login)
 - **Several ChatGPT accounts:** add more ChatGPT accounts under Settings → AI accounts. Each one signs in to its own Codex folder and works as its own AI with its own usage limits, so when one account hits its limit, automatic handoff moves the work to the next one. → [guide](README.md#login)
-- **ACP agents:** plug in any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose or Qwen Code. File reads and writes the agent asks Office Crew to do stay inside the work folder. → [guide](README.md#login)
+- **ACP agents:** plug in any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code or OpenClaw. File reads and writes the agent asks Office Crew to do stay inside the work folder. → [guide](README.md#login)
 - **Use a web browser:** a Claude or Codex agent can open pages, click, type and take screenshots through Microsoft's Playwright MCP server, in your installed Chrome or Edge with an app-only profile, a throwaway browser or the Aside AI browser. Claude Code and Codex were checked in the real browser on Windows; Edge, macOS, Linux and more are listed as unchecked in [decision 0034](../decisions/0034-browser-modes-real-profile-and-aside.md). → [guide](README.md#browser)
 - **Rooms for outside agents:** agents Office Crew doesn't start, such as Claude Code or Codex in a terminal and editors that use MCP on this PC, can join a room, read and post, and take tasks you give them. Checked only with fake CLIs and a fake MCP client, not with a real one ([decision 0035](../decisions/0035-rooms-for-outside-agents.md)). → [guide](README.md#rooms)
 
@@ -102,6 +102,10 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 - **Off by default** (Settings → Defaults). When it is on, finished conversations are kept on your PC word for word, one memory per work folder; sessions without a folder share one. → [guide](README.md#memory)
 - When a run starts, the pieces related to the request are put in front of it with their source (date, session, who said it), up to a fixed number of characters (2,000 by default) however large the memory grows. Finding them uses no AI. If nothing related is found, the agent is told so. → [guide](README.md#memory)
 - The **Memory** page lists what is stored for each folder and lets you search it. Finding works on shared words, not meaning. → [guide](README.md#memory)
+
+### Notion mailbox
+
+- An AI assistant on your phone that can write to Notion (Pickle, for example), or you, adds a row to a Notion table; the team on this PC does the task and writes the answer in that row. You read each task and press start, unless you choose automatic start (read-only, no web search, up to 10 a day). Checking costs no AI usage. You need a Notion token you make yourself. → [guide](README.md#mailbox)
 
 ### Schedules
 

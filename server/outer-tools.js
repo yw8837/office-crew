@@ -51,9 +51,10 @@ const CALLS_MAX = 3;
 const LEAVES_MAX = 60;
 const mark = (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`;
 // 안 보이는 글자(이체 선택자·채움 문자 등. 이모지 바로 뒤의 U+FE0F 는 둔다)와 제어 글자를 드러내고, 긴 빈칸은 길이로 적는다
+export const unhide = (s) => showHidden(s).text.replace(/(?<!\p{Extended_Pictographic})\ufe0f|(?!\ufe0f)[\p{Default_Ignorable_Code_Point}\u2800\u007f-\u009f\u2028\u2029]/gu, mark);
 const flat = (v) => {
   let s; try { s = JSON.stringify(v) ?? 'null'; } catch { s = '?'; }
-  return showHidden(s).text.replace(/(?<!\p{Extended_Pictographic})\ufe0f|(?!\ufe0f)[\p{Default_Ignorable_Code_Point}\u2800\u007f-\u009f\u2028\u2029]/gu, mark).replace(/\s{20,}/g, (x) => `⟨${tr('빈칸 {n}개', { n: x.length })}⟩`);
+  return unhide(s).replace(/\s{20,}/g, (x) => `⟨${tr('빈칸 {n}개', { n: x.length })}⟩`);
 };
 const clip = (s, max) => (s.length > max ? `${s.slice(0, max)}… (${tr('전체 {n}자 중 앞 {m}자', { n: s.length, m: max })})` : s);
 function leaves(v, at, out) {

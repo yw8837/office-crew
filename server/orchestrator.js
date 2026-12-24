@@ -118,7 +118,7 @@ const unmemorable = (m) => !m?.text?.trim() || !!m.nextOf || !!m.autoOf || !!m.h
 const aiOf = (a) => ({ provider: String(a?.provider || ''), model: String(a?.model || ''), effort: String(a?.effort || '') });
 const sameAi = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
 const aiText = (r) => (r.provider === 'auto' ? tr('자동 라우팅') : [PROVIDERS[r.provider]?.label || r.provider, r.model, r.effort].filter(Boolean).join(' · '));
-const WHY = () => ({ auto: tr('자동 라우팅'), 'near-limit': tr('한도 임박'), 'daily-budget': tr('하루 예산 다 씀'), 'daily-pace': tr('하루 예산 속도'), takeover: tr('이어받기'), 'wait-reset': tr('한도 풀림 기다림'), 'account-gone': tr('지운 계정'), 'signed-out': tr('로그인 안 됨'), raised: tr('윗등급에게 넘김'), 'level-easy': tr('쉬운 카드'), 'level-hard': tr('어려운 카드'), 'level-lift': tr('판정 뒤 한 단계 올림') });
+const WHY = () => ({ auto: tr('자동 라우팅'), 'near-limit': tr('한도 임박'), 'daily-budget': tr('하루 예산 다 씀'), 'daily-pace': tr('하루 예산 속도'), takeover: tr('이어받기'), 'wait-reset': tr('한도 풀림 기다림'), 'account-gone': tr('지운 계정'), 'signed-out': tr('로그인 안 됨'), sealed: tr('저절로 시작한 일'), raised: tr('윗등급에게 넘김'), 'level-easy': tr('쉬운 카드'), 'level-hard': tr('어려운 카드'), 'level-lift': tr('판정 뒤 한 단계 올림') });
 
 // 회의 단계 설정 정리: 참석자가 둘 이상일 때만 회의다. 바퀴 1~3(기본 2), 진행자는 참석자 중 한 명(기본 첫 번째),
 // 사용량 상한은 토큰(기본 1,000,000, 0 = 없음). 값이 없거나 숫자가 아니면 기본값을 쓴다.
@@ -144,6 +144,11 @@ const knownReset = (limit, threshold) => {
   const until = avoidUntil(limit, threshold);
   return until > Date.now() && Object.values(limit?.windows || {}).some((w) => w.resetsAt && w.resetsAt * 1000 === until) ? until : 0;
 };
+
+// 노션 우체통(결정 0058)이 저절로 시작한 세션: 노션에 적힌 글을 사용자가 읽지 않고 시작했다. 읽기 전용이고, 바깥 도구를 켜지 않고, 프로젝트 기억에 넣지 않는다
+const unreadMail = (s) => !!s?.mailId && s.scheduleId === 'mailbox';
+// 그런 실행을 맡을 수 있는 AI: 앱이 읽기 전용·웹 막기·사용자 MCP 서버 빼기를 다 걸 수 있거나(sealed) 도구가 아예 없는 AI
+const sealable = (caps) => !!caps && (caps.sealed === true || caps.tools === false);
 
 export class Orchestrator {
   constructor({ store, bus, usage, catalog, dirs, providers = null, memory = null, notes = null, browserEnv = null, detect = true }) {
@@ -1757,6 +1762,8 @@ export class Orchestrator {
       for (const r of results) { if (r.error && !r.skipped) lastFail.set(failId(r), keyOf(r)); else if (!r.stopped) lastFail.delete(failId(r)); }
       if (failed.length) {
         st.status = 'error';
+        // 저절로 시작한 우체통 일(결정 0058)은 오류를 물으며 기다리지 않는다(우체통에 실패로 적고, 사용자가 읽고 다시 시작한다)
+        if (unreadMail(ctx.s)) { ctx.stopped = true; break; }
         // 사람이 안 보는 예약 실행이 멈췄으면 결정을 기다리지 않고 끝낸다(기다리는 동안 뒤 회차가 전부 막히지 않게)
         if (ctx.stalled && ctx.s.scheduleId) {
           this.#systemNote(ctx.s, ctx.looped ? tr('예약 실행이 같은 일만 되풀이해서 끝냈어. 다음 회차는 정상으로 돌아.') : tr('예약 실행이 멈춰서 끝냈어. 다음 회차는 정상으로 돌아.'));
@@ -5681,6 +5688,13 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
   // ── 에이전트 1명 실행 ──
   // 자동 라우팅: 실행 직전에 지금 쓸 수 있는 AI 기준으로 모델·노력을 고른다
   // 자동 이어받기 설정: 쉬는 중·한도 임박 판단에 쓰는 값
+  // 이 세션을 맡길 수 있는 AI 목록: 저절로 시작한 우체통 일(결정 0058)은 앱이 잠글 수 없는 AI 를 뺀다
+  async #catalogFor(s) {
+    const cat = await this.providers.catalog();
+    if (!unreadMail(s)) return cat;
+    return { ...cat, providers: (cat.providers || []).map((p) => (sealable(PROVIDERS[p.id]?.caps) ? p : { ...p, loggedIn: false, blocked: true })) };
+  }
+
   #foOpts(extra = {}) {
     const st = this.store.settings;
     return { cooldown: this.cooldown, limits: this.store.usage.limits || {}, threshold: Number(st.failoverThreshold) || 95, overBudget: this.usage.overBudget(), ...extra };
@@ -5751,7 +5765,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       this.#notice(s, msg, `⚡ ${tr('{from} 사용량 한도에 걸렸어. 자동 이어받기가 꺼져 있어서 멈췄어.', { from })}`);
       return null;
     }
-    const cat = await this.providers.catalog();
+    const cat = await this.#catalogFor(s);
     // 남은 AI가 모두 한도 임박이면 그중에서라도 마지막으로 시도한다(쉬는 중·거절 상태인 AI는 계속 뺀다)
     const fb = pickFallback(ag, cat, opts) || pickFallback(ag, cat, { ...opts, threshold: 101, overBudget: null });
     if (!fb) {
@@ -5816,7 +5830,8 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       // 직접 설정한 AI가 쉬는 중이거나 한도가 거의 찼으면, 이번 실행만 같은 역할의 다른 AI에게 맡긴다(대안이 없으면 그대로 시도)
       let opts = this.#foOpts(budgetOpt);
       // 설치나 로그인이 안 된 AI 도 같은 규칙으로 넘긴다: AI 를 하나만 연결한 사람도 기본 팀이 끝까지 돌게
-      const away = fo && !!PROVIDERS[agent.provider] && await this.#awayNow(agent.provider);
+      const shut = unreadMail(ctx.s) && !sealable(PROVIDERS[agent.provider]?.caps); // 저절로 시작한 우체통 일을 맡을 수 없는 AI(결정 0058)
+      const away = fo && !!PROVIDERS[agent.provider] && (shut || await this.#awayNow(agent.provider));
       let near = !away && (this.cooldown.active(agent.provider) || nearLimit(opts.limits[agent.provider], opts.threshold));
       if (!fo || !PROVIDERS[agent.provider] || !(away || near || opts.overBudget?.has(agent.provider))) return { agent, note: null, error: null };
       // 한도가 설정한 시간 안에 풀리면 넘기지 않고 그때까지 기다렸다가 같은 AI로 한다(실행을 시작할 때 한 번만).
@@ -5841,11 +5856,12 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       }
       const budget = !!opts.overBudget?.has(agent.provider);
       try {
-        const fb = pickFallback(agent, await this.providers.catalog(), opts);
+        if (shut && this.providers.pending) await this.providers.pending; // 앱을 막 켰으면 대신할 AI 확인이 끝나기를 기다린다
+        const fb = pickFallback(agent, await this.#catalogFor(ctx.s), opts);
         if (!fb) return { agent, note: null, error: null, why: waitedFor };
         const from = PROVIDERS[agent.provider]?.label || agent.provider;
         const words = { from, to: PROVIDERS[fb.provider]?.label || fb.provider, model: fb.modelLabel };
-        return { agent: { ...agent, provider: fb.provider, model: fb.model, effort: fb.effort }, why: [...waitedFor, ...(away ? ['signed-out'] : []), ...(near ? ['near-limit'] : []), ...(budget && !away ? ['daily-budget'] : [])], note: `⚡ ${away ? tr('{from}에 로그인돼 있지 않아서 이번엔 {to}({model})가 맡아.', words) : near ? tr('{from} 사용량이 거의 다 차서 이번엔 {to}({model})가 맡아.', words) : tr('{from}의 오늘 예산을 다 써서 이번엔 {to}({model})가 맡아.', words)}`, error: null };
+        return { agent: { ...agent, provider: fb.provider, model: fb.model, effort: fb.effort }, why: [...waitedFor, ...(shut ? ['sealed'] : away ? ['signed-out'] : []), ...(near ? ['near-limit'] : []), ...(budget && !away ? ['daily-budget'] : [])], note: `⚡ ${shut ? tr('{from}는 앱이 읽기 전용·웹 막기를 다 걸 수 없어서, 저절로 시작한 이 일은 {to}({model})가 맡아.', words) : away ? tr('{from}에 로그인돼 있지 않아서 이번엔 {to}({model})가 맡아.', words) : near ? tr('{from} 사용량이 거의 다 차서 이번엔 {to}({model})가 맡아.', words) : tr('{from}의 오늘 예산을 다 써서 이번엔 {to}({model})가 맡아.', words)}`, error: null };
       } catch { return { agent, note: null, error: null, why: waitedFor }; }
     }
     this.#state(ctx.s.id, agent.id, 'thinking', tr('자동 라우팅 중…'));
@@ -5855,7 +5871,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       // 앱을 막 켜서 쓸 수 있는 AI 를 아직 하나도 모르면 확인이 끝나기를 기다린다
       if (this.providers.pending && !Object.values(this.providers.detected).some((d) => d?.loggedIn)) await this.providers.pending;
       // 쉬는 중·한도 임박 AI는 빼고 고른다(전부 막혔으면 원래 목록으로 시도)
-      const cat = await this.providers.catalog();
+      const cat = await this.#catalogFor(ctx.s);
       const avail = fo ? availableCatalog(cat, this.#foOpts(budgetOpt)) : null;
       const pick = (a, extra = {}) => (avail && resolveRoute(a, { ...avail, avoid, ...extra })) || resolveRoute(a, { ...cat, avoid, ...extra });
       const base = pick(agent);
@@ -6174,7 +6190,8 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     // 공부하기(결정 0044)는 웹 글을 읽으니 같은 기준(앱이 읽기 전용을 걸 수 있거나 도구가 없는 AI 로만)
     const studyRun = given?.prep?.kind === 'study';
     // 외부 도구(결정 0056): 이 답에서 사용자의 MCP 서버를 켰는지. 요청에 서버 이름이 적혀 있으면 처음부터 켠다. 답이 끝나면 다음 답은 다시 꺼진 채로 시작한다
-    const toolsAll = this.store.settings.cliTools === 'all';
+    // 노션 우체통이 저절로 시작한 실행(결정 0058): 아무도 안 읽은 바깥 글이라 글이 도구 이름을 불러도 바깥 도구를 켜지 않는다
+    const toolsAll = this.store.settings.cliTools === 'all' && !unreadMail(s);
     let toolsAsked = false; // 이 답에서 이미 한 번 청해서 켰다
     const permitted = new Set(); // 이 답에서만 쓰게 사용자가 허락한 외부 도구 이름
     const permitSeen = new Set(); // 이 답에서 이미 물은 도구(같은 도구를 두 번 묻지 않는다)
@@ -6183,15 +6200,21 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
     let permitLost = false; // 허락 뒤 대화가 없어져 새 대화로 다시 했다(한 번만)
     const permitBlocked = new Set(); // 허락했는데 또 막혔다고 알린 도구
     let permitN = 0;
-    let toolsOn = toolsAll || (!given && !meet && namesTool(ctx.userMsg?.text, this.catalog.claudeServerNames()));
+    let toolsOn = toolsAll || (!given && !meet && !unreadMail(s) && namesTool(ctx.userMsg?.text, this.catalog.claudeServerNames()));
     // 웹 검색을 켜는 실행(결정 0017 개정): 목표의 훑어보기·조사 차례(그 실행은 읽기 전용), 회의 중 조사(목표 밖 회의는 저장된 권한 그대로 돌아서 그 권한이 읽기 전용·기본일 때만),
     // 저장된 권한이 읽기 전용·기본인 조사 역할 에이전트의 보통 실행(한 번 실행·회의 차례·목표 실행(목표 잡기·일 단계·일 카드)·세션이 정한 덮어쓰기는 빼고).
     // 쓰기 권한(편집·자동·전부)으로 도는 실행, 방 실행, 바깥 보고를 읽는 실행(noWeb), 인수인계 메모를 쓰는 실행에는 켜지 않는다(제공자에서도 막기가 이긴다).
     // 설정 "조사 차례 웹 검색"(researchWeb, 기본 켬)을 끄면 어디에도 켜지 않는다
     const readish = !['edit', 'auto', 'full'].includes(asked.permission);
-    const webRun = this.store.settings.researchWeb !== false && !roomRun && !once?.outsideRead && !ctx.userMsg?.handoffAsk && (researchTurn
+    const webRun = this.store.settings.researchWeb !== false && !roomRun && !unreadMail(s) && !once?.outsideRead && !ctx.userMsg?.handoffAsk && (researchTurn
       || (meet?.phase === 'research' && readish)
       || (!once && !meet && !ctx.missionTurn && !s.agentOverride && roleWeb(asked.role) && readish)); // 웹 검색을 받는 역할은 역할 틀 표에서(결정 0043)
+    // 저절로 시작한 우체통 일(결정 0058): 아무도 안 읽은 바깥 글이라 앱이 잠글 수 있는 AI 로만 한다
+    if (unreadMail(s) && !sealable(prov.caps)) {
+      finish('error', tr('{ai}는 앱이 읽기 전용·웹 막기를 다 걸 수 없어서, 아무도 안 읽고 저절로 시작한 이 일은 하지 않았어. 우체통에서 읽고 시작을 누르거나 다른 AI를 골라줘.', { ai: prov.label || agent.provider }));
+      this.#state(s.id, agentId, 'error', msg.error.slice(0, 80));
+      return { agent, error: msg.error };
+    }
     if ((teamRun || findRun || studyRun) && !safeWriter(prov.caps)) {
       finish('error', studyRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 공부를 하지 않았어(웹 글을 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
         : findRun ? tr('{ai}는 앱이 읽기 전용으로 돌릴 수 없어서 다음 목표를 찾지 않았어(목표 결과를 도구를 가진 채 읽게 돼).', { ai: prov.label || agent.provider })
@@ -6259,7 +6282,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       // 스킬 복사본 폴더를 읽을 수 있다고 할 수 없어서 스킬 본문으로 준다(newConv: 이어받기로 새 대화를 여는 호출은 이어 가지 않는다)
       const skillInline = (ag, newConv) => !newConv && baseProvider(ag.provider) === 'codex' && !!PROVIDERS[ag.provider]?.caps.resume && (!once || !!chat);
       // 외부 도구를 청할 수 있는 실행: 이어 갈 수 있는 보통 차례만(한 번 실행·회의 차례는 붙인 커넥터로만)
-      const toolsTalk = (ag) => !once && !meet && ag.provider === 'claude';
+      const toolsTalk = (ag) => !once && !meet && !unreadMail(s) && ag.provider === 'claude';
       const prepare = (ag, newConv = false) => {
         const pv = PROVIDERS[ag.provider];
         // 내장 브라우저 커넥터(결정 0029)는 저장된 커넥터 뒤에 붙인다(같은 이름의 저장된 커넥터는 뺀다). 받을 수 없는 AI 가 이어받았으면 붙이지 않는다.
@@ -6300,6 +6323,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           ...(roomRun ? { strictRead: true } : {}),
           // 공부하기(결정 0044): ACP 는 읽기 전용 모드를 못 맞추면 실행하지 않는다(웹 가져오기는 막지 않는다). Claude 는 CLI 설정의 MCP 서버를 싣지 않는다(아래 provider)
           ...(studyRun ? { strictMode: true } : {}),
+          ...(unreadMail(s) ? { strictMode: true, noWeb: true, shut: true } : {}), // 저절로 시작한 우체통 일(결정 0058): 사용자 MCP 서버도 웹도 명령도 없이
           // 바깥 보고를 읽는 기준 판정(결정 0039): 웹 가져오기만 막는다(Claude 는 WebFetch·WebSearch 를 빼고, ACP 는 fetch 를 허락하지 않는다). 방 실행의 다른 제한은 걸지 않는다.
           // 진행자 정리(prep 'sum')도 스위치가 켜져 있고 이 목표의 바깥 카드에 보고가 있으면 같이 막는다(사실 표의 검수 근거가 보고 글을 옮겼을 수 있다. 읽기 전용·커넥터 없음은 위에서)
           ...(once?.outsideRead || (['sum', 'find'].includes(once?.prep?.kind) && ctx.mission?.outsideGuard === true && (ctx.mission.cards || []).some((c) => outsideCard(c) && c.outside?.report)) ? { noWeb: true } : {}),
@@ -6616,6 +6640,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
         const next = fo.agent;
         // 이어받을 AI를 고르는 사이에 중지·건너뛰기를 눌렀으면 시작하지 않는다
         if (ctx.stopped || ctx.skipped.has(agentId)) { res = { ...res, error: null, stopped: true }; break; }
+        if (unreadMail(s) && !sealable(PROVIDERS[next.provider]?.caps)) break; // 저절로 시작한 우체통 일(결정 0058)
         if ((teamRun || findRun || studyRun) && !safeWriter(PROVIDERS[next.provider]?.caps)) break; // 팀 초안·방 글·다음 목표 찾기·공부하기(결정 0044)는 읽기 전용을 걸 수 없는 AI 가 이어받지 않는다(위와 같은 기준)
         tried.push(next.provider);
         const from = PROVIDERS[cur.agent.provider]?.label || cur.agent.provider;
@@ -7423,7 +7448,7 @@ ${lead.reply}`;
   // 끝난 메시지를 작업 폴더의 기억에 넣는다. 실패해도 실행에는 영향을 주지 않는다.
   // 내 PC 모델만 받은 사용자 말은 그 모델의 답과 같은 표시(provider 'local')로 넣어, 클라우드 AI에게 줄 기억에서 빠지게 한다
   #remember(s, m) {
-    if (!this.memory || !this.store.settings.memory || unmemorable(m)) return; // 넣지 않는 메시지는 unmemorable 참고
+    if (!this.memory || !this.store.settings.memory || unreadMail(s) || unmemorable(m)) return; // 넣지 않는 메시지는 unmemorable 참고
     if (m.role === 'user') { if (m.remembered) return; m.remembered = true; } // 같은 말을 두 번 넣지 않는다(끊긴 실행을 다시 켠 뒤 정리할 때)
     const job = this.memory.of(this.memoryFolder(s))
       .then((mem) => mem.add(m.text, { sessionId: s.id, messageId: m.id, agentId: m.agentId || '', role: m.role, provider: m.provider || (m.local ? 'local' : ''), at: m.createdAt || Date.now(), title: s.titleLocal ? '' : (s.title || '') }))
@@ -7548,7 +7573,7 @@ ${lead.reply}`;
       if (mine) this.store.pin(id);
       try {
         const s = this.store.getSession(id);
-        if (!s || projectKey(this.memoryFolder(s)) !== job.key) continue;
+        if (!s || unreadMail(s) || projectKey(this.memoryFolder(s)) !== job.key) continue; // 아무도 안 읽은 우체통 글은 기억에 넣지 않는다(결정 0058)
         if (this.ctx.has(s.id) || s.runs.some((r) => ACTIVE.has(r.status))) { job.busy++; continue; }
         if (s.importedFrom) await this.rememberImported(s);
         if (halt()) { job.stopped = true; break; }
@@ -7581,6 +7606,7 @@ ${lead.reply}`;
     const none = { text: '', chars: 0 };
     const { s, userMsg } = ctx;
     if (!this.memory || !this.store.settings.memory || !userMsg?.text?.trim()) return none;
+    if (unreadMail(s)) return none; // 저절로 시작한 우체통 일(결정 0058): 답이 노션으로 나가니 다른 세션의 기억을 싣지 않는다
     if (userMsg.handoffAsk) return none; // 인수인계 메모는 이 세션에서 한 일만 정리한다(정해진 요청 문구로 다른 세션 기억을 찾아 섞지 않는다)
     if (ctx.recalled?.has(agent.id)) return none;
     (ctx.recalled ||= new Set()).add(agent.id);

@@ -60,7 +60,7 @@ These are small checks, not a guarantee for every job. A short chat has nothing 
 | **OpenAI Codex CLI** | Official CLI, your ChatGPT account or an OpenAI API key | Codex CLI | `codex login` |
 | **Gemini CLI** | Official CLI + Gemini API key | `npm i -g @google/gemini-cli` | Settings → API keys & local models → Gemini CLI key |
 | **Nous Hermes Agent** | Official CLI | Hermes Agent | `hermes model` |
-| **ACP agents** | Agent Client Protocol over stdio | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code and others | Settings → API keys & local models → ACP agents (one-click presets) |
+| **ACP agents** | Agent Client Protocol over stdio | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw and others | Settings → API keys & local models → ACP agents (one-click presets) |
 | **OpenAI-compatible APIs** | HTTPS API | none | Settings → API keys & local models: OpenAI, OpenRouter, Nous Portal, xAI, Gemini API |
 | **Local models** | Local HTTP server | Ollama, LM Studio, llama.cpp, vLLM or Jan | None. Detected automatically while the server runs; custom URLs can be added in Settings |
 

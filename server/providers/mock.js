@@ -197,7 +197,7 @@ const sumAnswer = () => tr('데모 목표를 끝냈어. 카드는 데모라 결�
 export default {
   id: 'mock', get label() { return tr('데모'); }, get sub() { return tr('가상 에이전트 · 사용량 0'); }, kind: 'mock', color: '#64748b',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, skillRead: true },
+  caps: { images: true, steer: true, resume: true, tools: true, connectors: true, permissions: true, skillRead: true, sealed: true },
   login: null,
   async detect() { return { installed: true, version: 'built-in', loggedIn: true, account: tr('로그인 불필요'), note: '' }; },
   async models() { return [{ id: 'mock-fast', label: tr('빠른 데모'), tier: 'balanced' }, { id: 'mock-slow', label: tr('느린 데모(관전용)'), tier: 'fast' }]; },

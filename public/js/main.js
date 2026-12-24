@@ -12,6 +12,7 @@ import { UsageDock } from './views/usagedock.js';
 import { SettingsPage, UsagePage, PolicyNotice } from './views/settings.js';
 import { RoutingPage } from './views/routing.js';
 import { SchedulesPage } from './views/schedules.js';
+import { MailboxPage } from './views/mailbox.js';
 import { WatchPage } from './views/watch.js';
 import { BoardPage } from './views/board.js';
 import { FeedPage } from './views/feed.js';
@@ -38,7 +39,7 @@ const NAV = () => [
 ];
 // 가끔 쓰는 화면은 "더 보기"에 접어 둔다(세션 목록이 쓸 자리를 넓힌다). 그 가운데 하나를 보고 있으면 저절로 펼친다
 const NAV_MORE = () => [
-  ['routing', 'spark', t('라우팅')], ['schedules', 'clock', t('예약 작업')], ['watch', 'eye', t('세션 구경')], ['rooms', 'msg', t('방')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
+  ['routing', 'spark', t('라우팅')], ['schedules', 'clock', t('예약 작업')], ['mailbox', 'mail', t('우체통')], ['watch', 'eye', t('세션 구경')], ['rooms', 'msg', t('방')], ['memory', 'book', t('기억')], ['connectors', 'plug', t('커넥터')], ['skills', 'file', t('스킬')],
   ['plugins', 'puzzle', t('플러그인')], ['usage', 'chart', t('사용량')],
 ];
 
@@ -193,7 +194,9 @@ function Sidebar() {
     const openNow = !!q.trim() || !!state.ui[key];
     return html`<button type="button" class="side-label side-fold" aria-expanded=${openNow ? 'true' : 'false'} onClick=${() => { state.ui[key] = !state.ui[key]; changed(); }}><span aria-hidden="true">${openNow ? '▾' : '▸'}</span> ${label} <span class="muted">${rows.length}</span></button>${openNow && rows.map(sessionRow)}`;
   };
-  const navItem = ([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}</button>`;
+  const navItem = ([v, icon, label]) => html`<button class=${`nav${state.route.view === v ? ' on' : ''}`} onClick=${() => { go(v); if (narrow()) { state.ui.side = false; changed(); } }}><${Icon} name=${icon} />${label}${v === 'mailbox' && mails > 0 ? html` <span class="attn-n" title=${t('시작을 기다리는 일')}>${mails}</span>` : ''}</button>`;
+  // 노션 우체통에서 내가 읽고 시작하기를 기다리는 일(저절로 시작이면 세지 않는다)
+  const mails = state.mailbox?.start === 'ask' ? (state.mailbox.items || []).filter((x) => x.status === 'new').length : 0;
   // 접어 두어도 보고 있는 화면의 항목은 남긴다(어디에 있는지 보이게)
   const moreOpen = state.ui.navMore ?? localStorage.getItem('ui.navMore') === '1';
   const okCount = state.providers.filter((p) => p.loggedIn && p.kind === 'cli').length;
@@ -221,7 +224,7 @@ function Sidebar() {
     <div class="side-nav">
       ${NAV().map(navItem)}
       <button type="button" class="nav nav-more" aria-expanded=${moreOpen ? 'true' : 'false'} onClick=${() => { state.ui.navMore = !moreOpen; localStorage.setItem('ui.navMore', state.ui.navMore ? '1' : '0'); changed(); }}><span class="nav-tri" aria-hidden="true">${moreOpen ? '▾' : '▸'}</span>${t('더 보기')}</button>
-      ${NAV_MORE().filter(([v]) => moreOpen || v === state.route.view).map(navItem)}
+      ${NAV_MORE().filter(([v]) => moreOpen || v === state.route.view || (v === 'mailbox' && mails > 0)).map(navItem)}
     </div>
     <div class="side-foot">
       ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
@@ -316,6 +319,7 @@ function App() {
   else if (v === 'routing') main = html`<${RoutingPage} />`;
   else if (v === 'teams') main = html`<${TeamsPage} />`;
   else if (v === 'schedules') main = html`<${SchedulesPage} />`;
+  else if (v === 'mailbox') main = html`<${MailboxPage} />`;
   else if (v === 'watch') main = html`<${WatchPage} />`;
   else if (v === 'board') main = html`<${BoardPage} />`;
   else if (v === 'feed') main = html`<${FeedPage} />`;

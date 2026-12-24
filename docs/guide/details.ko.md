@@ -88,7 +88,7 @@ npm start
 - **자동 이어받기:** 작업 중 한 AI가 사용량 한도에 걸리면, 여유 있는 다른 AI가 같은 역할로 이어받아 멈춘 곳부터 끝냅니다. 서버가 도구 기록에서 뽑은 인계서도 함께 받습니다. → [설명서](README.ko.md#usage)
 - **AI별 결제 방식:** Claude Code와 Codex를 내 구독으로 쓸지, 공식 API 키(사용한 만큼 과금)로 쓸지 고릅니다. 구독 모드에서는 환경변수에 남은 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`(Claude)·`CODEX_API_KEY`를 무시해서 뜻밖의 과금을 막습니다. → [설명서](README.ko.md#login)
 - **ChatGPT 계정 여러 개:** 설정 → AI 계정에서 ChatGPT 계정을 더 붙일 수 있습니다. 계정마다 Codex 폴더를 따로 써서 각자 로그인하고, 사용량 한도도 따로인 AI로 동작합니다. 한 계정이 한도에 걸리면 자동 이어받기가 다음 계정으로 넘깁니다. → [설명서](README.ko.md#login)
-- **ACP 에이전트:** [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트(Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code 등)를 그대로 붙입니다. 에이전트가 오피스 크루에 맡기는 파일 읽기·쓰기는 작업 폴더 안으로 제한합니다. → [설명서](README.ko.md#login)
+- **ACP 에이전트:** [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트(Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw 등)를 그대로 붙입니다. 에이전트가 오피스 크루에 맡기는 파일 읽기·쓰기는 작업 폴더 안으로 제한합니다. → [설명서](README.ko.md#login)
 - **웹 브라우저 쓰기:** Claude·Codex 에이전트가 Microsoft 의 Playwright MCP 서버로 페이지를 열고, 누르고, 입력하고, 화면을 찍습니다. PC 에 설치된 크롬·엣지의 앱 전용 프로필, 일회용 브라우저, Aside AI 브라우저 중에서 고릅니다. 윈도에서 Claude Code·Codex 로 진짜 브라우저를 확인했고, 엣지·맥·리눅스 등은 [결정 0034](../decisions/0034-browser-modes-real-profile-and-aside.md)에 확인 못 한 것으로 적어 두었습니다. → [설명서](README.ko.md#browser)
 - **바깥 에이전트가 들어오는 방:** 오피스 크루가 띄우지 않는 에이전트(터미널의 Claude Code·Codex, 이 PC 에서 MCP 를 쓰는 편집기 등)가 방에 들어와 글을 읽고 쓰고, 내가 맡긴 과제를 받습니다. 가짜 CLI 와 가짜 MCP 클라이언트로만 확인했고 진짜 클라이언트로는 확인하지 않았습니다([결정 0035](../decisions/0035-rooms-for-outside-agents.md)). → [설명서](README.ko.md#rooms)
 
@@ -102,6 +102,10 @@ npm start
 - **기본은 꺼져 있습니다**(설정 → 기본값). 켜면 끝난 대화를 내 PC에 원문 그대로 보관합니다. 기억은 작업 폴더마다 하나이고, 폴더를 정하지 않은 세션끼리는 하나를 같이 씁니다. → [설명서](README.ko.md#memory)
 - 실행을 시작할 때 요청과 관련된 조각을 출처(날짜, 세션, 누가 한 말인지)와 함께 앞에 넣어 줍니다. 기억이 아무리 커져도 넣는 양은 정해진 글자 수(기본 2,000자)를 넘지 않습니다. 찾는 데 AI를 쓰지 않으며, 관련된 것을 찾지 못하면 그 사실을 에이전트에게 알려 줍니다. → [설명서](README.ko.md#memory)
 - **기억** 화면에서 폴더별로 무엇이 쌓였는지 보고 검색할 수 있습니다. 찾기는 뜻이 아니라 겹치는 낱말로 합니다. → [설명서](README.ko.md#memory)
+
+### 노션 우체통
+
+- 노션에 글을 쓸 수 있는 폰의 AI 비서(예: 피클)나 사용자가 노션 표에 한 줄을 적으면, 이 PC의 팀이 그 일을 하고 답을 같은 줄에 적습니다. 일마다 읽고 시작을 누르며, 저절로 시작을 고르면 웹 검색 없이 읽기 전용으로 하루 10개까지 돕니다. 확인에는 AI 사용량이 들지 않습니다. 직접 만든 노션 토큰이 필요합니다. → [설명서](README.ko.md#mailbox)
 
 ### 예약 작업
 

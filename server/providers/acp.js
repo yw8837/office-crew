@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yw8837 and Office Crew contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // ACP(Agent Client Protocol) 표준 에이전트 어댑터: ACP 를 지원하는 CLI 라면 무엇이든 같은 방식으로 붙인다
-// (Gemini CLI --acp, Hermes acp, OpenCode, Goose, Qwen Code 등). 줄 단위 JSON-RPC 2.0 over stdio.
+// (Gemini CLI --acp, Hermes acp, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw 등). 줄 단위 JSON-RPC 2.0 over stdio.
 // 에이전트의 '모델' 칸 = 쓸 ACP 에이전트 id(설정 → API 키·로컬 모델 → ACP 에이전트)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,6 +24,9 @@ export const ACP_PRESETS = [
   { id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] },
   { id: 'goose', name: 'Goose', command: 'goose', args: ['acp'] },
   { id: 'qwen-code', name: 'Qwen Code', command: 'qwen', args: ['--acp'] },
+  // 아래 둘은 공식 문서만 보고 넣었다(실제 CLI 로는 확인 전, 결정 0058). 권한은 unprovenCli 규칙을 따른다
+  { id: 'muse-code', name: 'Muse Code', command: 'muse', args: ['acp'] },
+  { id: 'openclaw', name: 'OpenClaw', command: 'openclaw', args: ['acp'] },
 ];
 
 const listOf = (settings) => (settings?.acpAgents || []).filter((e) => e?.id && e?.command);
@@ -44,6 +47,13 @@ const NO_ASK_MODE = /auto|accept|yolo|bypass/i;
 // 명령의 파일 이름: 윈도 경로(C:\tools\agy.exe)도 리눅스·맥에서 같게 자른다(path.basename 은 그 OS 의 구분자만 안다)
 const cmdName = (c) => String(c || '').split(/[\\/]/).pop();
 export const writesOutside = (entry) => entry.id === 'antigravity' || /^agy(\.exe|\.cmd)?$/i.test(cmdName(entry.command));
+// 실제 CLI 로 확인하기 전이라 "작업 폴더 안에서만 고친다"·"읽기만 한다"를 앱이 보장할 수 없는 CLI(결정 0058): 'muse' | 'openclaw' | null.
+// 둘 다 자기 쪽 규칙(뮤즈는 자동 검토 프로필, 오픈클로는 Gateway)이 도구를 돌려서 앱에 묻지 않고 지나갈 수 있다.
+// 그래서 "파일 편집 허용"으로는 실행하지 않고, 읽기 전용은 CLI 가 plan·read-only 모드를 내줄 때만 돌린다("자동 판단"·"전부 허용"은 그대로)
+export const unprovenCli = (entry) => {
+  const m = /^(muse|openclaw)(\.exe|\.cmd|\.ps1)?$/i.exec(cmdName(entry.command));
+  return m ? m[1].toLowerCase() : entry.id === 'muse-code' ? 'muse' : entry.id === 'openclaw' ? 'openclaw' : null;
+};
 // 이 모델 칸의 ACP 에이전트가 명령 이름이 agy 인 안티그래비티 CLI 인가. 스킬을 경로로 주는 것을 실제 CLI 로 확인한 ACP 는 이것뿐이다(2026-12-15. Gemini 등 다른 ACP 는 확인 전이라 본문)
 export const isAgyEntry = (settings, id) => { const e = entryOf(settings, id); return !!e && /^agy(\.exe|\.cmd)?$/i.test(cmdName(e.command)); };
 // initialize 응답이 안티그래비티로 보이는지: agentCapabilities._meta.antigravity 가 있거나 agentInfo.name 에 antigravity 가 들었다
@@ -398,7 +408,7 @@ let agyRunHook = null;
 export const setAgyRunHook = (fn, ifCurrent) => { if (ifCurrent === undefined || agyRunHook === ifCurrent) agyRunHook = fn; };
 
 export default {
-  id: 'acp', get label() { return tr('ACP 에이전트'); }, get sub() { return tr('Agent Client Protocol 표준 · Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose 등'); }, kind: 'cli', color: '#14b8a6',
+  id: 'acp', get label() { return tr('ACP 에이전트'); }, get sub() { return tr('Agent Client Protocol 표준 · Gemini CLI·Antigravity CLI·Hermes·OpenCode·Goose·Muse Code·OpenClaw 등'); }, kind: 'cli', color: '#14b8a6',
   efforts: [],
   caps: { images: true, steer: false, resume: false, tools: true, connectors: true, permissions: true },
 
@@ -469,6 +479,11 @@ export default {
       h.resolve({ text: '', providerSessionId: null, error: editRefused(), stopped: false });
       return { done: h.done, stop() {} };
     }
+    const unproven = unprovenCli(entry);
+    if (unproven && agent.permission === 'edit') {
+      h.resolve({ text: '', providerSessionId: null, error: tr('{name}이(가) 작업 폴더 안에서만 고치는지 아직 확인하지 못해서 "파일 편집 허용" 권한으로는 실행하지 않아. 폴더 밖까지 맡겨도 되면 "자동 판단"·"전부 허용"으로 바꿔줘.', { name: entry.name }), stopped: false });
+      return { done: h.done, stop() {} };
+    }
     const child = spawnCli(entry.command, entry.args || [], { cwd, env: entry.env || {} });
     // 안티그래비티 실행이 끝나면(성공·실패·멈춤 모두) 할당량을 다시 볼 수 있게 알린다
     if (isAgyCommand(entry)) { const ended = () => { try { agyRunHook?.(); } catch { /* 다시 확인을 못 걸어도 실행 결과는 그대로 */ } }; h.done.then(ended, ended); }
@@ -493,6 +508,9 @@ export default {
     const reply = (id, result) => send({ id, result });
     const replyError = (id, code, message) => send({ id, error: { code, message } });
 
+    // 오픈클로는 Gateway 가 먼저 켜져 있어야 붙는다(공식 문서). 세션을 열기 전에 끊겼으면 그것부터 보게 한다
+    const unopened = (msg) => (unproven === 'openclaw' && !sessionId
+      ? tr('OpenClaw 에 연결하지 못했어. OpenClaw Gateway 가 켜져 있는지 먼저 봐줘(터미널에서 openclaw gateway): {msg}', { msg }) : msg);
     const finish = (error) => {
       if (finished) return;
       finished = true;
@@ -618,7 +636,7 @@ export default {
     child.on('close', (code) => {
       for (const w of pending.values()) w.reject(new Error(stderr.trim().split('\n').slice(-2).join(' ') || tr('종료 코드 {code}', { code })));
       pending.clear();
-      finish(text || stopped ? null : (stderr.trim().split('\n').slice(-2).join(' ') || tr('ACP 에이전트가 응답 없이 끝났어 (종료 코드 {code})', { code })));
+      finish(text || stopped ? null : unopened(stderr.trim().split('\n').slice(-2).join(' ') || tr('ACP 에이전트가 응답 없이 끝났어 (종료 코드 {code})', { code })));
     });
 
     (async () => {
@@ -631,7 +649,10 @@ export default {
       if (looksAntigravity(init)) agy = true;
       if (agy && agent.permission === 'edit') return finish(editRefused());
       const caps = init?.agentCapabilities || {};
-      const mcpServers = connectors.filter((c) => c.type !== 'http' || caps.mcpCapabilities?.http).map((c) => (c.type === 'http'
+      // 오픈클로의 ACP 는 세션마다 주는 MCP 서버를 오류로 거절한다(공식 문서). 커넥터를 빼고 보내고 그렇게 했다고 알린다
+      const noMcp = unproven === 'openclaw';
+      if (noMcp && connectors.length) emit({ type: 'notice', text: tr('OpenClaw 는 앱의 커넥터를 받지 않아서 커넥터 없이 보냈어. 쓸 도구는 OpenClaw 쪽에서 설정해줘.') });
+      const mcpServers = (noMcp ? [] : connectors).filter((c) => c.type !== 'http' || caps.mcpCapabilities?.http).map((c) => (c.type === 'http'
         ? { type: 'http', name: c.key, url: c.url, headers: Object.entries(c.headers || {}).map(([name, value]) => ({ name, value })) }
         : { name: c.key, command: c.command, args: c.args || [], env: Object.entries(c.env || {}).map(([name, value]) => ({ name, value })) }));
       const sysCap = caps.sessionCapabilities?.systemPrompt;
@@ -649,6 +670,7 @@ export default {
       const readTarget = !readOnly || !ids ? null : ids.includes('plan') ? 'plan' : !agy && ids.includes('read-only') ? 'read-only' : null;
       if (strict && !readTarget) return finish(strictRefused());
       if (readOnly && agy && readTarget !== 'plan') return finish(tr('안티그래비티 CLI 의 모드 목록에 plan 이 없어서 실행하지 않았어. 이 CLI 는 plan 모드에서만 파일을 쓰지 않는 걸 확인해서, 읽기 전용 권한은 plan 모드로만 돌려.'));
+      if (readOnly && unproven && !readTarget) return finish(tr('{name}이(가) 읽기 전용 모드(plan·read-only)를 내주지 않아서 실행하지 않았어. 이 에이전트의 권한을 "자동 판단"이나 "전부 허용"으로 바꿔줘. 회의·조사처럼 읽기 전용으로만 도는 차례에는 쓸 수 없어.', { name: entry.name }));
       const cur = modeNow;
       let want = null;
       if (readTarget) { readMode = readTarget; if (cur !== readTarget) want = readTarget; }
@@ -663,6 +685,7 @@ export default {
           // 안티그래비티는 바꾸려던 이유가 둘 다 안전(읽기 전용 지키기, 묻지 않는 모드에서 나오기)이라 못 바꾸면 실행하지 않는다
           if (agy) return finish(tr('ACP 에이전트를 {mode} 모드로 바꾸지 못해서 실행하지 않았어: {msg}', { mode: want, msg: e.message }));
           if (strict && want === readMode) return finish(strictRefused());
+          if (unproven && want === readMode) return finish(tr('{name}을(를) 읽기 전용 모드로 바꾸지 못해서 실행하지 않았어: {msg}', { name: entry.name, msg: e.message }));
           if (want === readMode) readMode = null; // 맞추지 못한 모드는 지키라고 하지 않는다
           settled = cur;
           emit({ type: 'notice', text: tr('ACP 에이전트를 {mode} 모드로 바꾸지 못했지만(이 CLI 의 모드 이름은 확인하지 못했어) 지금 모드로 계속해: {msg}', { mode: want, msg: e.message }) });
@@ -692,7 +715,7 @@ export default {
       if (u) emit({ type: 'usage', input: u.inputTokens || u.input_tokens || 0, output: u.outputTokens || u.output_tokens || 0, cacheRead: u.cachedReadTokens || u.cacheReadTokens || 0, cacheWrite: u.cachedWriteTokens || 0, cost: 0 });
       const reason = res?.stopReason;
       finish(reason === 'refusal' ? tr('에이전트가 요청을 거절했어.') : null);
-    })().catch((e) => finish(/auth/i.test(e.message) ? tr('ACP 에이전트 로그인이 필요해: {msg}', { msg: e.message }) : e.message));
+    })().catch((e) => finish(/auth/i.test(e.message) ? tr('ACP 에이전트 로그인이 필요해: {msg}', { msg: e.message }) : unopened(e.message)));
 
     return {
       done: h.done,

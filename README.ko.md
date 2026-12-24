@@ -60,7 +60,7 @@
 | **OpenAI Codex CLI** | 공식 CLI, 내 ChatGPT 계정 또는 OpenAI API 키 | Codex CLI | `codex login` |
 | **Gemini CLI** | 공식 CLI + Gemini API 키 | `npm i -g @google/gemini-cli` | 설정 → API 키·로컬 모델 → Gemini CLI 키 |
 | **Nous Hermes Agent** | 공식 CLI | Hermes Agent | `hermes model` |
-| **ACP 에이전트** | Agent Client Protocol (stdio) | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code 등 | 설정 → API 키·로컬 모델 → ACP 에이전트(프리셋 버튼) |
+| **ACP 에이전트** | Agent Client Protocol (stdio) | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw 등 | 설정 → API 키·로컬 모델 → ACP 에이전트(프리셋 버튼) |
 | **OpenAI 호환 API** | HTTPS API | 없음 | 설정 → API 키·로컬 모델: OpenAI, OpenRouter, Nous Portal, xAI, Gemini API |
 | **로컬 모델** | 내 PC의 HTTP 서버 | Ollama, LM Studio, llama.cpp, vLLM, Jan 중 하나 | 필요 없음. 서버가 켜져 있으면 자동으로 찾고, 다른 주소는 설정에서 추가 |
 

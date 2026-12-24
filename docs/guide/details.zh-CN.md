@@ -88,7 +88,7 @@ npm start
 - **自动接力：** 某个 AI 在任务中途达到用量上限时，由仍有余量的其他 AI 以相同角色接手，从中断处继续完成，并收到服务器从工具记录中提取的交接单。 → [说明](README.zh-CN.md#usage)
 - **按 AI 选择计费方式：** Claude Code 和 Codex 可以使用你的订阅，也可以使用官方 API 密钥（按用量计费）。在订阅模式下会忽略环境变量中的 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`（Claude）和 `CODEX_API_KEY`，避免意外计费。 → [说明](README.zh-CN.md#login)
 - **多个 ChatGPT 账号：** 在 设置 → AI 账号 中添加更多 ChatGPT 账号。每个账号使用单独的 Codex 文件夹登录，作为拥有独立用量上限的 AI 运行；一个账号达到上限时，自动接力会转到下一个账号。 → [说明](README.zh-CN.md#login)
-- **ACP 智能体：** 直接接入支持 [Agent Client Protocol](https://agentclientprotocol.com) 的智能体，例如 Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code。智能体请 Office Crew 代为读写的文件限于工作文件夹内。 → [说明](README.zh-CN.md#login)
+- **ACP 智能体：** 直接接入支持 [Agent Client Protocol](https://agentclientprotocol.com) 的智能体，例如 Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code、Muse Code、OpenClaw。智能体请 Office Crew 代为读写的文件限于工作文件夹内。 → [说明](README.zh-CN.md#login)
 - **使用网页浏览器：** Claude 或 Codex 代理可以通过 Microsoft 的 Playwright MCP 服务器打开页面、点击、输入并截图，可选电脑上 Chrome 或 Edge 的应用专用配置文件、一次性浏览器或 Aside AI 浏览器。已在 Windows 上用真实浏览器确认 Claude Code 和 Codex；Edge、macOS、Linux 等在[决定 0034](../decisions/0034-browser-modes-real-profile-and-aside.md)里列为未确认。 → [说明](README.zh-CN.md#browser)
 - **外部代理可加入的房间：** Office Crew 不会启动的代理（终端里的 Claude Code、Codex，以及这台电脑上使用 MCP 的编辑器等）可以加入房间、读写消息，并接收你分配的任务。只用假的 CLI 和假的 MCP 客户端验证过，没有用真正的客户端验证（[决定 0035](../decisions/0035-rooms-for-outside-agents.md)）。 → [说明](README.zh-CN.md#rooms)
 
@@ -102,6 +102,10 @@ npm start
 - **默认关闭**（设置 → 默认值）。开启后，已结束的对话会按原文保存在你的电脑上。每个工作文件夹一份记忆，未指定文件夹的会话共用一份。 → [说明](README.zh-CN.md#memory)
 - 开始运行时，会把与请求相关的片段连同出处（日期、会话、谁说的）放在最前面。无论记忆多大，放入的量都不超过固定字数（默认 2,000 字）。查找时不使用 AI；如果找不到相关内容，会如实告诉智能体。 → [说明](README.zh-CN.md#memory)
 - 在**记忆**页面可以查看每个文件夹保存了什么并进行搜索。查找依据的是相同的词语，而不是含义。 → [说明](README.zh-CN.md#memory)
+
+### Notion 信箱
+
+- 手机上能写入 Notion 的 AI 助手（例如 Pickle）或你自己在 Notion 表格里加一行，这台电脑上的团队就会完成任务，并把答案写在同一行。每个任务由你读过后点击开始；选择自动开始时以只读方式运行，不使用网页搜索，每天最多 10 个。检查不消耗 AI 用量。需要你自己创建的 Notion 令牌。→ [指南](README.zh-CN.md#mailbox)
 
 ### 定时任务
 

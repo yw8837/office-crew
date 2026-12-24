@@ -350,9 +350,6 @@ function makeLong(s, a, n = 24) {
   t.app.store.saveSession(ss);
 }
 
-// 가짜 Codex 호출: { resumed, text }(받은 글 전체, 새 대화면 지시가 앞에 감싸여 있다)
-const codexCalls = (from) => fakeLog().slice(from).filter((l) => l.cli === 'codex' && l.prompt !== undefined).map((l) => ({ resumed: l.args[1] === 'resume', text: l.prompt }));
-
 test('5. 긴 세션의 보통 회의: 차례마다 새 대화 한 번(대화 번호를 읽지도 남기지도 않음), [이전 대화] 전체 대신 고른 부분만. 다음 단계는 결론을 받는다', async () => {
   const a = await mk('긴회의진행', '분석');
   const b = await mk('긴회의상대', '기획');

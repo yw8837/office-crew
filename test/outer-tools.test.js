@@ -473,7 +473,7 @@ test('외부 도구 허락: 첫 차례에서 허락한 뒤 대화가 없어져�
     const one = await t.waitFor(() => openAsk(sid), 15000, '첫 카드');
     await answer(sid, one.id, { answers: [{ picked: [0] }] });
     const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '다시 묻는 카드');
-    assert.ok(!one.questions[0].detail.includes('이미 나갔을 수 있어') && two.questions[0].detail.includes('이미 나갔을 수 있어'));
+    assert.ok(!one.questions[0].detail.includes('두 번 나가지 않는지') && two.questions[0].detail.includes('두 번 나가지 않는지'));
     await answer(sid, two.id, { answers: [{ picked: [1] }] });
     await done(sid);
   } finally { delete process.env.FAKE_DENY_LOST; }
@@ -525,4 +525,42 @@ test('외부 도구 허락: 팀에서 도구를 켠 뒤 모두 허락하지 않�
   const texts = t.fakeLog().slice(from).filter((x) => x.text).map((x) => x.text);
   assert.equal(texts.filter((x) => x.includes('그 도구 없이 할 수 있는 데까지')).length, 2, '사람마다 한 번');
   assert.equal(argsSince(from).length, 6, '사람마다 청하기·거절·마무리 세 번');
+});
+
+test('외부 도구 허락: 같은 실행에서 이미 된 적이 있는 도구를 물을 때는 두 번 나갈 수 있다고 알린다', async () => {
+  const a = await mk('두번확인', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL DENYTHENOK' });
+  const one = await t.waitFor(() => openAsk(sid), 15000, '카드');
+  assert.ok(one.questions[0].detail.startsWith('⚠') && one.questions[0].detail.includes('두 번 나가지 않는지'));
+  await answer(sid, one.id, { answers: [{ picked: [1] }] });
+  await done(sid);
+  // 다음 요청(다른 실행)에서는 앞 실행의 것을 끌어오지 않는다
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+  const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '다음 카드');
+  assert.ok(!two.questions[0].detail.includes('두 번 나가지 않는지'));
+  await answer(sid, two.id, { answers: [{ picked: [1] }] });
+  await done(sid);
+});
+
+test('외부 도구 허락: 앞서 전달한 추가 지시는, 그 뒤 대화가 없어져 새 대화로 다시 시작해도 같이 간다', async () => {
+  const a = await mk('지시유지', '조사');
+  const sid = (await t.api('POST', '/api/sessions', { agentId: a.id })).json.id;
+  const from = t.fakeLog().length;
+  process.env.FAKE_DENY_MORE = '1';
+  try {
+    await t.api('POST', `/api/sessions/${sid}/messages`, { text: 'DENYTOOL' });
+    const one = await t.waitFor(() => openAsk(sid), 15000, '첫 카드');
+    await t.api('POST', `/api/sessions/${sid}/control`, { action: 'steer', agentId: a.id, text: '받는 사람은 B 야' });
+    await answer(sid, one.id, { answers: [{ picked: [0] }] });
+    const two = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== one.id && x; }, 15000, '둘째 카드');
+    process.env.FAKE_DENY_LOST = '1';
+    await answer(sid, two.id, { answers: [{ picked: [0] }] });
+    const three = await t.waitFor(() => { const x = openAsk(sid); return x && x.id !== two.id && x; }, 15000, '새 대화의 카드');
+    await answer(sid, three.id, { answers: [{ picked: [1] }] });
+    await done(sid);
+  } finally { delete process.env.FAKE_DENY_LOST; delete process.env.FAKE_DENY_MORE; }
+  const anew = t.fakeLog().slice(from).filter((l) => l.cli === 'claude' && String(l.text).includes('앞 대화를 이을 수 없어서'));
+  assert.equal(anew.length, 1);
+  assert.ok(anew[0].text.includes('받는 사람은 B 야'));
 });

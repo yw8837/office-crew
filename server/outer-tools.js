@@ -70,7 +70,7 @@ function inputText(v) {
 }
 function permitDetail({ inputs, before }) {
   const shown = inputs.slice(-CALLS_MAX);
-  return [before ? `⚠ ${tr('이 답에서 앞서 허락한 도구인데 오류가 나서 다시 물어. 앞의 호출이 이미 나갔을 수 있어.')}` : '', inputs.length > 1 ? `(${tr('{n}번 부르려고 했어. 마지막 {m}번을 보여 줘.', { n: inputs.length, m: shown.length })})` : '', ...shown.map((v, i) => (shown.length > 1 ? `#${inputs.length - shown.length + i + 1}\n${inputText(v)}` : inputText(v)))].filter(Boolean).join('\n');
+  return [before ? `⚠ ${tr('이 도구는 앞에서 이미 썼거나, 허락한 호출이 오류로 끊겨 이미 나갔을 수 있어. 같은 내용이 두 번 나가지 않는지 확인해 줘.')}` : '', inputs.length > 1 ? `(${tr('{n}번 부르려고 했어. 마지막 {m}번을 보여 줘.', { n: inputs.length, m: shown.length })})` : '', ...shown.map((v, i) => (shown.length > 1 ? `#${inputs.length - shown.length + i + 1}\n${inputText(v)}` : inputText(v)))].filter(Boolean).join('\n');
 }
 export const permitAsk = (denied) => ({ permit: true, questions: denied.map((d) => ({
   header: toolLabel(d.name), question: tr('이 외부 도구를 쓰게 할까?'), multi: false, tool: d.name, detail: permitDetail(d),

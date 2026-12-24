@@ -74,6 +74,8 @@ const ACCOUNT_LIMITED = new Set(['claude', 'codex', 'gemini', 'hermes']); // 계
 const LOOP_NOTICES = 10; // 한 번 실행에서 CLI가 같은 알림을 이만큼 되풀이하면 헛도는 걸로 본다
 const LOOP_TOOLS = 20; // 같은 도구를 같은 입력으로 연달아 이만큼 부르면 헛도는 걸로 본다
 const MAX_PREV = 12000; // 이전 단계 결과 1개당 최대 글자
+// 이어 가려던 CLI 대화가 없어진 오류인지(한도·로그인·헛돌기 오류는 아니다. "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
+const talkLost = (r) => !!r.error && !r.stopped && !r.looped && !isQuotaError(r.error) && !isLoginError(r.error, { stderr: r.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(r.error);
 const MEET_MAX = 1500; // 회의에서 다른 참석자에게 넘기는 의견 한 건의 최대 글자 수
 // 긴 세션의 보통 회의 차례에 주는 앞 대화(결정 0023): 먼저 최근 대화 4개(한 건 1,000자까지), 남은 예산으로 맨 처음 부분과 낱말이 겹치는 고른 부분(한 건 600자까지).
 // 모두 합쳐 5,000자(처음 맡는 에이전트는 최근 대화·고른 부분 4,000자에 대화 전체 파일까지 받는다)
@@ -6473,6 +6475,26 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           return await cur.start(toolsReply(askOk), r.providerSessionId).done;
         } finally { if (live || off) this.browserLive.end(msg.id); release(); if (myCard) this.#takeLearned(ctx, msg); }
       };
+      // 이 실행에서 이 에이전트가 그 외부 도구를 이미 쓴 적이 있는지(거절된 뒤 다시 불러 된 것, '다시 시도' 앞의 답에서 한 것). 카드가 두 번 나갈 수 있다고 알린다
+      const toolKey = (name) => String(name).replace(/^↳ /, '').replace(/^mcp:([^.]+)\./, 'mcp__$1__'); // Codex 는 mcp:서버.도구, Claude 는 mcp__서버__도구 로 적는다
+      const usedBefore = (name) => s.messages.some((m) => (m === msg || (m.role === 'agent' && m.runId === ctx.run.id && m.agentId === agentId))
+        && m.blocks?.some((b) => b.kind === 'tool' && toolKey(b.name) === name && (b.status === 'done' || b.status === 'stopped')));
+      // 추가 지시 알림. 한도로 되돌려 둔 지시를 다시 전달할 때는 또 알리지 않는다
+      const steerTold = [];
+      // 이 답에서 전달한 추가 지시 전부. 이어 갈 CLI 대화 없이 요청을 다시 줄 때마다 같이 준다(원래 요청에는 없어서 빠진다)
+      const steerGiven = [];
+      const plusGiven = () => (steerGiven.length ? `\n\n${tr('[추가 지시 — 이걸 반영해서 이어서 답해]')}\n${steerGiven.join('\n')}\n\n(${tr('앞 답에서 이미 한 지시는 다시 하지 마.')})` : '');
+      const tellSteer = (x) => { if (!steerGiven.includes(x)) steerGiven.push(x); const i = steerTold.indexOf(x); if (i >= 0) steerTold.splice(i, 1); else this.#notice(s, msg, `📝 ${tr('추가 지시로 이어서 진행: {text}', { text: x })}`); };
+      const keepSteer = (list) => { steerTold.push(...list); ctx.pendingSteer.set(agentId, [...list, ...(ctx.pendingSteer.get(agentId) || [])]); };
+      // 요청을 처음부터 다시 주는 호출(새 대화, 다른 AI 의 이어받기): 밀린 추가 지시를 같이 준다(나중에 주면 고치기 전 내용으로 먼저 일한다). 또 오류면 되돌려 둔다
+      const callAnew = async (p) => {
+        const late = !once || once.fresh ? (ctx.pendingSteer.get(agentId) || []).splice(0) : [];
+        late.forEach(tellSteer);
+        let r = null;
+        try { r = await callCli(p + plusGiven(), null); }
+        finally { if (late.length && (!r || (r.error && !r.stopped))) keepSteer(late); } // CLI 를 띄우지 못해 예외가 나도 지시는 남긴다
+        return r;
+      };
       const dropPermits = () => { for (const x of permitted) permitBefore.add(x); for (const x of [permitted, permitSeen, permitWait]) x.clear(); };
       // 허락이 없어 거절된 외부 도구를 모은다. 물은 도구는 이 답에서 다시 묻지 않고, 허락했는데 또 막혔으면(사용자의 거부 규칙·훅) 그렇다고 알린다
       const collect = (r) => {
@@ -6481,7 +6503,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
             if (permitBlocked.has(d.name)) continue;
             permitBlocked.add(d.name);
             this.#notice(s, msg, `🔌 ${tr('허락했는데도 Claude Code 가 막아서 쓰지 못했어: {names}. 내 Claude Code 의 거부 규칙이나 훅을 확인해 줘.', { names: toolLabel(d.name) })}`);
-          } else if (!permitSeen.has(d.name)) permitWait.set(d.name, { name: d.name, before: permitBefore.has(d.name), inputs: [...(permitWait.get(d.name)?.inputs || []), ...d.inputs] });
+          } else if (!permitSeen.has(d.name)) permitWait.set(d.name, { name: d.name, before: permitBefore.has(d.name) || usedBefore(d.name), inputs: [...(permitWait.get(d.name)?.inputs || []), ...d.inputs] });
         }
       };
       // 거절된 외부 도구가 있으면 사용자에게 묻고, 허락한 도구만 이 답에서 쓰게 해서 같은 대화로 잇는다(결정 0056 개정).
@@ -6520,23 +6542,23 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           if (tailBlock) { (msg.hidden ||= []).push({ from: tailBlock.index, to: msg.text.length }); this.bus.emit('message', { sessionId: s.id, message: msg }); }
           // 기다리는 동안 온 추가 지시는 허락한 호출보다 먼저 읽게 같이 준다(고친 내용이 나중에 전달되면 고치기 전 것이 나간다)
           const more = waiting.splice(0);
-          for (const x of more) this.#notice(s, msg, `📝 ${tr('추가 지시로 이어서 진행: {text}', { text: x })}`);
+          more.forEach(tellSteer);
           if (msg.text) { msg.text += '\n\n'; this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: '\n\n' }); }
           remember(r.providerSessionId);
           this.#state(s.id, agentId, 'thinking', tr('답을 받아 이어서 진행 중…'));
           r = await callOnce(permitReply(yes, no, more), r.providerSessionId);
           // 오래 기다린 사이 CLI 대화가 없어졌으면 새 대화로 한 번 다시 한다(허락은 거두고 다시 묻는다)
-          if (!permitLost && r.error && !r.stopped && !r.looped && !isQuotaError(r.error) && !isLoginError(r.error, { stderr: r.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(r.error)) {
+          if (!permitLost && talkLost(r)) {
             permitLost = true;
             dropPermits();
             this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
             if (conv) delete conv.id; else delete s.providerSessions[agentId];
             if (blk) blk = { all: blk.all, bn: 0 };
             Object.assign(ctx.talkOut.get(agentId), fullOut);
-            r = await callOnce(`${recall.text}${full}\n\n${tr('[네 이전 답변]')}\n${stripAsks(msg.text).slice(-MAX_PREV)}${more.length ? `\n\n${tr('[추가 지시]')}\n${more.join('\n')}` : ''}\n\n${tr('앞 대화를 이을 수 없어서 새로 시작했어. 네 이전 답변에 이어서 맡은 일을 끝내.')}`, null);
+            r = await callOnce(`${recall.text}${full}\n\n${tr('[네 이전 답변]')}\n${stripAsks(msg.text).slice(-MAX_PREV)}${plusGiven()}\n\n${tr('앞 대화를 이을 수 없어서 새로 시작했어. 네 이전 답변에 이어서 맡은 일을 끝내.')}`, null);
           }
-          // 추가 지시를 실은 호출이 오류로 끝났으면 되돌려 둔다: 다른 AI 가 이어받은 뒤에 다시 전달된다
-          if (more.length && r.error && !r.stopped) ctx.pendingSteer.set(agentId, [...more, ...(ctx.pendingSteer.get(agentId) || [])]);
+          // 추가 지시를 실은 호출이 오류로 끝났으면 되돌려 둔다: 이어받는 AI 가 요청과 같이 받는다(callAnew)
+          if (more.length && r.error && !r.stopped) keepSteer(more);
         }
       };
       // 끝까지 묻지 못한 거절된 도구는 이름을 알린다
@@ -6579,13 +6601,12 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       // 카드 전용 대화를 이어 갈 때는 놓친 대화를 붙이지 않는다(그 대화는 열 때 [이전 대화]를 받았고, 세션 대화의 놓친 대화 계산과 섞지 않는다)
       const firstPrompt = once ? full : recall.text + (resumeId ? (conv ? prompt : this.#withMissed(prompt, ctx, agent)) : prov.caps.resume ? this.#withHistory(prompt, s, msg, undefined, recall.chars, { ctx, agent, prov }) : prompt);
       res = await callCli(firstPrompt, resumeId);
-      // (한도 오류는 이어하기 실패가 아니다: "session limit" 같은 문구에 걸려 원래 대화를 잃지 않게)
-      if (res.error && resumeId && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+      if (resumeId && talkLost(res)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else if (!chat) delete s.providerSessions[agentId];
         if (blk) blk = { all: blk.all, bn: 0 };
         Object.assign(ctx.talkOut.get(agentId), fullOut);
-        res = await callCli(chat ? full : recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }), null);
+        res = await callAnew(chat ? full : recall.text + this.#withHistory(full, s, msg, undefined, recall.chars, { ctx, agent, prov }));
       }
       // 사용량 한도로 멈추면 여유 있는 다른 AI가 지금까지 쓴 내용을 이어받아 끝낸다
       const tried = [agent.provider];
@@ -6622,19 +6643,19 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: '\n\n' });
         }
         this.#state(s.id, agentId, 'thinking', tr('{to}가 이어받는 중…', { to: PROVIDERS[next.provider]?.label || next.provider }));
-        res = await callCli(continuationPrompt(nextPrompt, partial, from, tr, facts), null);
+        res = await callAnew(continuationPrompt(nextPrompt, partial, from, tr, facts));
       }
       // 실행 중 주입 못 한 추가 지시는 이어서 처리(한 번 실행에는 주지 않는다. 긴 세션의 보통 회의 차례는 받으니 그 차례의 대화에 이어서 넣는다, 결정 0023)
       const drainSteer = async () => {
       while ((!once || once.fresh) && !ctx.stopped && !res.stopped && !res.error && (ctx.pendingSteer.get(agentId) || []).length) {
         const t = ctx.pendingSteer.get(agentId).shift();
         for (const x of [...permitSeen]) if (!permitted.has(x)) permitSeen.delete(x); // 새 지시로 그 도구를 다시 부르면 다시 묻는다
-        this.#notice(s, msg, `📝 ${tr('추가 지시로 이어서 진행: {text}', { text: t })}`);
+        tellSteer(t);
         const sep = '\n\n';
         msg.text += sep;
         this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: sep });
         const rid = cur.prov.caps.resume ? res.providerSessionId : null;
-        const follow = rid ? `${tr('[추가 지시]')}\n${t}` : `${full}\n\n${tr('[네 이전 답변]')}\n${msg.text.slice(-MAX_PREV)}\n\n${tr('[추가 지시 — 이걸 반영해서 이어서 답해]')}\n${t}`;
+        const follow = rid ? `${tr('[추가 지시]')}\n${t}` : `${full}\n\n${tr('[네 이전 답변]')}\n${msg.text.slice(-MAX_PREV)}${plusGiven()}`;
         remember(res.providerSessionId);
         res = await callCli(follow, rid);
       }
@@ -6651,7 +6672,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
         const rid = !once && cur.prov.caps.resume ? res.providerSessionId : null; // 한 번 실행은 once.prompt 를 다시 준다
         remember(rid);
         const nudge = tr('도구를 더 쓰지 말고, 지금까지 알아낸 것과 네 지식으로 요청에 대한 최종 답변을 바로 글로 써줘.');
-        res = await callCli(rid ? nudge : `${full}\n\n${tr('[중요]')} ${nudge}`, rid);
+        res = await callCli(rid ? nudge : `${full}${plusGiven()}\n\n${tr('[중요]')} ${nudge}`, rid);
       }
       // 에이전트가 사용자에게 물으면(답 끝의 oc-ask 블록) 선택 카드를 띄우고, 답을 받아 같은 답 안에서 이어 간다
       // 진행자에게 질문(결정 0031): 일 카드 차례의 답이 oc-lead 로 끝나면(질문 블록을 다 받은 뒤) 진행자 답을 받아 같은 대화로 이어 간다(같은 카드 시작).
@@ -6675,13 +6696,13 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
         askFrom = msg.text.length;
         const reply = answerPrompt(found.ask, got.answers);
         // 이어 갈 CLI 대화가 없으면(이어하기를 못 하는 AI) 요청과 지금까지 쓴 답을 다시 준다. 질문 블록은 빼고 준다(그대로 베껴 또 묻지 않게)
-        const fresh = () => `${recall.text}${full}\n\n${tr('[네 이전 답변]')}\n${stripAsks(msg.text).slice(-MAX_PREV)}\n\n${reply}`;
+        const fresh = () => `${recall.text}${full}\n\n${tr('[네 이전 답변]')}\n${stripAsks(msg.text).slice(-MAX_PREV)}${plusGiven()}\n\n${reply}`;
         const rid = cur.prov.caps.resume ? res.providerSessionId : null;
         remember(res.providerSessionId);
         this.#state(s.id, agentId, 'thinking', tr('답을 받아 이어서 진행 중…'));
         res = await callCli(rid ? reply : fresh(), rid);
         // 오래 기다린 사이 CLI 대화가 없어졌으면 새 대화로 한 번 다시 한다
-        if (res.error && rid && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+        if (rid && talkLost(res)) {
           this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
           if (conv) delete conv.id; else delete s.providerSessions[agentId];
           res = await callCli(fresh(), null);
@@ -6710,14 +6731,14 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
       const freshLead = () => `${recall.text}${full}
 
 ${tr('[네 이전 답변]')}
-${stripAsks(msg.text).slice(-MAX_PREV)}
+${stripAsks(msg.text).slice(-MAX_PREV)}${plusGiven()}
 
 ${lead.reply}`;
       const ridL = cur.prov.caps.resume ? res.providerSessionId : null;
       remember(res.providerSessionId);
       this.#state(s.id, agentId, 'thinking', tr('진행자 답을 받아 이어서 진행 중…'));
       res = await callCli(ridL ? lead.reply : freshLead(), ridL);
-      if (res.error && ridL && !res.stopped && !res.looped && !isQuotaError(res.error) && !isLoginError(res.error, { stderr: res.errorFrom === 'stderr' }) && /conversation|session|not found|no such|resume/i.test(res.error)) {
+      if (ridL && talkLost(res)) {
         this.#notice(s, msg, tr('이전 대화를 이어갈 수 없어서 새 대화로 다시 시작해.'));
         if (conv) delete conv.id; else delete s.providerSessions[agentId];
         res = await callCli(freshLead(), null);

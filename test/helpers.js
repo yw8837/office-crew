@@ -24,6 +24,16 @@ export async function freePort() {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+// 시험용 임시 폴더. 시험 프로세스가 끝날 때 한 번 더 지운다: 윈도우 파일 잠금으로 못 지웠거나, 앱을 닫은 뒤 늦은 저장이 다시 만든 폴더가 남지 않게
+const RM = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+const temps = new Set();
+process.on('exit', () => { for (const d of temps) { try { fs.rmSync(d, RM); } catch { /* 아직 잠겨 있으면 남긴다 */ } } });
+export function tempDir(prefix) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.add(d);
+  return d;
+}
+
 export function installFakeClis(dir) {
   const map = { claude: 'fake-claude.js', codex: 'fake-codex.js', gemini: 'fake-gemini.js', 'fake-acp': 'fake-acp.js', agy: 'fake-agy.js' };
   for (const [name, script] of Object.entries(map)) {
@@ -101,7 +111,7 @@ export async function addMockTeam(api) {
 // 화면에서 fake-only 줄("시험 실행이라 받지 않음")을 보려면 server/benchmarks.js 의 defaultFetch 를 넘겨(이 가짜는 net 으로 보인다)
 const noOutside = () => { throw new Error('시험에서 바깥 주소를 부르려 했어(scoresFetch 를 가짜로 바꿔 끼워 줘)'); };
 export async function startTestApp({ browserEnv = {}, home = null, record = true, watchLimits = false, savings = 'normal', skillsByPath = false, scoresFetch = noOutside } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crew-test-'));
+  const root = tempDir('office-crew-test-');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
   installFakeClis(bin);
@@ -162,6 +172,6 @@ export async function startTestApp({ browserEnv = {}, home = null, record = true
   const fakeLog = () => { try { return fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   return {
     app, port, base, api, events, waitFor, fakeLog, root,
-    async close() { await app.close(); fs.rmSync(root, { recursive: true, force: true }); },
+    async close() { await app.close(); fs.rmSync(root, RM); },
   };
 }

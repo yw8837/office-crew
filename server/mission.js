@@ -984,7 +984,6 @@ export function conclusionPrompt({ name = '', text = '' } = {}, mark = randomByt
 export const FORK_CALLS = 2; // 두 갈래 한 번의 추가 호출(안마다 요약 1번)
 export const FORK_TEXT_MAX = 900; // 요약 하나를 카드·확정 블록에 싣는 최대 글자
 export const FORK_LINE = 200; // 요약 한 줄 최대 글자(프롬프트가 부탁하는 값)
-export const FORK_MODES = ['ask', 'auto', 'off']; // 묻고 시작(기본) · 바로 시작 · 끔
 export const forkMode = (v) => (v === 'auto' || v === 'off' ? v : 'ask');
 // 갈릴 수 있는 회의: 진행자·반대편을 빼고 입장 줄을 쓰는 참석자가 둘 이상(참석자 넷 이상)
 export const forkCan = (p) => Number(p) >= 4;

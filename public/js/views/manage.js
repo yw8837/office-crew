@@ -6,7 +6,7 @@ import { html, Icon, Modal, Toggle, Avatar, ProviderChip, PERM_LABEL, EFFORT_LAB
 import { onActivate } from '../a11y.js';
 import { state, changed, toast, agentById, providerById } from '../state.js';
 import { get, post, put, del } from '../api.js';
-import { RoutingFields, routeText, PROFILE_LABEL } from './routing.js';
+import { RoutingFields } from './routing.js';
 import { SkillPicker, SOURCE_LABEL, skillDesc } from './skillpick.js';
 import { t, locale } from '../i18n/index.js';
 import { RoleNotes, DraftChip } from './rolenotes.js';

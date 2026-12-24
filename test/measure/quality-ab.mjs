@@ -49,7 +49,6 @@ import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 
 // ── 인수와 관문 ──
 const argv = process.argv.slice(2);
@@ -79,8 +78,6 @@ if (!fake) {
   }
 }
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repo = path.resolve(here, '..', '..');
 const { createApp } = await import('../../server/index.js');
 const { cardPrompt, reviewPrompt, researchNote, tailRule, parseReview, CARD_SHOW, REVIEW_SHOW } = await import('../../server/mission.js');
 const { writeCard, writeNote, noteSummary, prevTail, LEAN } = await import('../../server/savings.js');

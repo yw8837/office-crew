@@ -3,7 +3,7 @@
 // 벡터 아이소메트릭 사무실 씬: 바닥·벽·구역(자료실/정보검색실/휴게실/회의실/서버실/개발실)·책상
 import {
   el, pts, uid, projector, planeX, planeY, planeF, box, cylinder, floorShadow, setDetail,
-  shade, mix, alpha, rng, L, RX1, RY1,
+  shade, mix, rng, L, RX1, RY1,
 } from './iso.js';
 import { makeGridNav } from './nav.js';
 

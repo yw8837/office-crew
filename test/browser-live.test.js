@@ -5,17 +5,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { LIVE_ARG, writeLiveConfig, readActivePort, wsConnect, BrowserLive, mayRunUnasked } from '../server/browser-live.js';
 import { cleanBrowserSettings, BROWSER_KEY, BROWSER_PERMS } from '../server/browser.js';
-import { startTestApp, waitFor } from './helpers.js';
+import { startTestApp, tempDir, waitFor } from './helpers.js';
 
 const JPEG = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, n & 0xff, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
-const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `office-crew-live-${name}-`));
+const tmp = (name) => tempDir(`office-crew-live-${name}-`);
 
 // ── 가짜 CDP 끝점: 웹소켓 서버(서버 쪽 틀: 가리지 않고 보내고, 가린 것을 받는다) ──
 function frame(op, data) {

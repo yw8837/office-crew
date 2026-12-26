@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { PORT, homeDir, VERSION } from '../server/config.js';
+import { PORT, PORT_GIVEN, homeDir, VERSION } from '../server/config.js';
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
@@ -35,8 +35,9 @@ if (flag('help') || flag('h')) {
 const { createApp } = await import('../server/index.js');
 const { tr } = await import('../server/i18n.js');
 const { startTray } = await import('./tray.js');
+const { choosePort, listenOn, rememberPort } = await import('../server/port.js');
 
-const port = Number(opt('port', PORT));
+const asked = Number(opt('port', PORT));
 const home = opt('home', homeDir());
 
 function findAppBrowser() {
@@ -73,10 +74,23 @@ function openWindow(url) {
 process.on('uncaughtException', (e) => console.error('[예외]', e?.stack || e));
 process.on('unhandledRejection', (e) => console.error('[처리 안 된 Promise]', e?.stack || e));
 
+// 윈도우가 기본 포트를 막아 뒀으면 다른 번호로 켠다. 이 데이터 폴더로 이미 켜져 있으면 폴더를 읽기 전에 그 창만 열고 끝낸다
+const { port, moved, running, stuck } = await choosePort({ home, port: asked, chosen: PORT_GIVEN || !!opt('port') });
+if (stuck) {
+  console.error('시작 실패:', tr('이 데이터 폴더의 오피스 크루가 이미 켜져 있는데 답이 없어. 알림 영역의 아이콘으로 열어 보고, 안 되면 작업 관리자에서 끄고 다시 켜 줘.'));
+  process.exit(1);
+}
+if (running) {
+  console.log(`오피스 크루가 포트 ${port}에서 이미 켜져 있어 → 그 창을 열게.`);
+  if (!flag('no-open')) openWindow(`http://127.0.0.1:${port}/`);
+  process.exit(0);
+}
 const app = createApp({ home, port, onQuit: () => shutdown() });
 let tray = null;
 try {
-  const p = await app.listen(port);
+  const p = await listenOn(app, { port, moved });
+  rememberPort(home, p);
+  if (moved) console.log(`포트 ${asked}번은 이 컴퓨터가 막아 둬서 ${p}번으로 켰어.`);
   const url = `http://127.0.0.1:${p}/`;
   console.log(`\n  🏢 오피스 크루 ${VERSION} 실행 중 → ${url}\n  데이터 폴더: ${home}\n  끄려면 이 창에서 Ctrl+C(또는 앱 설정 → 정보 → 오피스 크루 끄기, 윈도우는 트레이 아이콘 → 오피스 크루 끄기)\n`);
   if (!flag('no-open')) openWindow(url);
@@ -95,7 +109,7 @@ try {
     if (!flag('no-open')) openWindow(`http://127.0.0.1:${port}/`);
     process.exit(0);
   }
-  console.error('시작 실패:', e.message);
+  console.error('시작 실패:', e.code === 'EACCES' ? tr('포트 {port}번은 이 컴퓨터가 막아 둬서 쓸 수 없어. --port 로 다른 포트를 골라.', { port }) : e.message);
   process.exit(1);
 }
 

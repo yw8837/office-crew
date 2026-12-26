@@ -1140,7 +1140,7 @@ export class Orchestrator {
     // CLI 를 띄운 채 끊긴 에이전트는 저장된 CLI 대화를 버리고 새 대화로 시작한다(새 대화라 앞 대화는 [이전 대화]로 다시 받는다).
     // 대기에서 끊겼으면 일하던 사람이 없다. 기준 판정·준비 대목·목표 실행의 회의 차례(회의 중 조사 포함)는 원래 대화를 읽지도 쓰지도 않는 한 번 실행이라 건드리지 않는다(결정 0017).
     // 그래서 끊긴 회의 단계는 1바퀴부터 다시 할 뿐, 참석자·조사 담당의 저장된 대화는 그대로 두고 "[이어서]" 줄도 붙이지 않는다(회의 발언에는 작업 폴더를 확인하라는 말이 맞지 않는다)
-    const fresh = at.phase !== 'work' || at.wait || meetingRedo ? [] : at.working.filter((id) => !doneIds.has(id));
+    const fresh = at.phase !== 'work' || at.wait || meetingRedo ? [] : at.working.filter((id) => !over.has(id));
     // 넘겨받은 카드를 카드 전용 대화로 하다가 끊긴 담당(결정 0027)은 그 카드의 대화만 새로 연다(세션 대화는 그대로)
     const convOf = (id) => (st.mission === 'cards' ? (m.cards || []).find((c) => (st.cardIds || []).includes(c.id) && c.ownerId === id && c.raised?.at(-1)?.to === id) : null);
     for (const id of fresh) {
@@ -1186,10 +1186,13 @@ export class Orchestrator {
       returnedAt: m.returns > 0 ? ret : -1,
       resume: { at: { ...at, stage }, outputs, statuses, redo: fresh.length || aheadRedo.length ? { stageIndex: at.stageIndex, agents: new Set(fresh), cards: new Set(aheadRedo.map((c) => c.id)) } : null },
     });
-    // 비서가 맡던 자리를 다른 AI 로 바꿨으면, 비서에게 전하지 못한 추가 지시를 그 AI 에게 넘긴다(비서끼리는 #askAssistant 가 이어받는다)
+    // 비서가 맡던 자리를 다른 AI 로 바꿨으면, 비서에게 전하지 못한 추가 지시를 그 AI 에게 넘긴다(비서끼리는 #askAssistant 가 이어받는다).
+    // "다시"에 적은 글은 부탁을 적기 전에 끊겼어도(deskBase 없음) 넘긴다. 건너뛴 부탁에 실었던 글은 살아 있을 때처럼 버리고, 아직 싣지 않은 지시만 넘긴다
     for (const id of st.agentIds) {
-      const x = at.phase === 'work' && !doneIds.has(String(id)) && !isAssistant(this.store.get('agents', id)) ? lastOf(id) : null;
-      const more = x?.provider === ASSISTANT ? [...(at.working.includes(String(id)) && x.deskFix ? [x.deskFix] : []), ...(x.deskTold || []), ...(x.deskNext || [])] : [];
+      // 또 끊겨서 아무것도 못 적은 빈 답은 건너뛰고 그 앞의 시도를 본다(#askAssistant 의 tries 와 같다)
+      const x = at.phase === 'work' && !doneIds.has(String(id)) && !isAssistant(this.store.get('agents', id))
+        ? s.messages.findLast((q) => q.role === 'agent' && String(q.agentId) === String(id) && q.stageIndex === at.stageIndex && runIds.has(q.runId) && (q.provider !== ASSISTANT || q.deskBase || q.deskGood || q.deskFix || q.status === 'done')) : null;
+      const more = x?.provider === ASSISTANT ? [...(!x.deskSkip && x.deskFix && (at.working.includes(String(id)) || !x.deskBase) ? [x.deskFix] : []), ...(!x.deskSkip && x.deskTold || []), ...(x.deskNext || [])] : [];
       if (more.length) this.ctx.get(s.id)?.pendingSteer.set(String(id), more);
     }
     this.emitMission(s, true);
@@ -6985,7 +6988,7 @@ ${lead.reply}`;
     const ahead = (list) => { if (list?.length) ctx.pendingSteer.set(agent.id, [...list, ...(ctx.pendingSteer.get(agent.id) || [])]); };
     const next = left?.deskNext || [];
     if (!held) ahead(next);
-    ahead(left?.deskTold);
+    if (!left?.deskSkip) ahead(left?.deskTold); // 건너뛴 부탁에 실었던 지시는 되살리지 않는다
     let res = { text: '' };
     try {
       const more = steer();
@@ -7092,7 +7095,17 @@ ${lead.reply}`;
         const o = live?.run.id === m.runId ? (live.outputs[m.stageIndex] || []).find((x) => String(x.agent?.id) === m.agentId) : null;
         if (o) { o.text = m.text; o.msgId = m.id; delete o.error; }
       }
-      if (text && !error) { delete m.deskFix; delete m.deskTold; }
+      if (text && !error) {
+        // 이 답이 오기 전에 "다시"를 눌렀는데 부탁을 적기 전에 꺼진 답: 이 답으로 이미 끝난 추가 지시를 거기서도 뺀다
+        const goal = (q) => s.runs?.find((r) => r.id === q.runId)?.missionId;
+        for (const q of m.deskTold?.length ? s.messages.slice(s.messages.indexOf(m) + 1) : []) {
+          if (!q.deskTold || q.deskBase || q.agentId !== m.agentId || q.stageIndex !== m.stageIndex || !(q.runId === m.runId || (goal(q) && goal(q) === goal(m)))) continue;
+          for (const x of m.deskTold) { const k = q.deskTold.indexOf(x); if (k >= 0) q.deskTold.splice(k, 1); }
+          if (!q.deskTold.length) delete q.deskTold;
+        }
+        delete m.deskFix;
+        delete m.deskTold;
+      }
       for (const b of m.blocks || []) if (b.kind === 'tool' && b.status !== 'done') { b.status = m.status; b.name = error ? tr('{name}에게 맡긴 일', { name }) : tr('{name}의 답을 받았어', { name }); }
       for (const n of notes) this.#notice(s, m, n);
       this.bus.emit('message', { sessionId, message: m });

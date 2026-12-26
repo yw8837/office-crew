@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-27
+
 ### Fixed
 - A request to a phone assistant that was already answered could stay in the mailbox as if it were still waiting, if the app closed in the moment between writing the answer into the chat and clearing the request. It is now cleared when the app opens again.
 - When a phone assistant says it couldn't do the work, its reason is saved to the chat right away, so it isn't lost if the app closes suddenly.
+- The app didn't start when Windows had reserved its default port (4317), which can change with every restart. It now starts on another port and opens its window there. A port you choose with `--port` is not changed; if it is reserved, the app says so.
+- On Windows, starting Office Crew again with the same data folder but another `--port` ran a second copy on the same files. It now opens the window of the one that is running. This needs 1.6.1 or later on both sides: if 1.6.0 is still running and you started it with `--port`, close it before you start 1.6.1.
+- Rare cases when the app closes while you press **Retry** or **Skip** for a phone assistant:
+  - An added instruction the assistant had already answered is no longer sent a second time.
+  - If you then give the stage to another AI, that AI now gets the text you wrote with **Retry**. It no longer gets the text of a request you skipped.
+  - An added instruction from a skipped request no longer comes back when the review sends the work back to the same assistant.
+  - The progress log no longer says that a skipped assistant starts again.
 
 ## [1.6.0] - 2026-12-26
 
@@ -377,7 +386,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/yw8837/office-crew/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/yw8837/office-crew/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/yw8837/office-crew/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/yw8837/office-crew/compare/v1.4.1...v1.4.2

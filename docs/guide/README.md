@@ -455,6 +455,8 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 
 **The port is already in use.** Office Crew doesn't move to another port. It prints that the port is in use, opens a window at that address (unless `--no-open`) and exits, assuming Office Crew is already running there. If another program uses the port, start with `--port <n>`.
 
+**Windows has reserved the port.** Windows can set aside blocks of ports when it starts (Hyper-V, WSL and Docker do this), and the blocks change from one restart to the next. If the default `4317` is in one, Office Crew starts on `14317` instead (then `24317`, `34317`, `44317`, then any free port) and opens its window there. On Windows only one Office Crew runs per data folder, and it writes its port to `.port` there, so starting it again opens the window of the running one, even with another `--port`. Things tied to the address start fresh on another port: the window's own layout settings, and a room join command you copied earlier, which you copy again. A port you chose with `--port` is never changed; if it is reserved, Office Crew says so and stops.
+
 **An agent goes in circles or stops responding.**
 
 - **Treat a run as stalled after (minutes)** in Settings → Defaults (default 30, 0 turns it off, up to 1,440): a run with no output that long is stopped (up to four times longer while a tool is running). Hermes isn't watched.

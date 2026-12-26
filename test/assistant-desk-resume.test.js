@@ -448,6 +448,143 @@ test('"다시"에 글을 적고 앞 줄의 취소를 기다리는 사이에 꺼�
   }
 });
 
+// 노션에 그 줄의 취소를 적는 요청을 실패시키다가(hang 이면 붙잡아 두고), go() 하면 놓는다
+const stuck = (x, p) => {
+  const st = { hang: false, hit: false }, wall = new Promise((ok) => { st.go = ok; });
+  x.t.app.mailbox.fetchFn = async (url, init) => {
+    if (init.method === 'PATCH' && new URL(url).pathname.includes(p.id)) { if (st.hang) { st.hit = true; await wall; } throw new TypeError('fetch failed'); }
+    return x.n.fn(url, init);
+  };
+  return st;
+};
+// 마감이 지나 실패한 부탁에 "다시"와 글을 적고, 앞 줄의 취소를 기다리는 사이에 앱을 끈다(새 답은 부탁을 적기 전에 끊긴다)
+const cutRetry = async (one, p) => {
+  const { t, id, a } = one, w = stuck(one, p), count = () => one.sess(id).messages.filter((m) => m.role === 'agent' && m.agentId === a.id).length;
+  one.desk.now = () => Date.now() + HOUR;
+  await holding(one, id);
+  w.hang = true;
+  await t.waitFor(() => w.hit, 15000, '취소를 다시 적는 중');
+  const k = count();
+  await ctl(t, id, { action: 'retry', text: '조용한 자리로' });
+  await t.waitFor(() => count() === k + 1, 15000, '새 답 자리');
+  const off = t.close();
+  w.go();
+  await off;
+};
+const toClaude = async (x, a) => { const r = await x.t.api('PUT', `/api/agents/${a.id}`, { ...a, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual' }); assert.equal(r.status, 200, r.text); };
+
+test('추가 지시를 실어 보낸 부탁의 답이 늦게 오면, 그 뒤에 "다시"로 적어 둔 부탁에 같은 지시를 또 싣지 않는다', async () => {
+  const home = home1();
+  const one = await goal(home), { n, a, id, r2 } = one; // 둘째 부탁이 "창가 자리로"를 이미 실어 갔다
+  await saved(one, r2);
+  assert.match(sent(r2), /창가 자리로/);
+  await cutRetry(one, r2);
+  put(r2, '창가로 바꿨어 888');
+  const two = await boot({ n, home, first: false });
+  two.quick();
+  await two.t.waitFor(() => two.sess(id).messages.some((m) => m.agentId === a.id && /888/.test(m.text || '')), 15000, '늦은 답');
+  await resume(two, id);
+  const r3 = await two.row(2);
+  assert.match(sent(r3), /조용한 자리로/);
+  assert.match(sent(r3), /888/, '받은 답은 같이 보낸다');
+  assert.doesNotMatch(sent(r3), /창가 자리로/);
+  await ctl(two.t, id, { action: 'stop' });
+});
+
+test('"다시"에 적은 글로 부탁하기 전에 꺼지고 담당을 다른 AI 로 바꾸면, 적은 글과 추가 지시를 그 AI 가 받는다. 같은 비서로 이어서 하다 또 꺼졌어도', async () => {
+  for (const twice of [false, true]) {
+    const home = home1();
+    const one = await goal(home, ''), { n, a, id, r2: p } = one;
+    await saved(one, p);
+    await cutRetry(one, p);
+    if (twice) {
+      const mid = await boot({ n, home, first: false }), w = stuck(mid, p), mine = () => mid.sess(id).messages.filter((m) => m.role === 'agent' && m.agentId === a.id);
+      w.hang = true;
+      mid.desk.now = () => Date.now() + HOUR;
+      mid.quick();
+      await mid.t.waitFor(() => w.hit, 15000, '앞 부탁의 취소를 다시 적는 중');
+      const k = mine().length;
+      await resume(mid, id);
+      await mid.t.waitFor(() => mine().length === k + 1, 15000, '이어서 한 답 자리');
+      // 갑자기 꺼진 것처럼: 이때의 데이터 폴더를 떠 두었다가 되돌려 놓는다(차례대로 끄면 그 사이에 글이 적힌다)
+      mid.t.app.store.saveSessionNow(mid.sess(id));
+      const x = structuredClone(mine().at(-1)), cut = home1();
+      fs.cpSync(home, cut, { recursive: true });
+      const off = mid.t.close();
+      w.go();
+      await off;
+      fs.cpSync(cut, home, { recursive: true });
+      assert.deepEqual([x.deskFix, x.deskTold, x.deskBase], [undefined, undefined, undefined], '아무것도 못 적은 빈 답');
+    }
+    const two = await boot({ n, home, first: false });
+    await toClaude(two, a);
+    const from = two.t.fakeLog().length;
+    await resume(two, id);
+    for (const re of [/조용한 자리로/, /창가 자리로/]) await checked(two, from, re); // 다른 AI 는 추가 지시를 하나씩 이어서 받는다
+    assert.equal(n.asks().length, 1);
+    if (two.t.app.orch.ctx.has(id)) await ctl(two.t, id, { action: 'stop' });
+  }
+});
+
+// 부탁을 기다리는 중에 "건너뛰기"를 누르고, 그 줄의 취소를 적는 사이에 앱을 끈다
+const cutSkip = async (one, p) => {
+  const { t, n, a, id } = one;
+  await saved(one, p);
+  await t.waitFor(() => t.app.orch.ctx.get(id)?.handles.has(a.id), 15000, '기다림');
+  let go, hit = false;
+  const wall = new Promise((ok) => { go = ok; });
+  t.app.mailbox.fetchFn = async (url, init) => { if (new URL(url).pathname.includes(p.id)) { hit = true; await wall; } return n.fn(url, init); };
+  await ctl(t, id, { action: 'skip', agentId: a.id });
+  await t.waitFor(() => hit, 15000, '취소를 적는 중');
+  const off = t.close();
+  go();
+  await off;
+};
+
+test('건너뛴 부탁에 실었던 추가 지시는, 앱을 다시 켠 뒤 검수에서 되돌아와도 새 부탁에 싣지 않는다', async () => {
+  const home = home1();
+  const one = await goal(home, '', undefined, '', 'REVIEWFAIL'), { n, id, r2: p } = one;
+  await saved(one, p);
+  put(p, '자리가 없대', FAILED);
+  await holding(one, id);
+  await ctl(one.t, id, { action: 'retry' });
+  const p2 = await one.row(1);
+  assert.match(sent(p2), /창가 자리로/);
+  await cutSkip(one, p2);
+  const two = await boot({ n, home, first: false });
+  two.quick();
+  await resume(two, id);
+  const p3 = await two.row(2);
+  assert.match(sent(p3), /가짜 불합격 사유/);
+  assert.doesNotMatch(sent(p3), /창가 자리로/);
+  await ctl(two.t, id, { action: 'stop' });
+});
+
+test('건너뛴 비서의 "다시" 글은 뒤 단계로 넘어가지 않고, 진행 기록에 그 비서가 다시 시작한다고 적지 않는다', async () => {
+  for (const swap of [false, true]) { // swap: 끊긴 뒤에 담당을 다른 AI 로 바꿨다
+    const home = home1();
+    const one = await goal(home, '', (a) => [{ label: '확인', agentIds: [a.id], instruction: '예약이 됐는지 확인해' }]), { t, n, a, id, r2: p } = one;
+    await saved(one, p);
+    put(p, '자리가 없대', FAILED);
+    await holding(one, id);
+    await ctl(t, id, { action: 'retry', text: '조용한 자리로' });
+    await cutSkip(one, await one.row(1));
+    const two = await boot({ n, home, first: false });
+    two.quick();
+    if (swap) await toClaude(two, a);
+    const from = two.t.fakeLog().length;
+    await resume(two, id);
+    if (swap) {
+      await checked(two, from, /예약이 됐는지 확인해/);
+      await two.t.waitFor(() => !two.t.app.orch.ctx.has(id) || two.t.app.orch.ctx.get(id).run.status === 'waiting', 30000, '실행 끝');
+      const got = two.t.fakeLog().slice(from).filter((l) => l.cli === 'claude' && /조용한 자리로|창가 자리로/.test(l.text || ''));
+      assert.deepEqual(got.map((l) => l.text), [], '건너뛴 부탁에 실었던 글');
+    } else assert.doesNotMatch(sent(await two.row(2)), /조용한 자리로/);
+    assert.doesNotMatch(JSON.stringify(two.sess(id).mission.log), /끊긴 단계 담당/);
+    if (two.t.app.orch.ctx.has(id)) await ctl(two.t, id, { action: 'stop' });
+  }
+});
+
 test('늦게 온 답이 이미 불합격이면, "한 번 더"는 그 답을 또 쓰지 않고 새로 부탁한다', async () => {
   const home = home1();
   const one = await goal(home, '답 1', undefined, '', 'REVIEWFAIL2 SLOW'), { t, n, a, id } = one;

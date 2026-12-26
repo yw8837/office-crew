@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-25
+## [1.6.0] - 2026-12-26
 
 ### Added
 - **Put your phone's assistant on the team** (decision 0059, More → Mailbox): the crew can now hand work to an AI assistant such as Pickle, Muse or ChatGPT Dots and get the answer back. Add it with one click, paste one text to the assistant, then pick it in a session or a team stage. The app writes the request into a second Notion table ("Office Crew requests"), shows whether the assistant has read it, and puts the answer into the session. Waiting uses none of your team's AI usage, but each check the assistant makes uses its own allowance. It runs only when you pick it: automatic routing, takeover, meetings and mailbox tasks that started by themselves leave it out, and a goal that continues by itself waits for you when the team has an assistant. Your request, the stage's instruction, the goal, added notes and earlier results are sent; past conversation and files aren't. Tested only with a stand-in for Notion, not with the real Notion or a real assistant.

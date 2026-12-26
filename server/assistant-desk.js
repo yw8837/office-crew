@@ -19,7 +19,6 @@ export const WAITS = [30, 60, 180, 720]; // 답을 기다리는 시간(분)
 const POLL_MS = 30_000, SLOW_AFTER = 10 * 60_000, SLOW_MS = 60_000; // 처음 10분은 30초마다, 그 뒤는 1분마다 본다
 const STOP_MS = 3000; // 중지를 눌렀을 때 노션에 취소를 적느라 붙잡는 시간
 const OPEN_MAX = 20; // 한꺼번에 기다리는 부탁(노션 요청 한도: 연결마다 1분에 180번)
-const GOT_MAX = 20; // 앱이 꺼진 사이에 온 답을 기억하는 수(끊긴 목표를 이어서 할 때 다시 부탁하지 않게)
 const TRIES_MAX = 20; // 노션이 거절한 취소를 다시 적는 횟수(연결 끊김·429·5xx 는 세지 않는다)
 const FIND_MAX = 10; // 적었는지 모르는 줄을 찾을 때 본문까지 읽어 볼 줄 수
 const ANSWER_MAX = 20_000, TITLE_MAX = 80, BLOCKS_MAX = 94;
@@ -125,8 +124,6 @@ export class AssistantDesk {
 
   #save() {
     if (!this.mailbox.owner) return; // 우체통을 맡은 앱만 적는다(둘째 앱이 켤 때 읽은 낡은 내용으로 덮지 않게)
-    const got = this.d.rows.filter((r) => r.got);
-    if (got.length > GOT_MAX) { const old = new Set(got.slice(0, got.length - GOT_MAX)); this.d.rows = this.d.rows.filter((r) => !old.has(r)); }
     fs.mkdirSync(this.dir, { recursive: true });
     writeAtomic(this.file, JSON.stringify(this.d), { mode: 0o600 });
     this.bus.emit('mailbox', this.mailbox.view());
@@ -148,7 +145,7 @@ export class AssistantDesk {
     const t = this.#table() || this.#fresh();
     return {
       minutes: this.d.minutes, waits: WAITS, made: !!t.source, url: t.url || '', title: t.title, names: t.names, opts: t.opts, labels: t.labels, error: this.error,
-      open: this.d.rows.filter((r) => !r.got && !r.cancel).map(({ id, name, title, at, until, status, url, sessionId }) => ({ id, name, title, at, until, status, url: url || '', sessionId })).reverse(),
+      open: this.d.rows.filter((r) => !r.cancel).map(({ id, name, title, at, until, status, url, sessionId }) => ({ id, name, title, at, until, status, url: url || '', sessionId })).reverse(),
     };
   }
 
@@ -205,8 +202,11 @@ export class AssistantDesk {
   }
 
   // ── 부탁하기 ──
-  // x: { model, title, body, key, sessionId, msgId, agentId, resume }.
+  // x: { model, title, body, key, sessionId, msgId, agentId, row: 이어서 기다릴 열린 줄의 번호(held) }.
   // → { done: Promise<{ text, error, stopped, undone: 부탁은 적었는데 비서가 끝내지 못했다 }>, stop() }
+  // 이 답들에서 적은 부탁 가운데, 기다리는 실행 없이 노션에 아직 열려 있는 줄(앱이 꺼졌다 켜졌다)
+  held(msgIds) { return this.d.rows.find((r) => msgIds.includes(r.msgId) && !r.cancel && !this.waits.has(r.id)) || null; }
+
   ask(x, emit = () => {}) {
     const h = makeHandle();
     const w = { emit, block: newId('desk'), name: this.nameOf(x.model), row: null, over: false, halt: false, trouble: '' };
@@ -229,27 +229,19 @@ export class AssistantDesk {
     const off = () => { if (this.leaving) throw bad(tr('노션 우체통이 연결돼 있지 않아.'), 409); };
     this.mailbox.ready();
     off();
-    const mine = (r) => r.key === x.key && r.sessionId === x.sessionId && r.agentId === x.agentId && !r.cancel;
-    // 앱이 꺼진 사이에 온 답: 끊긴 목표를 이어서 할 때만 다시 쓴다(사용자가 같은 말을 새로 보낸 것이면 새로 부탁한다)
-    const had = x.resume && this.d.rows.find((r) => r.got && mine(r));
-    if (had) {
-      this.d.rows = this.d.rows.filter((r) => r !== had);
-      this.#save();
-      w.emit({ type: 'notice', text: tr('앱이 꺼진 사이에 {name}이(가) 적어 둔 답을 썼어.', { name: w.name }) });
-      return w.end({ text: had.got });
-    }
-    // 앱이 꺼지기 전에 적은 같은 부탁이 아직 열려 있으면 줄을 또 만들지 않고 그 답을 기다린다
-    const old = this.d.rows.find((r) => !r.got && r.pageId && mine(r) && !this.waits.has(r.id));
+    // 앱이 꺼지기 전에 적은 부탁이 아직 열려 있으면 줄을 또 만들지 않고 그 답을 기다린다: 이어서 하는 목표가 고른 줄(row)이거나, 사용자가 다시 보낸 같은 말(key)
+    const old = this.d.rows.find((r) => (x.row ? r.id === x.row : r.key === x.key && r.sessionId === x.sessionId && r.agentId === x.agentId && !r.cancel && !this.waits.has(r.id)));
     if (old) {
       Object.assign(old, { msgId: x.msgId, until: this.now() + this.d.minutes * 60_000 });
       w.row = old;
+      w.name = old.name;
       this.waits.set(old.id, w);
       w.emit({ type: 'notice', text: tr('앞에서 적어 둔 같은 부탁이 노션에 남아 있어서 그 답을 기다려.') });
       this.#waiting(w);
       this.#save();
       return this.#soon(old);
     }
-    if (this.d.rows.filter((r) => !r.got).length >= OPEN_MAX) throw bad(tr('비서의 답을 기다리는 부탁이 {n}개야. 먼저 온 답을 받은 뒤에 다시 맡겨줘.', { n: OPEN_MAX }), 409);
+    if (this.d.rows.length >= OPEN_MAX) throw bad(tr('비서의 답을 기다리는 부탁이 {n}개야. 먼저 온 답을 받은 뒤에 다시 맡겨줘.', { n: OPEN_MAX }), 409);
     this.#show(w, 'running');
     const t = await this.ensure();
     if (w.halt) return;
@@ -339,8 +331,8 @@ export class AssistantDesk {
   // ── 답 보기 ──
   #later(row) { this.next.set(row.id, Date.now() + (this.now() - row.at > SLOW_AFTER ? Math.max(this.pollMs, this.slowMs) : this.pollMs)); this.#arm(); }
   #soon(row) { this.next.set(row.id, 0); this.#arm(); }
-  // 볼 줄: 답을 받아 둔 줄과 지금 적는 중인 줄은 뺀다. 표를 새로 만들었거나 지웠어도 앞에서 적은 줄은 계속 본다
-  #due(r) { return !r.got && !this.posting.has(r.id); }
+  // 볼 줄: 지금 적는 중인 줄은 뺀다. 표를 새로 만들었거나 지웠어도 앞에서 적은 줄은 계속 본다
+  #due(r) { return !this.posting.has(r.id); }
 
   #arm() {
     clearTimeout(this.timer);
@@ -480,9 +472,8 @@ export class AssistantDesk {
       w.end({ text, ...(error ? { error, undone: true } : {}) });
       return;
     }
-    const put = this.orch.takeLate({ sessionId: r.sessionId, msgId: r.msgId, name: r.name, text, error, notes });
-    if (r.cancel) this.#save();
-    else if (put && text && !error) { r.got = text; r.at = this.now(); this.next.delete(r.id); this.troubles.delete(r.id); this.#save(); } else this.#drop(r);
+    this.orch.takeLate({ sessionId: r.sessionId, msgId: r.msgId, name: r.name, text, error, notes });
+    if (r.cancel) this.#save(); else this.#drop(r);
   }
 
   // 정해 둔 시간이 지났고, 방금 읽은 상태로도 끝나지 않았다: 노션에 취소를 적고 까닭을 말한다
@@ -569,7 +560,7 @@ export class AssistantDesk {
   // 우체통 화면의 "취소": 앱이 꺼졌다 켜져서 기다리는 실행이 없는 부탁도 거둔다. 이미 적힌 답은 끊긴 답 자리에 넣는다
   async cancelRow(id) {
     this.mailbox.ready();
-    const r = this.d.rows.find((x) => x.id === id && !x.got && !x.cancel);
+    const r = this.d.rows.find((x) => x.id === id && !x.cancel);
     if (!r) throw bad(tr('그 부탁은 이미 끝났어.'), 404);
     const w = this.waits.get(id), why = tr('우체통 화면에서 이 부탁을 취소했어.');
     if (w) await this.#halt(w, why);
@@ -590,7 +581,7 @@ export class AssistantDesk {
   }
 
   async #leave() {
-    const open = this.d.rows.filter((r) => !r.got), out = new Map();
+    const open = [...this.d.rows], out = new Map();
     let timer;
     const slow = new Promise((ok) => { timer = setTimeout(ok, this.stopMs); });
     await Promise.race([Promise.all(open.map(async (r) => { await this.posting.get(r.id); if (r.pageId) out.set(r, await this.#cancel(r)); })), slow]);
@@ -615,8 +606,7 @@ export class AssistantDesk {
     if (this.closing || !this.mailbox.owner) return; // 맡지 않은 앱이 지웠으면, 맡은 앱이 다음에 볼 때 거둔다(#look)
     const mine = this.d.rows.filter((r) => r.sessionId === sessionId && !this.waits.has(r.id));
     if (!mine.length) return;
-    this.d.rows = this.d.rows.filter((r) => !(mine.includes(r) && r.got));
-    for (const r of mine) if (!r.got) { Object.assign(r, { cancel: true, told: true, gone: true }); this.#soon(r); }
+    for (const r of mine) { Object.assign(r, { cancel: true, told: true, gone: true }); this.#soon(r); }
     this.#save();
   }
 
@@ -627,7 +617,7 @@ export class AssistantDesk {
     if (!this.mailbox.owner) return;
     if (!this.waits.size && !this.turning) this.d = this.#load(); // 만들 때 읽은 뒤에 앞의 앱이 더 적었을 수 있다
     if (!this.connected()) return;
-    for (const r of this.d.rows) if (!r.got && !r.cancel && !this.waits.has(r.id)) this.orch.noteLeft({ sessionId: r.sessionId, msgId: r.msgId, name: r.name });
+    for (const r of this.d.rows) if (!r.cancel && !this.waits.has(r.id)) this.orch.noteLeft({ sessionId: r.sessionId, msgId: r.msgId, name: r.name });
     this.#arm();
   }
 

@@ -224,7 +224,7 @@ test('앱을 끄는 중에 읽은 답은 버리지도 적지도 않는다: 다�
   desk.stop();
   h.open();
   await t.waitFor(() => !desk.turning, 15000, '확인 차례 끝');
-  assert.deepEqual([desk.d.rows.length, desk.d.rows[0].got], [1, undefined]);
+  assert.deepEqual([desk.d.rows.length, desk.d.rows[0].told], [1, undefined]);
   await t.close();
   const two = await boot({ n, home, first: false });
   two.quick();
@@ -434,7 +434,7 @@ test('예약 실행에서 비서가 못 하면 결정을 기다리지 않고 까
   } finally { await t.api('DELETE', `/api/schedules/${c.id}`); }
 });
 
-test('원래 답 자리가 없으면 넣었다고 말하지 않고, 받은 답으로 기억하지도 않는다', async () => {
+test('원래 답 자리가 없으면 넣었다고 말하지 않는다', async () => {
   const { t, hire, talk, row, ended, sess, reply } = await boot();
   const a = await hire();
   const id = await talk(a.id, '하나');

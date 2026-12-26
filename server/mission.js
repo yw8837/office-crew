@@ -2245,7 +2245,7 @@ export function pastOutputs(messages, runIds, stages, upto) {
   for (let k = 0; k < Math.min(upto, (stages || []).length); k++) {
     const st = stages[k];
     if (isPrep(st) || st.mission === 'plan') { out.push([]); continue; } // 계획 대목의 답은 결과가 아니다(계획은 mission.cards 에 있다)
-    const mine = (messages || []).filter((m) => m.role === 'agent' && runs.has(m.runId) && m.stageIndex === k && m.status === 'done' && String(m.text || '').trim()
+    const mine = (messages || []).filter((m) => m.role === 'agent' && runs.has(m.runId) && m.stageIndex === k && (m.status === 'done' || m.deskGood) && String(m.text || '').trim() // deskGood: 폰 비서가 끝에서 실패했어도 그 앞에 받은 답이 있다(결정 0059)
       && !m.review && !m.goalDraft && !m.handoff && !m.cardTail && m.prep?.kind !== 'sum' && m.prep?.kind !== 'find'); // 일 카드의 끝 세 칸 다시 쓰기 답과 진행자 정리는 결과가 아니다(꼬리는 mission.cards 에 있다)
     const item = (m) => ({ agentId: String(m.agentId), text: m.text, msgId: m.id });
     // 일 카드 단계(결정 0018·0027): 단계 번호가 아니라 메시지의 카드 id 로, 그 카드의 지금 담당이 쓴 가장 최근 답(미룬 단계가 생겨 단계 번호가 밀려도 다른 카드의 답을 모으지 않게)

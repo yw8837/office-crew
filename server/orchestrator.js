@@ -7025,8 +7025,8 @@ ${lead.reply}`;
           Object.assign(msg, { deskGood: good, ...(res.row ? { deskFrom: res.row } : {}) });
           delete msg.deskTold;
           delete msg.deskFix;
-          this.store.saveSessionNow(s); // 부탁함에서 그 줄을 지우기 전에 답부터 적는다(사이에 꺼져도 답이 남게)
         }
+        if (res.text) this.store.saveSessionNow(s); // 부탁함에서 그 줄을 지우기 전에 답(못 한 까닭도)부터 적는다(사이에 꺼져도 남게)
         // 기다리는 동안 사용자가 보낸 추가 지시: 답을 받은 뒤 그 답과 함께 한 번 더 부탁한다
         if (res.stopped || res.error || ctx.stopped) break;
         go = steer() > 0 || (!!open && changed);
@@ -7078,7 +7078,8 @@ ${lead.reply}`;
     if (m && row && m.deskFrom === row) return true;
     if (m) {
       if (text && !error && row) m.deskFrom = row;
-      if (text) m.text = m.text ? `${m.text}\n\n${text}` : text;
+      // 못 한 까닭을 적고 줄을 지우기 전에 꺼졌으면 그 글이 이미 있다(deskFrom 은 받은 답에만 단다)
+      if (text && !(error && m.text?.endsWith(text))) m.text = m.text ? `${m.text}\n\n${text}` : text;
       m.status = error ? 'error' : 'done';
       if (error) m.error = error; else delete m.error;
       // 늦게 받은 답까지 받은 것으로 친다: "다시"를 눌러도 앞 답이 빠지거나 이미 해 준 추가 지시가 또 가지 않게

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempDir } from './helpers.js';
-import { boot, DONE, FAILED, CANCEL } from './desk-boot.js';
+import { boot, DOING, DONE, FAILED, CANCEL } from './desk-boot.js';
 
 const HOUR = 61 * 60_000;
 const put = (r, answer, status = DONE) => Object.assign(r.v, { 답: answer, 상태: status });
@@ -270,6 +270,66 @@ test('비서 둘 가운데 하나가 못 한다고 했거나 건너뛰었으면,
     assert.equal(n.asks().length, skip ? 2 : 3);
     await ctl(x.t, id, { action: 'stop' });
   }
+});
+
+test('답을 대화에 적고 부탁함의 줄을 지우기 바로 전에 꺼졌으면, 다시 켤 때 그 줄을 치우고 답을 또 넣지 않는다', async () => {
+  const home = home1();
+  const one = await goal(home), { t, n, a, id, r2 } = one;
+  await saved(one, r2);
+  await t.waitFor(() => one.desk.d.rows.length === 1, 15000, '첫 줄을 지움');
+  const { file } = one.desk;
+  await t.close();
+  const d = JSON.parse(fs.readFileSync(file, 'utf8')), first = n.asks()[0], open = n.add(first.db, {});
+  Object.assign(open.v, { ...first.v, 답: '', 상태: DOING });
+  d.rows.unshift({ ...d.rows[0], id: 'ask-done', pageId: first.id, told: true, put: true }, { ...d.rows[0], id: 'ask-undo', pageId: open.id, told: true, put: true, cancel: true });
+  fs.writeFileSync(file, JSON.stringify(d));
+  const two = await boot({ n, home, first: false });
+  assert.deepEqual(two.desk.d.rows.map((r) => r.id), ['ask-undo', d.rows[2].id], '취소를 아직 못 적은 줄은 남긴다');
+  put(r2, '창가로 바꿨어 888');
+  two.quick();
+  await two.t.waitFor(() => !two.desk.d.rows.length, 15000, '늦은 답');
+  assert.equal(two.reply(id, a.id).text, '첫 답: 예약 번호 777\n\n창가로 바꿨어 888');
+  assert.equal(open.v['상태'], CANCEL, '남긴 줄은 취소를 마저 적는다');
+});
+
+test('답이나 못 한 까닭을 받은 줄이 부탁함 파일에 적힐 때는, 그 글이 이미 대화 파일에 있다', async () => {
+  for (const state of [DONE, FAILED]) {
+    const home = home1();
+    const { t, desk, hire, talk, row, ended } = await boot({ home });
+    const a = await hire(), id = await talk(a.id, '예약해 줘'), r = await row();
+    const disk = [];
+    t.app.bus.on((type) => {
+      if (type === 'messageDone' && state === FAILED) desk.setMinutes(30); // 줄을 지우기 전에 다른 일로 파일을 적는다
+      if (type !== 'mailbox' || !JSON.parse(fs.readFileSync(desk.file, 'utf8')).rows.some((x) => x.put && !x.cancel)) return;
+      disk.push(JSON.parse(fs.readFileSync(path.join(home, 'sessions', `${id}.json`), 'utf8')).messages.findLast((m) => m.role === 'agent')?.text || '');
+    });
+    await t.waitFor(() => t.app.orch.ctx.get(id)?.handles.has(a.id), 15000);
+    if (state === DONE) await ctl(t, id, { action: 'steer', agentId: a.id, text: '창가로' }); // 답을 받자마자 둘째 부탁을 적는다
+    put(r, '자리는 777', state);
+    if (state === DONE) { put(await row(1), '창가 888'); }
+    await ended(id);
+    assert.ok(disk.length, `${state}: 그 순간을 봤다`);
+    for (const text of disk) assert.match(text, /777/, state);
+  }
+});
+
+test('못 한 까닭을 대화에 적고 부탁함의 줄을 지우기 전에 꺼져도, 다시 켤 때 그 까닭을 두 번 적지 않는다', async () => {
+  const home = home1(), copy = home1();
+  const one = await boot({ home }), { t, n, hire, talk, row } = one;
+  const a = await hire(), id = await talk(a.id, '예약해 줘'), r = await row();
+  await saved(one, r);
+  let taken = false;
+  t.app.bus.on((type) => { if (type === 'messageDone' && !taken) { taken = true; fs.cpSync(home, copy, { recursive: true }); } }); // 그 순간의 데이터 폴더
+  put(r, '전화를 안 받아', FAILED);
+  await t.waitFor(() => taken, 15000, '못 한 까닭');
+  await t.close();
+  const two = await boot({ n, home: copy, first: false });
+  assert.equal(two.desk.d.rows.length, 1, '줄은 아직 남아 있다');
+  two.quick();
+  await two.t.waitFor(() => !two.desk.d.rows.length, 15000, '줄을 치움');
+  const m = two.reply(id, a.id);
+  assert.equal(m.text, '전화를 안 받아');
+  assert.equal(m.status, 'error');
 });
 
 test('이어 하기가 호출 상한을 묻는 사이에 또 꺼져도, 받은 답을 쓰고 못 한 비서를 저절로 다시 부르지 않는다', async () => {

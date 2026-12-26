@@ -7,8 +7,8 @@
 const H = 3600e3;
 const MIN = 60e3;
 export const HIST_MAX = 48; // 창 하나에 남기는 사용률 기록 수(이 창의 첫 기록은 늘 남긴다: 주간 창의 평균 속도 기준)
-// 구독 한도가 없는 AI(내 PC 모델·가상 AI): 예측 줄과 서버의 요금 가드가 같이 뺀다
-export const NO_LIMITS = new Set(['local', 'mock']);
+// 구독 한도를 앱이 모르거나 없는 AI(내 PC 모델·폰 비서·가상 AI): 예측 줄과 서버의 요금 가드가 같이 뺀다
+export const NO_LIMITS = new Set(['local', 'assistant', 'mock']);
 // 지금 속도를 재는 방법. 5시간 창 등: 최근 한 시간의 기울기(구간이 10분 이상일 때만).
 // 주간 창: 바쁜 한 시간의 기울기로 며칠을 그으면 쉽게 "바닥남"이 뜨니, 이 창에서 처음 본 기록부터의 평균 속도(밤·쉬는 시간 포함)를 쓰고 6시간 이상 지켜봤을 때만 낸다
 const LOOK = (key) => (key === 'seven_day' ? { back: 24 * H, span: 6 * H, whole: true } : { back: H, span: 10 * MIN, whole: false });

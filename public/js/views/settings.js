@@ -80,15 +80,16 @@ function Accounts() {
         <div class="plogo" style=${`background:${providerColor(p.id)}`}>${p.base === 'codex' && p.id !== 'codex' ? '+' : p.label.slice(0, 1)}</div>
         <div style="min-width:0">
           <div class="t">${p.label} ${p.version ? html`<span class="chip mono">${p.version}</span>` : ''}
-            ${p.checking ? html`<span class="chip">${t('확인 중…')}</span>` : !p.installed ? html`<span class="chip err">${t('미설치')}</span>` : p.loggedIn ? html`<span class="chip ok">${t('사용 가능')}</span>` : html`<span class="chip warn">${t('로그인 필요')}</span>`}</div>
+            ${p.checking ? html`<span class="chip">${t('확인 중…')}</span>` : !p.installed ? html`<span class="chip err">${t('미설치')}</span>` : p.loggedIn ? html`<span class="chip ok">${t('사용 가능')}</span>` : html`<span class="chip warn">${p.caps?.direct ? t('우체통 연결 필요') : t('로그인 필요')}</span>`}</div>
           <div class="d">${p.authMode === 'apikey' ? `${p.sub.split(' · ')[0]} · ${t('API 키')}` : p.sub}</div>
           ${p.account && html`<div class="d">👤 ${p.account}</div>`}
           ${p.note && html`<div class="d" style="color:var(--warn)">${p.note}</div>`}
           ${AUTH_PROVIDERS.includes(p.id) && html`<${AuthMode} p=${p} />`}
           ${p.id === 'codex' && html`<div class="d">${t('ChatGPT 계정이 여러 개면 "계정 추가"로 붙여. 한 계정이 한도에 걸리면 자동 이어받기가 다음 계정으로 넘겨.')}</div>`}
-          <div class="d">${t('노력 단계: {list}', { list: (p.efforts || []).map((e) => EFFORT_LABEL[e] || e).join(' · ') || t('없음') })} · ${p.caps?.steer ? t('작업 중 지시 추가 ✓') : t('지시는 턴 끝나고 반영')} · ${p.caps?.images ? t('이미지 ✓') : t('이미지는 파일 경로로')}</div>
+          ${!p.caps?.direct && html`<div class="d">${t('노력 단계: {list}', { list: (p.efforts || []).map((e) => EFFORT_LABEL[e] || e).join(' · ') || t('없음') })} · ${p.caps?.steer ? t('작업 중 지시 추가 ✓') : t('지시는 턴 끝나고 반영')} · ${p.caps?.images ? t('이미지 ✓') : t('이미지는 파일 경로로')}</div>`}
         </div>
         <div class="row">
+          ${p.caps?.direct && html`<button class="btn sm" onClick=${() => go('mailbox')}>${t('노션 우체통')}</button>`}
           ${p.login && html`<button class="btn sm" onClick=${() => login(p)}><${Icon} name="login" /> ${t('로그인')}</button>`}
           ${p.id === 'codex' && html`<button class="btn sm" onClick=${addAccount}><${Icon} name="plus" /> ${t('계정 추가')}</button>`}
           ${p.base === 'codex' && p.id !== 'codex' && html`<button class="btn sm ghost" title=${t('이름 바꾸기')} aria-label=${t('이름 바꾸기')} onClick=${() => renameAccount(p)}><${Icon} name="edit" /></button>

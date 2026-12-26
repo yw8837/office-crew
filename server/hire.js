@@ -8,6 +8,7 @@
 //  - 사람·에이전트를 가리키는 낱말이나 "한 명" 같은 사람 수가 있어야 한다.
 //  - "추가·만들어·add" 같은 약한 말은 에이전트 낱말이나 사람 수가 그 바로 앞에 있을 때만 본다.
 import { roleKind } from './routing.js';
+import { isAssistant } from './providers/assistant.js';
 import { tr } from './i18n.js';
 
 const MAX_LEN = 80; // 긴 글은 일을 맡기는 말로 본다
@@ -83,8 +84,9 @@ export const STAGE_MAX = 8; // 한 단계에 넣을 수 있는 에이전트 수(
 // 초안: 이 세션의 팀에서 같은 역할을 하는 에이전트를 본뜨고(없으면 전체에서, 그것도 없으면 이 세션의 기본 에이전트),
 // 그 에이전트가 있는 단계를 넣을 자리로 잡는다. 권한·모델을 새로 고르지 않고 본뜬 것과 같게 둔다
 export function draftHire(store, s, intent) {
-  const agents = store.all('agents');
-  const get = (id) => store.get('agents', id);
+  const all = store.all('agents');
+  const agents = all.filter((a) => !isAssistant(a)); // 폰 비서(결정 0059)는 본뜨지 않는다
+  const get = (id) => agents.find((a) => a.id === id) || null;
   const team = s.teamId ? store.get('teams', s.teamId) : null;
   const same = (a) => a && roleKind(a.role) === intent.kind;
   let base = null;
@@ -103,5 +105,5 @@ export function draftHire(store, s, intent) {
   if (!base) return null;
   const role = intent.kind === 'general' ? (base.role || roleLabel('general')) : (same(base) ? base.role : roleLabel(intent.kind));
   const stem = String(base.name).replace(/\s*\d+$/, '') || base.name; // "조사원 2"를 본떠도 "조사원 2 2"가 되지 않게
-  return { draft: { name: uniqueName(`${stem} 2`, agents), role, baseId: base.id }, target };
+  return { draft: { name: uniqueName(`${stem} 2`, all), role, baseId: base.id }, target };
 }

@@ -3,7 +3,7 @@
 // 앱 뼈대: 사이드바(세션·메뉴) + 메인 화면 라우팅 + 오른쪽 패널 + 토스트 + 단축키
 import { render, Component } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, Icon, ago } from './ui.js';
+import { html, Icon, ago, PROVIDER_SHORT } from './ui.js';
 import { state, useStore, watch, boot, go, changed, toast, dropToast, holdToast, currentSession, agentById } from './state.js';
 import { post, patch, put } from './api.js';
 import { SessionView, RightPanel } from './views/session.js';
@@ -227,7 +227,7 @@ function Sidebar() {
       ${NAV_MORE().filter(([v]) => moreOpen || v === state.route.view || (v === 'mailbox' && mails > 0)).map(navItem)}
     </div>
     <div class="side-foot">
-      ${state.providers.map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${{ claude: 'Claude', codex: 'GPT', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', acp: 'ACP' }[p.id] || (p.base === 'codex' ? `GPT·${p.accountName}` : p.id)}</button>`; })}
+      ${state.providers.filter((p) => !p.caps?.direct || state.agents.some((a) => a.provider === p.id && a.routing !== 'auto')).map((p) => { const tip = `${p.label}: ${p.checking ? t('확인 중') : p.loggedIn ? t('사용 가능') : p.caps?.direct ? t('우체통 연결 필요') : p.installed ? t('로그인 필요') : t('미설치')}${p.account ? ` · ${p.account}` : ''}`; return html`<button type="button" class=${`pdot${p.loggedIn ? ' ok' : p.installed ? ' warn' : ''}`} title=${tip} aria-label=${tip} onClick=${() => { state.ui.settingsTab = 'accounts'; go('settings'); }}><i></i>${PROVIDER_SHORT[p.id] || p.id}</button>`; })}
       <span class="small" style="width:100%">${t('{n}개 CLI 사용 가능', { n: okCount })}</span>
       <button type="button" class=${`side-help${state.route.view === 'help' ? ' on' : ''}`} onClick=${() => { go('help'); if (narrow()) { state.ui.side = false; changed(); } }}>❓ ${t('도움말')}</button>
     </div>
@@ -240,7 +240,7 @@ function Home() {
   const text = state.ui.homeText || ''; // 다른 화면에 갔다 와도 적던 글이 남게 화면 밖에 둔다
   const setText = (v) => { state.ui.homeText = v; changed(); };
   const [busy, setBusy] = useState(false);
-  const ready = state.providers.filter((p) => p.loggedIn);
+  const ready = state.providers.filter((p) => p.loggedIn && !p.caps?.direct); // 폰 비서만으로는 일을 시작할 수 없다(결정 0059)
   const none = !ready.length && state.providers.length > 0 && !state.providers.some((p) => p.checking);
   const crew = tm ? tm.stages.flatMap((x) => x.agentIds) : [state.settings.defaultAgentId];
   const gap = aiGap([...new Set(crew)].map(agentById).filter(Boolean), state.providers, state.settings.failover !== false, (a) => layerAis(state.settings.layers, a));

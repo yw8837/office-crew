@@ -284,6 +284,8 @@ export class Store {
   pin(id) { this.pinned.add(id); }
   unpin(id) { this.pinned.delete(id); this.#evict(); }
   hasSession(id) { return this.meta.has(id); }
+  // 세션 파일이 디스크에 있는가: 같은 데이터 폴더를 쓰는 다른 앱이 지웠으면 기억에는 남아 있다
+  sessionSaved(id) { return /^[\w-]+$/.test(String(id)) && fs.existsSync(path.join(this.dirs.sessions, `${id}.json`)); }
 
   #metaOf(s) {
     const last = s.messages.findLast((m) => m.text); // 글이 없는 것(영입 제안·목표 카드)은 건너뛴다

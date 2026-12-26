@@ -253,6 +253,7 @@ const workWhy = (why) => ({
   approve: t('팀 단계에 승인 관문이 있어서 일 카드로는 못 해(관문을 말없이 없애지 않아).'),
   meeting: t('팀 단계에 회의가 있어서 일 카드로는 못 해(회의를 말없이 없애지 않아).'),
   few: t('검수 역할이 아닌 팀원이 한 명뿐이라 일 카드로 나눌 수 없어.'),
+  assistant: t('팀에 폰 비서가 있어서 일 카드로는 못 해(비서의 차례를 말없이 빼지 않게 단계표대로 해).'),
 }[why] || '');
 // 카드 상태 칩: [글, 칩 모양]. 기다리는 카드는 하는 중으로 세지 않는다
 export const cardChip = (status) => ({ waiting: [t('기다림'), ''], running: [t('하는 중'), ' accent'], done: [t('끝'), ' ok'], blocked: [t('막힘'), ' err'], skipped: [t('건너뜀'), ' warn'], hole: [t('구멍'), ' warn'] }[status] || [status, '']);

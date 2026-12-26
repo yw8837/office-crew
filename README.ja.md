@@ -61,6 +61,7 @@
 | **Gemini CLI** | 公式 CLI + Gemini API キー | `npm i -g @google/gemini-cli` | 設定 → API キー・ローカルモデル → Gemini CLI のキー |
 | **Nous Hermes Agent** | 公式 CLI | Hermes Agent | `hermes model` |
 | **ACP エージェント** | Agent Client Protocol（stdio） | Gemini CLI、Antigravity CLI、Hermes、OpenCode、Goose、Qwen Code、Muse Code、OpenClaw など | 設定 → API キー・ローカルモデル → ACP エージェント（プリセットボタン） |
+| **スマホのアシスタント** | 自分の Notion の表 | Pickle、Muse、ChatGPT Dots など Notion を読み書きできるアシスタント（実際のサービスでは未検証） | もっと見る → メールボックス |
 | **OpenAI 互換 API** | HTTPS API | 不要 | 設定 → API キー・ローカルモデル：OpenAI、OpenRouter、Nous Portal、xAI、Gemini API |
 | **ローカルモデル** | 手元の HTTP サーバー | Ollama、LM Studio、llama.cpp、vLLM、Jan のいずれか | 不要。サーバーが動いていれば自動検出し、別のアドレスは設定で追加できます |
 

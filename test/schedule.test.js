@@ -18,7 +18,9 @@ before(async () => {
 after(async () => { try { await t.close(); } catch { /* 윈도우 파일 잠금 무시 */ } });
 
 const ALL = [0, 1, 2, 3, 4, 5, 6];
-const base = { name: '아침 조사', prompt: '오늘 할 일 정리해줘', time: '09:00', days: ALL, teamId: null };
+// 예약 시각은 지금과 12시간 떨어지게 잡는다. 정해 둔 시각(전에는 09:00)이면 그 시각에 시험을 돌릴 때만 회차가 끼어들어 떨어진다(검사기에서 두 번 그랬다)
+const far = new Date(Date.now() + 12 * 3600_000);
+const base = { name: '아침 조사', prompt: '오늘 할 일 정리해줘', time: `${String(far.getHours()).padStart(2, '0')}:${String(far.getMinutes()).padStart(2, '0')}`, days: ALL, teamId: null };
 const runEnded = (sid) => t.waitFor(() => t.events.find((e) => e.type === 'run' && e.data.sessionId === sid && e.data.run.endedAt), 20000, '실행 종료');
 const create = async (extra = {}) => {
   const r = await t.api('POST', '/api/schedules', { ...base, ...extra });
@@ -183,10 +185,7 @@ test('같은 세션 모드에서 맡길 대상을 바꾸면 새 세션에서 새
 });
 
 test('PC 시계가 미래로 튀었다 돌아와도 다음 회차는 돈다', async () => {
-  // 예약 시각을 지금과 12시간 떨어지게 잡는다. 기본값(09:00)이면 현지 시각 09:00~09:10 에 이 시험을 돌릴 때 "400일 뒤 같은 시각"이
-  // 예정 시각의 여유(10분) 안에 들어와 놓침이 아니라 시작으로 처리된다(검사기에서 그 시각에 한 번 떨어졌다)
-  const far = new Date(Date.now() + 12 * 3600_000);
-  const s = await create({ name: '시계 점프', time: `${String(far.getHours()).padStart(2, '0')}:${String(far.getMinutes()).padStart(2, '0')}` });
+  const s = await create({ name: '시계 점프' });
   const future = Date.now() + 400 * 86400_000;
   t.app.scheduler.tick(future); // 1년 넘게 앞선 시계에서 한 번(그 시각 회차는 놓침으로 처리)
   assert.equal(get(s.id).lastRun.status, 'missed');

@@ -167,7 +167,7 @@ export function Avatar({ agent, size = 34 }) {
   return html`<div class="avatar" style=${`width:${size}px;height:${size}px;background:${agent?.avatar?.outfit || 'var(--panel-3)'}22`}><span class="em">${agent?.emoji || '🤖'}</span></div>`;
 }
 
-export const PROVIDER_COLORS = { claude: '#d97757', codex: '#10a37f', gemini: '#8e75ff', hermes: '#7c3aed', openai: '#0ea5e9', local: '#65a30d', acp: '#14b8a6', mock: '#64748b',
+export const PROVIDER_COLORS = { claude: '#d97757', codex: '#10a37f', gemini: '#8e75ff', hermes: '#7c3aed', openai: '#0ea5e9', local: '#65a30d', acp: '#14b8a6', assistant: '#db2777', mock: '#64748b',
   // 안티그래비티 할당량(화면 표시용 한도 이름. 에이전트의 프로바이더 id 가 아니다)
   antigravity: '#4285f4', 'antigravity-cg': '#4285f4' };
 // Codex 추가 계정(codex-xxxx)은 기본 Codex 색·이름 + 계정 이름
@@ -177,7 +177,7 @@ export function setAccountNames(providers = []) {
   for (const p of providers) if (p.base && p.base !== p.id && p.accountName) ACCOUNT_NAMES[p.id] = p.accountName;
 }
 export const providerColor = (id = '') => PROVIDER_COLORS[id] || PROVIDER_COLORS[String(id).replace(/^codex-[a-z0-9]+$/, 'codex')] || '#888';
-export const PROVIDER_SHORT = tmap(() => ({ claude: 'Claude', codex: 'GPT·Codex', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: t('로컬'), acp: 'ACP', mock: t('데모'), antigravity: 'Antigravity', 'antigravity-cg': 'Antigravity (Claude·GPT)',
+export const PROVIDER_SHORT = tmap(() => ({ claude: 'Claude', codex: 'GPT·Codex', gemini: 'Gemini', hermes: 'Hermes', openai: 'API', local: t('로컬'), acp: 'ACP', assistant: t('폰 비서'), mock: t('데모'), antigravity: 'Antigravity', 'antigravity-cg': 'Antigravity (Claude·GPT)',
   ...Object.fromEntries(Object.entries(ACCOUNT_NAMES).map(([id, name]) => [id, `GPT·${name}`])) }));
 
 // title: 마우스를 올리면 보일 글(없으면 안 단다)

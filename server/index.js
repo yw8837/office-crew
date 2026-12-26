@@ -44,6 +44,8 @@ import { searchSessions } from './search.js';
 import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.js';
 import { Rooms } from './room.js';
 import { Mailbox } from './mailbox.js'; // 노션 우체통(결정 0058)
+import { AssistantDesk } from './assistant-desk.js'; // 폰 비서에게 맡기기(결정 0059)
+import { ASSISTANT, isAssistant, cleanName } from './providers/assistant.js';
 import { filesRoute } from './files.js'; // 작업 폴더 파일 보기(결정 0051)
 import { ModelScores, BENCH_MODES, BENCH_USES } from './benchmarks.js'; // 공개 모델 점수·가격(결정 0053)
 import { setModelsHook } from './providers/openai.js';
@@ -300,6 +302,13 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   orch.secretValues = secretValues;
   // 노션 우체통(결정 0058): 토큰은 설정이 아니라 자기 파일에 둔다(설정 응답·저장에 섞이지 않게)
   mailbox = new Mailbox({ dir: path.join(dirs.home, 'mailbox'), store, orch, bus, home: dirs.home, fetchFn: mailFetch, secrets: secretValues, budget: (x) => scheduler.outOfBudget(x) });
+  // 폰 비서에게 맡기기(결정 0059): 우체통과 같은 토큰·같은 페이지를 쓴다
+  const desk = new AssistantDesk({ dir: path.join(dirs.home, 'mailbox'), mailbox, orch, bus });
+  mailbox.desk = desk;
+  providers.desk = desk;
+  orch.desk = desk;
+  // 우체통을 연결하거나 끊으면 폰 비서를 쓸 수 있는지도 바뀐다
+  const deskChanged = async () => { await providers.refresh(ASSISTANT); bus.emit('providers', providers.list()); };
   // 프로젝트 기억에 넣는 글도 내보내기 수준으로 가린다(결정 0004 개정): 설정의 비밀 값, 토큰 모양, 메일 주소, "Bearer 글자", 이름_KEY=값 꼴.
   // 경로는 바꾸지 않는다(기억의 글은 작업 폴더 안 파일 이름을 그대로 담아야 쓸모가 있다)
   memory.clean = (s) => exportCleaner({ secrets: secretValues() })(s);
@@ -570,9 +579,25 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
 
   // 노션 우체통(결정 0058)
   route('GET', '/api/mailbox', () => mailbox.view());
-  route('POST', '/api/mailbox/connect', async (req) => mailbox.connect(await readJson(req)));
+  route('POST', '/api/mailbox/connect', async (req) => { await mailbox.connect(await readJson(req)); await deskChanged(); return mailbox.view(); });
   route('PUT', '/api/mailbox', async (req) => mailbox.update(await readJson(req)));
-  route('DELETE', '/api/mailbox', () => mailbox.disconnect());
+  // 끊기 전에 비서에게 적어 둔 부탁을 취소로 바꾼다(토큰을 지우면 못 바꾼다)
+  route('DELETE', '/api/mailbox', async () => { await desk.dropAll(); mailbox.disconnect(); await deskChanged(); return mailbox.view(); });
+  // 폰 비서(결정 0059): 팀원으로 넣기(부탁함 표를 만들고 에이전트를 만든다. 같은 비서가 이미 있으면 그 에이전트), 기다리는 시간, 남은 부탁 거두기
+  route('POST', '/api/mailbox/assistants', async (req) => {
+    const b = await readJson(req);
+    const raw = cleanName(b.model);
+    if (!raw) throw new HttpError(400, tr('비서 이름을 적어줘.'));
+    await desk.ensure();
+    const model = Object.entries(desk.labels()).find(([id, label]) => raw === id || raw === label)?.[0] || raw;
+    const had = store.all('agents').find((a) => isAssistant(a) && a.model === model);
+    if (had) return { agent: had, made: false };
+    const agent = store.upsert('agents', cleanAgent({ name: desk.nameOf(model), role: tr('비서'), emoji: model === 'pickle' ? '🥒' : '📱', provider: ASSISTANT, model, permission: 'plan', routing: 'manual' }), 'agent');
+    bus.emit('agents', store.all('agents'));
+    return { agent, made: true };
+  });
+  route('PUT', '/api/mailbox/desk', async (req) => desk.setMinutes((await readJson(req)).minutes));
+  route('POST', '/api/mailbox/asks/([\\w-]+)/cancel', async (req, url, [id]) => desk.cancelRow(id));
   route('POST', '/api/mailbox/check', () => mailbox.check());
   route('POST', '/api/mailbox/items/([\\w-]+)/start', async (req, url, [id]) => mailbox.startItem(id));
   route('POST', '/api/mailbox/items/([\\w-]+)/skip', async (req, url, [id]) => mailbox.skip(id));
@@ -1331,7 +1356,8 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
 
   // ── 라우팅 ──
   // 드롭다운용 카탈로그: 로그인된 AI 의 모델 목록(등급·지원 노력 포함)
-  route('GET', '/api/routing/catalog', async (req, url) => providers.catalog({ force: !!url.searchParams.get('refresh') }));
+  // direct: 사용자가 직접 고를 때만 쓰는 AI(폰 비서, 결정 0059). 자동으로 고르는 목록(providers·models)과 섞지 않는다
+  route('GET', '/api/routing/catalog', async (req, url) => ({ ...await providers.catalog({ force: !!url.searchParams.get('refresh') }), direct: await providers.direct() }));
   // 층 표의 제안 값(결정 0046): 저장하지 않는다. 층 화면이 저장된 표가 없을 때 처음 채워 보여 준다(지금 모델 목록에서 고른다)
   route('GET', '/api/layers/suggest', async () => ({ layers: suggestLayers(await providers.catalog(), tr) }));
   // 공개 모델 점수·가격(결정 0053): 머리(모드·받은 때·오류 코드), 모델별 표(맞춘 이름·가격·순위표·내 사용), 층 표 제안(저장하지 않는다. 받아들이기는 PUT /api/settings {layers})
@@ -1361,7 +1387,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     const changed = [], skipped = [];
     for (const id of ids) {
       const a = store.get('agents', id);
-      if (!a || a.provider === 'mock') continue;
+      if (!a || a.provider === 'mock' || isAssistant(a)) continue; // 폰 비서는 한 번에 바꾸기에서 뺀다(결정 0059)
       if (b.mode === 'fill') {
         const r = resolveRoute({ ...a, routingProfile: profile }, cat);
         if (!r?.model) { skipped.push(id); continue; } // 고를 AI 나 모델 목록이 아직 없으면 자동으로 둔다(빈 모델을 고정하지 않는다)
@@ -1545,7 +1571,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
             providers.startAutoRefresh((list) => bus.emit('providers', list));
             scores.start(); // 공개 모델 점수(결정 0053): 하루 한 번 받기가 켜져 있고 24시간이 지났을 때만 받는다
           }
-          if (schedule && scheduler.start()) mailbox.start(); // 우체통도 데이터 폴더 하나에 하나만(예약 작업의 잠금을 같이 쓴다)
+          if (schedule && scheduler.start()) { mailbox.start(); desk.start(); } // 우체통도 데이터 폴더 하나에 하나만(예약 작업의 잠금을 같이 쓴다)
           if (watchLimits) limitWatch.start();
           resolve(actualPort);
           // 앱 셸의 modulepreload 줄을 미리 만든다: 창이 뜨는 동안 끝나 첫 화면이 기다리지 않는다(결정 0041)
@@ -1557,6 +1583,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       closing = true; // 새 요청부터 막는다(위 503)
       scheduler.stop();
       mailbox.stop();
+      desk.stop(); // 실행을 끄기 전에: 기다리던 부탁은 취소하지 않고 노션에 남긴다(다시 켜면 답을 받는다)
       watch.stop();
       const stopping = orch.stopAll(); // 돌던 CLI 를 끈다(끄기가 끝나면 풀린다)
       providers.stop();

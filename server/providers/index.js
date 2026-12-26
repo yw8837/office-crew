@@ -10,10 +10,11 @@ import openai from './openai.js';
 import local from './local.js';
 import acp from './acp.js';
 import mock from './mock.js';
+import assistant from './assistant.js';
 import { tr } from '../i18n.js';
 import { versionAtLeast } from '../usage.js';
 
-export const PROVIDERS = { claude, codex, gemini, hermes, openai, local, acp, mock };
+export const PROVIDERS = { claude, codex, gemini, hermes, openai, local, acp, assistant, mock };
 // 화면에 보이지 않는 프로바이더: 가상 AI(mock)는 테스트용으로만 남는다(결정 0021). 저장·실행은 되지만 화면에 주는 목록(list·catalog)에는 없다
 export const HIDDEN_PROVIDERS = new Set(['mock']);
 
@@ -56,6 +57,7 @@ export class ProviderRegistry {
     this.pending = null;
     this.modelCache = {}; // id → { at, version, list }
     this.timer = null;
+    this.desk = null; // 폰 비서에게 맡기는 곳(결정 0059, server/index.js 가 넣는다)
     syncCodexAccounts(store.settings?.codexAccounts || [], store.dirs?.home || '');
     // Claude 별칭이 실제로 연결된 모델(예: opus → claude-opus-5-5)을 재시작해도 기억한다
     Object.assign(observedModels, store.settings?.claudeSeen || {});
@@ -89,7 +91,7 @@ export class ProviderRegistry {
     const job = Promise.all(ids.map(async (id) => {
       const before = this.detected[id]?.version;
       try {
-        const d = await PROVIDERS[id].detect(this.store.settings, { timer, cached, background });
+        const d = await PROVIDERS[id].detect(this.store.settings, { timer, cached, background, desk: this.desk });
         if (d?.later) {
           const later = d.later;
           delete d.later;
@@ -114,6 +116,7 @@ export class ProviderRegistry {
   async models(id, { force = false, query = {} } = {}) {
     const p = PROVIDERS[id];
     if (!p) return [];
+    if (p.caps.direct) return p.models(this.store.settings, { desk: this.desk }); // 이름 몇 개라 캐시하지 않는다(표를 만들면 그때 이름으로 바뀐다)
     const c = this.modelCache[id];
     const version = this.detected[id]?.version || '';
     if (!force && !query.profile && c && Date.now() - c.at < MODEL_TTL && c.version === version) return c.list;
@@ -125,12 +128,20 @@ export class ProviderRegistry {
 
   // 자동 라우팅에 쓰는 전체 카탈로그(로그인된 프로바이더만. 숨긴 프로바이더는 list 에서 이미 빠진다)
   async catalog({ force = false } = {}) {
-    const providers = this.list();
+    const providers = this.list().filter((p) => !p.caps.direct); // 폰 비서(결정 0059)는 사용자가 직접 고를 때만
     const ready = providers.filter((p) => p.loggedIn);
     const models = {};
     await Promise.all(ready.map(async (p) => { models[p.id] = await this.models(p.id, { force }); }));
     // 층 표(결정 0046): 자동 라우팅(resolveRoute)과 팀 초안 정리가 카탈로그와 같이 받아 먼저 본다. 저장하지 않았으면 null
     return { providers, models, layers: Array.isArray(this.store.settings?.layers) && this.store.settings.layers.length ? this.store.settings.layers : null };
+  }
+
+  // 사용자가 직접 고를 때만 쓰는 AI(폰 비서, 결정 0059). 자동으로 고르는 곳에는 주지 않고 화면의 고르기에만 준다
+  async direct() {
+    const providers = this.list().filter((p) => p.caps.direct && p.loggedIn);
+    const models = {};
+    for (const p of providers) models[p.id] = await this.models(p.id);
+    return { providers, models };
   }
 
   // 30분마다 설치·로그인·버전을 다시 확인(업데이트 자동 반영)

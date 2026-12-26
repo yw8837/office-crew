@@ -361,7 +361,7 @@ function renderBody(m, cx, depth = 0) {
   for (let i = seq.length - 1; i >= 0; i--) {
     const p = seq[i];
     if (p.s != null) {
-      if (!depth) { out[i] = plainText(p.s); continue; }
+      if (!depth) { out[i] = m.outer ? cx.wrap(plainText(p.s)) : plainText(p.s); continue; } // outer: 폰 비서의 답(바깥 글)은 표식 안에
       const t = cx.take(visible(cx.clean(p.s)));
       out[i] = `${t.s}${omittedLine(t.omitted)}`.trim();
     } else if (p.x) out[i] = thinkPiece(p.x, cx);
@@ -456,7 +456,7 @@ export function writeConversation(root, sessionId, list, { forLocal = false, tit
   const cx = { clean, take, wrap: fencer(mark) };
   const item = (m, i) => {
     const rich = m.blocks?.length || m.think?.length || m.subs?.length;
-    const body = rich ? renderBody(m, cx) : plainText(m.text);
+    const body = rich || m.outer ? renderBody(m, cx) : plainText(m.text);
     const atts = (m.atts || []).map((a) => `(${tr('첨부 이미지')}: ${a.path})`).join('\n');
     const tools = !m.blocks?.length && m.tools?.length ? `(${tr('쓴 도구')}: ${m.tools.map((x) => plainName(x)).filter(Boolean).join(', ')})` : '';
     return `## ${m.n ?? i + 1}. ${oneLine(strip(m.who)).slice(0, 120)}${m.at ? ` · ${day(m.at)}` : ''}\n\n${[body, atts, tools].filter(Boolean).join('\n\n')}\n`;
@@ -534,7 +534,7 @@ export function pickEarlier(pool, query, { budget = 4000, each = 1200 } = {}) {
     used += len;
     if (used >= budget) break;
   }
-  return [...picked].sort((a, b) => a - b).map((i) => ({ n: pool[i].n ?? i + 1, who: pool[i].who, text: pool[i].text.length > each ? `${pool[i].text.slice(0, each)}…` : pool[i].text }));
+  return [...picked].sort((a, b) => a - b).map((i) => ({ n: pool[i].n ?? i + 1, who: pool[i].who, ...(pool[i].outer ? { outer: true } : {}), text: pool[i].text.length > each ? `${pool[i].text.slice(0, each)}…` : pool[i].text }));
 }
 
 // 세션을 지울 때 같이 지운다

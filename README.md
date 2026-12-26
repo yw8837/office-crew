@@ -61,6 +61,7 @@ These are small checks, not a guarantee for every job. A short chat has nothing 
 | **Gemini CLI** | Official CLI + Gemini API key | `npm i -g @google/gemini-cli` | Settings → API keys & local models → Gemini CLI key |
 | **Nous Hermes Agent** | Official CLI | Hermes Agent | `hermes model` |
 | **ACP agents** | Agent Client Protocol over stdio | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw and others | Settings → API keys & local models → ACP agents (one-click presets) |
+| **Phone assistants** | A table in your own Notion | Pickle, Muse, ChatGPT Dots or any assistant that can read and write Notion (not tested with the real services yet) | More → Mailbox |
 | **OpenAI-compatible APIs** | HTTPS API | none | Settings → API keys & local models: OpenAI, OpenRouter, Nous Portal, xAI, Gemini API |
 | **Local models** | Local HTTP server | Ollama, LM Studio, llama.cpp, vLLM or Jan | None. Detected automatically while the server runs; custom URLs can be added in Settings |
 

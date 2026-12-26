@@ -22,7 +22,7 @@ export async function loadCatalog(force = false) {
 }
 
 export function modelOptions(providerId, { showLegacy = false } = {}) {
-  const list = state.catalog?.models?.[providerId] || [];
+  const list = state.catalog?.models?.[providerId] || state.catalog?.direct?.models?.[providerId] || [];
   return list.filter((m) => !m.hidden && (showLegacy || !m.legacy));
 }
 
@@ -142,7 +142,7 @@ function RoutingRow({ a, legacy, preview }) {
   const models = modelOptions(a.provider, { showLegacy: legacy });
   const known = models.some((m) => m.id === a.model);
   const efforts = effortOptions(a.provider, a.model);
-  const ready = (state.catalog?.providers || state.providers).filter((p) => p.loggedIn);
+  const ready = [...(state.catalog?.providers || state.providers).filter((p) => p.loggedIn && !p.caps?.direct), ...(state.catalog?.direct?.providers || [])];
   const setProvider = (pid) => {
     const first = modelOptions(pid)[0];
     const ef = effortOptions(pid, first?.id);
@@ -182,7 +182,7 @@ export function RoutingFields({ a, set, setMany }) {
   useEffect(() => { loadCatalog().catch(() => {}); }, []);
   const auto = a.routing === 'auto';
   const preview = useRoutePreview(auto ? [{ key: 'x', role: a.role, profile: a.routingProfile || 'balanced', layer: a.layer || '' }] : [])?.x;
-  const ready = state.catalog?.providers || state.providers;
+  const ready = [...(state.catalog?.providers || state.providers).filter((p) => !p.caps?.direct), ...state.providers.filter((p) => p.caps?.direct)]; // 폰 비서(결정 0059)는 직접 고를 때만
   const models = modelOptions(a.provider, { showLegacy: legacy });
   const efforts = effortOptions(a.provider, a.model);
   const pickProvider = (pid) => {
@@ -231,7 +231,8 @@ export function RoutingFields({ a, set, setMany }) {
     : html`
       <div class="field"><label>AI</label>
         <div class="pick" role="radiogroup" aria-label="AI">${ready.map((p) => html`<button type="button" class=${`chip${a.provider === p.id ? ' on' : ''}`} role="radio" aria-checked=${a.provider === p.id ? 'true' : 'false'} tabindex=${radioTab(ready.map((x) => x.id), a.provider, p.id)} title=${p.sub} onClick=${() => pickProvider(p.id)} onKeyDown=${(e) => radioKeyDown(e, ready.map((x) => x.id), a.provider, pickProvider)}>
-          <span class="pdot-inline" aria-hidden="true" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${t('로그인 필요')})` : ''}</button>`)}</div>
+          <span class="pdot-inline" aria-hidden="true" style=${`background:${p.loggedIn ? providerColor(p.id) : 'var(--faint)'}`}></span>${p.label}${!p.installed ? ` (${t('미설치')})` : !p.loggedIn ? ` (${p.caps?.direct ? t('우체통 연결 필요') : t('로그인 필요')})` : ''}</button>`)}</div>
+        ${ready.find((p) => p.id === a.provider)?.caps?.direct && html`<div class="hint">${t('비서에게는 요청, 단계 지시, 목표, 덧붙인 말, 앞에서 나온 결과가 가. 지난 대화와 이 에이전트의 지침·스킬·노트는 안 가.')} ${t('비서 앱의 준비는 저장한 뒤 더 보기 → 우체통에서 해.')}</div>`}
       </div>
       <div class="grid2">
         <div class="field"><label>${t('모델')}</label>

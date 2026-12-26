@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A request to a phone assistant that was already answered could stay in the mailbox as if it were still waiting, if the app closed in the moment between writing the answer into the chat and clearing the request. It is now cleared when the app opens again.
+- When a phone assistant says it couldn't do the work, its reason is saved to the chat right away, so it isn't lost if the app closes suddenly.
+
 ## [1.6.0] - 2026-12-26
 
 ### Added

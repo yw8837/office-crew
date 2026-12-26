@@ -118,10 +118,11 @@ export class AssistantDesk {
     bus.on((type, x) => { if (type === 'sessionDeleted') this.#onGone(x.id); });
   }
 
+  // 답을 이미 대화에 적은 줄은 뺀다: 줄을 지우기 바로 전에 꺼지면 파일에 남는데, 더 할 일이 없어서 그냥 두면 끝없이 기다리는 줄로 보인다
   #load() {
     let d = null;
     try { d = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* 아직 없음 */ }
-    return { box: String(d?.box || ''), table: d?.table?.source ? d.table : null, minutes: WAITS.includes(d?.minutes) ? d.minutes : 60, rows: Array.isArray(d?.rows) ? d.rows.filter((r) => r?.id && r.name && r.table?.names) : [] };
+    return { box: String(d?.box || ''), table: d?.table?.source ? d.table : null, minutes: WAITS.includes(d?.minutes) ? d.minutes : 60, rows: Array.isArray(d?.rows) ? d.rows.filter((r) => r?.id && r.name && r.table?.names && (r.cancel || !r.put)) : [] };
   }
 
   #save() {
@@ -622,7 +623,7 @@ export class AssistantDesk {
     if (!this.mailbox.owner) return;
     if (!this.waits.size && !this.turning) this.d = this.#load(); // 만들 때 읽은 뒤에 앞의 앱이 더 적었을 수 있다
     if (!this.connected()) return;
-    for (const r of this.d.rows) if (!r.cancel && !this.waits.has(r.id)) this.orch.noteLeft({ sessionId: r.sessionId, msgId: r.msgId, name: r.name });
+    for (const r of this.d.rows) if (!r.cancel && !r.told && !this.waits.has(r.id)) this.orch.noteLeft({ sessionId: r.sessionId, msgId: r.msgId, name: r.name });
     this.#arm();
   }
 

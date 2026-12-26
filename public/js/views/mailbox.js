@@ -200,13 +200,14 @@ function Helpers({ d, owner }) {
 function Rules({ m }) {
   const [s, setS] = useState(() => ({ enabled: m.enabled, teamId: m.teamId, agentId: m.agentId, cwd: m.cwd, start: m.start, minutes: m.minutes }));
   const [ask, setAsk] = useState(false); // 연결 끊기를 한 번 더 묻는 중
+  const [off, setOff] = useState(false); // 끊는 중(열린 부탁을 거두느라 몇 초 걸린다)
   useEffect(() => { if (!ask) return undefined; const id = setTimeout(() => setAsk(false), 6000); return () => clearTimeout(id); }, [ask]);
   const set = (k, v) => setS((x) => ({ ...x, [k]: v }));
   const target = s.teamId ? `team:${s.teamId}` : s.agentId ? `agent:${s.agentId}` : '';
   const pick = (v) => { const [kind, id] = v.split(':'); setS((x) => ({ ...x, teamId: kind === 'team' ? id : null, agentId: kind === 'agent' ? id : null })); };
   const known = s.teamId ? teamById(s.teamId) : agentById(s.agentId);
   const save = async (next = s) => { try { state.mailbox = await put('/api/mailbox', next); toast(t('저장했어'), 'ok'); } catch (e) { fail(e); } };
-  const cut = async () => { if (!ask) { setAsk(true); return; } try { state.mailbox = await del('/api/mailbox'); toast(t('연결을 끊었어. 노션의 표는 그대로 있어.'), 'ok'); } catch (e) { fail(e); } };
+  const cut = async () => { if (!ask) { setAsk(true); return; } setOff(true); try { state.mailbox = await del('/api/mailbox'); toast(t('연결을 끊었어. 노션의 표는 그대로 있어.'), 'ok'); } catch (e) { fail(e); } finally { setOff(false); } };
   return html`<div class="card"><h4>${t('우체통 설정')}</h4>
     <div class="grid2">
       <div class="field"><label for="mb-target">${t('맡길 팀·에이전트')}</label>
@@ -231,7 +232,7 @@ function Rules({ m }) {
     <div class="field"><div class="row"><${Toggle} checked=${s.enabled} title=${t('우체통 확인하기')} onChange=${(v) => set('enabled', v)} /><b>${t('우체통 확인하기')}</b></div></div>
     <div class="row wrap" style="gap:8px"><button class="btn primary" disabled=${!m.owner} onClick=${() => save()}>${t('저장')}</button>
       <span style="flex:1"></span>
-      <button class=${`btn${ask ? ' danger' : ' ghost'}`} disabled=${!m.owner} onClick=${cut}>${ask ? t('한 번 더 누르면 끊어') : t('연결 끊기')}</button></div>
+      <button class=${`btn${ask ? ' danger' : ' ghost'}`} disabled=${!m.owner || off} onClick=${cut}>${ask ? t('한 번 더 누르면 끊어') : t('연결 끊기')}</button></div>
     ${ask && html`<div class="hint">${t('앱에서 토큰과 온 일 목록을 지워. 노션의 표와 세션은 남아.')}${m.desk?.made ? ` ${t('비서에게 적어 둔 부탁은 취소로 바꿔. 다시 연결하면 부탁함 표를 새로 만드니, 비서에게 줄 문장도 다시 복사해야 해.')}` : ''}</div>`}
   </div>`;
 }

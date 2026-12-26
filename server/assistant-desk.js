@@ -111,6 +111,7 @@ export class AssistantDesk {
     this.cancels = new Map(); // 줄 번호 → 지금 적는 취소(둘이 겹치면 같은 결과를 받는다)
     this.troubles = new Map(); // 줄 번호 → 노션을 못 읽는 까닭
     this.used = new Set(); // 이미 끝난 노션 줄. 적었는지 모르는 줄을 찾을 때 같은 제목의 옛 줄을 집지 않게 한다
+    this.left = null; // 지금 도는 끊기
     this.leaving = false; // 우체통 연결을 끊는 중(dropAll): 새 부탁을 받지 않고, 결과는 끊는 쪽이 말한다
     this.d = this.#load();
     bus.on((type, x) => { if (type === 'sessionDeleted') this.#onGone(x.id); });
@@ -376,7 +377,7 @@ export class AssistantDesk {
   async #look(r) {
     const late = this.now() >= r.until;
     // 같은 데이터 폴더의 다른 앱이 세션을 지웠다
-    if (!r.cancel && !this.waits.has(r.id) && !this.orch.store.sessionSaved(r.sessionId)) { Object.assign(r, { cancel: true, told: true, gone: true }); this.#save(); }
+    if (!r.gone && !this.waits.has(r.id) && !this.orch.store.sessionSaved(r.sessionId)) { Object.assign(r, { cancel: true, told: true, gone: true }); this.#save(); }
     if (!r.pageId && !(await this.#seek(r, late))) return undefined;
     if (r.cancel) return this.#recall(r);
     let got;
@@ -582,9 +583,10 @@ export class AssistantDesk {
 
   // 우체통 연결을 끊기 전에: 열린 부탁을 거둔다(토큰이 없어지면 취소도 못 적는다). 이미 적힌 답은 넣고, 못 거둔 부탁은 그렇다고 말한다
   async dropAll() {
-    if (!this.mailbox.owner || this.leaving) return;
-    this.leaving = true;
-    try { await this.#leave(); } finally { this.leaving = false; }
+    if (!this.mailbox.owner) return;
+    // 끊기가 또 오면 같은 것을 기다린다: 먼저 돌아가면 부르는 쪽이 토큰을 지워서 답도 취소도 못 다룬다
+    if (!this.left) { this.leaving = true; this.left = this.#leave().finally(() => { this.leaving = false; this.left = null; }); }
+    await this.left;
   }
 
   async #leave() {

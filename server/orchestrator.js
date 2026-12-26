@@ -6922,14 +6922,17 @@ ${lead.reply}`;
       const more = (ctx.pendingSteer.get(agent.id) || []).splice(0);
       for (const t of more) this.#notice(s, msg, `📝 ${tr('이어서 반영: {text}', { text: t })}`);
       told.push(...more);
+      if (told.length) msg.deskTold = [...told]; // 답을 기다리는 사이에 앱이 꺼져도 남게 그때그때 적어 둔다
       notes.push(...more);
       return more.length;
     };
     if (cut && good && before.deskTold?.length) ctx.pendingSteer.set(agent.id, [...before.deskTold, ...(ctx.pendingSteer.get(agent.id) || [])]); // 끊기기 전에 전하지 못한 추가 지시
-    let res;
+    // 끊긴 뒤에 그 답이 이미 다 들어와 있으면(takeLate) 또 부탁하지 않고 그대로 쓴다. 고칠 점이나 새 지시가 있으면 부탁한다
+    const whole = cut && good && before.status === 'done' && !fix && !ctx.pendingSteer.get(agent.id)?.length;
+    let res = whole ? { text: '' } : null;
     try {
-      steer();
-      for (;;) {
+      if (!whole) steer();
+      for (; !whole;) {
         const b = briefOf({ request: ctx.userMsg?.text || '', stage: run.stages.length > 1 || st.agentIds.length > 1 ? st.instruction || st.label : st.instruction, goal: ctx.goalCard, prev, notes, fix, own }, clean);
         if (b.cut) this.#notice(s, msg, tr('글이 길어서 일부는 줄여서 보냈어.'));
         if (ctx.mission?.calls) this.#countCall(ctx);
@@ -6949,7 +6952,7 @@ ${lead.reply}`;
           msg.text += add;
           this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: add });
         }
-        if (res.text && !res.error && !res.undone && !res.stopped) { good = msg.text; own = good; told.length = 0; } // 답을 받은 지시는 되돌리지 않는다
+        if (res.text && !res.error && !res.undone && !res.stopped) { good = msg.text; own = good; told.length = 0; msg.deskGood = good; delete msg.deskTold; } // 답을 받은 지시는 되돌리지 않는다
         // 기다리는 동안 사용자가 보낸 추가 지시: 답을 받은 뒤 그 답과 함께 한 번 더 부탁한다
         if (res.stopped || res.error || ctx.stopped || !steer()) break;
       }
@@ -6962,6 +6965,8 @@ ${lead.reply}`;
     }
     const skipped = ctx.skipped.delete(agent.id);
     const status = res.stopped ? 'stopped' : res.error ? 'error' : 'done';
+    delete msg.deskGood;
+    delete msg.deskTold;
     if (status !== 'done') {
       if (good) msg.deskGood = good;
       if (told.length && !skipped) { ctx.pendingSteer.set(agent.id, [...told, ...(ctx.pendingSteer.get(agent.id) || [])]); msg.deskTold = [...told]; }
@@ -7003,6 +7008,9 @@ ${lead.reply}`;
         const wait = live?.run.id === m.runId ? live.pendingSteer.get(m.agentId) : null;
         for (const x of m.deskTold || []) { const k = wait ? wait.indexOf(x) : -1; if (k >= 0) wait.splice(k, 1); }
         delete m.deskTold;
+        // 그 단계의 결과도 고친다: "건너뛰기"를 누르면 다음 단계가 이 답을 받는다
+        const o = live?.run.id === m.runId ? (live.outputs[m.stageIndex] || []).find((x) => String(x.agent?.id) === m.agentId) : null;
+        if (o) { o.text = m.text; o.msgId = m.id; delete o.error; }
       }
       for (const b of m.blocks || []) if (b.kind === 'tool' && b.status !== 'done') { b.status = m.status; b.name = error ? tr('{name}에게 맡긴 일', { name }) : tr('{name}의 답을 받았어', { name }); }
       for (const n of notes) this.#notice(s, m, n);

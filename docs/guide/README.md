@@ -241,7 +241,7 @@ An AI assistant on your phone that can write to Notion (Pickle, for example), or
 2. Connect Notion in the assistant's own app, ideally for this page only, and paste the text shown there once. You choose when it checks: only when you say so, every 30 minutes or every 5 minutes. Each check uses some of the assistant's own allowance.
 3. Pick the assistant in a session or a team stage. The answer appears there; waiting uses none of your team's AI usage. After 60 minutes (you can change this) or when you press stop, the request is cancelled.
 
-Your request, the stage's instruction, the goal, added notes and earlier results are sent, with secrets masked. Past conversation and files aren't, so put anything the assistant needs in the request. The text asks the assistant to check with you before paying, booking, calling or sending mail, but the app can't enforce that. Assistants don't join meetings or lead goals, and a team with an assistant doesn't start the next goal by itself.
+Your request, the stage's instruction, the goal, added notes, earlier results and the assistant's own earlier answer are sent, with secrets masked. Past conversation and files aren't, so put anything the assistant needs in the request. The text asks the assistant to check with you before paying, booking, calling or sending mail, but the app can't enforce that. Assistants don't join meetings or lead goals, and a team with an assistant doesn't start the next goal by itself.
 
 **Not covered:** attached images and files, edits made after a task was fetched, and one table shared by two PCs. This was tested with a stand-in for Notion; whether a given assistant can add rows depends on that assistant.
 

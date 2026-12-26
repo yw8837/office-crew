@@ -4470,6 +4470,7 @@ export default {
   "연결하는 중이야.": "Still connecting.",
   "오피스 크루 우체통": "Office Crew mailbox",
   "노션 우체통이 연결돼 있지 않아.": "The Notion mailbox isn't connected.",
+  "{name}에게 맡긴 부탁이 아직 노션에 열려 있는데 담당의 AI가 바뀌었어. 우체통 화면에서 그 부탁을 취소하거나 담당을 되돌린 뒤에 이어서 해줘.": "The request you gave {name} is still open in Notion, but this agent's AI was changed. Cancel that request on the Mailbox screen, or change the agent back, then continue.",
   "우체통에 그 일이 없어.": "That task isn't in the mailbox.",
   "이미 시작했거나 끝난 일이야.": "This task has already started or finished.",
   "우체통에 고른 팀이 없어졌어.": "The team chosen for the mailbox no longer exists.",

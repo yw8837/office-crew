@@ -470,7 +470,8 @@ export class AssistantDesk {
     if (text) r.put = true;
     if (r.gone && !w) { if (r.cancel) this.#save(); else this.#drop(r); return; }
     if (w) {
-      if (r.cancel) this.#save(); else setImmediate(() => { if (this.d.rows.includes(r)) this.#drop(r); }); // 기다리던 실행이 답을 세션에 적은 다음에 지운다
+      // 기다리던 실행이 답을 세션에 적은 다음에 지운다. 그때 파일을 못 적어도 다음 저장 때 같이 적힌다
+      if (r.cancel) this.#save(); else setImmediate(() => { try { if (this.d.rows.includes(r)) this.#drop(r); } catch (e) { console.error('[부탁함 저장 실패]', e.message); } });
       for (const n of notes) w.emit({ type: 'notice', text: n });
       this.#show(w, error ? 'error' : 'done', error ? tr('{name}에게 맡긴 일', { name: r.name }) : tr('{name}의 답을 받았어', { name: r.name }));
       w.end({ text, row: r.id, ...(error ? { error, undone: true } : {}) });

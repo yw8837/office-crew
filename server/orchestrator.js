@@ -1095,8 +1095,8 @@ export class Orchestrator {
     // 폰 비서(결정 0059)가 끝에서 실패하기 전에 받은 답: 건너뛰어도 검수까지 가게 같이 되살린다
     const lastOf = (id) => s.messages.findLast((q) => q.role === 'agent' && String(q.agentId) === String(id) && q.stageIndex === at.stageIndex && runIds.has(q.runId));
     const goodOf = (id) => { const x = lastOf(id); return x?.deskGood ? { text: x.text, msgId: x.id, good: true } : {}; };
-    // 다른 담당이 아직 일하던 중에 끊겼으면, 이미 못 한다고 끝났거나 사용자가 건너뛴 비서를 저절로 다시 부르지 않는다(못 한 비서는 나머지가 끝난 뒤에 살아 있을 때처럼 묻는다)
-    const settled = at.phase === 'work' && !at.wait && !meetingRedo && at.working.length ? st.agentIds.filter((id) => !doneIds.has(String(id)) && !at.working.includes(String(id))).map(lastOf).filter((x) => x?.provider === ASSISTANT && ['error', 'stopped'].includes(x.status)) : [];
+    // 이 바퀴(되돌림 수가 같은 때)에 이미 못 한다고 끝났거나 사용자가 건너뛴 비서는 저절로 다시 부르지 않는다(못 한 비서는 나머지가 끝난 뒤에 살아 있을 때처럼 묻는다)
+    const settled = at.phase === 'work' && !meetingRedo && !['approve', 'error', 'quota'].includes(at.wait?.reason) ? st.agentIds.filter((id) => !doneIds.has(String(id)) && !at.working.includes(String(id))).map(lastOf).filter((x) => x?.provider === ASSISTANT && (x.status === 'error' || x.deskSkip) && x.deskRound === (m.returns || 0)) : [];
     for (const x of settled) kept.push({ agent: failedOf(x.agentId), text: x.text, msgId: x.id, ...(x.status === 'error' ? { error: x.error || '', ...goodOf(x.agentId) } : { stopped: true, skipped: true }) });
     const over = new Set([...doneIds, ...settled.map((x) => String(x.agentId))]);
     if (at.wait?.reason === 'approve') stage = { wait: 'approve', keep: kept };
@@ -6935,12 +6935,15 @@ ${lead.reply}`;
     const g = ctx.goalCard;
     const base = createHash('sha256').update(JSON.stringify([ctx.userMsg?.text || '', stage || '', g?.goal || '', (g?.criteria || []).map((c) => (typeof c === 'string' ? c : c?.text || '')).sort(), g?.outOfScope || [], notes.slice(0, said - asked.length), asked.map((x) => [x.question, x.answer]), back])).digest('hex').slice(0, 24);
     // 앱이 꺼져 끊긴 목표를 이어서 하는 실행이면 끊긴 시도를 이어받는다. 답에 적어 둔 것: deskBase(보낸 부탁의 바탕), deskFix("다시"에 적은 글),
-    // deskTold(보냈는데 아직 답을 못 받은 추가 지시), deskNext(답을 기다리는 동안 받아서 아직 안 보낸 추가 지시), deskGood(받은 답), deskFrom(그 답을 적은 부탁함의 줄). 답을 받으면 그때까지 보낸 것은 지운다
+    // deskTold(보냈는데 아직 답을 못 받은 추가 지시), deskNext(답을 기다리는 동안 받아서 아직 안 보낸 추가 지시), deskGood(받은 답), deskFrom(그 답을 적은 부탁함의 줄),
+    // deskRound(몇 번째 되돌림의 시도인가), deskSkip(사용자가 건너뛰었다). 답을 받으면 그때까지 보낸 것은 지운다
+    const round = ctx.mission?.returns || 0;
     const severed = (m) => !!m && !!run.resumed && m.runId !== run.id && s.runs.some((r) => r.id === m.runId && r.missionId === run.missionId);
-    const tries = s.messages.filter((m) => m.role === 'agent' && m.agentId === id && m.stageIndex === msg.stageIndex && m.id !== msg.id && (m.runId === run.id || severed(m)));
+    const tries = s.messages.filter((m) => m.role === 'agent' && m.agentId === id && m.stageIndex === msg.stageIndex && m.id !== msg.id && (m.runId === run.id || severed(m)) && (m.deskBase || m.deskGood || m.status === 'done')); // 부탁을 적기 전에 끊긴 빈 답은 뺀다
     await this.desk?.settle(tries); // 시간이 지난 줄을 앱이 막 취소하는 중이면 그 결과부터 받는다(그 사이에 끝낸 답이 있을 수 있다)
     const left = severed(tries.at(-1)) ? tries.at(-1) : null;
-    const working = !!left && ctx.resumeAt?.stageIndex === i && ctx.resumeAt.agents.has(id); // 그 시도를 하던 중에 끊겼다(결정을 기다리다 끊긴 게 아니다)
+    // 그 시도를 하던 중에 끊겼다(못 한다고 끝났거나 건너뛰어서 사용자가 새로 정한 게 아니다)
+    const working = !!left && !left.deskSkip && left.deskRound === round && (left.status !== 'error' || (ctx.resumeAt?.stageIndex === i && ctx.resumeAt.agents.has(id)));
     // 앞 시도의 부탁이 아직 노션에 열려 있으면 또 부탁하지 않고 그 답을 기다린다(같은 일이 두 번 되지 않게). 그 사이에 바뀐 것은 답을 받은 뒤에 한 번 더 부탁한다
     const held = this.desk?.held(tries) || null;
     const again = feedback || (working && left.deskFix) || '';
@@ -6954,13 +6957,13 @@ ${lead.reply}`;
     const before = prior || s.messages.findLast((m) => wrote(m) && m.model === msg.model);
     let own = before?.model === msg.model ? before.deskGood || before.text : '';
     // 끊긴 뒤에 그 답이 이미 들어와 있다(takeLate): 바뀐 것이 없으면 그 답을 그대로 쓴다
-    const late = working && !held && !!prior && prior === left && left.status === 'done' && !!left.deskBase;
+    const late = !held && !!prior && prior === left && left.status === 'done' && !!left.deskBase;
     // 같은 단계를 다시 하는 중이면, 앞 시도에서 이미 받은 답을 이번 답 앞에 그대로 둔다(다음 단계가 그 답도 받게)
     let good = late ? left.text : prior?.deskGood || '';
     if (good) { msg.text = good; msg.deskGood = good; this.bus.emit('delta', { sessionId: s.id, messageId: msg.id, text: good }); }
     // 그 사이에 비서를 바꿨으면 앞 비서의 답은 "네가 낸 답"이 아니라 참고 자료로 보낸다
-    const other = !!good && prior.model !== msg.model;
-    if (other) prev.push({ label: `${st.label} — ${this.desk?.nameOf(prior.model) || prior.model}`, text: good });
+    const other = !!prior && prior.model !== msg.model;
+    if (other) prev.push({ label: `${st.label} — ${this.desk?.nameOf(prior.model) || prior.model}`, text: prior.deskGood || prior.text });
     // 앞 시도가 실패하거나 아직 시작하지 않아서 전하지 못한 추가 지시는 첫 부탁에 바로 넣는다. told: 이번에 보낸 추가 지시(실패하면 되돌려 놓는다)
     const told = [];
     const steer = () => {
@@ -6983,8 +6986,8 @@ ${lead.reply}`;
       const asked0 = held ? tries.find((m) => m.id === held.msgId)?.deskBase : late ? left.deskBase : base;
       const changed = asked0 !== base;
       if (late) this.#notice(s, msg, tr('앱이 꺼진 사이에 {name}이(가) 적어 둔 답을 썼어.', { name: this.desk.nameOf(left.model) }));
-      for (let open = held, go = !late || more > 0 || changed; go;) {
-        msg.deskBase = open ? asked0 : base;
+      for (let open = held, go = !late || more > 0 || changed || !!again; go;) {
+        Object.assign(msg, { deskBase: open ? asked0 : base, deskRound: round });
         const b = briefOf({ request: ctx.userMsg?.text || '', stage, goal: ctx.goalCard, prev, notes, fix, own, redo: other }, clean);
         if (b.cut) this.#notice(s, msg, tr('글이 길어서 일부는 줄여서 보냈어.'));
         if (ctx.mission?.calls) this.#countCall(ctx);
@@ -7031,7 +7034,8 @@ ${lead.reply}`;
     const status = res.stopped ? 'stopped' : res.error ? 'error' : 'done';
     delete msg.deskGood;
     delete msg.deskTold;
-    if (status === 'done') { delete msg.deskFix; delete msg.deskBase; } else {
+    if (skipped) msg.deskSkip = true;
+    if (status === 'done') { delete msg.deskFix; delete msg.deskBase; delete msg.deskRound; } else {
       if (good) msg.deskGood = good;
       if (told.length && !skipped) { ctx.pendingSteer.set(agent.id, [...told, ...(ctx.pendingSteer.get(agent.id) || [])]); msg.deskTold = [...told]; }
     }

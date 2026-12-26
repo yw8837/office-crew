@@ -289,7 +289,7 @@ test('코드 울타리로 시작하는 덧붙인 말이 뒤의 칸을 코드로 
 });
 
 // 조사 → 비서 예약 → 검수 목표를 시작해 비서에게 첫 부탁이 가고, 추가 지시(창가 자리로)까지 넣는다
-async function goal(home) {
+async function goal(home, first = '첫 답: 예약 번호 777') { // first 가 비면 첫 부탁이 열린 채로 돌려준다
   const one = await boot({ home }), { t, hire, sess, row } = one;
   const a = await hire();
   const mk = async (name, role) => (await t.api('POST', '/api/agents', { name, role, provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual' })).json;
@@ -307,8 +307,8 @@ async function goal(home) {
   const r1 = await row();
   await t.waitFor(() => t.app.orch.ctx.get(id)?.handles.has(a.id), 15000);
   await ctl(t, id, { action: 'steer', agentId: a.id, text: '창가 자리로' });
-  put(r1, '첫 답: 예약 번호 777');
-  return { ...one, a, id, r2: await row(1) };
+  if (first) put(r1, first);
+  return { ...one, a, id, r2: first ? await row(1) : r1 };
 }
 const resume = async (two, id) => { const re = await two.t.api('POST', `/api/sessions/${id}/mission/resume`, { missionId: two.sess(id).mission.id }); assert.equal(re.status, 200, re.text); };
 const checked = (two, from, re) => two.t.waitFor(() => two.t.fakeLog().slice(from).find((l) => l.cli === 'claude' && re.test(l.text || '')), 30000, '검수');
@@ -335,21 +335,64 @@ test('목표에서 둘째 부탁이 실패한 뒤 앱을 다시 켜고 이어서
 });
 
 test('목표에서 둘째 부탁을 기다리다 앱을 끄고 이어서 하면, 그 부탁을 이어서 기다리고 처음 일을 또 맡기지 않는다', async () => {
-  for (const late of [false, true]) { // 둘째 답이 이어서 한 뒤에 오는 때, 이어서 하기 전에 이미 들어온 때
+  const home = path.join(tempDir('office-crew-desk-'), 'home');
+  const { t, n, a, id, r2 } = await goal(home);
+  await t.waitFor(() => t.app.mailbox.desk.d.rows.some((x) => x.pageId === r2.id), 15000, '둘째 부탁');
+  await t.close();
+  const two = await boot({ n, home, first: false });
+  two.quick();
+  const from = two.t.fakeLog().length;
+  await resume(two, id);
+  await two.t.waitFor(() => two.desk.waits.size === 1, 15000, '이어서 기다림');
+  put(r2, '둘째 답: 창가로 바꿨어');
+  assert.match((await checked(two, from, /창가로 바꿨어/)).text, /777/);
+  assert.equal(n.asks().length, 2, '또 맡기지 않는다');
+  const m = two.reply(id, a.id);
+  assert.deepEqual([m.text, m.deskGood, m.deskTold], ['첫 답: 예약 번호 777\n\n둘째 답: 창가로 바꿨어', undefined, undefined]);
+  await ctl(two.t, id, { action: 'stop' });
+});
+
+test('앱이 꺼진 사이 둘째 답이 왔으면, 이어서 할 때 받은 답을 모두 보여 주며 그동안 넣은 추가 지시를 비서에게 전한다', async () => {
+  const home = path.join(tempDir('office-crew-desk-'), 'home');
+  const { t, n, a, id, r2 } = await goal(home);
+  await t.waitFor(() => t.app.mailbox.desk.d.rows.some((x) => x.pageId === r2.id), 15000, '둘째 부탁');
+  assert.equal((await t.api('POST', `/api/sessions/${id}/messages`, { text: '방은 조용한 곳으로' })).status < 300, true);
+  await t.close();
+  const two = await boot({ n, home, first: false });
+  two.quick();
+  put(r2, '둘째 답: 창가로 바꿨어');
+  await two.t.waitFor(() => /창가로 바꿨어/.test(two.reply(id, a.id).text), 15000, '늦은 답');
+  const from = two.t.fakeLog().length;
+  await resume(two, id);
+  const r3 = await two.row(2);
+  const sent = r3.blocks.map((b) => (b[b.type].rich_text || []).map((x) => x.text.content).join('')).join('\n');
+  for (const re of [/방은 조용한 곳으로/, /예약 번호 777/, /창가로 바꿨어/, /되풀이하지 말고/]) assert.match(sent, re);
+  put(r3, '셋째 답: 조용한 방');
+  const got = (await checked(two, from, /조용한 방/)).text;
+  for (const re of [/777/, /창가로 바꿨어/]) assert.match(got, re);
+  await ctl(two.t, id, { action: 'stop' });
+});
+
+test('"다시"에 적은 글로 부탁하고 기다리다 앱을 끄고 이어서 해도, 그 글이 빠진 부탁을 또 보내지 않는다', async () => {
+  for (const first of ['', '첫 답: 예약 번호 777']) { // 앞 시도에서 답을 하나도 못 받은 때, 받은 답이 있는 때
     const home = path.join(tempDir('office-crew-desk-'), 'home');
-    const { t, n, a, id, r2 } = await goal(home);
-    await t.waitFor(() => t.app.mailbox.desk.d.rows.some((x) => x.pageId === r2.id), 15000, '둘째 부탁');
+    const { t, n, a, id, r2, row, desk } = await goal(home, first);
+    await t.waitFor(() => desk.d.rows.some((x) => x.pageId === r2.id), 15000, '부탁');
+    put(r2, '자리가 없대', FAILED);
+    await t.waitFor(() => t.app.orch.ctx.get(id)?.run.status === 'waiting', 15000, '결정 기다림');
+    await ctl(t, id, { action: 'retry', text: '창가 말고 조용한 자리로' });
+    const k = first ? 2 : 1, r3 = await row(k); // 다시 맡긴 부탁
+    await t.waitFor(() => desk.d.rows.some((x) => x.pageId === r3.id), 15000, '다시 부탁');
     await t.close();
     const two = await boot({ n, home, first: false });
     two.quick();
-    if (late) { put(r2, '둘째 답: 창가로 바꿨어'); await two.t.waitFor(() => /창가로 바꿨어/.test(two.reply(id, a.id).text), 15000, '늦은 답'); }
     const from = two.t.fakeLog().length;
     await resume(two, id);
-    if (!late) { await two.t.waitFor(() => two.desk.waits.size === 1, 15000, '이어서 기다림'); put(r2, '둘째 답: 창가로 바꿨어'); }
-    assert.match((await checked(two, from, /창가로 바꿨어/)).text, /777/);
-    assert.equal(n.asks().length, 2, '또 맡기지 않는다');
-    assert.equal(two.reply(id, a.id).text, '첫 답: 예약 번호 777\n\n둘째 답: 창가로 바꿨어');
-    assert.deepEqual([two.reply(id, a.id).deskGood, two.reply(id, a.id).deskTold], [undefined, undefined]);
+    await two.t.waitFor(() => two.desk.waits.size === 1, 15000, '이어서 기다림');
+    put(r3, '조용한 자리 888');
+    assert.match((await checked(two, from, /조용한 자리 888/)).text, first ? /777/ : /888/);
+    assert.equal(n.asks().length, k + 1, '또 맡기지 않는다');
+    assert.equal(two.reply(id, a.id).deskFix, undefined);
     await ctl(two.t, id, { action: 'stop' });
   }
 });

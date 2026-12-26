@@ -25,7 +25,7 @@ export function LayersCard() {
     try { const r = await get('/api/layers/suggest'); setRows(r.layers || []); setSuggested(true); } catch (e) { toast(e.message, 'error'); }
   };
   useEffect(() => { if (!saved && !rows) suggest(); }, []);
-  const ready = (state.catalog?.providers || state.providers).filter((p) => p.loggedIn);
+  const ready = (state.catalog?.providers || state.providers).filter((p) => p.loggedIn && !p.caps?.direct);
   if (!rows) return html`<div class="section">🧱 ${t('층')}</div><div class="small muted">${t('불러오는 중…')}</div>`;
 
   const dirty = !same(rows, saved);

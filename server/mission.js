@@ -12,6 +12,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { tr } from './i18n.js';
 import { roleKind, aiKey } from './routing.js';
+import { isAssistant } from './providers/assistant.js'; // 폰 비서(결정 0059)
 import { strip, suspiciousKind, INJECTION } from './notes.js';
 import { CHECK_MAX, positionOf } from './meeting.js';
 import { sumEstimate } from '../public/js/mission-numbers.js'; // 호출 어림 더하기는 화면과 같은 함수(결정 0019)
@@ -296,11 +297,13 @@ const teamStages = (team, agents) => {
 // 진행자: 팀의 첫 회의 단계의 진행자 → 역할 종류가 analysis 인 첫 팀원(단계 순서, 단계 안은 적힌 순서) → 팀 첫 단계의 첫 에이전트. 없으면 null
 export function pickLead(team, agents) {
   const stages = teamStages(team, agents);
-  for (const st of stages) {
+  // 폰 비서(결정 0059)는 진행자가 되지 않는다
+  const able = stages.map((st) => ({ ...st, agents: st.agents.filter((a) => !isAssistant(a)) })).map((st) => ({ ...st, agentIds: st.agents.map((a) => String(a.id)) }));
+  for (const st of able) {
     if (st.meeting && st.agentIds.length >= 2) return st.agentIds.includes(String(st.meeting.chairId)) ? String(st.meeting.chairId) : st.agentIds[0];
   }
-  for (const st of stages) for (const a of st.agents) if (roleKind(a.role) === 'analysis') return String(a.id);
-  return stages[0]?.agentIds[0] || null;
+  for (const st of able) for (const a of st.agents) if (roleKind(a.role) === 'analysis') return String(a.id);
+  return able.find((st) => st.agentIds.length)?.agentIds[0] || null;
 }
 
 // 내 PC 모델과 클라우드 AI 가 섞인 팀인가(결정 0007 을 지키려고 목표 모드에서 막는다).
@@ -324,7 +327,9 @@ export function reviewPlan(team, agents, leadId = null, keep = []) {
   const lead = leadId == null ? '' : String(leadId);
   const stages = (team?.stages || []).map((st, index) => ({ index, approve: !!st.approve, meeting: st.meeting, agentIds: [...new Set((st.agentIds || []).map(String))].filter((id) => byId.has(id)) }))
     .filter((st) => st.agentIds.length);
-  const isReview = (st) => st.agentIds.every((id) => roleKind(byId.get(id).role) === 'review');
+  // 폰 비서(결정 0059)는 검수자가 되지 않는다(기준 판정은 앱이 읽는 블록으로 답해야 한다)
+  const able = (id) => !isAssistant(byId.get(id));
+  const isReview = (st) => st.agentIds.every((id) => able(id) && roleKind(byId.get(id).role) === 'review');
   const meeting = (st) => !!st.meeting && st.agentIds.length >= 2; // 회의는 참석자가 둘 이상일 때만(normMeeting 과 같다)
   const cand = stages.filter((st) => isReview(st) && !st.approve && !meeting(st)).map((st) => st.index);
   const droppable = cand.length < stages.length ? cand : [];
@@ -340,7 +345,7 @@ export function reviewPlan(team, agents, leadId = null, keep = []) {
   }
   if (!reviewerId) {
     for (const st of stages) {
-      reviewerId = st.agentIds.find((id) => id !== lead && !last?.agentIds.includes(id)) || null;
+      reviewerId = st.agentIds.find((id) => id !== lead && able(id) && !last?.agentIds.includes(id)) || null;
       if (reviewerId) break;
     }
   }
@@ -614,7 +619,7 @@ export function crossPlan(team, agents, { leadId = null, reviewerId = null, usab
   const byId = new Map((agents || []).map((a) => [String(a.id), a]));
   const skip = new Set([String(leadId ?? ''), String(reviewerId)]);
   const seen = new Set();
-  const pool = (team?.stages || []).flatMap((st) => (st.agentIds || []).map(String)).filter((id) => byId.has(id) && !skip.has(id) && !seen.has(id) && seen.add(id)).map((id) => byId.get(id));
+  const pool = (team?.stages || []).flatMap((st) => (st.agentIds || []).map(String)).filter((id) => byId.has(id) && !isAssistant(byId.get(id)) && !skip.has(id) && !seen.has(id) && seen.add(id)).map((id) => byId.get(id));
   if (!pool.length) return { secondId: null, why: 'few', sameAi: false, worked: false };
   const ok = pool.filter((a) => usable(a));
   if (!ok.length) return { secondId: null, why: 'signin', sameAi: false, worked: false };
@@ -725,7 +730,7 @@ export function prevPrompt(items, mark = randomBytes(4).toString('hex')) {
 // → { researchers, scannerId, attendees(진행자가 맨 앞), leadIn: 진행자가 팀에 있나, research: 조사할 수 있나, meeting: 회의할 수 있나(참석자 둘 이상) }
 export function prepPlan(team, agents, leadId = null) {
   const seen = new Set();
-  const people = teamStages(team, agents).flatMap((st) => st.agents).filter((a) => !seen.has(String(a.id)) && seen.add(String(a.id)));
+  const people = teamStages(team, agents).flatMap((st) => st.agents).filter((a) => !isAssistant(a) && !seen.has(String(a.id)) && seen.add(String(a.id))); // 폰 비서는 준비 대목에 넣지 않는다(결정 0059)
   const researchers = people.filter((a) => roleKind(a.role) === 'research').map((a) => String(a.id));
   const lead = leadId == null ? '' : String(leadId);
   const leadIn = !!lead && seen.has(lead);
@@ -1315,6 +1320,7 @@ export function cardsProblem(team, agents) {
   if (stages.some((st) => st.meeting && st.agentIds.length >= 2)) return 'meeting';
   const seen = new Set();
   const people = stages.flatMap((st) => st.agents).filter((a) => !seen.has(String(a.id)) && seen.add(String(a.id)));
+  if (people.some(isAssistant)) return 'assistant'; // 폰 비서는 일 카드를 맡지 못한다: 단계표대로 해야 비서의 차례가 빠지지 않는다(결정 0059)
   if (people.filter((a) => roleKind(a.role) !== 'review').length < 2) return 'few';
   return '';
 }
@@ -1830,6 +1836,7 @@ export function autoStopText(why, { max = 0, cap = 0, detail = '', card = false 
     'find-local': () => tr('내 PC 모델만 받은 목표인데 진행자가 클라우드 AI(또는 자동 라우팅)라서 다음 목표를 찾지 않았어.'),
     user: () => tr('사용자가 새 말을 보내서 이어 가지 않았어.'),
     start: () => (card ? tr('다음 목표를 시작하지 못했어: {msg} 목표 카드는 확인 기다림으로 남겨 뒀어.', { msg: detail }) : tr('다음 목표를 시작하지 못했어: {msg}', { msg: detail })),
+    desk: () => tr('팀에 폰 비서가 있어서 다음 목표를 저절로 시작하지 않았어(네가 확인하지 않은 목표를 노션으로 보내지 않게). 목표 카드는 확인 기다림으로 남겨 뒀어.'),
     discard: () => tr('끊긴 목표를 버려서 스스로 이어 가기를 끝냈어.'),
     usage: () => tr('다음 목표를 시작하기 전에 본 구독 한도가 위험해서 멈췄어(요금 가드): {detail}', { detail }),
   }[why] || (() => tr('스스로 이어 가기를 멈췄어.')))();

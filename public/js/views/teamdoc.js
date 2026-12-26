@@ -134,7 +134,7 @@ function GoalTeamBody({ m }) {
     </div></div>`;
   }
   if (m.status !== 'open') return html`<div class="msg system"><span role="status">${t('팀 편성 제안을 그만뒀어.')}</span></div>`;
-  const ready = state.providers.filter((p) => p.loggedIn);
+  const ready = state.providers.filter((p) => p.loggedIn && !p.caps?.direct);
   const set = (i, patch) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   // 층을 고르면 그 층의 AI 칸으로 모델·세기를 채운다(지금 AI 칸이 없으면 그 층의 첫 칸 AI 로)
   const pickLayer = (i, id) => {

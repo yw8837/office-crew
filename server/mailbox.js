@@ -29,9 +29,9 @@ const KEEP = 200; // 기억하는 일의 수
 const TITLE_MAX = 200, BODY_MAX = 20_000, ANSWER_MAX = 20_000, PROP_MAX = 1900, TEXT_MAX = 1900, BLOCKS_AT_ONCE = 90, BLOCKS_MAX = 270;
 const REPLY_MAX = 4 * 1024 * 1024; // 노션 답 하나의 크기 상한
 const ENDED = ['done', 'failed', 'skipped'];
-const HEX = /^[0-9a-f]{32}$/;
-const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
-const cut = (s, n) => { const a = [...String(s ?? '')]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
+export const HEX = /^[0-9a-f]{32}$/;
+export const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+export const cut = (s, n) => { const a = [...String(s ?? '')]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
 const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 
 // 노션 링크나 번호 → 페이지 번호(하이픈 없는 32자). 못 찾으면 ''
@@ -46,10 +46,10 @@ export function pageIdOf(link) {
 }
 
 // 화면에 링크로 거는 주소: 노션이 준 주소가 노션 것일 때만 그대로
-const safeUrl = (u, id) => (/^https:\/\/([a-z0-9-]+\.)*notion\.(so|com|site)\//i.test(u || '') ? String(u) : `https://www.notion.so/${id}`);
+export const safeUrl = (u, id) => (/^https:\/\/([a-z0-9-]+\.)*notion\.(so|com|site)\//i.test(u || '') ? String(u) : `https://www.notion.so/${id}`);
 
 // 답 글(마크다운) → 노션 블록. 제목·목록·코드만 모양을 살리고 나머지는 글 그대로(폰에서 읽기 좋을 만큼만)
-export function toBlocks(md) {
+export function toBlocks(md, { quotes = false } = {}) {
   const rich = (s) => {
     const a = [...s], out = [];
     for (let i = 0; i < a.length; i += TEXT_MAX) out.push({ type: 'text', text: { content: a.slice(i, i + TEXT_MAX).join('') } });
@@ -58,11 +58,18 @@ export function toBlocks(md) {
   const block = (type, s, more = {}) => ({ object: 'block', type, [type]: { rich_text: rich(s), ...more } });
   const plain = (s) => s.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
   const out = [];
-  let code = null, para = [];
-  const flush = () => { if (para.length) out.push(block('paragraph', plain(para.join('\n')))); para = []; };
+  let code = null, para = [], cite = [];
+  const flush = () => {
+    if (para.length) out.push(block('paragraph', plain(para.join('\n'))));
+    if (cite.length) out.push(block('quote', cite.join('\n')));
+    para = []; cite = [];
+  };
   for (const line of String(md || '').split(/\r?\n/)) {
     if (/^\s*```/.test(line)) { if (code) { out.push(block('code', code.join('\n'), { language: 'plain text' })); code = null; } else { flush(); code = []; } continue; }
     if (code) { code.push(line); continue; }
+    // quotes: 인용 줄(>)을 인용 블록 하나로. 안의 글은 제목·목록으로 읽지 않는다(결정 0059: 참고 자료가 앱의 칸을 흉내 내지 못하게)
+    if (quotes && /^>/.test(line)) { if (para.length) flush(); cite.push(line.replace(/^> ?/, '')); continue; }
+    if (cite.length) flush();
     const h = /^(#{1,6})\s+(.+)$/.exec(line), li = /^\s*(?:[-*]|\d+[.)])\s+(.+)$/.exec(line);
     if (!line.trim()) flush();
     else if (h) { flush(); out.push(block(h[1].length <= 2 ? 'heading_2' : 'heading_3', plain(h[2]))); }
@@ -92,6 +99,7 @@ export class Mailbox {
     this.file = path.join(dir, 'state.json');
     this.owner = false; // 이 앱이 우체통을 맡았는지(같은 데이터 폴더로 두 개를 띄우면 하나만)
     this.checking = null;
+    this.desk = null; // 폰 비서에게 맡기기(결정 0059, server/index.js 가 넣는다)
     this.quiet = 0; // 이 시각까지는 노션을 부르지 않는다(429)
     this.fresh = new Map(); // 아직 적는 중일 수 있는 줄: 페이지 번호 → { edited, at }
     this.sending = new Set();
@@ -127,6 +135,7 @@ export class Mailbox {
       connected: !!b, owner: this.owner, checking: !!this.checking,
       ...(b ? { url: b.url || '', enabled: b.enabled !== false, teamId: b.teamId, agentId: b.agentId, cwd: b.cwd || '', start: b.start === 'auto' ? 'auto' : 'ask', minutes: b.minutes || 5, lastAt: b.lastAt || 0, lastError: b.lastError || '', autoLeft: this.#autoLeft() } : {}),
       autoDay: AUTO_DAY,
+      desk: this.desk?.view() || null,
       items: this.d.items.map(({ answer, sent, remote, refused, note, inflight, tries, retry, pageId, ...x }) => ({ ...x, unsent: !!x.sendError && !!answer })).reverse(),
     };
   }
@@ -160,6 +169,17 @@ export class Mailbox {
       400: tr('노션이 요청을 받지 않았어. 우체통 표의 칸 이름을 바꿨다면 되돌려줘.'),
     }[r.status] || tr('노션이 {code} 오류로 답했어.', { code: r.status });
     throw Object.assign(bad(why, r.status === 429 ? 429 : 502), { notion: r.status, sure: r.status < 500 || r.status === 529 });
+  }
+
+  // 폰 비서에게 맡기기(결정 0059)가 같은 토큰·같은 쉬는 시간으로 노션을 부르는 길
+  request(method, p, body = null) { this.ready(); return this.#call(method, p, body); }
+  // 쓸 수 있는가: 연결돼 있고, 이 앱이 우체통을 맡았다. → 연결 정보
+  ready() { this.#own(); return this.#box(); }
+  box() { return this.d.box; }
+
+  // 이 PC 밖(노션)으로 나가는 글에서 설정의 비밀값·토큰 모양·메일 주소를 가리고, 작업 폴더·홈 경로를 줄인다
+  cleaner(sessionId, cwd = '') {
+    return exportCleaner({ secrets: this.secrets(), roots: [cwd, this.store.settings.defaultCwd, path.join(this.home, 'workspaces', sessionId)], dataDir: this.home, home: os.homedir() });
   }
 
   #own() { if (!this.owner) throw bad(tr('같은 데이터 폴더를 쓰는 다른 오피스 크루가 우체통을 맡고 있어. 그 창에서 해줘.'), 409); }
@@ -434,9 +454,7 @@ export class Mailbox {
     x.waiting = false;
     const broke = (s?.messages || []).findLast((m) => m.runId === run.id && m.status === 'error')?.error || ''; // 앱에만 보이는 까닭(노션에는 정해진 문구만)
     if (!raw) return this.#fail(x, run.status === 'stopped' && !broke ? tr('일하다가 멈췄어. 앱에서 확인해줘.') : tr('일을 끝내지 못했어. 앱에서 확인해줘.'), broke);
-    // 답은 이 PC 밖(노션)으로 나간다: 설정의 비밀값·토큰 모양·메일 주소를 가리고, 작업 폴더·홈 경로를 줄인다
-    const clean = exportCleaner({ secrets: this.secrets(), roots: [s?.cwd, this.store.settings.defaultCwd, path.join(this.home, 'workspaces', x.sessionId)], dataDir: this.home, home: os.homedir() });
-    const text = clean(raw);
+    const text = this.cleaner(x.sessionId, s?.cwd)(raw);
     Object.assign(x, { status: 'done', endedAt: this.now(), error: '', sent: 0, answer: cut(text, ANSWER_MAX), preview: cut(text.replace(/^\s*(?:#{1,6}|[-*>]|```\w*)\s*/gm, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim(), 200), ...([...text].length > ANSWER_MAX ? { long: true } : {}) });
     this.#save();
     this.#answer(x).finally(() => { const b = this.d.box; if (b) this.#autoStart(b); });

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
+### Added
+- **Put your phone's assistant on the team** (decision 0059, More → Mailbox): the crew can now hand work to an AI assistant such as Pickle, Muse or ChatGPT Dots and get the answer back. Add it with one click, paste one text to the assistant, then pick it in a session or a team stage. The app writes the request into a second Notion table ("Office Crew requests"), shows whether the assistant has read it, and puts the answer into the session. Waiting uses none of your team's AI usage, but each check the assistant makes uses its own allowance. It runs only when you pick it: automatic routing, takeover, meetings and mailbox tasks that started by themselves leave it out, and a goal that continues by itself waits for you when the team has an assistant. Your request, the stage's instruction, the goal, added notes and earlier results are sent; past conversation and files aren't. Tested only with a stand-in for Notion, not with the real Notion or a real assistant.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added
@@ -368,7 +373,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/yw8837/office-crew/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/yw8837/office-crew/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/yw8837/office-crew/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/yw8837/office-crew/compare/v1.4.0...v1.4.1

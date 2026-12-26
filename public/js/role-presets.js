@@ -33,7 +33,7 @@ export function aiGap(agents, providers, failover = true, more = () => []) {
     if (a.routing === 'auto') { if (!can && !checking) out.stuck.push(a); continue; }
     const p = providers.find((x) => x.id === a.provider);
     if (!p || p.checking || p.loggedIn || p.keyless || (checking && !can)) continue;
-    (failover && can && p.out ? out.covered : out.stuck).push(a);
+    (failover && can && p.out && !p.caps?.direct ? out.covered : out.stuck).push(a); // 폰 비서(결정 0059)의 일은 다른 AI 가 대신하지 않는다
   }
   return out;
 }

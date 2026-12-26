@@ -61,6 +61,7 @@
 | **Gemini CLI** | 공식 CLI + Gemini API 키 | `npm i -g @google/gemini-cli` | 설정 → API 키·로컬 모델 → Gemini CLI 키 |
 | **Nous Hermes Agent** | 공식 CLI | Hermes Agent | `hermes model` |
 | **ACP 에이전트** | Agent Client Protocol (stdio) | Gemini CLI, Antigravity CLI, Hermes, OpenCode, Goose, Qwen Code, Muse Code, OpenClaw 등 | 설정 → API 키·로컬 모델 → ACP 에이전트(프리셋 버튼) |
+| **폰 비서** | 내 노션의 표 | 피클, 뮤즈, 챗GPT 닷츠처럼 노션을 읽고 쓸 수 있는 비서(진짜 서비스로는 아직 시험 전) | 더 보기 → 우체통 |
 | **OpenAI 호환 API** | HTTPS API | 없음 | 설정 → API 키·로컬 모델: OpenAI, OpenRouter, Nous Portal, xAI, Gemini API |
 | **로컬 모델** | 내 PC의 HTTP 서버 | Ollama, LM Studio, llama.cpp, vLLM, Jan 중 하나 | 필요 없음. 서버가 켜져 있으면 자동으로 찾고, 다른 주소는 설정에서 추가 |
 

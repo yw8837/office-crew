@@ -213,7 +213,7 @@ export function RoleNotes({ agentId, focus = false, onUnsaved }) {
     : webAi === 'yes' ? t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용, 웹 검색). 역할에 맞는 항목을 출처와 함께 초안으로 받아.')
     : webAi === 'auto' ? t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 웹 검색은 Claude·Codex가 맡을 때만 켜져. 역할에 맞는 항목을 출처와 함께 초안으로 받아.')
     : t('누를 때마다 이 에이전트의 AI를 1번 불러(읽기 전용). 이 AI에는 앱이 웹 검색을 켜 주지 않아서 출처 없는 항목이 많을 수 있어.');
-  const studyView = html`<div class="field"><label>${t('공부하기')}</label>
+  const studyView = ag?.provider === 'assistant' && ag.routing !== 'auto' ? null : html`<div class="field"><label>${t('공부하기')}</label>
     <div class="row wrap" style="gap:8px">
       <button type="button" class="btn sm" disabled=${busy || studying} aria-describedby=${`rn-sc-${agentId}`} onClick=${study}>📖 ${studying ? t('공부하는 중…') : t('공부하기')}</button>
       <span id=${`rn-sc-${agentId}`} class="small muted">${studyHelp} ${t('한도에 걸려 다른 AI가 이어받으면 그 AI를 1번 더 불러. 받기 전엔 다음 일에 안 들어가.')}</span>

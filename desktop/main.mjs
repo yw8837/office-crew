@@ -7,7 +7,6 @@ import { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, session, No
 import fs from 'node:fs';
 import path from 'node:path';
 import util from 'node:util';
-import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -52,9 +51,8 @@ function logToFile(home) {
 }
 
 addLoginShellPath();
-const { homeDir, PORT, VERSION } = await import(pathToFileURL(path.join(HERE, 'server', 'config.js')).href);
+const { homeDir, PORT, PORT_GIVEN, VERSION } = await import(pathToFileURL(path.join(HERE, 'server', 'config.js')).href);
 const home = homeDir();
-const port = PORT;
 // 창의 브라우저 프로필(캐시·쿠키)도 데이터 폴더 안에 둔다. 한 데이터 폴더엔 앱 하나만 켜진다(한 번만 실행 잠금이 이 폴더 기준)
 app.setPath('userData', path.join(home, 'desktop-window'));
 if (process.platform === 'win32') app.setAppUserModelId('com.officecrew.desktop');
@@ -86,6 +84,7 @@ async function run() {
   // 설치 뒤 첫 실행은 디스크에서 처음 읽느라 오래 걸린다(한 PC 실측: SSD 약 10초, USB 외장 디스크 1분 넘게). 그동안 아무것도 안 보이면 안 켜진 줄 아니 작은 안내 창부터 띄운다
   const splash = await openSplash(tr).catch((e) => { console.error('[데스크톱] 안내 창', e?.message || e); return null; }); // 못 띄워도 앱은 켠다
   const { createApp } = await import(pathToFileURL(path.join(HERE, 'server', 'index.js')).href);
+  const { choosePort, listenOn, rememberPort, probe, sameToken } = await import(pathToFileURL(path.join(HERE, 'server', 'port.js')).href);
 
   let win = null;
   let tray = null;
@@ -98,22 +97,32 @@ async function run() {
     dialog.showErrorBox(tr('오피스 크루'), tr('오피스 크루를 시작하지 못했어: {msg}', { msg }));
     app.exit(1);
   };
+  // 윈도우가 기본 포트를 막아 뒀으면 다른 번호로 켠다(이 데이터 폴더로 이미 켜져 있으면 그 번호가 온다)
+  const { port, moved, running, stuck } = await choosePort({ home, port: PORT, chosen: PORT_GIVEN });
+  if (stuck) {
+    fail(tr('이 데이터 폴더의 오피스 크루가 이미 켜져 있는데 답이 없어. 알림 영역의 아이콘으로 열어 보고, 안 되면 작업 관리자에서 끄고 다시 켜 줘.'));
+    return;
+  }
   const busy = () => fail(tr('포트 {port}를 다른 프로그램이 쓰고 있어.', { port }));
   // 서버를 만들기 전에 포트부터 본다. 같은 데이터 폴더의 오피스 크루(소스 실행 등)가 이미 돌면 그 서버에 창만 붙이고, 이 앱을 꺼도 그 서버는 그대로 둔다.
   // 같은 데이터 폴더인지는 첫 화면의 앱 토큰을 이 폴더의 .token 과 맞춰 본다(글자 모양만 보면 다른 프로그램이 흉내 낼 수 있다). 서버를 만들지 않으니 옛 상태를 덮어쓰지도 않는다
-  const found = await probe(port);
+  const found = running ? '' : moved ? 'none' : await probe(port); // running 이면 이미 확인했다
   if (found === 'none') {
     server = createApp({ home, port, onQuit: () => quit() });
     try {
-      base = `http://127.0.0.1:${await server.listen(port)}/`;
+      const p = await listenOn(server, { port, moved });
+      rememberPort(home, p);
+      if (moved) console.log(`[데스크톱] 포트 ${PORT}번은 이 컴퓨터가 막아 둬서 ${p}번으로 켰어`);
+      base = `http://127.0.0.1:${p}/`;
     } catch (e) {
-      if (e.code === 'EADDRINUSE') busy(); else fail(e.message);
+      if (e.code === 'EADDRINUSE') busy();
+      else fail(e.code === 'EACCES' ? tr('포트 {port}번은 이 컴퓨터가 막아 둬서 쓸 수 없어. --port 로 다른 포트를 골라.', { port }) : e.message);
       return;
     }
   } else if (found === 'other') {
     busy();
     return;
-  } else if (!sameToken(found, home)) {
+  } else if (!running && !sameToken(found, home)) {
     fail(tr('다른 데이터 폴더의 오피스 크루가 포트 {port}를 쓰고 있어. --port 로 다른 포트를 골라.', { port }));
     return;
   } else {
@@ -246,25 +255,9 @@ async function openSplash(tr) {
   return s;
 }
 
-// 그 포트에 뭐가 있는지: 'none'(아무도 안 받음), 'other'(오피스 크루가 아닌 것), 아니면 첫 화면에 실린 앱 토큰
-async function probe(p) {
-  let r;
-  try { r = await fetch(`http://127.0.0.1:${p}/`, { signal: AbortSignal.timeout(3000) }); } catch (e) { return e?.name === 'TimeoutError' ? 'other' : 'none'; }
-  try { return (r.ok && (await r.text()).match(/<meta name="office-token" content="([A-Za-z0-9_-]+)">/)?.[1]) || 'other'; } catch { return 'other'; }
-}
-
 // 설정 화면에서 고른 언어(settings.json 의 lang 하나만 읽는다). 없으면 ''
 function settingsLang(dir) {
   try { return String(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'))?.lang || ''); } catch { return ''; }
-}
-
-// 그 토큰이 이 데이터 폴더의 .token 과 같은지(토큰은 받기만 하고 어디에도 보내지 않는다)
-function sameToken(got, dir) {
-  try {
-    const want = Buffer.from(fs.readFileSync(path.join(dir, '.token'), 'utf8').trim());
-    const have = Buffer.from(got);
-    return want.length > 0 && want.length === have.length && crypto.timingSafeEqual(want, have);
-  } catch { return false; }
 }
 
 // 맥: 다운로드 폴더나 디스크 이미지에서 바로 켜면 켤 때마다 앱 위치가 바뀌어(App Translocation) 바깥 에이전트에 등록한 방 참가 명령이 다음에 안 맞는다.

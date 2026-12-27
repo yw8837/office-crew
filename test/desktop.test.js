@@ -70,9 +70,10 @@ test('데스크톱 창 보안: node 기능을 페이지에 열지 않고, 이 �
   // 바깥으로 넘기는 주소는 http(s)·mailto 만
   assert.match(src, /\['https:', 'http:', 'mailto:'\]\.includes\(x\.protocol\)/);
   // 이미 켜진 서버에 붙는 건 서버를 만들기 전에, 이 데이터 폴더의 .token 과 같은 토큰일 때만(글자 모양만 보고 붙지 않는다)
+  assert.ok(src.indexOf('await choosePort(') < src.indexOf('await probe(port)'), '막힌 포트면 옮긴 번호부터 고른다');
   assert.ok(src.indexOf('await probe(port)') < src.indexOf('createApp({'), '포트 확인이 서버 생성보다 먼저');
-  assert.match(src, /timingSafeEqual/);
-  assert.match(src, /'\.token'/);
+  assert.match(src, /!sameToken\(found, home\)/);
+  assert.match(read('server/port.js'), /timingSafeEqual/);
   assert.ok(!/isOfficeCrew/.test(src));
   // 윈도우 종료·로그아웃, 맥·리눅스 시스템 종료도 같은 종료 절차로
   assert.match(src, /'session-end', \(\) => quit\(\)/);

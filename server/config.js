@@ -6,11 +6,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.6.1';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PUBLIC_DIR = path.join(ROOT, 'public');
 export const HOST = '127.0.0.1';
-export const PORT = Number(process.env.OFFICE_CREW_PORT || process.env.PORT || 4317);
+const givenPort = process.env.OFFICE_CREW_PORT || process.env.PORT;
+export const PORT_GIVEN = !!givenPort; // 사용자가 고른 포트(막혀 있어도 옮기지 않는다, server/port.js)
+export const PORT = Number(givenPort || 4317);
 
 export function homeDir() {
   return process.env.OFFICE_CREW_HOME || path.join(os.homedir(), '.office-crew');

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
+### Added
+- **Crew Workshop**, a new office picture that shows the step being worked on as a scene. Research shows what is being looked up and pins what was read to a board. A meeting shows who is writing and the last thing that was said, then the conclusion. Building shows each person's state and last three actions, and a running command looks like a terminal. Checking shows the goal's criteria as a checklist: each one reads "checking" while the check runs, and the verdicts appear together when it ends. Step pills on top show where the work is, and a band says when it waits for you, hit a limit or stopped on an error. Only real records are shown. Files appear by name without their folders, a command's folders are cut the same way, the part of a web address after `?` is dropped, and anything shaped like a key or a token is replaced by dots. You see it in the large office view, and in the split view when you make the picture taller ([decision 0060](docs/decisions/0060-work-scenes.md)).
+- **Keep working (∞)**, a button next to "To the goal". You confirm the goal once; each time a goal ends, the team finds the next thing to do and goes on. If something only needs time, it rests without calling any AI and checks again, up to 24 times. Goal and call caps (10 goals and 200 calls, which you can change on the card), the usage guard, Stop and Pause still apply. A message you send while it rests, wraps up or is paused runs next, as the next goal; several such messages go into one goal draft. If the app closes during a rest, the goal shows as interrupted and you choose Resume or Discard; it doesn't resume by itself. It's off by default and can use much more than usual ([decision 0061](docs/decisions/0061-keep-working-and-resting.md)).
+- While a team works, the bar above the input shows how long it has been working.
+- **Sign in with Notion** (decision 0062, More → Mailbox): connect the mailbox with one button. Notion's own page opens in your browser, you allow it, and the app makes a private page "Office Crew" with its table. There is nothing to copy or paste. Notion gives this sign-in access to everything you can see in that workspace; Office Crew only touches the page and tables it made. To limit the access itself to one page, use **Connect with a token instead**, which works as before. This was tested with a stand-in for Notion, not yet with a real account.
+
+### Changed
+- The workshop is the default office skin. If you still had the old default (Crew Village), it changes once; choose **Settings → Display & language → Office skin** to go back. Other skins stay as they are.
+- Goal requests that are waiting in the queue together now go into one goal draft, the first as the request and the others as extra instructions, so a later one doesn't close the goal card of the one before it. Files attached to any of them go to the AIs that do the work.
+- The Mailbox screen shows adding a phone assistant as two steps, and says it is connected only after the assistant's first answer. An assistant that answered before this version shows "No answer yet" until its next answer.
+
+### Fixed
+- **Pause** pressed while the lead was wrapping up a goal or looking for the next one was ignored when goals continue by themselves, and the next goal started. It now waits for **Resume**.
+- Disconnecting the mailbox while a long answer was being written no longer sends the rest of that answer.
+- A mailbox row whose Notion page was too large to read (over 4 MB) stopped every check at that row. That row is now skipped and named, and the rows after it are picked up. It is read again when it changes or after an hour.
+- The token steps and the "couldn't find the Notion page" message pointed to a Notion menu that has moved. They now name the connection's own access page first, and ••• → More → Connections second.
+
 ## [1.6.1] - 2026-12-27
 
 ### Fixed
@@ -386,7 +405,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/yw8837/office-crew/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/yw8837/office-crew/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/yw8837/office-crew/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/yw8837/office-crew/compare/v1.4.2...v1.5.0

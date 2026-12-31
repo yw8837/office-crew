@@ -1,6 +1,6 @@
 // Copyright (C) 2026 yw8837 and Office Crew contributors
 // SPDX-License-Identifier: AGPL-3.0-only
-// 크루 마을 스킨·아바타 종류: 사용자가 올린 그림은 래스터(data:image/png 등)만 받고, 기본 스킨은 마을
+// 크루 마을 스킨·아바타 종류: 사용자가 올린 그림은 래스터(data:image/png 등)만 받고, 마을은 고를 수 있는 스킨이다(기본은 크루 작업실, 결정 0060)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SKINS, resolveSkin, skinName } from '../public/js/office/skins.js';
@@ -11,17 +11,16 @@ import { cleanAvatar, cleanSkin, isImageData, MAX_IMAGE_CHARS } from '../server/
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const SVG = 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+';
 
-test('기본 스킨은 크루 마을이고 4개 언어 이름이 있다', () => {
-  assert.equal(SKINS[0].id, 'village');
-  assert.equal(resolveSkin().type, 'village');
-  assert.equal(resolveSkin('village').type, 'village');
-  assert.equal(resolveSkin('없는-스킨').id, 'village');
-  for (const l of ['ko', 'en', 'zh', 'ja']) assert.ok(skinName('village', l));
+test('기본 스킨은 크루 작업실이고 4개 언어 이름이 있다. 마을은 골라서 쓴다', () => {
+  assert.equal(SKINS[0].id, 'workshop');
+  // 작업실은 따로 그린다. 예전 렌더러가 받으면(엔진을 못 켰을 때 등) 마을로 그린다
+  for (const x of [undefined, 'workshop', '없는-스킨', 'village']) assert.equal(resolveSkin(x).type, 'village');
+  for (const l of ['ko', 'en', 'zh', 'ja']) for (const id of ['workshop', 'village']) assert.ok(skinName(id, l));
   assert.equal(resolveSkin('modern').id, 'modern'); // 기존 사무실 스킨도 그대로 고를 수 있다
 });
 
-test('새로 설치하면 설정의 스킨이 마을이다', () => {
-  assert.equal(defaultSettings().skin, 'village');
+test('새로 설치하면 설정의 스킨이 작업실이다', () => {
+  assert.equal(defaultSettings().skin, 'workshop');
 });
 
 test('커스텀 마을: 집 그림은 래스터만 받고 SVG 는 버린다', () => {

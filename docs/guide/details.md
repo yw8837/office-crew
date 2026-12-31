@@ -77,6 +77,7 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 - **Team from a document:** attach a text document that says which AI, model and effort to use for which work and ask for a team (the request is recognized by word rules: the message has to end by asking to make a team); a proposal card appears, and nothing is created until you pick the permissions and press Create (permissions are never taken from the document). → [guide](README.md#teamdoc)
 - **Ladder teams:** give agents a tier from 1 to 4. When a goal's task card has failed twice (or the number you set), the question that stops it offers to hand the card to a member of the next grade up; nothing moves up by itself. → [guide](README.md#teams)
 - **To the goal:** with this switch on, the lead first turns your request into a goal card with checkable criteria, and the team starts only after you confirm or edit it. At the end another team member checks each criterion. Research and a meeting first, Cross-review, Split into task cards, the check before 40 AI calls, waiting for a usage limit and the report card are described in the guide. → [guide](README.md#goal)
+- **Keep working (∞):** confirm the first goal, and the team finds the next thing to do each time one ends. When something only needs time, it rests without calling any AI and checks again. Off by default; it stops at the caps on the goal card. → [guide](README.md#goal)
 
 | Team editor | Approval gate |
 |---|---|
@@ -105,7 +106,7 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 
 ### Notion mailbox
 
-- An AI assistant on your phone that can write to Notion (Pickle, for example), or you, adds a row to a Notion table; the team on this PC does the task and writes the answer in that row. You read each task and press start, unless you choose automatic start (read-only, no web search, up to 10 a day). Checking costs no AI usage. You need a Notion token you make yourself. → [guide](README.md#mailbox)
+- An AI assistant on your phone that can write to Notion (Pickle, for example), or you, adds a row to a Notion table; the team on this PC does the task and writes the answer in that row. You read each task and press start, unless you choose automatic start (read-only, no web search, up to 10 a day). Checking costs no AI usage. Connect it with **Sign in with Notion**, or with a token you make yourself to limit it to one page. → [guide](README.md#mailbox)
 
 ### Schedules
 
@@ -117,10 +118,11 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 | ![Schedules page with a weekday 9:00 news digest and a paused weekly blog draft, each with Run now and an on/off switch](../screens/app-schedules.png) | ![Skills page with Claude, Codex, shared and app skills and a filter by source](../screens/app-skills.png) |
 | Days, time, team or agent, run now, on/off | Claude, Codex and shared skills in one list, filtered by source |
 
-### The live office: Crew Village
+### The live office: Crew Workshop and Crew Village
 
-- **Above the chat: the flow stage.** The default view lays out the team's stages from left to right: who holds the work card, what each agent is doing and a yellow gate where the run waits for you. Crew Village fills the screen in the **Large office** view. → [guide](README.md#skins)
-- An isometric village drawn in plain SVG, with no game engine: idle agents stay home, commute to the **office** when work starts and walk to the **library**, the **lookout tower**, the **workshop** or the **plaza** depending on the tool they use. → [guide](README.md#skins)
+- **Above the chat: the flow stage.** The default view lays out the team's stages from left to right: who holds the work card, what each agent is doing and a yellow gate where the run waits for you. The skin you chose fills the screen in the **Large office** view. → [guide](README.md#skins)
+- **Crew Workshop (default):** one scene for the step that is being worked on: research (what is being looked up, what was read), a meeting (who is writing, what was just said), building (each person's last actions) and checking (the criteria as a checklist, with the verdicts when the check ends). Only real records are shown. → [guide](README.md#skins)
+- **Crew Village:** an isometric village drawn in plain SVG, with no game engine: idle agents stay home, commute to the **office** when work starts and walk to the **library**, the **lookout tower**, the **workshop** or the **plaza** depending on the tool they use. → [guide](README.md#skins)
 - Characters raise a hand when they need approval, sweat on errors, carry documents when handing work to the next stage, and sub-agent helpers appear when an agent delegates. While a Claude agent's sub-agents work, its name tag and the flow stage show how many ("↳2"). → [guide](README.md#skins)
 - **Readable when small:** when the picture is too small (too narrow or too low) to show the whole village at a readable size, it zooms to where the agents are working, and status marks use a shape as well as a color. → [guide](README.md#skins)
 - **Make it yours:** each agent can be a person, an original creature or your own image (small pixel art stays crisp), and you can replace the house with your own picture. Images stay on your machine. The office skins (Modern, Cozy, Night) and a skin made from your own floor plan are still available. → [guide](README.md#skins)
@@ -132,7 +134,7 @@ Pass options after `--`, for example `npm start -- --browser --port 5000`. The e
 | Reading, searching, using a tool, needs approval | An agent carries its result to the next stage |
 | **Your own village** | **Pick a skin** |
 | ![Crew Village with a tent image as the house and two agents shown as creatures](../screens/office-village-custom.png) | ![Display settings listing Crew Village, the office skins and Customize village](../screens/app-skins.png) |
-| A tent as the house, two agents as creatures | Crew Village, the office skins and your own images |
+| A tent as the house, two agents as creatures | Crew Workshop, Crew Village, the office skins and your own images |
 
 ### Desktop-app comfort
 

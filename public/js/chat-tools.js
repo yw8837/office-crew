@@ -88,6 +88,7 @@ const hideBlock = (name) => (text, block = null, streaming = false) => {
 };
 export const hidePlan = hideBlock('oc-cards');
 export const hideBlocked = hideBlock('oc-blocked');
+export const hideNext = hideBlock('oc-next'); // 다음 목표 찾기의 답 블록은 읽기 쉬운 한 줄로 보여 준다(결정 0045·0061)
 // 카드 답의 배운 것 블록(oc-learned, 결정 0044 개정)을 자리와 상관없이 전부 뗀다(서버의 cutLearned 와 같이 쓴다). → { text, bodies: 블록 속 글들, at: 마지막 블록이 있던 자리 }
 // 들여쓴 것, 백틱 네 개 이상, 여는 줄에 이어 쓴 JSON 도. 블록의 끝은 JSON 이 다 읽히는 줄이나 백틱 줄. 안 닫혔으면(다른 블록이 시작해도) JSON 처럼 생긴 줄까지만
 // 떼서 뒤에 온 글을 잃지 않는다(쓰는 중이면 글 끝까지)

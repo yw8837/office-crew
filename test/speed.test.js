@@ -29,7 +29,7 @@ test('앱 셸: 스크립트·스타일·import map 이 같은 태그 붙은 주�
   assert.match(html, /office-token/);
   const tag = tagOf(html);
   assert.ok(tag, '태그 붙은 main.js 주소');
-  for (const f of ['css/app.css', 'css/office.css', 'css/stage.css', 'css/browser.css']) assert.ok(html.includes(`href="/v/${tag}/${f}"`), f);
+  for (const f of ['css/app.css', 'css/office.css', 'css/stage.css', 'css/scene.css', 'css/browser.css']) assert.ok(html.includes(`href="/v/${tag}/${f}"`), f);
   const map = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
   assert.deepEqual(map.imports, { preact: `/v/${tag}/vendor/preact.mjs`, 'preact/hooks': `/v/${tag}/vendor/preact-hooks.mjs`, htm: `/v/${tag}/vendor/htm.mjs` });
   assert.ok(!/(?:href|src)="\/(?:css|js|vendor)\//.test(html), '태그 없는 화면 파일 주소가 남지 않는다');
@@ -156,7 +156,7 @@ test('화면: 세션 목록 줄은 값이 그대로면 다시 그리지 않고, 
   assert.ok(main.includes('${pinned.map(sessionRow)}') && main.includes('${rest.map(sessionRow)}'), '고정·최근 목록 둘 다 SessionRow 로');
   assert.ok(!/<\$\{SessionItem\} key=/.test(main), 'SessionItem 을 목록에서 바로 그리지 않는다');
   const css = read('css/app.css');
-  // 무한 애니메이션은 7px 점 하나라도 화면을 주사율로 계속 그리게 한다(js/beat.js 의 느린 박자로 바꿨다). 마을·사무실 그림(office.css)은 크게 볼 때만 뜬다
+  // 무한 애니메이션은 7px 점 하나라도 화면을 주사율로 계속 그리게 한다(js/beat.js 의 느린 박자로 바꿨다). 마을 그림(office.css)과 작업 장면(scene.css)은 크게 볼 때만 뜬다
   for (const f of ['css/app.css', 'css/stage.css']) assert.doesNotMatch(read(f), /animation:[^;}]*infinite/, `${f} 에 무한 애니메이션이 없다`);
   assert.match(css, /\[data-beat="1"\] \.sess \.dot::after \{ transform: [^}]*opacity: /);
   assert.match(css, /\[data-beat="1"\] \.spin \{ transform: rotate\(90deg\); \}/);

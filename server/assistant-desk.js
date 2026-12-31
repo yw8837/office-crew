@@ -87,7 +87,7 @@ export function briefOf({ request = '', stage = '', goal = null, prev = [], note
 }
 
 // 노션이 거절한 답(권한·칸 이름): 저절로 풀리지 않는다. 연결 끊김·429·5xx 와, 줄이 없다는 404 는 아니다
-const refused = (e) => !!e?.columns || (e?.notion >= 400 && e.notion < 500 && ![404, 408, 429].includes(e.notion));
+const refused = (e) => !!e?.columns || (!e?.login && e?.notion >= 400 && e.notion < 500 && ![404, 408, 429].includes(e.notion));
 const LEFT = () => tr('노션에 부탁이 남아 있어. 노션에서 직접 취소해줘.');
 const MAYBE = () => tr('노션에 부탁이 남아 있을 수 있어. 부탁함을 보고 직접 취소해줘.');
 const GONE = () => tr('우체통 연결을 끊어서 비서의 답을 더 기다리지 않아.');
@@ -122,7 +122,7 @@ export class AssistantDesk {
   #load() {
     let d = null;
     try { d = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* 아직 없음 */ }
-    return { box: String(d?.box || ''), table: d?.table?.source ? d.table : null, minutes: WAITS.includes(d?.minutes) ? d.minutes : 60, rows: Array.isArray(d?.rows) ? d.rows.filter((r) => r?.id && r.name && r.table?.names && (r.cancel || !r.put)) : [] };
+    return { box: String(d?.box || ''), table: d?.table?.source ? d.table : null, minutes: WAITS.includes(d?.minutes) ? d.minutes : 60, heard: d?.heard && typeof d.heard === 'object' ? d.heard : {}, rows: Array.isArray(d?.rows) ? d.rows.filter((r) => r?.id && r.name && r.table?.names && (r.cancel || !r.put)) : [] };
   }
 
   #save() {
@@ -141,6 +141,8 @@ export class AssistantDesk {
       opts: { ask: own(tr('부탁함 상태: 부탁')), doing: own(tr('부탁함 상태: 하는 중')), done: own(tr('부탁함 상태: 끝')), failed: own(tr('부탁함 상태: 못 함')), cancelled: own(tr('부탁함 상태: 취소')) }, labels: KNOWN() };
   }
   labels() { return this.#table()?.labels || KNOWN(); }
+  // 우리가 적은 줄이면 그 표의 번호(server/notion-login.js 가 다른 페이지를 건드리지 않으려고 묻는다)
+  sourceOf(pageId) { return this.d.rows.find((r) => r.pageId === pageId)?.table.source || ''; }
   nameOf(model) { return this.labels()[model] || cleanName(model) || tr('비서'); }
   get error() { return [...this.troubles.values()].at(-1) || ''; }
 
@@ -148,6 +150,7 @@ export class AssistantDesk {
     const t = this.#table() || this.#fresh();
     return {
       minutes: this.d.minutes, waits: WAITS, made: !!t.source, url: t.url || '', title: t.title, names: t.names, opts: t.opts, labels: t.labels, error: this.error,
+      heard: t.source ? this.d.heard : {}, // 지금 표에서 답을 한 번이라도 적은 비서: 이름 → 처음 답한 때
       open: this.d.rows.filter((r) => !r.cancel).map(({ id, name, title, at, until, status, url, sessionId }) => ({ id, name, title, at, until, status, url: url || '', sessionId })).reverse(),
     };
   }
@@ -181,7 +184,8 @@ export class AssistantDesk {
       title: [{ type: 'text', text: { content: f.title } }],
       initial_data_source: { properties: {
         [f.names.title]: { title: {} },
-        [f.names.who]: { select: { options: Object.values(f.labels).map((name) => ({ name, color: 'default' })) } },
+        // 노션으로 로그인한 길은 표에 없는 선택지를 적으면 거절한다: 직접 적은 비서 이름도 적히게 글 칸으로 만든다
+        [f.names.who]: b.login ? { rich_text: {} } : { select: { options: Object.values(f.labels).map((name) => ({ name, color: 'default' })) } },
         [f.names.status]: { select: { options: Object.entries(f.opts).map(([k, name]) => ({ name, color: color[k] })) } },
         [f.names.answer]: { rich_text: {} },
         [f.names.at]: { created_time: {} },
@@ -191,7 +195,7 @@ export class AssistantDesk {
     if (!HEX.test(id) || !HEX.test(source)) throw bad(tr('노션의 답을 읽지 못했어.'), 502);
     if (this.mailbox.box() !== b) throw bad(tr('노션 우체통이 연결돼 있지 않아.'), 409); // 만드는 사이에 연결을 끊었다
     const table = { id, source, url: safeUrl(db.url, id), ...f };
-    this.d = { ...this.d, box: b.id, table, rows: this.d.box === b.id ? this.d.rows : [] };
+    this.d = { ...this.d, box: b.id, table, heard: {}, rows: this.d.box === b.id ? this.d.rows : [] };
     this.#save();
     return table;
   }
@@ -423,6 +427,7 @@ export class AssistantDesk {
     const props = p.properties || {};
     if (!props[names.status] || !props[names.answer]) throw Object.assign(bad(tr('부탁함 표의 칸 이름이 바뀌었어. "{status}" 칸과 "{answer}" 칸 이름을 되돌려줘.', { status: names.status, answer: names.answer }), 502), { columns: true });
     const kind = statusOf(props[names.status].select?.name, opts);
+    if (['done', 'failed'].includes(kind) && !this.d.heard[r.name] && r.table.source === this.#table()?.source) { this.d.heard = { ...this.d.heard, [r.name]: this.now() }; this.#save(); }
     if (!all && ['ask', 'doing'].includes(kind)) return { kind, text: '', notes: [] };
     const notes = [];
     const cell = word(props[names.answer].rich_text).trim();
@@ -602,7 +607,7 @@ export class AssistantDesk {
     }
     for (const r of open) if (!out.has(r)) this.cancels.get(r.id)?.then((x) => { if (x.got) this.#after(r, x); }); // 끊은 뒤에 읽힌 답도 넣는다
     for (const w of [...this.waits.values()]) w.end({ error: `${gone} ${MAYBE()}`, undone: true });
-    this.d = { ...this.d, box: '', table: null, rows: [] };
+    this.d = { ...this.d, box: '', table: null, heard: {}, rows: [] };
     this.next.clear();
     this.troubles.clear();
     this.#save();

@@ -122,6 +122,13 @@ export class Store {
       this.settings.savingsDefault = 1;
       try { this.saveSettings(); } catch { /* 설정 파일에 못 쓰면(읽기 전용) 이번 실행에만 적용하고 앱은 켠다 */ }
     }
+    // 2026-12-28(결정 0060): 기본 그림이 마을에서 작업실로 바뀌었다. 옛 데이터 폴더는 처음 켤 때 한 번만 옮긴다("바꾼 적 없는 마을"과 "고른 마을"을 가를 수 없어 둘 다).
+    // 다른 스킨을 고른 사람은 그대로 두고, 그 뒤에 마을을 다시 고르면 다시 건드리지 않는다
+    if (!('skinDefault' in saved) && (fs.existsSync(this.#file('settings')) || !first)) {
+      if (!saved.skin || saved.skin === 'village') this.settings.skin = 'workshop';
+      this.settings.skinDefault = 1;
+      try { this.saveSettings(); } catch { /* 못 쓰면 이번 실행에만 적용한다 */ }
+    }
     if (saved.savings === 'lean' && !('leanLight' in saved)) { this.settings.leanLight = true; if (fs.existsSync(this.#file('settings'))) this.saveSettings(); }
     this.usage = readJson(this.#file('usage'), { byProvider: {}, byDay: {}, limits: {} });
     // 세션 본문은 필요할 때만 읽는다(메모리 절약). 목록은 index.json + 새 파일만 한 번 읽어 맞춘다

@@ -45,6 +45,7 @@ import { SEARCH_MIN, SEARCH_MAX, SEARCH_WORDS } from '../public/js/body-search.j
 import { Rooms } from './room.js';
 import { Mailbox } from './mailbox.js'; // 노션 우체통(결정 0058)
 import { AssistantDesk } from './assistant-desk.js'; // 폰 비서에게 맡기기(결정 0059)
+import { CALLBACK, donePage } from './notion-login.js'; // 노션으로 로그인(결정 0062)
 import { ASSISTANT, isAssistant, cleanName } from './providers/assistant.js';
 import { filesRoute } from './files.js'; // 작업 폴더 파일 보기(결정 0051)
 import { ModelScores, BENCH_MODES, BENCH_USES } from './benchmarks.js'; // 공개 모델 점수·가격(결정 0053)
@@ -283,7 +284,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const leakSecrets = () => {
     const st = store.settings;
     const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
-    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox?.token(),
+    return [...new Set([token, ...[...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, ...(mailbox?.tokens() || []),
       ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
       .map((x) => String(x ?? '')).filter((x) => x.length >= LEAK_MIN)])];
   };
@@ -296,7 +297,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   const secretValues = () => {
     const st = store.settings;
     const long = (o) => Object.values(o || {}).map(String).filter((v) => v.length >= 8);
-    return [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox?.token(),
+    return [token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, ...(mailbox?.tokens() || []),
       ...(st.acpAgents || []).flatMap((a) => long(a.env)), ...store.all('connectors').flatMap((c) => [...long(c.env), ...long(c.headers)])].filter(Boolean);
   };
   orch.secretValues = secretValues;
@@ -309,6 +310,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   orch.desk = desk;
   // 우체통을 연결하거나 끊으면 폰 비서를 쓸 수 있는지도 바뀐다
   const deskChanged = async () => { await providers.refresh(ASSISTANT); bus.emit('providers', providers.list()); };
+  mailbox.onLink = deskChanged;
   // 프로젝트 기억에 넣는 글도 내보내기 수준으로 가린다(결정 0004 개정): 설정의 비밀 값, 토큰 모양, 메일 주소, "Bearer 글자", 이름_KEY=값 꼴.
   // 경로는 바꾸지 않는다(기억의 글은 작업 폴더 안 파일 이름을 그대로 담아야 쓸모가 있다)
   memory.clean = (s) => exportCleaner({ secrets: secretValues() })(s);
@@ -581,6 +583,9 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
   route('GET', '/api/mailbox', () => mailbox.view());
   route('POST', '/api/mailbox/connect', async (req) => { await mailbox.connect(await readJson(req)); await deskChanged(); return mailbox.view(); });
   route('PUT', '/api/mailbox', async (req) => mailbox.update(await readJson(req)));
+  // 노션으로 로그인(결정 0062): 화면이 이 주소를 새 창으로 연다. 노션이 아래 /notion/callback 으로 돌려보낸다
+  route('POST', '/api/mailbox/login', async () => ({ url: await mailbox.signIn(`http://127.0.0.1:${actualPort}${CALLBACK}`) }));
+  route('DELETE', '/api/mailbox/login', () => mailbox.cancelSignIn());
   // 끊기 전에 비서에게 적어 둔 부탁을 취소로 바꾼다(토큰을 지우면 못 바꾼다)
   route('DELETE', '/api/mailbox', async () => { await desk.dropAll(); mailbox.disconnect(); await deskChanged(); return mailbox.view(); });
   // 폰 비서(결정 0059): 팀원으로 넣기(부탁함 표를 만들고 에이전트를 만든다. 같은 비서가 이미 있으면 그 에이전트), 기다리는 시간, 남은 부탁 거두기
@@ -815,19 +820,29 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
       if (b.goalMode) { const why = orch.missionProblem(s, nextTeam); if (why) throw new HttpError(400, why); }
       else if (alive(s.mission)) throw new HttpError(409, tr('목표가 살아 있는 동안에는 목표 모드를 끌 수 없어. 목표 카드를 닫거나 끊긴 목표를 버린 뒤에 꺼 줘.'));
     }
+    // 계속 일하기(∞, 결정 0061): 켜면 목표 모드도 같이 켜고, 목표 카드의 "스스로 이어 가기"가 켜진 채로 나온다. 도는 묶음이 있을 때 끄면 "이어 가기 끄기"와 같다
+    if ('persistent' in b) {
+      if (typeof b.persistent !== 'boolean') throw new HttpError(400, tr('persistent 는 true 나 false 여야 해.'));
+      if (b.persistent && b.goalMode === false) throw new HttpError(400, tr('계속 일하기는 목표 모드가 켜져 있어야 해.'));
+      if (b.persistent) { const why = orch.missionProblem(s, nextTeam); if (why) throw new HttpError(400, why); }
+    }
     if ('expertMode' in b && typeof b.expertMode !== 'boolean') throw new HttpError(400, tr('expertMode 는 true 나 false 여야 해.'));
     const wasGoal = !!s.goalMode;
+    const wasKeep = !!s.persistent;
     for (const k of ['title', 'teamId', 'agentId', 'cwd', 'pinned']) if (k in b) s[k] = b[k];
     if ('goalMode' in b) s.goalMode = b.goalMode;
+    if (b.persistent) { s.persistent = true; s.goalMode = true; }
     if ('expertMode' in b) { if (b.expertMode) s.expertMode = true; else delete s.expertMode; } // 전문가 고르기(결정 0057)
     if ('tidy' in b) store.setTidy(s, tidy);
     // 목표 모드를 켠 채 쓸 수 없는 팀(팀 없음·섞인 팀)으로 바꾸면 목표 모드를 끈다. 화면이 알릴 수 있게 그 이유를 응답에 싣는다(goalModeOff)
     const offWhy = teamChanged && s.goalMode && !('goalMode' in b) ? orch.missionProblem(s) : '';
     if (offWhy) s.goalMode = false;
+    if (b.persistent === false || !s.goalMode) delete s.persistent;
+    if (wasKeep && !s.persistent && s.autoChain?.persist && s.autoChain.status === 'on') orch.autoOff(s.id, {});
     store.saveSessionNow(s);
     bus.emit('session', store.sessionMeta(s));
-    if (wasGoal !== !!s.goalMode) orch.emitMission(s, true);
-    return { ...store.sessionMeta(s), goalMode: !!s.goalMode, expertMode: !!s.expertMode, ...(offWhy ? { goalModeOff: offWhy } : {}) };
+    if (wasGoal !== !!s.goalMode || wasKeep !== !!s.persistent) orch.emitMission(s, true);
+    return { ...store.sessionMeta(s), goalMode: !!s.goalMode, persistent: !!s.persistent, expertMode: !!s.expertMode, ...(offWhy ? { goalModeOff: offWhy } : {}) };
   });
   route('DELETE', '/api/sessions/([\\w-]+)', async (req, url, [id]) => {
     if (orch.ctx.has(id)) {
@@ -1131,7 +1146,7 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
     if (b.q !== undefined && typeof b.q !== 'string') throw new HttpError(400, tr('찾을 말을 넣어줘.'));
     const st = store.settings;
     const named = (o) => Object.entries(o || {}).filter(([k, v]) => isSecretName(k) && v).map(([, v]) => v);
-    const keys = [...new Set([token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, mailbox.token(),
+    const keys = [...new Set([token, ...Object.values(st.apiKeys || {}), ...(st.apiProfiles || []).map((p) => p.apiKey), st.phoneUrl, ...mailbox.tokens(),
       ...(st.acpAgents || []).flatMap((a) => named(a.env)), ...store.all('connectors').flatMap((c) => [...named(c.env), ...named(c.headers)])]
       .map((x) => String(x ?? '')).filter((x) => x.length >= 4))].sort((a, b) => b.length - a.length);
     const clean = (v) => { let x = String(v); for (const k of keys) x = x.split(k).join(mask(k)); return searchBase(x); };
@@ -1482,6 +1497,16 @@ export function createApp({ home = homeDir(), port = PORT, detect = true, schedu
           return;
         }
         throw new HttpError(404, tr('없는 API'));
+      }
+      // 노션의 허용 화면에서 돌아오는 길(결정 0062). 노션이 브라우저를 보내는 주소라 앱 토큰이 없다: 기다리는 로그인의 state 가 맞을 때만 받고, 스크립트 없는 작은 페이지로 답한다
+      if (url.pathname === CALLBACK) {
+        if (req.method !== 'GET') throw new HttpError(405, tr('허용 안 됨'));
+        if (closing) throw new HttpError(503, tr('앱을 끄는 중이라 새 요청을 받지 않아.'));
+        const why = await mailbox.signedIn(url.searchParams).then(() => '', (e) => (e.status ? e.message : tr('로그인을 마치지 못했어. 앱에서 다시 눌러줘.')));
+        const page = donePage(!why, why || tr('오피스 크루로 돌아가 줘. 나머지는 앱이 해. 이 창은 닫아도 돼.'));
+        res.writeHead(why ? 400 : 200, page.headers);
+        res.end(page.body);
+        return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, tr('허용 안 됨'));
       serveStatic(url.pathname, req, res);

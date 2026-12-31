@@ -216,7 +216,8 @@ function Look() {
         <div class="gcard add" role="button" tabindex="0" onClick=${newVillage} onKeyDown=${onActivate(newVillage)}><${Icon} name="plus" size=${22} />${t('마을 꾸미기 (집 그림 바꾸기)')}</div>
         <div class="gcard add" role="button" tabindex="0" onClick=${newImage} onKeyDown=${onActivate(newImage)}><${Icon} name="image" size=${22} />${t('이미지로 스킨 만들기')}</div>
       </div>
-      <div class="hint" style="margin-top:8px">${t('크루 마을: 쉬는 에이전트는 자기 집에 들어가 있고, 일을 시작하면 회사로 출근해. 집 그림을 내 그림으로 바꿀 수 있어.')}</div>
+      <div class="hint" style="margin-top:8px">${t('크루 작업실: 지금 단계가 무슨 일인지(조사·회의·만들기·확인) 장면으로 보여. 카드와 말풍선에는 실제로 한 일과 한 말만 나와. 위쪽 띠는 일이 멈춘 까닭(네 답 기다림·한도·오류·끊김)이야.')}</div>
+      <div class="hint">${t('크루 마을: 쉬는 에이전트는 자기 집에 들어가 있고, 일을 시작하면 회사로 출근해. 집 그림을 내 그림으로 바꿀 수 있어.')}</div>
       <div class="hint">${t('내 사무실 그림(예: AI로 만든 아이소메트릭 사무실)을 올리고 책상 위치를 찍으면 캐릭터가 그 위에서 일해.')}</div>
     </div>
     ${editor && (editor.type === 'village'
@@ -264,6 +265,8 @@ function VillageSkinModal({ skin, onClose }) {
   </${Modal}>`;
 }
 function previewBg(k) {
+  // 작업 장면을 줄인 모양: 단계 알약, 하는 일 카드, 책상, 바닥
+  if (k.type === 'stage') return 'linear-gradient(#12805a,#12805a) 10% 12%/26% 9% no-repeat, linear-gradient(#fff,#fff) 50% 40%/46% 24% no-repeat, linear-gradient(#b5793f,#b5793f) 50% 84%/54% 11% no-repeat, linear-gradient(#bfe6d5,#bfe6d5) 0 100%/100% 28% no-repeat, #e0f5ec';
   if (k.type === 'village') return 'linear-gradient(160deg, #e8f4ec 0 30%, #9fd47f 30% 100%)';
   const p = k.palette || {};
   return `linear-gradient(135deg, ${p.wallL || p.wall || '#eee'} 0 45%, ${p.floor || p.floorA || '#d9b38c'} 45% 100%)`;

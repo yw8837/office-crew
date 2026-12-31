@@ -776,6 +776,8 @@ export function ForkCard({ m }) {
 const AUTO_GOALS = 3; // 서버와 같은 기본값·범위(server/mission.js)
 const AUTO_GOALS_MAX = 10;
 const AUTO_CALLS = 100;
+const KEEP = { on: true, goals: '10', calls: '200', guard: true, persist: true }; // 계속 일하기(∞, 결정 0061)로 켰을 때 카드에 미리 채우는 값
+const autoPicks = new Map(); // 카드 id → 확인 전에 고른 이어 가기 값(이 창에서만)
 const AUTO_CALLS_MIN = 10;
 const AUTO_CALLS_MAX = 1000;
 const inRange = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
@@ -801,7 +803,7 @@ export function ChainLine({ s, m }) {
   const calls = `${t('묶음 호출 {used}/{cap}번', { used: chainUsed(ch, m), cap: ch.cap })} · ${ch.guard === false ? t('요금 가드 꺼짐') : t('요금 가드 켜짐')}`; // 요금 가드(결정 0050)
   if (ch.status === 'on') {
     return html`<div class="goal-sec goal-chain" role="status">
-      <div class="small"><span class="chip accent">🔁 ${t('스스로 이어 가는 중 ({n}/{max})', { n: ch.n, max: ch.max })}</span> <span class="muted">${calls}</span></div>
+      <div class="small"><span class="chip accent">${ch.persist ? '∞' : '🔁'} ${t('스스로 이어 가는 중 ({n}/{max})', { n: ch.n, max: ch.max })}</span> <span class="muted">${calls}</span></div>
       <div class="small muted">${t('이 목표가 통과·받아들임으로 끝나면 다음 목표를 확인 없이 시작해. 멈추려면 중지하거나 이어 가기를 꺼.')}</div>
       <div class="hire-acts"><button type="button" class="btn sm" disabled=${busy} onClick=${off}>${t('이어 가기 끄기')}</button></div>
     </div>`;
@@ -855,10 +857,15 @@ export function GoalCard({ m }) {
   const [crossSel, setCrossSel] = useState(null); // 사용자가 고친 교차 검수 스위치(없으면 카드의 기본값: 팀 설정)
   const [forkShown, setForkShown] = useState(null); // 확인이 어긋났을 때 서버가 준 지금 팀의 두 갈래 줄(결정 0031, 0046 개정)
   const [provShown, setProvShown] = useState(null); // 같은 때의 구독 한도 줄 프로바이더(결정 0026)
-  const [autoSel, setAutoSel] = useState({ on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS), guard: true }); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
+  const [autoSel, setAutoNow] = useState(() => autoPicks.get(m.id) || (s?.persistent ? KEEP : { on: false, goals: String(AUTO_GOALS), calls: String(AUTO_CALLS), guard: true })); // 스스로 이어 가기 스위치와 두 상한(결정 0045, 기본 꺼짐)
+  const setAutoSel = (v) => { autoPicks.set(m.id, v); setAutoNow(v); }; // 다른 화면에 다녀와도 고른 값이 그대로 남게
   const goalIn = useRef(null);
   const editBtn = useRef(null);
   const editing = !!edit;
+  // 카드가 떠 있는 동안 ∞ 를 켜고 끄면 이 카드의 이어 가기도 따라간다(결정 0061)
+  const keepOn = !!s?.persistent;
+  const keepWas = useRef(keepOn);
+  useEffect(() => { if (keepWas.current === keepOn) return; keepWas.current = keepOn; setAutoSel(keepOn ? KEEP : { ...autoSel, on: false, persist: false }); }, [keepOn]);
   useEffect(() => { if (editing) goalIn.current?.focus(); }, [editing]);
   const lead = agentById(m.leadId);
 
@@ -952,7 +959,7 @@ export function GoalCard({ m }) {
   const autoGoals = Number(autoSel.goals);
   const autoCalls = Number(autoSel.calls);
   const autoBad = autoSel.on && (!inRange(autoGoals, 1, AUTO_GOALS_MAX) || !inRange(autoCalls, AUTO_CALLS_MIN, AUTO_CALLS_MAX));
-  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls, ...(autoSel.guard === false ? { guard: false } : {}) } } : {}; // 요금 가드는 끌 때만 보낸다(결정 0050)
+  const auto = autoSel.on ? { auto: { on: true, goals: autoGoals, calls: autoCalls, ...(autoSel.guard === false ? { guard: false } : {}), ...(autoSel.persist ? { persist: true } : {}) } } : {}; // 요금 가드는 끌 때만 보낸다(결정 0050)
   const start = () => { if (!autoBad) send('confirm', { missionId: m.missionId, expected: v, review, prep, ...(wk ? { work } : {}), ...seeFirst, ...(fork ? { fork } : {}), ...cross, ...estimate, ...auto }); };
   // 고친 값: 기준 줄과 같은 줄의 확인 방법을 짝지어 빈 기준은 그 확인 방법과 같이 뺀다
   const pairs = edit ? String(edit.criteria).split(/\r?\n/).map((c, i) => [c.trim(), (String(edit.checks || '').split(/\r?\n/)[i] || '').trim()]).filter(([c]) => c) : [];
@@ -1025,6 +1032,7 @@ export function GoalCard({ m }) {
       <${Toggle} checked=${autoSel.on} disabled=${busy} title=${t('스스로 이어 가기')} describedBy=${`auto-why-${m.id}`} onChange=${(on) => setAutoSel({ ...autoSel, on })} />
       <span id=${`auto-why-${m.id}`}><b>${t('스스로 이어 가기')}</b> — ${t('이 목표가 통과·받아들임으로 끝나면 먼저 못 채운 것을, 없으면 진행자가 읽기 전용으로 한 번 찾은 다음 목표를 사용자 확인 없이 이어서 시작해. 꺼 두면 지금처럼 끝날 때마다 네가 골라.')}</span>
     </div>
+    ${autoSel.on && autoSel.persist && html`<div class="small goal-keep-note"><b>∞ ${t('계속 일하기')}</b> — ${t('이 카드만 확인하면 그 뒤는 스스로 이어 가. 기다리면 되는 일이 남으면 끝내지 않고 쉬었다가 다시 봐(쉬는 동안 AI 호출 없음, 다시 볼 때마다 1번).')}</div>`}
     ${autoSel.on && html`<div class="row goal-auto-caps" style="gap:12px;flex-wrap:wrap">
         <label class="small">${t('이어 갈 목표 수 (1~{n})', { n: AUTO_GOALS_MAX })} <input class="input" type="number" min="1" max=${AUTO_GOALS_MAX} step="1" style="width:80px" value=${autoSel.goals} disabled=${busy} onInput=${(e) => setAutoSel({ ...autoSel, goals: e.target.value })} /></label>
         <label class="small">${t('묶음 전체 호출 상한 ({a}~{b})', { a: AUTO_CALLS_MIN, b: AUTO_CALLS_MAX })} <input class="input" type="number" min=${AUTO_CALLS_MIN} max=${AUTO_CALLS_MAX} step="10" style="width:90px" value=${autoSel.calls} disabled=${busy} onInput=${(e) => setAutoSel({ ...autoSel, calls: e.target.value })} /></label>

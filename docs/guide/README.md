@@ -172,6 +172,8 @@ Turn on the **To the goal** switch below the message box and send.
 3. On the card you also choose: **Research and meet first**, **Cross-review** (one more call per check), and the way of working, team stages or **Split into task cards** (up to 6 cards with owners, and the lead is asked for at least 2; cards that don't wait for each other and don't share an owner or files run at the same time).
 4. At the end another team member judges each criterion. What fails goes back to the last work stage once; what is still open is your call.
 
+**Keep working (∞)**, next to the switch, is for work with no clear end. You confirm the first goal; each time a goal ends, the team finds the next thing to do and goes on. When something only needs time, the team rests for 5 minutes to 12 hours without calling any AI, then checks again (up to 24 times). The bar above the input shows how long it has been working; while it rests, it shows when it checks next, with **Check now**. Send a message at any time and it runs next. It stops by itself when there is nothing left to do or at the caps on the goal card (10 goals and 200 calls unless you change them). It's off by default and can use much more than usual.
+
 - Before passing 40 CLI calls the goal stops and asks whether to allow 20 more.
 - If the app closes during a goal, nothing restarts by itself. **Continue** picks it up where it stopped; **Discard** drops it.
 - Messages you send while a goal runs become extra instructions (up to 50 per goal).
@@ -226,9 +228,13 @@ Open **Schedules → New schedule**: **Schedule name**, **Team or agent**, **Ins
 
 An AI assistant on your phone that can write to Notion (Pickle, for example), or you yourself, adds a row to a Notion table. The team on this PC does the task and writes the answer in that row.
 
-1. Open **More → Mailbox** and follow the link to Notion's developer page. Create a connection with an API token that can read, update and insert content.
-2. Make an empty Notion page and add that connection to it (**•••** → add connections).
-3. Paste the token and the page link and press **Connect**. The app makes the table "Office Crew mailbox" on that page.
+1. Open **More → Mailbox** and press **Sign in with Notion**.
+2. Notion opens in this PC's browser. Allow Office Crew there.
+3. Go back to the app. It makes a private page "Office Crew" in your Notion with the table "Office Crew mailbox". There is nothing to copy.
+
+Notion gives this sign-in access to everything you can see in that workspace. Office Crew only touches the page and tables it made. If the sign-in expires, press the button again with the same account and workspace; the table and tasks stay.
+
+**To limit access to one page**, open **Connect with a token instead**. Create a connection with an API token on Notion's developer page (read, update and insert content), choose an empty page under **Content access → Edit access** (or on the page, **•••** → More → Connections), then paste the token and the page link and press **Connect**.
 
 - **I read it, then start** (default): a new task waits on the Mailbox screen until you press **I've read it, start**. It then runs with the agents' own permissions.
 - **Automatic start:** tasks start one at a time, read-only, without connectors, outside tools or web search, up to 10 a day. Only Claude and AIs without tools (API and local models) do these tasks; they cover for other AIs in the team. The agents can still read files on this PC and write about them, so don't use it if anyone else can write in the table.
@@ -238,12 +244,12 @@ An AI assistant on your phone that can write to Notion (Pickle, for example), or
 #### The other way: hand work to your assistant
 
 1. On the same screen, under **Put your assistant on the team**, choose Pickle, Muse, ChatGPT Dots or type a name, and press **Add to the team**.
-2. Connect Notion in the assistant's own app, ideally for this page only, and paste the text shown there once. You choose when it checks: only when you say so, every 30 minutes or every 5 minutes. Each check uses some of the assistant's own allowance.
-3. Pick the assistant in a session or a team stage. The answer appears there; waiting uses none of your team's AI usage. After 60 minutes (you can change this) or when you press stop, the request is cancelled.
+2. Copy the text shown there and paste it once into the assistant's own app, after connecting Notion in that app, ideally for this page only. You choose when it checks: only when you say so, every 30 minutes or every 5 minutes. Each check uses some of the assistant's own allowance.
+3. Pick the assistant in a session or a team stage. The answer appears there; waiting uses none of your team's AI usage. The Mailbox screen shows the assistant as connected once its first answer has arrived. After 60 minutes (you can change this) or when you press stop, the request is cancelled.
 
 Your request, the stage's instruction, the goal, added notes, earlier results and the assistant's own earlier answer are sent, with secrets masked. Past conversation and files aren't, so put anything the assistant needs in the request. The text asks the assistant to check with you before paying, booking, calling or sending mail, but the app can't enforce that. Assistants don't join meetings or lead goals, and a team with an assistant doesn't start the next goal by itself.
 
-**Not covered:** attached images and files, edits made after a task was fetched, and one table shared by two PCs. This was tested with a stand-in for Notion; whether a given assistant can add rows depends on that assistant.
+**Not covered:** attached images and files, edits made after a task was fetched, and one table shared by two PCs. This, including the sign-in, was tested with a stand-in for Notion; whether a given assistant can add rows depends on that assistant.
 
 <a id="board"></a>
 ## 10. Kanban board
@@ -432,15 +438,16 @@ If the clipboard is blocked, the text is shown once in a box to copy by hand.
 <a id="skins"></a>
 ## 20. Skins
 
-- **Settings → Display & language → Office skin:** Crew Village (default), Modern Office, Cozy Wood or Night City. The same tab has the theme (system, light, dark) and the UI language.
+- **Settings → Display & language → Office skin:** Crew Workshop (default), Crew Village, Modern Office, Cozy Wood or Night City. The same tab has the theme (system, light, dark) and the UI language.
 - **Customize village** replaces the house picture (resized to 256 px). **Create a skin from an image** opens the image skin editor: a floor picture (resized to 2048 px), up to 12 desks, the special spots and the character size. Images stay on your PC.
 - An agent's look is set in the agent editor: a person, a creature or your own image.
 - On a slow PC, set **Settings → Storage & performance → Office graphics quality** to Lite or Static, and turn on **Reduce motion** if animation bothers you.
 
 **More detail**
 
-- **Above the chat: the flow stage.** In the default split view the picture above the chat lays out the team's stages from left to right: who holds the work card, what each agent is doing (a shape and an icon, not just a color), a meeting's chair, opposer and speaker, a goal's criteria verdicts and returns, and a yellow gate where the run waits for you; the gate and the "your turn" pill take you to the box where you answer. Folded, it is one line with the stages and the pill. Crew Village and the office skins fill the screen in the **Large office** view (the building button at the top).
-- An isometric village drawn in plain SVG, with no game engine. Every agent has a house. Idle agents stay inside (the windows light up), commute to the **office** when work starts and go home after they finish. Tools send them around the village: reading to the **library**, searching to the **lookout tower**, running commands to the **workshop**, planning and long thinking to the **plaza** fountain.
+- **Crew Workshop.** One scene for the step that is being worked on, with step pills on top. **Research:** a search bar shows what is being looked up, and what was read is pinned to a board. **Meeting:** the team sits at a table. The last thing said is in a speech bubble, three dots mean someone is writing, and the conclusion appears as a card. **Building:** everyone sits at a desk with a card that shows their state and their last three actions. A running command makes the card look like a terminal. **Checking:** the goal's criteria are a checklist. Each one reads "checking" while the check runs, the verdicts appear together when it ends, and a stamp appears when all of them pass. A band at the top says when the team waits for your answer, hit a limit or stopped on an error. Only real records are shown. Files and the paths in a command appear by name without their folders, the part of a web address after `?` is dropped, and anything shaped like a key or a token is replaced by dots. Click a person to open their details. A scene shows up to four people (three when checking, eight in a meeting); the others are counted as "+N".
+- **Above the chat: the flow stage.** In the default split view the picture above the chat lays out the team's stages from left to right: who holds the work card, what each agent is doing (a shape and an icon, not just a color), a meeting's chair, opposer and speaker, a goal's criteria verdicts and returns, and a yellow gate where the run waits for you; the gate and the "your turn" pill take you to the box where you answer. Folded, it is one line with the stages and the pill. The **Large office** view (the building button at the top) fills the screen with the skin you chose. Make the picture above the chat taller by dragging its handle, and the workshop is drawn there too.
+- **Crew Village** is an isometric village drawn in plain SVG, with no game engine. Every agent has a house. Idle agents stay inside (the windows light up), commute to the **office** when work starts and go home after they finish. Tools send them around the village: reading to the **library**, searching to the **lookout tower**, running commands to the **workshop**, planning and long thinking to the **plaza** fountain.
 - **Readable when small:** when the picture is too small (too narrow or too low) to show the whole village at a readable size, it zooms to where the agents are working. Name tags show a status mark and the name (model, tokens and cost appear when you select the agent or point at its tag); the mark uses a shape as well as a color (thinking, tool, waiting for approval, error, done). A row of chips along the bottom gives each agent's name and state, with the ones that need you first. During a meeting the participants gather at the plaza (at the meeting room in the office skins).
 - Characters raise a hand when they need approval, sweat on errors, carry documents when handing work to the next stage, and sub-agent helpers appear when an agent delegates. While a Claude agent's sub-agents work, its name tag and the flow stage show how many ("↳2").
 

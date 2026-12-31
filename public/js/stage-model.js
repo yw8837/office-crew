@@ -113,6 +113,7 @@ export function requestOf(messages, run) {
   return m?.text || '';
 }
 
+const plainLine = (s) => String(s || '').replace(/^[\s#>*`|-]+/, ''); // 답 조각 앞의 마크다운 기호(##, -, >)는 뗀다
 const firstLine = (s) => [...(String(s || '').split(/\r?\n/).find((l) => l.trim()) || '').trim()].slice(0, 200).join('');
 // 내 차례 알약·문을 누르면 갈 답 창. 다른 화면 파일(views/session.js·views/mission.js)의 클래스 이름이라
 // test/stage-model.test.js 가 그 파일들에 이 이름이 실제로 있는지 본다(이름이 바뀌면 테스트가 깨진다)
@@ -263,19 +264,24 @@ export function stageModel(input = {}) {
     const shown = people.map((p, k) => [p, k]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([p]) => p);
     const parallel = Number(st.count) || (ids.length > 1 && !st.meeting ? ids.length : 0);
     const ret = back && i === mis.at.stageIndex ? { n: Math.max(1, Number(mis.returns) || 1), of: Math.max(1, Number(mis.returnCap) || 1, Number(mis.returns) || 1) } : null;
-    const cards = st.mission === 'cards' && mis && Array.isArray(st.cardIds) ? st.cardIds.map((id) => { const c = (mis.cards || []).find((x) => x.id === id); return { id, title: String(c?.title || ''), ...(active && c?.lead ? { lead: true } : {}), ...(pre.some((x) => x.id === id) ? { ahead: true } : {}) }; }) : null;
+    // 이번 바퀴의 판정이 끝났는가: 판정을 받아 적은 상태(done·review)이고, 검수를 못 마친 대기(한도·호출 상한·엇갈린 판정)가 아닐 때.
+    // 아니면 목표에 남은 기준 상태는 지난 바퀴의 것이다(작업 장면은 그것을 이번 통과로 그리지 않는다)
+    const stuck = !!hold && hold.stageIndex === i && (['quota', 'cap', 'limitcap', 'error'].includes(hold.reason) || hold.kind === 'split');
+    const judged = ['done', 'review'].includes(st.status) && !stuck;
+    const cards = st.mission === 'cards' && mis && Array.isArray(st.cardIds) ? st.cardIds.map((id) => { const c = (mis.cards || []).find((x) => x.id === id); return { id, title: String(c?.title || ''), ...(c?.kind ? { kind: String(c.kind) } : {}), ...(active && c?.lead ? { lead: true } : {}), ...(pre.some((x) => x.id === id) ? { ahead: true } : {}) }; }) : null;
     const speakerP = mv && mv.phase !== 'opinion' ? people.find((p) => p.speaker) || null : null;
     return {
       i, label: String(st.label || ''), state, cur: isCur,
-      people: shown.slice(0, MAX_PEOPLE), more: Math.max(0, shown.length - MAX_PEOPLE),
+      people: shown.slice(0, MAX_PEOPLE), more: Math.max(0, shown.length - MAX_PEOPLE), rest: shown.slice(MAX_PEOPLE), // rest: 접힌 사람(작업실 그림이 쓴다)
       names: people.map((p) => p.name), hiddenNames: shown.slice(MAX_PEOPLE).map((p) => p.name), // 툴팁·+n 은 자르기 전 전체 이름으로
-      parallel, isMeeting: !!st.meeting && st.mission !== 'meeting',
+      parallel, isMeeting: !!st.meeting && st.mission !== 'meeting', mission: String(st.mission || ''), // mission: 목표 실행의 단계 종류(작업 장면이 쓴다)
       meeting: mv ? {
         phase: mv.phase, round: mv.round, rounds: mv.rounds, label: meetLabel(meet), speakerId: mv.speakerId, chairId, away: errand && ids.includes(errand) ? errand : null,
         speaker: speakerP ? { name: speakerP.name, detail: speakerP.detail, opp: speakerP.opp, chair: speakerP.chair } : null,
         awayName: errand ? nameOf(errand) : '',
       } : null,
       review: st.mission === 'review' && mis ? (mis.criteria || []).map((c) => ({ id: String(c.id), text: String(c.text || ''), verdict: state === 'run' ? 'check' : c.status || 'open' })) : null,
+      ...(st.mission === 'review' && judged ? { judged: true } : {}), ...(st.mission === 'review' && mis?.keepBroken?.length ? { broken: true } : {}), // broken: 지키기로 한 것을 어겼다(기준이 다 통과여도 도장을 찍지 않는다)
       note: ret ? 'ret' : asking.size ? 'question' : pre.length ? 'ahead' : state === 'done' && parallel > 1 && !st.note ? 'merged' : null, // 누가 건너뛰었으면(메모) 합침 대신 메모를 보인다
       ret, memo: String(st.note || ''), cards, ask: false,
       stall: useRun && !!st.stall, // 입장이 앞 바퀴와 그대로라 판정 없이 결론으로 간 회의(결정 0028)
@@ -376,6 +382,7 @@ export function stageModel(input = {}) {
   else if (ask) line = { icon: ask.icon, cls: ask.cls === 'err' ? 'error' : ask.cls === 'cut' ? 'off' : 'wait', text: ask.short || ask.title };
   else if (mis?.status === 'done') line = { icon: 'check', cls: 'done', text: crit ? t('통과로 끝 · 기준 {pass}/{total}', crit) : t('통과로 끝') };
   else if (limit) line = { icon: 'hour', cls: 'limit', text: limit.until ? t('한도 대기 · {time}에 자동으로 이어서', { time: fmtClock(limit.until, now) }) : t('{names} · 한도가 풀리길 기다리는 중', { names: limit.names.join(', ') }) };
+  else if (active && run.rest) line = { icon: 'hour', cls: 'limit', text: t('쉬는 중 · {time}에 다시 확인', { time: fmtClock(run.rest.until, now) }) }; // 계속 일하기(결정 0061)
   else if (back && curSt) line = { icon: 'ret', cls: 'error', text: t('되돌림 — "{label}" 단계가 걸린 기준을 고치는 중', { label: curSt.label }) };
   else if (curSt?.meeting) {
     const m = curSt.meeting;
@@ -386,7 +393,7 @@ export function stageModel(input = {}) {
     const busy = Object.entries(live || {}).filter(([id]) => inRun.has(String(id))).map(([id, l]) => [id, l, personSt(l)]).filter(([, l, ps]) => l && BUSY.has(ps.st)).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0];
     if (busy) {
       const info = personInfo(busy[2]);
-      line = { icon: info.icon, cls: info.cls, text: `${nameOf(busy[0])} · ${String(busy[1].detail || '') || info.text}` };
+      line = { icon: info.icon, cls: info.cls, text: `${nameOf(busy[0])} · ${plainLine(busy[1].detail) || info.text}` };
     } else line = { icon: 'dots', cls: 'think', text: t('진행 중') };
   } else if (noCard) line = { icon: run?.status === 'error' ? 'warn' : 'stop', cls: run?.status === 'error' ? 'error' : 'off', text: t('목표 카드가 나오기 전에 끝나서 이 목표는 닫았어.') };
   else if (mis?.status === 'cancelled') line = { icon: 'stop', cls: 'off', text: t('목표 카드를 닫았어.') };
@@ -418,5 +425,6 @@ export function stageModel(input = {}) {
     goal, meta, now: line, stations: visible, links, ask, limit, end, fly, progress,
     done: mis?.status === 'done' ? crit || { pass: 0, total: 0 } : null,
     folded: start, total: n, segs: stations.map((s) => ({ i: s.i, state: s.state, label: s.label })),
+    crew: stations.flatMap((s) => [...s.people, ...s.rest]), // 접힌 역까지 모든 사람(작업 장면의 쉬는 모습이 쓴다. 같은 사람이 여러 번 나올 수 있다)
   };
 }

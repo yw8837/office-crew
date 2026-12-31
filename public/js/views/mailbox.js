@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 노션 우체통(결정 0058): 폰의 AI 비서나 내가 노션 표에 적은 할 일을 팀이 받아서 하고, 답을 그 줄에 적는다.
 // 비서를 팀원으로(결정 0059): 반대로 팀이 비서에게 부탁하고 답을 받는다(부탁함 표)
-import { useEffect, useState } from 'preact/hooks';
+// 노션으로 로그인(결정 0062): 단추 하나로 연결한다. 토큰으로 연결하는 길은 접어 둔다
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Toggle, ago } from '../ui.js';
 import { state, toast, go, agentById, teamById } from '../state.js';
 import { post, put, del } from '../api.js';
@@ -23,7 +24,7 @@ export function MailboxPage() {
       ${m.connected && html`<${CheckNow} busy=${m.checking} />`}
     </${PageHead}>
     ${!m.owner && html`<div class="card mail-warn">${t('같은 데이터 폴더를 쓰는 다른 오피스 크루가 우체통을 맡고 있어. 여기서는 보기만 돼.')}</div>`}
-    ${m.connected ? html`<${Connected} m=${m} />` : html`<${Setup} />`}
+    ${m.connected ? html`<${Connected} m=${m} />` : html`<${SignIn} m=${m} /><${Setup} />`}
   </div></div>`;
 }
 
@@ -39,7 +40,50 @@ function CheckNow({ busy }) {
   return html`<button class="btn" disabled=${busy} onClick=${check}><${Icon} name="refresh" /> ${busy ? t('확인 중…') : t('지금 확인')}</button>`;
 }
 
-// ── 처음 연결: 세 걸음 ──
+// ── 노션으로 로그인(결정 0062) ── again: 연결은 돼 있는데 로그인이 풀렸다
+let consent = ''; // 지금 기다리는 허용 화면의 주소. 누른 화면만 받는다(서버의 상태 알림에는 없다)
+function SignIn({ m, again }) {
+  const s = m.signin || {};
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const box = useRef(null);
+  const mode = s.step ? 'make' : busy ? 'busy' : s.waiting ? 'wait' : 'idle';
+  const seen = useRef(mode);
+  // 누른 단추가 사라지면 초점을 이 카드에 둔다(키보드·화면 읽기에서 자리를 잃지 않게)
+  useEffect(() => { if (seen.current === 'wait' && mode !== 'wait') consent = ''; if (seen.current !== mode && document.activeElement === document.body) box.current?.focus({ preventScroll: true }); seen.current = mode; }, [mode]);
+  const begin = async () => {
+    setBusy(true);
+    setErr('');
+    // 다른 주소의 새 창은 데스크톱 앱이 사용자의 브라우저로 연다(desktop/main.mjs)
+    try { const r = await post('/api/mailbox/login'); consent = r.url; if (r.url) window.open(r.url, '_blank', 'noopener'); } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const cancel = async () => { setErr(''); try { state.mailbox = await del('/api/mailbox/login'); } catch (e) { fail(e); } };
+  const why = err || s.error;
+  return html`<section class="card mail-login" ref=${box} tabindex="-1" aria-label=${t('노션으로 로그인')}>
+    <h4>${again ? t('노션에 다시 로그인하기') : t('노션과 연결하기')}</h4>
+    ${again ? html`<p class="mail-lead">${t('로그인이 풀려서 멈춰 있어. 전과 같은 계정과 워크스페이스로 로그인하면 표와 온 일이 그대로 이어져.')}</p>`
+      : html`<ol class="mail-go">
+        <li><${Icon} name="hand" size=${20} /><span>1. ${t('단추 누르기')}</span></li>
+        <li><${Icon} name="check" size=${20} /><span>2. ${t('노션에서 허용')}</span></li>
+        <li><${Icon} name="mail" size=${20} /><span>3. ${t('끝')}</span></li>
+      </ol>`}
+    <div role="status">
+      ${mode === 'make' && html`<div class="row"><i class="spin"></i><b>${s.step === 'make' ? t('허용됐어. 노션에 페이지와 표를 만드는 중이야…') : t('허용을 확인하는 중이야…')}</b></div>`}
+      ${mode === 'wait' && html`<div class="row"><i class="spin"></i><b>${t('브라우저에서 허용을 눌러줘')}</b></div>`}
+    </div>
+    ${mode === 'idle' && why && html`<div class="mail-err" role="alert">⚠️ ${why}</div>`}
+    <div class="row wrap mail-act">
+      ${mode === 'wait' && (consent ? outLink(consent, t('창이 안 떴어? 여기 눌러 열기')) : html`<button class="btn sm" disabled=${!m.owner} onClick=${begin}>${t('창이 안 떴어? 여기 눌러 열기')}</button>`)}
+      ${(mode === 'idle' || mode === 'busy') && html`<button class="btn primary" disabled=${busy || !m.owner} onClick=${begin}>${busy ? t('여는 중…') : why || s.half ? t('다시 해 보기') : t('노션으로 로그인')}</button>`}
+      ${(mode === 'wait' || (mode === 'idle' && s.half)) && html`<button class="btn sm ghost" disabled=${!m.owner} onClick=${cancel}>${t('그만두기')}</button>`}
+    </div>
+    ${!again && html`<div class="hint">${t('노션은 이 앱에 그 워크스페이스에서 네가 볼 수 있는 걸 다 읽고 고칠 수 있는 권한을 줘. 오피스 크루는 직접 만든 "오피스 크루" 페이지와 그 안의 표만 건드려. 권한 자체를 한 페이지로 좁히려면 아래의 토큰 방법을 써.')}</div>
+      <div class="hint">${t('로그인 정보는 이 PC 의 데이터 폴더에만 저장하고 노션에만 보내. 팀의 답은 비밀값을 가린 뒤 네 노션에 적혀.')} ${t('네가 PC 명령을 허락한 AI 는 그 폴더도 읽을 수 있어. 걱정되면 토큰 방법으로 한 페이지만 열어 줘.')}</div>`}
+  </section>`;
+}
+
+// ── 토큰으로 직접 연결: 세 걸음 ──
 function Setup() {
   const [token, setToken] = useState('');
   const [page, setPage] = useState('');
@@ -51,13 +95,12 @@ function Setup() {
     try { state.mailbox = await post('/api/mailbox/connect', { token, page }); toast(t('연결했어. 노션에 "오피스 크루 우체통" 표를 만들었어.'), 'ok', 6000); } catch (err) { fail(err); }
     setBusy(false);
   };
-  return html`<form class="card" onSubmit=${connect}>
-    <h4>${t('노션과 연결하기')}</h4>
+  return html`<details class="card mail-token"><summary>${t('토큰으로 직접 연결')}</summary><form onSubmit=${connect}>
     <ol class="mail-steps">
       <li><b>${t('노션 개발자 화면에서 새 연결을 만들어.')}</b> ${outLink(NOTION_NEW, t('개발자 화면 열기'))}
         <div class="hint">${t('API 토큰 방식으로 만들고, 콘텐츠 읽기·고치기·넣기를 켜. 만든 뒤 토큰을 복사해.')}</div></li>
-      <li><b>${t('우체통을 둘 노션 페이지를 열고, 오른쪽 위 ••• → 연결 추가에서 방금 만든 연결을 넣어.')}</b>
-        <div class="hint">${t('앱은 이 페이지와 그 아래만 볼 수 있어. 빈 페이지를 새로 하나 만드는 게 좋아.')}</div></li>
+      <li><b>${t('그 연결의 콘텐츠 사용 권한 → 편집 권한에서 우체통을 둘 노션 페이지를 골라.')}</b>
+        <div class="hint">${t('노션 페이지의 ••• → 더 보기 → 연결에서 넣어도 돼.')} ${t('앱은 이 페이지와 그 아래만 볼 수 있어. 빈 페이지를 새로 하나 만드는 게 좋아.')}</div></li>
       <li><b>${t('토큰과 그 페이지의 링크를 붙여넣어.')}</b>
         <div class="grid2" style="margin-top:8px">
           <div class="field"><label for="mb-token">${t('노션 토큰')}</label><input id="mb-token" class="input mono" type="password" autocomplete="off" value=${token} onInput=${(e) => setToken(e.target.value)} placeholder="ntn_…" /></div>
@@ -66,19 +109,20 @@ function Setup() {
     </ol>
     <div class="hint">${t('토큰은 이 PC 의 데이터 폴더에만 저장하고 노션에만 보내. 팀의 답은 비밀값을 가린 뒤 네 노션에 적혀.')}</div>
     <div class="row" style="margin-top:12px"><button class="btn primary" disabled=${busy || !token.trim() || !page.trim() || !state.mailbox?.owner}>${busy ? t('연결하는 중…') : t('연결하기')}</button></div>
-  </form>`;
+  </form></details>`;
 }
 
 function Connected({ m }) {
   const list = m.items || [];
   const say = t('노션의 "오피스 크루 우체통" 표에 새 줄로 적어 줘. 제목에는 할 일을 한 줄로, 본문에는 자세한 내용을 적고, 상태 칸은 비워 둬.');
   return html`
-    ${m.lastError && html`<div class="card mail-warn" role="alert">⚠️ ${m.lastError}</div>`}
+    ${m.out ? html`<${SignIn} m=${m} again />` : m.lastError && html`<div class="card mail-warn" role="alert">⚠️ ${m.lastError}</div>`}
     <div class="card"><h4>${t('비서에게 이렇게 말해')}</h4>
       <div class="mail-say">${say}</div>
       <div class="row wrap" style="gap:8px;margin-top:8px">
         <button class="btn sm" onClick=${() => copy(say)}><${Icon} name="copy" /> ${t('복사')}</button>
         <span class="small">${outLink(m.url, t('노션에서 표 열기'))}</span>
+        ${m.login && !m.out && html`<span class="small muted">${m.space ? t('노션으로 로그인함: {space}', { space: m.space }) : t('노션으로 로그인함')}</span>`}
         <span class="small muted">${m.enabled ? t('{n}분마다 확인 · 마지막 확인 {when}', { n: m.minutes, when: ago(m.lastAt) }) : t('꺼져 있음')}</span>
       </div>
     </div>
@@ -172,8 +216,8 @@ function Helpers({ d, owner }) {
           ${mine ? html`<span class="chip ok">✓ ${t('팀원이야')}</span>${d.made ? html`<button class="btn sm" onClick=${() => go('agents')}>${t('에이전트 보기')}</button>` : html`<button class="btn sm primary" disabled=${busy || !owner} onClick=${add}><${Icon} name="plus" /> ${busy ? t('만드는 중…') : t('부탁함 표 만들기')}</button>`}`
             : html`<button class="btn sm primary" disabled=${busy || !owner || !name} onClick=${add}><${Icon} name="plus" /> ${busy ? t('넣는 중…') : t('팀원으로 넣기')}</button>`}
         </div></li>
-      <li><b>${t('비서 앱에 노션을 연결하고, 아래 문장을 한 번만 붙여넣어.')}</b>
-        <div class="hint">${t('비서에게는 이 노션 페이지만 볼 수 있게 허용하는 게 좋아.')}</div>
+      <li><b>${t('문장을 복사해서 비서 앱에 한 번만 붙여넣어.')}</b>
+        <div class="hint">${t('비서 앱에는 먼저 노션을 연결해 둬.')} ${t('비서에게는 이 노션 페이지만 볼 수 있게 허용하는 게 좋아.')}</div>
         ${say ? html`
           <div class="row wrap" style="gap:8px;margin:8px 0">
             <span class="small" id="mail-how">${t('비서가 표를 보는 때')}</span>
@@ -183,12 +227,13 @@ function Helpers({ d, owner }) {
           <div class="row wrap" style="gap:8px;margin-top:8px"><button class="btn sm" onClick=${() => copy(say)}><${Icon} name="copy" /> ${t('문장 복사')}</button><span class="small">${outLink(d.url, t('부탁함 표 열기'))}</span></div>
           <div class="hint">${how === 'ask' ? t('맡긴 뒤에 비서에게 "부탁함 확인해 줘"라고 말해야 시작해.') : t('자주 볼수록 비서의 사용량 한도를 더 써. 볼 일이 없어도 확인할 때마다 조금씩 써.')} ${how !== 'ask' && t('그만두려면 비서에게 "부탁함 확인 예약을 지워 줘"라고 말해.')}</div>`
           : html`<div class="hint">${mine ? t('노션에 부탁함 표가 없어. 위에서 표를 만들면 여기에 문장이 나와.') : t('먼저 팀원으로 넣으면 여기에 문장이 나와.')}</div>`}</li>
-      <li><b>${t('세션이나 팀 단계에서 그 비서를 골라 일을 맡겨.')}</b>
-        <div class="hint">${t('요청, 단계 지시, 목표, 덧붙인 말, 앞에서 나온 결과를 비밀값을 가려서 보내. 지난 대화와 파일은 안 가니 필요한 내용은 요청에 같이 적어.')} ${t('기다리는 동안 팀의 AI 사용량은 들지 않아.')}</div>
-        <div class="row wrap" style="gap:8px;margin-top:8px"><label class="small" for="mail-wait">${t('답을 기다리는 시간')}</label>
-          <select id="mail-wait" class="input mail-wait" value=${String(d.minutes)} disabled=${!owner} onChange=${(e) => wait(e.target.value)}>${d.waits.map((n) => html`<option value=${String(n)}>${span(n)}</option>`)}</select>
-          <span class="small muted">${t('지나면 부탁을 취소하고 알려 줄게.')}</span></div></li>
     </ol>
+    <div role="status">${say && (d.heard?.[name] ? html`<span class="chip ok">✓ ${t('첫 답이 왔어, 연결됨')}</span>`
+      : html`<span class="chip warn">${t('아직 답이 없어')}</span> <span class="small muted">${t('붙여넣었으면 일을 하나 맡겨 봐. 첫 답이 오면 여기가 "연결됨"으로 바뀌어.')}</span>`)}</div>
+    <p class="mail-lead mail-next"><b>${t('세션이나 팀 단계에서 그 비서를 골라 일을 맡겨.')}</b> ${t('요청, 단계 지시, 목표, 덧붙인 말, 앞에서 나온 결과를 비밀값을 가려서 보내. 지난 대화와 파일은 안 가니 필요한 내용은 요청에 같이 적어.')} ${t('기다리는 동안 팀의 AI 사용량은 들지 않아.')}</p>
+    <div class="row wrap" style="gap:8px"><label class="small" for="mail-wait">${t('답을 기다리는 시간')}</label>
+      <select id="mail-wait" class="input mail-wait" value=${String(d.minutes)} disabled=${!owner} onChange=${(e) => wait(e.target.value)}>${d.waits.map((n) => html`<option value=${String(n)}>${span(n)}</option>`)}</select>
+      <span class="small muted">${t('지나면 부탁을 취소하고 알려 줄게.')}</span></div>
     ${d.open.length > 0 && html`<h5 class="mail-h">${t('답을 기다리는 부탁')}</h5>
       <div class="list">${d.open.map((x) => html`<div class="li-row" key=${x.id}><div class="grow"><b class="mail-title">${x.title}</b>
         <div class="small muted">${x.status === 'doing' ? t('{name}이(가) 하는 중', { name: x.name }) : t('{name}이(가) 읽기를 기다리는 중', { name: x.name })} · ${ago(x.at)}</div></div>
@@ -233,6 +278,6 @@ function Rules({ m }) {
     <div class="row wrap" style="gap:8px"><button class="btn primary" disabled=${!m.owner} onClick=${() => save()}>${t('저장')}</button>
       <span style="flex:1"></span>
       <button class=${`btn${ask ? ' danger' : ' ghost'}`} disabled=${!m.owner || off} onClick=${cut}>${ask ? t('한 번 더 누르면 끊어') : t('연결 끊기')}</button></div>
-    ${ask && html`<div class="hint">${t('앱에서 토큰과 온 일 목록을 지워. 노션의 표와 세션은 남아.')}${m.desk?.made ? ` ${t('비서에게 적어 둔 부탁은 취소로 바꿔. 다시 연결하면 부탁함 표를 새로 만드니, 비서에게 줄 문장도 다시 복사해야 해.')}` : ''}</div>`}
+    ${ask && html`<div class="hint">${m.login ? t('앱에서 로그인 정보와 온 일 목록을 지우고, 노션에도 권한을 풀어 달라고 해(노션 설정 → 연결에서도 지울 수 있어). 노션의 표와 세션은 남아.') : t('앱에서 토큰과 온 일 목록을 지워. 노션의 표와 세션은 남아.')}${m.desk?.made ? ` ${t('비서에게 적어 둔 부탁은 취소로 바꿔. 다시 연결하면 부탁함 표를 새로 만드니, 비서에게 줄 문장도 다시 복사해야 해.')}` : ''}</div>`}
   </div>`;
 }

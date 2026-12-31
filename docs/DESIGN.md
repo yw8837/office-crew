@@ -47,6 +47,7 @@ server/browser.js           웹 브라우저 쓰기(결정 0029): 붙일지 판�
 server/browser-live.js      진짜 브라우저 실시간 보기(결정 0040): 포트를 붙여도 되는 권한인지(mayRunUnasked: 앱 권한 값 plan·edit 만 붙임), Playwright MCP 설정 파일 쓰기(writeLiveConfig, 브라우저 인자 --remote-debugging-port=0 하나), 프로필 폴더의 DevToolsActivePort 읽기(readActivePort, 이 호출이 시작된 뒤 쓴 것만), 127.0.0.1 전용 최소 웹소켓 클라이언트(wsConnect, Origin 없음), CDP 화면 스트림(BrowserLive: CLI 호출마다 begin·end, 권한 때문에 포트를 안 붙인 호출은 block·end 로 까닭만, 보는 쪽이 있을 때만 붙기, 페이지 따라가기, JPEG 만 multipart 로 흘리기, 메모리에 마지막 한 장)
 server/files.js             작업 폴더 파일 보기(결정 0051): 상대 경로만 받고 실제 경로가 작업 폴더 밖이면 거절(resolveIn), 폴더 목록(listDir)·미리보기(preview, 글 앞 256KB·바이너리·비밀 파일은 내용 없이)·그림 원본(rawImage), 최근 보고의 바뀐 파일(recentFiles), 라우트(filesRoute)
 server/mailbox.js           노션 우체통(결정 0058): 노션 공식 API 로 표 만들기·새 줄 가져오기·상태와 답 쓰기, 읽고 시작·저절로 시작, 토큰과 목록은 mailbox/state.json
+server/notion-login.js      노션으로 로그인(결정 0062): OAuth 로그인(PKCE)·토큰 바꾸기·풀기, 노션 MCP 도구를 부르고 우체통이 쓰는 API 모양으로 답하기, 앱이 만든 페이지·표만 허용, 돌아오는 주소 /notion/callback 의 작은 페이지
 server/assistant-desk.js    폰 비서에게 부탁하기(결정 0059): 둘째 노션 표 만들기·부탁 적기·상태 보기·답 읽기, 취소·시간 제한·다시 켠 뒤 늦은 답, 열린 부탁은 mailbox/desk.json
 server/room.js              방(결정 0035): 방·참가자·참가 코드(해시만 저장, 복사할 때마다 새 코드, 끊으면 막음)·과제·초안 저장(Rooms, 다시 켤 때 고침 #repair), 방 전용 길의 도구 일곱(bridge: 참가 코드 확인, 글·호출 상한, 과제 보고 규칙), "답하게 하기"·"과제 초안 쓰게 하기" 한 번 실행(startRun → orch.roomRun, 답 속 코드·토큰·설정 비밀값 검사 leaks(비밀 목록은 server/index.js 의 leakSecrets). 바깥 카드 과제 글도 같은 검사, 결정 0038), 표식 안의 방 글(roomMaterial, 글 하나 한 줄 postLine)·두 프롬프트·초안 답 읽기(parseDraft). 과제가 바뀔 때마다 onTask 훅(목표의 바깥 카드를 깨운다)과 목표가 낸 과제의 origin(결정 0038)
 server/room-mcp.js          방 참가 프로그램(결정 0035, `office-crew room`): 표준 입출력 MCP 서버(지금 판 2026-07-28 과 initialize 로 시작하는 옛 판), 도구 정의 일곱, 앱의 방 전용 길로 넘기기(callApp, 프록시를 타지 않는 자체 연결). 참가 코드는 환경 변수 OFFICE_CREW_ROOM_CODE 로 받는다
@@ -90,9 +91,12 @@ public/js/layers.js         층 표(결정 0046, DOM 없음, 화면·서버 같�
 public/js/views/layers.js   층 표 편집 카드(LayersCard, 팀 배치 화면 맨 아래): 층 더하기·빼기·▲▼, 맡는 역할 칩, AI 별 모델(목록 + 직접)·노력, "목록에 없음" 표시, 저장·표 지우기·제안 값으로 채우기
 public/js/views/browser.js  웹 브라우저 쓰기 화면(결정 0029): 에이전트 편집의 스위치, 설정 카드(방식·채널 고르기와 앱 전용 프로필 상태, 결정 0034. 실시간 보기 스위치, 결정 0040), 오른쪽 패널의 "브라우저" 탭(실시간 화면 LiveFrame·방식별 안내 shotNote, 결정 0040), 도구 블록의 작은 그림
 public/js/views/files.js    오른쪽 패널의 "파일" 탭(결정 0051, FilesTab): 작업 폴더 트리(폴더는 열 때 읽기)와 미리보기(마크다운·글·그림), 최근 에이전트가 바꾼 파일
-public/js/views/mailbox.js  우체통 화면: 노션 연결 세 걸음, 온 일 목록(읽었어 시작·건너뛰기·답 다시 보내기), 비서를 팀원으로(넣기·붙여넣을 문장·답을 기다리는 부탁), 우체통 설정
+public/js/views/mailbox.js  우체통 화면: 노션으로 로그인(접어 둔 토큰 연결 세 걸음), 온 일 목록(읽었어 시작·건너뛰기·답 다시 보내기), 비서를 팀원으로(넣기·붙여넣을 문장·답을 기다리는 부탁), 우체통 설정
 public/js/views/room.js     방 화면(결정 0035, 사이드바 "방"): 방 목록·만들기, 참가자(추가·참가 명령 복사·클립보드가 막히면 누를 때만 한 번 보이는 선택 상자(ShownCommand)·끊기 확인 창), 과제(만들기·다시 맡기기·취소·질문에 답하기(보기 번호 또는 직접 답)·소식 없음 N분·보고(확인 안 됨)와 보고 본문·내 답·담당 끊김), 글 목록과 글 쓰기, 답하게 하기·과제 초안 쓰게 하기와 초안 상자. SSE 가 다시 이어지면(hello) 방을 다시 읽는다
-public/js/office/*.js       사무실 렌더러(독립 모듈)
+public/js/office/*.js       사무실 렌더러(독립 모듈). 크루 작업실은 여기가 아니라 views/scenes.js 가 그리고, 캐릭터 뼈대(character.js 의 buildRig)만 여기 것을 쓴다(결정 0060)
+public/js/work-clock.js     일한 시간 시계(결정 0061, DOM 없음): 지금 보일 것(workClock: 작업 중·기다림·일시정지·쉬는 중)과 글(clockWords)
+public/js/scene-view.js     크루 작업실에 보일 것(DOM 없음): 장면 종류(sceneKind: 조사·회의·만들기·확인·쉼), 사람의 일(actOf), 실제 도구 기록(activity)과 회의 말(meetingTalk), 장면 하나(sceneView)
+public/js/views/scenes.js   크루 작업실 컴포넌트(Scenes): 단계 알약과 장면 하나. 움직임은 CSS 로만 돈다
 public/css/*.css
 test/*.test.js              node:test
 test/measure/*.js           프롬프트 크기 실측(테스트 목록 밖, 손으로 돌린다. 가짜 CLI 만. 결정 0023). memory-scale.js 는 프로젝트 기억 규모 실측(npm run bench:memory, 합성 대화를 server/memory.js 에 바로 넣고 찾는다. AI·CLI·앱 없음. 결정 0004)
@@ -430,9 +434,10 @@ office.setBoard([{ id, text }], { quiet }?)                    // 모임 자리 
                                                                // 카드(button)를 누르면 onCard(id)
 office.handoff(fromId, toId, label) -> Promise                 // 서류 들고 걸어가 전달
 office.setSkin(skinIdOrObject); office.select(id|null); office.destroy()
-SKINS (내장 4종: 크루 마을·모던·코지·나이트 + custom: 배경 이미지 + 책상 좌표)
+SKINS (내장 5종: 크루 작업실(기본, 아래)·크루 마을·모던·코지·나이트 + custom: 배경 이미지 + 책상 좌표)
 createSkinEditor(container, { skin, onSave(skinObj), onCancel })
 ```
-SVG 아이소메트릭(2.5D) 일러스트, CSS transform 애니메이션, 탭 숨김 시 정지, 줄이기 모드 지원.
+크루 작업실(결정 0060, 스킨 `workshop`, type `stage`)은 이 렌더러가 아니라 따로 그린다: `stageModel` → `public/js/scene-view.js` 의 `sceneView(m, { messages, run, roleOf })`(장면 종류·사람·실제 기록, DOM 없음) → `public/js/views/scenes.js` 의 `Scenes`(HTML·SVG·CSS, 캐릭터는 `buildRig`, 그리는 반복 코드 없음). `office` 보기와, 나눠 보기에서 그림 높이가 `SHOP_H`(240px) 이상일 때 보인다. 장면에는 기록에 있는 것만 나온다: 도구 블록의 파일 이름(폴더 없이)·검색어·명령 첫 줄, 끝난 회의 말의 첫 줄, 기준 판정.
+나머지 스킨은 SVG 아이소메트릭(2.5D) 일러스트, CSS transform 애니메이션, 탭 숨김 시 정지, 줄이기 모드 지원.
 회의 장면 계산(그림에 넘길 회의 상태 `meetingView`, 말하는 사람 `isTalking`, 조사하러 간 사람 `researcherOf`, 결론 카드 글 `cardText`·`boardCards`)은 DOM 없는 `public/js/office/meeting.js`(시험: `test/meeting-scene.test.js`).
 마을 밖에 두기(결정 0048): 설정 `villageOut`(에이전트 id 목록, 서버가 있는 id 만 남기고 에이전트를 지우면 뺀다)을 `setAgents` 의 주민 `out` 으로 넘긴다. 밖 주민은 쉼·꺼짐·쉬는 끝이면 숨고(`ch.gone`), 일·대기·오류·회의면 문으로 들어오며 다시 쉬면 3초 뒤 문으로 나간다. 화면은 한 명씩 바꾼다(`POST /api/village-out`). 도우미가 생기면 같이 들어오고, 숨은 주민이 넘기는 서류는 그 책상에서 날아간다. 판단(`villagePlace`)과 집 칸(`houseIndexes`, 칸은 주민 순서 그대로이고 밖 주민 칸만 나무)은 DOM 없는 `public/js/office/outside.js`, 지금 밖에 있는 id 는 `onOutside(ids)` 로 알려 마을 왼쪽 위 "밖에 n명" 목록이 쓴다(시험: `test/village-out.test.js`, 그림은 가짜 DOM `test/fake-dom.js` 위에서 실제로 돌린다).

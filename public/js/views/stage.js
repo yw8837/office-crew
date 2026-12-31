@@ -6,6 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { html, Avatar } from '../ui.js';
 import { state, changed, agentById, teamById, latestRun, toast } from '../state.js';
 import { t } from '../i18n/index.js';
+import { put } from '../api.js';
+import { Scenes } from './scenes.js';
 import { stageModel, openQuestions, requestOf, subAgentCounts, personInfo, stationInfo, critFold, MAX_CRIT, ANSWER_BOX } from '../stage-model.js';
 
 // 같은 굵기의 선 아이콘(24 격자). 이모지는 쓰지 않는다
@@ -40,13 +42,14 @@ const P = {
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
 };
-function Ico({ n }) {
+export function Ico({ n }) {
   return html`<svg class="stg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d=${P[n] || P.dots} /></svg>`;
 }
 
 const DEFAULT_H = 156; // 기본 높이
 const MIN_H = 120;
-const MAX_H = 240;
+const MAX_H = 360;
+const SHOP_H = 240; // 이만큼 키우면 역 줄 대신 작업 장면이 들어간다(결정 0060)
 const SMALL_H = 140; // 이보다 낮으면 작은 모양(이름 숨김, 맨 위 줄 한 줄)
 const STEP_H = 8; // 높이 손잡이를 화살표 한 번에 옮기는 양
 const FLY_MS = 900; // 넘기기·되돌림 카드가 날아가는 시간(1초 이내)
@@ -56,7 +59,7 @@ let seenConn = false; // 처음 연결되기 전(켜는 중)을 "연결 끊김"�
 let focusNext = null; // 접기·펼치기 뒤에 초점을 받을 단추('fold' | 'unfold'). 바뀐 쪽이 그려질 때 옮긴다
 
 // 이 세션의 모델. 바로 앞 모델을 들고 있다가 단계가 바뀌면 카드를 날린다
-function useStage(s, flyRef, trackRef) {
+export function useStage(s, flyRef, trackRef) {
   const prev = useRef(null);
   if (state.connected) seenConn = true;
   const run = latestRun(s);
@@ -129,6 +132,8 @@ function flyCard(track, layer, fly) {
 // 내 차례 알약·문을 누르면 답 창으로: 채팅을 그 창까지 내리고 창 자체에 초점을 둔다(첫 단추에 두면 Enter 한 번에 승인·받아들이기가 될 수 있다)
 function goAnswer(ask) {
   if (!ask) return;
+  // "사무실 크게"에는 채팅이 없다. 답할 카드가 채팅 안에 있으면 나눠 보기로 바꾼 뒤에 찾는다(문·질문 창은 그림 아래에 그대로 있다)
+  if (ask.target === 'card' && (state.settings.viewMode || 'split') === 'office') { state.settings.viewMode = 'split'; changed(); put('/api/settings', { viewMode: 'split' }).catch(() => {}); }
   if (ask.target === 'card') {
     if (ask.msgId) { state.ui.jumpTo = ask.msgId; changed(); }
     const id = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(ask.msgId || '')) : String(ask.msgId || '');
@@ -276,7 +281,7 @@ function End({ end }) {
   return html`<div class=${`stg-end ${end.kind}`}><span class=${`stg-bd s-${cls}`} aria-hidden="true"><${Ico} n=${end.kind === 'error' ? 'warn' : end.kind === 'stopped' ? 'stop' : end.kind === 'cut' ? 'unplug' : 'flag'} /></span><span>${end.text}</span></div>`;
 }
 
-function Top({ m, small, onCollapse, foldRef }) {
+export function Top({ m, small, onCollapse, foldRef, extra }) {
   const g = m.goal;
   const pillShown = !!(m.ask || m.lost || m.done || m.limit);
   const goal = g.kind === 'none'
@@ -293,7 +298,8 @@ function Top({ m, small, onCollapse, foldRef }) {
     : !small && !(g.kind === 'none' && m.now.icon === 'moon') && html`<span class="stg-now"><${Badge} info=${{ cls: m.now.cls, icon: m.now.icon, text: m.now.text }} hidden=${true} /><span class="t" title=${m.now.text}>${m.now.text}</span></span>`;
   return html`<div class="stg-top">
     <span class="stg-goal">${goal}</span>${meta}${right}
-    <button type="button" class="stg-fold" ref=${foldRef} title=${t('위쪽 그림 접기 (채팅만 보기)')} aria-label=${t('위쪽 그림 접기 (채팅만 보기)')} onClick=${onCollapse}><${Ico} n="up" /></button>
+    ${extra}
+    ${onCollapse && html`<button type="button" class="stg-fold" ref=${foldRef} title=${t('위쪽 그림 접기 (채팅만 보기)')} aria-label=${t('위쪽 그림 접기 (채팅만 보기)')} onClick=${onCollapse}><${Ico} n="up" /></button>`}
   </div>`;
 }
 
@@ -310,6 +316,7 @@ export function FlowStage({ s, onCollapse }) {
     return v >= MIN_H && v <= MAX_H ? v : DEFAULT_H;
   });
   const small = height < SMALL_H;
+  const shop = height >= SHOP_H && (state.settings.skin || 'workshop') === 'workshop';
   // 펼치기 단추로 왔으면 초점을 접기 단추로(초점이 body 로 떨어지지 않게)
   useEffect(() => { if (focusNext === 'fold') { focusNext = null; foldRef.current?.focus(); } }, []);
   // 역 줄이 가로로 넘치면 지금 역(없으면 내 차례 문)이 보이게 역 줄만 민다(페이지는 밀지 않는다). 창 크기가 바뀌어도 다시 본다
@@ -337,7 +344,7 @@ export function FlowStage({ s, onCollapse }) {
     const ro = new ResizeObserver(() => reveal());
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [shop]); // 작업 장면과 역 줄이 바뀌면 새 역 줄을 다시 본다
   const collapse = () => { focusNext = 'unfold'; onCollapse?.(); };
   const saveH = (h) => { try { localStorage.setItem('ui.stageH', String(h)); } catch { /* 저장 못 해도 이번 화면은 그대로 */ } };
   const startDrag = (e) => {
@@ -379,9 +386,9 @@ export function FlowStage({ s, onCollapse }) {
   kids.push(html`<${End} key="end" end=${m.end} />`);
   return html`<div ref=${wrap} class=${`stg-wrap${small ? ' stg-small' : ''}${m.lost ? ' lost' : ''}${m.cut ? ' cut' : ''}${reduced() ? ' rm' : ''}`} style=${`height:${height}px`} role="group" aria-label=${t('작업 흐름')}>
     <${Top} m=${m} small=${small} onCollapse=${collapse} foldRef=${foldRef} />
-    <div class="stg-track" ref=${track}>${kids}</div>
+    ${shop ? html`<${Scenes} m=${m} s=${s} />` : html`<div class="stg-track" ref=${track}>${kids}</div>`}
     <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label=${t('위쪽 그림 높이')} aria-valuenow=${height} aria-valuemin=${MIN_H} aria-valuemax=${MAX_H}
-      onPointerDown=${startDrag} onKeyDown=${keyResize} onDblClick=${reset} title=${t('드래그해서 높이 조절 · 두 번 누르면 기본 크기')}></div>
+      onPointerDown=${startDrag} onKeyDown=${keyResize} onDblClick=${reset} title=${t('드래그해서 높이 조절 · 크게 하면 작업실이 보여 · 두 번 누르면 기본 크기')}></div>
   </div>`;
 }
 

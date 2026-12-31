@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { normLang } from './i18n.js';
 
-// 내장 스킨 4종(마을 + 사무실 3종). custom 스킨은 { type:'image', image, width, height, desks, spots } 또는 { type:'village', homeImage }
+// 내장 스킨 5종(작업실 + 마을 + 사무실 3종). custom 스킨은 { type:'image', image, width, height, desks, spots } 또는 { type:'village', homeImage }
 
 const BOOKS_BRIGHT = ['#d9534f', '#4f81bd', '#8cbf4f', '#f0a04b', '#8064a2', '#3fb2c9', '#e0b93a', '#5e8c3a', '#c76b98', '#6d7b8d'];
 
@@ -36,7 +36,11 @@ const VILLAGE = {
 };
 const IMG_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
+// 작업실(결정 0060)은 이 렌더러가 아니라 views/scenes.js 가 화면 요소로 그린다. 이 렌더러가 받으면(다른 창 세션 지켜보기 등) 마을로 그린다
+const WORKSHOP = { id: 'workshop', name: '크루 작업실', names: { ko: '크루 작업실', en: 'Crew Workshop', zh: '团队工坊', ja: 'クルー工房' }, type: 'stage' };
+
 export const SKINS = [
+  WORKSHOP,
   VILLAGE,
   {
     id: 'modern',
@@ -131,8 +135,8 @@ export function skinName(s, lang) {
 
 /** 스킨 id 또는 객체 → 스킨 객체 */
 export function resolveSkin(s) {
-  if (!s) return SKINS[0];
-  if (typeof s === 'string') return SKINS.find((k) => k.id === s) || SKINS[0];
+  if (!s || s.type === 'stage') return VILLAGE;
+  if (typeof s === 'string') return SKINS.find((k) => k.id === s && k.type !== 'stage') || VILLAGE;
   if (s.type === 'image' && s.image) return s;
   if (s.type === 'village') {
     const homeImage = typeof s.homeImage === 'string' && IMG_RE.test(s.homeImage) ? s.homeImage : null;
@@ -143,5 +147,5 @@ export function resolveSkin(s) {
     const base = SKINS.find((k) => k.id === s.base && k.type === 'vector') || SKINS.find((k) => k.id === 'modern');
     return { ...base, ...s, palette: { ...base.palette, ...s.palette }, props: { ...base.props, ...(s.props || {}) } };
   }
-  return SKINS[0];
+  return VILLAGE;
 }

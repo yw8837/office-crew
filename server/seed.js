@@ -8,7 +8,8 @@ import { tr } from './i18n.js';
 export function defaultSettings() {
   return {
     theme: 'system',            // system | light | dark
-    skin: 'village',            // 오피스 스킨 id(기본: 크루 마을)
+    skin: 'workshop',           // 오피스 스킨 id(기본: 크루 작업실, 결정 0060)
+    skinDefault: 1,             // 기본 그림을 작업실로 옮겼다는 표시(옛 데이터 폴더는 store.js 가 한 번만 옮긴다)
     reducedMotion: false,
     viewMode: 'split',          // chat | office | split
     defaultTeamId: 'team-default',

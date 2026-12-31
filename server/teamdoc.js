@@ -568,7 +568,7 @@ export function resolveTeamProposal({ store, bus, orch, s, p, body = {}, catalog
     s.teamId = team.id;
     // 목표 모드를 켠 채 쓸 수 없는 팀으로 바뀌면 목표 모드를 끈다(세션 PATCH 와 같다)
     goalModeOff = s.goalMode ? orch.missionProblem(s) : '';
-    if (goalModeOff) s.goalMode = false;
+    if (goalModeOff) { s.goalMode = false; delete s.persistent; }
     store.saveSessionNow(s);
     bus.emit('session', store.sessionMeta(s));
     if (wasGoal !== !!s.goalMode) orch.emitMission(s, true);

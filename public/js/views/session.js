@@ -13,16 +13,18 @@ import { renderMarkdown } from '../markdown.js';
 import { t, getLang, locale, tmap } from '../i18n/index.js';
 import { MemoryBadge } from './memory.js';
 import { DraftChip } from './rolenotes.js';
-import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
+import { continueList, sentTexts, historyStep, findInMessages, hideAsks, hideCheck, hideGoal, hideReview, hideResearch, hidePlan, hideBlocked, hideNext, routeTip, agentWrote, hideTeam } from '../chat-tools.js';
 import { hideLearned } from '../chat-tools.js'; // 카드 답의 배운 것 블록(결정 0044 개정)
 import { GoalCard, MissionLog, MissionGate, ReviewTable, CutBox, ResearchCard, PlanCard, ReportCard, ForkCard, OutsideShown, NextCard, ChainCard } from './mission.js';
 import { FlowMap } from './flowmap.js'; // 오른쪽 패널의 흐름도 탭(결정 0030)
 import { TeamCard, GoalTeamCard } from './teamdoc.js';
 import { researcherOf, meetingView, boardCards } from '../office/meeting.js';
 import { meetLabel, goalWait, subAgentCounts } from '../stage-model.js';
-import { FlowStage, StageStrip } from './stage.js';
+import { FlowStage, StageStrip, Top, useStage } from './stage.js';
+import { Scenes } from './scenes.js';
 import { weighted, rawSum, cacheHit, usageBreakdown, windowPassed, ANSWER_KINDS } from '../usage-numbers.js';
 import { recordAge } from '../mission-numbers.js';
+import { clockWords, workClock } from '../work-clock.js'; // 일한 시간과 쉬는 중 표시(결정 0061)
 import { BrowserTab, BrowserTabButton, browserUsed, ShotThumb } from './browser.js';
 import { isOut, setOut } from '../village-out.js';
 import { focusAfterKeep } from '../office/outside.js';
@@ -126,9 +128,28 @@ function liveMeeting(s) {
 const checkChip = (status) => ({ asked: [t('조사 중'), ''], answered: [t('조사해 옴'), ' ok'], 'no-researcher': [t('조사할 사람 없음'), ' warn'], over: [t('조사 상한'), ' warn'], low: [t('호출이 적어 조사 끔'), ' warn'], near: [t('한도 임박이라 조사 끔'), ' warn'], failed: [t('확인 못 함'), ' warn'] }[status] || [status, '']);
 
 // ── 사무실 패널 ──
-// 나눠 보기는 흐름 무대(views/stage.js), "사무실 크게"는 마을·스킨 그림. 컴포넌트가 달라서 보기를 바꾸면 마을은 새로 만들어지고 나올 때 치워진다
+// 나눠 보기는 흐름 무대(views/stage.js), "사무실 크게"는 작업 장면이나 마을·스킨 그림. 컴포넌트가 달라서 보기를 바꾸면 마을은 새로 만들어지고 나올 때 치워진다
 function OfficePanel({ s, full, onCollapse, onJump }) {
-  return full ? html`<${VillagePanel} s=${s} onJump=${onJump} />` : html`<${FlowStage} s=${s} onCollapse=${onCollapse} />`;
+  if (!full) return html`<${FlowStage} s=${s} onCollapse=${onCollapse} />`;
+  return (state.settings.skin || 'workshop') === 'workshop' ? html`<${WorkshopPanel} s=${s} />` : html`<${VillagePanel} s=${s} onJump=${onJump} />`;
+}
+
+// 스킨 고르기(그림 위 오른쪽)
+function SkinSelect() {
+  const mod = officeMod.m;
+  return html`<select class="select" style="width:auto;padding:4px 8px;font-size:12px" value=${state.settings.skin} onChange=${(e) => setSkin(e.target.value)} title=${t('사무실 스킨')} aria-label=${t('사무실 스킨')}>
+    ${(mod?.SKINS || []).map((k) => html`<option value=${k.id}>${mod.skinName ? mod.skinName(k, uiLang()) : k.name}</option>`)}
+    ${state.skins.map((k) => html`<option value=${k.id}>${k.type === 'village' ? '🏡' : '🖼'} ${k.name}</option>`)}
+  </select>`;
+}
+
+// 작업실("사무실 크게"의 기본 그림, 결정 0060): 지금 단계가 무슨 일인지 장면으로 보인다
+function WorkshopPanel({ s }) {
+  const m = useStage(s, null, null);
+  return html`<div class=${`stg-wrap ws-full${m.lost ? ' lost' : ''}`} role="group" aria-label=${t('작업 흐름')}>
+    <${Top} m=${m} extra=${html`<${SkinSelect} />`} />
+    <${Scenes} m=${m} s=${s} />
+  </div>`;
 }
 
 // 마을·스킨 그림("사무실 크게" 보기에서 화면 가득)
@@ -228,10 +249,7 @@ function VillagePanel({ s, onJump }) {
     <div class="office-host" ref=${host}></div>
     <${OutsideList} ids=${outIds} focusOffice=${() => host.current?.querySelector('.office-root')?.focus()} />
     <div class="office-tools">
-      <select class="select" style="width:auto;padding:4px 8px;font-size:12px" value=${state.settings.skin} onChange=${(e) => setSkin(e.target.value)} title=${t('사무실 스킨')}>
-        ${(mod?.SKINS || []).map((k) => html`<option value=${k.id}>${mod.skinName ? mod.skinName(k, uiLang()) : k.name}</option>`)}
-        ${state.skins.map((k) => html`<option value=${k.id}>${k.type === 'village' ? '🏡' : '🖼'} ${k.name}</option>`)}
-      </select>
+      <${SkinSelect} />
     </div>
     ${agents.length > 0 && html`<div class="office-chips" role="group" aria-label=${t('에이전트 상태')}>
       ${chipOrder(agents, state.live[s.id] || {}).map(([a, st]) => { const label = STATE_LABEL[st] || st; return html`<button type="button" class=${`ochip st-${st}${state.ui.inspector === a.id ? ' on' : ''}`} aria-pressed=${state.ui.inspector === a.id ? 'true' : 'false'} aria-label=${`${a.name}, ${label}`} title=${`${a.name}${a.role ? ` · ${a.role}` : ''} · ${label}`} onClick=${() => { state.ui.inspector = a.id; changed(); }}><${Avatar} agent=${a} size=${18} /><b>${a.name}</b><span>${label}</span></button>`; })}
@@ -514,6 +532,7 @@ class Message extends Component {
     // 일 카드의 계획 블록(결정 0018)은 계획 카드로, 일 단계 답 끝의 막힘 블록은 "막힘: 이유" 줄로 보여 준다
     let body = m.review ? hideReview(m.text, m.reviewBlock, streaming) : m.prep?.kind === 'questions' ? hideResearch(m.text, m.researchBlock, streaming)
       : m.prep?.kind === 'plan' ? hidePlan(m.text, m.planBlock, streaming) : m.prep?.kind === 'team' ? hideTeam(m.text, m.teamBlock, streaming) // 팀 초안 블록은 팀 제안 카드로(결정 0024)
+        : m.prep?.kind === 'find' ? hideNext(m.text, m.nextBlock, streaming)
         : hideCheck(hideAsks(hideBlocked(hideGoal(m.text, m.goalBlock, streaming), m.blockedBlock, streaming), [...(m.asks || []), ...(m.leadAsks || []), ...(m.hidden || [])], streaming), m.check, streaming);
     if (m.card) body = hideLearned(body, streaming); // 카드 답의 배운 것 블록은 감춘다(결정 0044 개정)
     // 조사 결과: 누구의 어떤 질문에 답했는지(질문이 든 차례 글에서 찾는다)
@@ -550,6 +569,7 @@ class Message extends Component {
         ${asker?.check && html`<div class="msg-check"><span class="q">🔎 ${t('{name}의 질문', { name: agentById(asker.agentId)?.name || '?' })}: ${asker.check.question}</span></div>`}
         <div class=${`msg-body md${folded ? ' folded' : ''}`} id=${`body-${m.id}`} onFocusCapture=${folded ? () => { this.props.onToggle?.(); this.setState({ open: true }); } : undefined} dangerouslySetInnerHTML=${{ __html: body.trim() ? renderMarkdown(body) : (streaming && !asks.length ? `<p class="muted">${t('작업 중…')}</p>` : '') }}></div>
         ${m.review && !streaming && html`<${ReviewTable} r=${m.review} />`}
+        ${m.nextBlock && !streaming && html`<div class="nextline" role="note">${m.nextBlock.kind === 'rest' ? html`<b>∞ ${t('{n}분 쉬었다가 다시 확인할게', { n: m.nextBlock.wait })}</b>` : m.nextBlock.kind === 'none' ? html`<b>✓ ${t('이어서 할 일이 없어')}</b>` : html`<b>→ ${t('다음 목표 후보: {goal}', { goal: m.nextBlock.goal })}</b>`}${m.nextBlock.why ? html` <span class="muted">— ${m.nextBlock.why}</span>` : ''}</div>`}
         ${m.blockedBlock?.reason && !streaming && html`<div class="warnbox" role="note">⛔ ${m.blockedBlock.accepted ? t('막힘(받아들여서 이 답은 빼고 진행): {reason}', { reason: m.blockedBlock.reason }) : t('막힘: {reason}', { reason: m.blockedBlock.reason })}</div>`}
         ${m.prep?.questions?.length > 0 && html`<div class="notice">🔎 ${t('조사 질문 {n}개 — 조사 담당이 질문마다 찾아 와.', { n: m.prep.questions.length })}<ol class="prep-qs">${m.prep.questions.map((q) => html`<li>${q}</li>`)}</ol></div>`}
         ${asks.length > 0 && html`<div class="notice">🙋 ${t('아래 질문 창에서 답해 줘.')}</div>`}
@@ -832,6 +852,27 @@ const cardTitles = (s, run, st) => {
 
 // ── 진행 바 + 승인/오류 카드 ──
 // stages: 단계 띠까지 그린다("사무실 크게" 보기). 나눠 보기·채팅만 보기에서는 단계를 위쪽 무대·접은 띠가 보여 주고, 이 줄은 단추·기억·사용량만
+// 일한 시간 알약(결정 0061): 도는 동안 1초마다 "2시간 20분 44초 작업 중". 계속 일하기면 ∞, 쉬는 중이면 다시 볼 때까지 남은 시간과 "지금 확인"
+function WorkClock({ s, run }) {
+  const [, tick] = useState(0);
+  const live = !!workClock({ run });
+  useEffect(() => {
+    if (!live) return undefined;
+    const h = setInterval(() => { if (!document.hidden) tick((n) => n + 1); }, 1000);
+    return () => clearInterval(h);
+  }, [live]);
+  const c = workClock({ run, chain: s.autoChain });
+  if (!c) return null;
+  const time = clockWords(t, c.ms);
+  const text = c.kind === 'rest' ? t('쉬는 중 · {left} 뒤에 다시 확인', { left: clockWords(t, c.left) })
+    : c.kind === 'pause' ? t('{time}째 · 일시정지', { time }) : c.kind === 'wait' ? t('{time}째 · 기다리는 중', { time }) : t('{time} 작업 중', { time });
+  const tip = c.kind === 'rest' ? [t('쉬는 동안에는 AI 를 부르지 않아({n}/{max}번째). 새 말을 보내면 바로 시작해.', { n: c.n, max: c.max }), c.why && t('진행자가 적은 까닭: {why}', { why: c.why }), t('일을 시작한 지 {time}', { time })].filter(Boolean).join('\n')
+    : c.keep ? t('계속 일하기를 시작한 때부터 센 시간이야(기다린 시간도 들어가).') : t('이번 일을 시작한 때부터 센 시간이야(기다린 시간도 들어가).');
+  const wake = () => post(`/api/sessions/${s.id}/control`, { action: 'wake' }).then((r) => { if (r?.ok === false && r.reason) toast(r.reason, 'error'); }).catch((e) => toast(e.message, 'error'));
+  return html`<span class=${`workclock ${c.kind}`} title=${tip} aria-label=${c.keep ? `${t('계속 일하기')} · ${text}` : text} role="img">${c.keep && html`<b aria-hidden="true">∞</b> `}${text}</span>
+    ${c.kind === 'rest' && html`<button class="btn sm" onClick=${wake} title=${t('기다리지 않고 지금 다시 봐(AI 를 한 번 불러).')}>${t('지금 확인')}</button>`}`;
+}
+
 function RunBar({ s, run, stages = true }) {
   const active = run && ['running', 'paused', 'waiting'].includes(run.status) && !run.endedAt;
   const u = sessionUsage(s);
@@ -846,7 +887,8 @@ function RunBar({ s, run, stages = true }) {
         ${st.label}${st.count ? ` ×${st.count}` : st.agentIds.length > 1 ? ` ×${st.agentIds.length}` : ''}${st.meetingNow ? ` · ${meetLabel(st.meetingNow)}` : st.meeting && st.mission !== 'meeting' ? ` · ${t('회의')}` : ''}${st.stall ? ` · ${t('정체')}` : ''}${st.status === 'skipped' ? ` (${t('건너뜀')})` : st.note ? ` (${st.note})` : ''}
       </span>`; })}
       ${!active && html`<span class=${`chip ${run.status === 'done' ? 'ok' : run.status === 'error' ? 'err' : 'warn'}`} style="margin-left:6px">${{ done: t('완료'), error: t('오류'), stopped: t('중지됨') }[run.status] || run.status}</span>`}
-    </div>` : html`<span class="grow"></span>`}
+    </div>` : html`<${WorkClock} s=${s} run=${run} /><span class="grow"></span>`}
+    ${stages && html`<${WorkClock} s=${s} run=${run} />`}
     <${MemoryBadge} s=${s} />
     <span class="small muted hide-sm" title=${[usageTip(u), u.estimated ? t('작성 중인 출력은 글자 수로 추정(~)') : '', ...treeTip(u)].filter(Boolean).join('\n')}>${t('세션 사용량 {usage}', { usage: usageText })}${partialMark(u)}</span>
     ${active && run.stages[run.stageIndex]?.meetingNow && run.stages[run.stageIndex].meetingNow.phase !== 'conclude' && !run.stages[run.stageIndex].meetingNow.again && html`<button class="btn sm" onClick=${() => ctl('conclude')} title=${t('지금까지 나온 의견으로 진행자가 바로 결론을 내')}>${t('회의 끝내기')}</button>`}
@@ -934,12 +976,33 @@ function Composer({ s, run }) {
   const setExpert = async (on) => {
     try { await patch(`/api/sessions/${s.id}`, { expertMode: on }); if (state.sessionData[s.id]) state.sessionData[s.id].expertMode = on; changed(); } catch (e) { toast(e.message, 'error'); }
   };
+  // 계속 일하기(∞, 결정 0061): 켜면 목표 모드도 같이 켜지고, 목표 카드의 "스스로 이어 가기"가 넉넉한 상한으로 켜진 채 나온다
+  const keepOn = goalOn && !!s.persistent;
+  const resting = !!active && !!run.rest;
+  // 끝 상태가 정해진 뒤(진행자 정리·다시 확인·그때의 일시정지)에 보낸 말은 추가 지시가 아니라 다음 차례로 돈다. 입력칸 안내도 그렇게 말한다
+  const settled = working && s.mission.at?.phase === 'sum' && !!s.autoChain?.persist && s.autoChain.status !== 'ended';
+  const setKeep = async (on) => {
+    if (goalBusy) return;
+    setGoalBusy(true);
+    try {
+      const chainOn = s.autoChain?.persist && s.autoChain.status === 'on';
+      const r = await patch(`/api/sessions/${s.id}`, { persistent: on });
+      const d = state.sessionData[s.id];
+      if (d) { d.goalMode = !!r.goalMode; d.persistent = !!r.persistent; }
+      setGoalWhy('');
+      setGoalKey((k) => k + 1);
+      if (on && working) toast(t('지금 목표가 끝난 다음 요청부터 계속 일하기로 돌아.'));
+      else if (!on && chainOn) toast(t('계속 일하기를 껐어. 지금 목표까지만 하고 멈춰.'));
+      changed();
+    } catch (e) { setGoalWhy(e.message); }
+    setGoalBusy(false);
+  };
   const setGoal = async (on) => {
     if (goalBusy) return;
     setGoalBusy(true);
     try {
       await patch(`/api/sessions/${s.id}`, { goalMode: on });
-      if (state.sessionData[s.id]) state.sessionData[s.id].goalMode = on;
+      if (state.sessionData[s.id]) { state.sessionData[s.id].goalMode = on; if (!on) state.sessionData[s.id].persistent = false; }
       setGoalWhy('');
       changed();
     } catch (e) {
@@ -1101,7 +1164,7 @@ function Composer({ s, run }) {
       </div>`}
       ${atts.length > 0 && html`<div class="atts">${atts.map((a) => html`<${AttThumb} a=${a} uploading=${!!a.tmp} onRemove=${() => setAtts((x) => x.filter((y) => y !== a))} />`)}</div>`}
       <textarea ref=${ta} rows="1" value=${text} onInput=${onInput} onKeyDown=${onKey} onPaste=${onPaste}
-        placeholder=${working && !mAgent ? t('그 뒤에 시작하는 단계들에 넣을 추가 지시… (Enter)') : drafting && goalOn && !mAgent ? t('목표 카드를 쓰는 진행자에게 바로 지시하기… (Enter)') : active ? (mode === 'steer' ? t('작업 중인 에이전트에게 바로 지시하기… (Enter)') : t('대기열에 넣을 다음 요청… (Enter)')) : goalOn && !mAgent ? t('목표로 만들 요청을 적어줘 — 진행자가 먼저 목표 카드를 써') : (target ? t('{name}에게 맡길 일을 적어줘 — 이미지 붙여넣기·@·/ 가능', { name: target.name }) : t('에이전트에게 맡길 일을 적어줘 — 이미지 붙여넣기·@·/ 가능'))}></textarea>
+        placeholder=${resting && !mAgent ? t('쉬는 중이야. 말을 걸면 바로 새 목표로 시작해… (Enter)') : settled && !mAgent ? t('대기열에 넣을 다음 요청… (Enter)') : working && !mAgent ? t('그 뒤에 시작하는 단계들에 넣을 추가 지시… (Enter)') : drafting && goalOn && !mAgent ? t('목표 카드를 쓰는 진행자에게 바로 지시하기… (Enter)') : active ? (mode === 'steer' ? t('작업 중인 에이전트에게 바로 지시하기… (Enter)') : t('대기열에 넣을 다음 요청… (Enter)')) : goalOn && !mAgent ? t('목표로 만들 요청을 적어줘 — 진행자가 먼저 목표 카드를 써') : (target ? t('{name}에게 맡길 일을 적어줘 — 이미지 붙여넣기·@·/ 가능', { name: target.name }) : t('에이전트에게 맡길 일을 적어줘 — 이미지 붙여넣기·@·/ 가능'))}></textarea>
       <div class="composer-bar">
         <input type="file" multiple hidden ref=${fileIn} onChange=${(e) => { addFiles([...e.target.files]); e.target.value = ''; }} />
         <button class="icon-btn" title=${t('파일·이미지 첨부')} aria-label=${t('첨부')} onClick=${() => fileIn.current.click()}><${Icon} name="clip" /></button>
@@ -1110,6 +1173,8 @@ function Composer({ s, run }) {
         <div class="row goal-toggle" title=${t('켜면 보낸 요청을 진행자가 먼저 목표 카드(목표·합격 기준)로 만들고, 네가 확인한 뒤에 팀이 그 목표를 들고 일해. @이름으로 보낸 말은 지금처럼 실행돼.')}>
           <${Toggle} key=${goalKey} checked=${goalOn} disabled=${goalBusy} title=${t('목표까지')} onChange=${setGoal} /><span class="small goal-word" aria-hidden="true" onClick=${() => { if (!goalBusy) setGoal(!goalOn); }}>${t('목표까지')}</span>
         </div>
+        ${!mAgent && !s.scheduleId && !s.taskId && html`<button type="button" class=${`keep-btn${keepOn ? ' on' : ''}`} aria-pressed=${keepOn ? 'true' : 'false'} disabled=${goalBusy} onClick=${() => setKeep(!keepOn)}
+          title=${t('계속 일하기: 목표를 한 번만 확인하면, 끝날 때마다 다음 할 일을 스스로 찾아서 이어 가. 할 일이 없으면 멈추고, 기다릴 일이 있으면 AI 를 부르지 않고 쉬었다가 다시 봐. 목표 수·호출 상한과 요금 가드는 그대로 지켜. 보통보다 사용량이 많이 들 수 있어.')}><b aria-hidden="true">∞</b> ${t('계속 일하기')}</button>`}
         ${!goalOn && !mAgent && !s.scheduleId && !s.taskId && html`<div class="row goal-toggle" title=${t('보내는 말마다 가장 알맞은 에이전트 한 명을 앱이 골라서 맡겨. 고르는 데 AI 를 부르지 않아. @알아서 를 앞에 붙이면 그 말만.')}><${Toggle} checked=${!!s.expertMode} title=${t('전문가 고르기')} onChange=${setExpert} /><span class="small goal-word" aria-hidden="true" onClick=${() => setExpert(!s.expertMode)}>${t('전문가 고르기')}</span></div>`}
         ${goalWhy && html`<span class="small muted goal-why" role="status">${goalWhy}</span>`}
         ${mAgent && html`<span class="chip accent">@${mAgent.name}<button type="button" class="x" title=${t('빼기')} aria-label=${t('빼기')} onClick=${() => setMention(null)}>✕</button></span>`}

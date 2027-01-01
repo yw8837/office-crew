@@ -237,7 +237,7 @@ test('본 자료는 같은 것을 한 번만 세고, 무언가를 만들거나 �
   assert.deepEqual([v.found.map((x) => x.target), v.foundN], [['결제', 'a.js'], 2]);
   const found = (...list) => view(run, { messages: [user, msg('m1', 'a', 0, list.map(([name, input], i) => tool(String(i), name, input)))] }).foundN;
   assert.equal(found(['Read', { file_path: '/w/a/index.js' }], ['Read', { file_path: '/w/b/index.js' }], ['Read', { file_path: '/w/a/index.js' }]), 2, '이름만 같은 다른 파일은 따로 센다');
-  assert.equal(found(['mcp__linear__save_issue', { description: '버그' }], ['mcp__supabase__execute_sql', { query: 'DELETE FROM a' }], ['mcp__gmail__reply', { query: 'x' }], ['mcp__n__notion-create-pages', { query: 'y' }], ['mcp__n__get_or_create_page', { query: 'z' }]), 0, '바꾸는 MCP 도구는 본 자료가 아니다');
+  assert.equal(found(['mcp__linear__save_issue', { description: '버그' }], ['mcp__supabase__execute_sql', { query: 'DELETE FROM a' }], ['mcp__gmail__reply', { query: 'x' }], ['mcp__n__notion-create-pages', { query: 'y' }], ['mcp__n__get_or_create_page', { query: 'z' }], ['mcp__n__find_and_replace', { query: 'w' }], ['mcp__n__search_replace', { query: 'w' }]), 0, '바꾸는 MCP 도구는 본 자료가 아니다');
   assert.equal(found(['mcp__postgres__query', { query: 'select 1' }], ['mcp__github__get_pull_request_comments', { query: 'pr' }], ['mcp__n__notion-search', { query: '회의록' }], ['mcp__x__getDesignSettings', { url: 'https://example.com/b' }]), 4, '이름 뒤쪽에 comment·set 이 있어도 읽는 도구다');
 });
 
@@ -298,6 +298,11 @@ test('열쇠·비밀번호는 이름 앞에 다른 말이 붙어도, 값만 뒤�
   for (const c of ['OPENAI_API_KEY=hidden77 node run.js', 'DB_PASSWORD=hidden77 npm start', 'export GITHUB_TOKEN=hidden77', 'set CLIENT_SECRET=hidden77', '$env:NOTION_TOKEN="hidden77 x"; node a.js', 'STRIPE_KEY=hidden77 node a.js',
     'mysql -u root --password hidden77', 'mysql -uroot -phidden77 shop', 'curl -u kim:hidden77 https://api.example.com', 'psql postgres://kim:hidden77@localhost:5432/app', 'git clone https://kim:hidden77@github.com/a/b.git',
     'curl -H "X-Api-Key: hidden77" https://example.com', 'curl -H "Authorization: Basic hidden77" https://example.com', 'curl -d \'{"password":"hidden77"}\' https://example.com', 'curl -d "{\\"token\\":\\"hidden77\\"}" https://example.com', 'node a.js --api-key=hidden77', 'PASSWORD=true-hidden77 npm start', 'setx OPENAI_API_KEY "hidden77"', 'aws configure set aws_secret_access_key hidden77', 'npm config set //registry.example.com/:_authToken hidden77', 'curl -ukim:hidden77 https://example.com',
+    'curl -sSu kim:hidden77 https://example.com', 'curl -fsSLukim:hidden77 https://example.com', 'curl -H "a: b;c" -sSu "kim:hidden77 hidden77" https://example.com', 'curl -d "user=a&pass=hidden77" https://example.com', 'setx DB_PASS hidden77', 'git config set http.password hidden77',
+    'DB_PASS_PROD=hidden77 npm start', 'db_pass=1234hidden77 node a', 'setx PASS hidden77', 'npm config set smtp.pass hidden77', 'git config set credential.helper hidden77', 'node a.js --smtp_pass hidden77', 'keytool -storepass hidden77',
+    'sshpass -P assword -p hidden77 ssh a@b', 'curl.exe -ukim:hidden77 https://example.com', 'curl -ua:hidden77 --next -uc:hidden77 https://example.com', 'curl -d a=1&b=2 -su kim:hidden77', 'curl -u \\"kim:hidden77\\" https://example.com', 'curl --proxy-user kim:hidden77 https://example.com',
+    'curl --user kim:77hidden77 https://example.com', 'AUTHORIZATION=Custom a;hidden77', 'sshpass -f a -p hidden77 ssh x', 'pass=12,hidden77 x', 'AUTHORIZATION=Custom hidden77', 'printf "GET / HTTP/1.1\\nAuthorization: Custom a&hidden77"', 'podman login -p hidden77',
+    'curl -H Authorization:hidden77 https://example.com', 'AUTHORIZATION="Digest a, hidden77" npm test', 'AUTHORIZATION=hidden77 npm test', 'sshpass -v -p hidden77 ssh a@b',
     'curl -su kim:hidden77 https://example.com', 'curl --user=kim:hidden77 https://example.com', 'docker login -u kim -p hidden77', 'redis-cli -a hidden77 ping', 'gh secret set TOKEN --body hidden77', 'node a.js --pass hidden77', 'curl -d \'{"pass":"hidden77"}\' https://example.com',
     'curl -H "Authorization: Digest a, b=hidden77" https://example.com', 'curl -H "Authorization: ApiKey hidden77" https://example.com', 'echo gsk_abcdefhidden77', 'bash -lc \'API_TOKEN=hidden77 npm test\'']) {
     assert.doesNotMatch(cmd(c), /hidden77/, c);
@@ -348,4 +353,14 @@ test('지난 바퀴의 통과로 도장을 찍지 않는다: 판정을 못 마�
   assert.deepEqual(at('pending', { status: 'paused', ...hold('pause') }), [null, 'open,open'], '판정 앞 일시정지');
   assert.deepEqual(at('done', hold('mission', { kind: 'verdict', left: [] }), { ...mission, keepBroken: ['공개 API'] }), [null, 'pass,pass'], '지키기로 한 것을 어김');
   assert.deepEqual(at('done', hold('mission', { kind: 'notes', notes: 1 })), ['pass', 'pass,pass'], '판정이 끝나고 추가 지시만 묻는 중');
+});
+
+test('가리기는 비밀값이 아닌 평범한 명령을 건드리지 않는다', () => {
+  const sha = '3f2a9c1d4b5e6f708192a3b4c5d6e7f8091a2b3c';
+  const plain = ['csc -out:app.exe a.cs', 'dotnet publish -runtime:win-x64', 'echo pass=3 fail=1', 'PASS_COUNT=3 npm test', 'sshpass -e ssh -p 22 host', 'git config set credential.helper store', 'docker run -u 1000:1000 node:20',
+    `sudo git show ${sha}`, `GIT_PAGER=cat git show ${sha}`, `npm test && git show ${sha}`];
+  for (const command of plain) assert.equal(toolTarget({ command }, 400), command);
+  assert.equal(toolTarget({ command: 'AUTHORIZATION=none npm test && npm run build' }, 400), 'AUTHORIZATION=•••• && npm run build');
+  assert.ok(!toolTarget({ command: 'curl --user kim:4821 https://example.com' }, 400).includes('4821'), 'curl 의 숫자 비밀번호');
+  for (const c of [`git config --global github.token ${sha}`, `sudo git config x.y ${sha}`, `X=${sha} git push`, `X="${sha}" git push`, `time git pull; echo ${sha}`, `curl -H "x-key: ${sha}" https://api.example.com/repos/a/b/commits/main`]) assert.ok(!toolTarget({ command: c }, 400).includes(sha), c);
 });

@@ -72,12 +72,15 @@ const PATHS = new Set(['file_path', 'path', 'filename', 'file', 'notebook_path']
 // 카드는 크게 보이는 자리라 한 번 더 가린다: 열쇠·비밀번호·토큰 꼴은 점으로, 주소는 물음표 앞까지만, 절대 경로(홈 폴더·드라이브)는 끝 이름만.
 // 모양으로 알아보는 것이라 모두 잡지는 못한다. 원문은 채팅의 도구 줄에 그대로 있다
 const HIDE = '••••';
-const NAMED = String.raw`(?:api[-_]?key|access[-_]?key|private[-_]?key|token(?!s\b|iz)|secret|passw(?:or)?d|passphrase|(?<![A-Za-z])pass(?![A-Za-z])|pwd|credential)`;
+const NAMED = String.raw`(?:api[-_]?key|access[-_]?key|private[-_]?key|token(?!s\b|iz)|secret|passw(?:or)?d|passphrase|(?:(?<![A-Za-z])|db|smtp|user|root|admin|store|key)pass(?![A-Za-z])|pwd|credential)`;
+const COUNT = String.raw`(?!(?<![\w&?"'-])pass(?:[-_]?count)?\s*[=:]+\s*\d{1,3}(?=,?(?:[\s;)]|$)))`; // 시험 결과의 개수(pass=3, PASS_COUNT=3)는 비밀번호가 아니다
 const VALUE = String.raw`(?:"[^"]*"?|'[^']*'?|\\+["'][^"'\\]*(?:\\+["'])?|[^\s"'&;|]+)+`; // 이어 붙인 조각(abc"def")까지
 const PLAIN_VALUE = String.raw`(?!["'\s]*(?:string|number|boolean|true|false|null|undefined|any)(?=["'\s,;)}\]&|]|$))`; // 코드의 자료형·상수는 값이 아니다
 // 어디서나(찾는 말에서도) 가리는 꼴
 const STRICT = [
-  [/(authorization["'\\]*\s*[:=]\s*["'\\]*)[^\s"'\\][^"'\\]*/gi, `$1${HIDE}`], // 방식 이름(Bearer·Digest…)이 무엇이든 따옴표나 줄 끝까지
+  // Authorization: 방식 이름(Bearer·Digest…)이 무엇이든 따옴표나 줄 끝까지. 명령 맨 앞의 따옴표 없는 이름=값만 && 앞까지
+  [/^(\s*(?:export\s+|set\s+)?\w*authorization=)[^\s"'&|;](?:[^"'&|;]*[^\s"'&|;])?(?=\s+&&\s)/i, `$1${HIDE}`],
+  [/(authorization["'\\]*\s*[:=]\s*["'\\]*)(?!••••)[^\s"'\\][^"'\\]*/gi, `$1${HIDE}`],
   [/\b(Bearer)\s+[^\s"']+/gi, `$1 ${HIDE}`],
   [/\b(Basic)\s+(?=[^\s"']*(?:\d|=|[a-z][A-Z]))[^\s"']{6,}/g, `$1 ${HIDE}`],
   [/(hooks\.slack\.com\/services\/|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot)[^\s"']+/gi, `$1${HIDE}`],
@@ -86,21 +89,28 @@ const STRICT = [
 ];
 // 명령·주소에서 더 가리는 꼴: 이름=값(앞에 다른 말이 붙은 이름도: DB_PASSWORD=), --password 값, -u 이름:값
 const LOOSE = [
-  [new RegExp(String.raw`(${NAMED}[\w-]*["'\\]*\s*[=:]+\s*)${PLAIN_VALUE}${VALUE}`, 'gi'), `$1${HIDE}`],
+  [new RegExp(String.raw`(${COUNT}${NAMED}[\w-]*["'\\]*\s*[=:]+\s*)${PLAIN_VALUE}${VALUE}`, 'gi'), `$1${HIDE}`],
   [/((?<![A-Za-z0-9-])auth\s*=\s*)[^\s"'&]+/gi, `$1${HIDE}`],
   [new RegExp(String.raw`([A-Z0-9]_(?:KEY|PASS|PAT|DSN|CREDENTIALS)\s*=\s*)${VALUE}`, 'g'), `$1${HIDE}`],
   [new RegExp(String.raw`((?<!\S)-{1,2}[\w-]*${NAMED}(?![\w-])\s+)(?!-)${VALUE}`, 'gi'), `$1${HIDE}`],
-  [new RegExp(String.raw`(\b(?:setx|config(?:ure)?\s+set)\s+\S*(?:${NAMED}|_KEY)\S*\s+)(?!-)${VALUE}`, 'gi'), `$1${HIDE}`],
+  [new RegExp(String.raw`(\b(?:setx|config(?:ure)?\s+set)\s+(?!credential\.helper\s+(?:store|cache|manager(?:-core)?|osxkeychain|wincred|libsecret)(?!\S))\S*(?:${NAMED}|_KEY)\S*\s+)(?!-)${VALUE}`, 'gi'), `$1${HIDE}`],
   [new RegExp(String.raw`(\bsecret\s+set\b[^|;&]*?\s(?:--body|-b)[\s=]+)${VALUE}`, 'gi'), `$1${HIDE}`],
-  [/((?<!\S)(?:-[a-z]{0,2}u\s*|--user[\s=]+)["']?[^\s:"'\\/]+:)(?!\d+(?![^\s"']))[^\s"']+/g, `$1${HIDE}`],
+  ...[
+    String.raw`(?<=\bcurl\b.*\s)(?:-[A-Za-z]{0,8}[uU]\s*|--(?:proxy-)?user[\s=]+)`, // curl 은 묶어 쓰고 붙여 쓴 꼴(-sSu 이름:값, -u이름:값)도
+    String.raw`(?<!\S)(?!-(?:out(?:put)?|runtime):)(?:-[A-Za-z]{0,2}u\s*|-[A-Za-z]{3,8}u\s+|--(?:proxy-)?user[\s=]+)(?!\\*["']?[^\s:"'/]*:\d+(?![^\s"']))`, // -u 1000:1000 은 사용자 번호다
+  ].flatMap((at) => [
+    [new RegExp(String.raw`(${at}\\*(["'])[^\s:"'/]*:)[^"']+`, 'g'), `$1${HIDE}`],
+    [new RegExp(String.raw`(${at}[^\s:"'/]*:)[^\s"']+`, 'g'), `$1${HIDE}`],
+  ]),
   [/(\b(?:mysql\w*|mariadb)\b[^|;&]*?\s-p)[^\s]+/g, `$1${HIDE}`],
-  [/(\b(?:docker\s+login|sshpass)\b[^|;&]*?\s-p\s*|\bredis-cli\b[^|;&]*?\s-a\s*)\S+/g, `$1${HIDE}`],
+  [/(\b(?:(?:docker|podman)\s+(?:--\S+\s+\S+\s+){0,3}login|sshpass(?!\s+-[ef]\b[^|;&]*?\s-p\s*\d{1,5}(?!\S)))\b[^|;&]*?\s-p\s*|\bredis-cli\b[^|;&]*?\s-a\s*)\S+/g, `$1${HIDE}`],
 ];
 // 찾는 말에서는 정규식 조각("token:\s*string")을 값으로 보지 않게, 숫자가 섞인 뚜렷한 값만 가린다
 const IN_PATTERN = new RegExp(String.raw`(${NAMED}[\w-]*["']?\s*[=:]\s*["']?)(?=[\w./+-]*\d)[\w./+-]{6,}`, 'gi');
 // 이름 없이 적힌 긴 글자열: 뜻 모를 글자열만 가린다(파일·함수 이름과 git 커밋 번호는 그대로)
+const GIT = /(?:^|[;&|(])\s*(?:(?:sudo|env|time|if|[A-Za-z_]\w*=[^\s;&|]*)\s+)*git(?:\.exe)?\s[^;&|"'=]*$/; // 번호 바로 앞이 sudo git … · 이름=값 git … 인 것
 const looksRandom = (w, line) => {
-  if (/^[0-9a-f]{40}$/.test(w) && /(?:^|[;&|(])\s*git\s|\/commit\//.test(line)) return false;
+  if (/^[0-9a-f]{40}$/.test(w) && !/\bgit(?:\.exe)?\s(?:.*\s)?config\s/.test(line) && (/(?:^|[;&|(])\s*git\s|\/commit\//.test(line) || line.includes(`/commits/${w}`) || GIT.test(line.slice(0, line.indexOf(w))))) return false;
   const turns = (x) => (x.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) || []).length;
   return w.split(/[-_]/).some((x) => x.length >= 20 && turns(x) >= 3) || (/[a-z]/.test(w) && /[A-Z]/.test(w) && turns(w) >= 4);
 };
@@ -219,12 +229,12 @@ export function meetingTalk(messages, run, stageIndex) {
 const CHANGES = /creat|updat|delet|remov|write|edit|send|post|push|merge|comment|upload|insert|patch|set_|add_/i;
 // MCP 도구는 맨 뒤 이름의 낱말로 본다: 읽는 말(get·list·search…)이 바꾸는 말보다 먼저 나와야 "본 자료"다(save_issue·execute_sql 은 아니다)
 const LOOK = /^(?:get|list|search|read|fetch|query|find|view|browse|lookup|retrieve|describe|show)$/i;
-const ALTER = /^(?:create|update|delete|remove|write|edit|send|post|push|merge|upload|insert|patch|set|add|save|reply|execute|run|apply|move)$/i;
+const ALTER = /^(?:create|update|delete|remove|write|edit|send|post|push|merge|upload|insert|patch|set|add|save|reply|execute|run|apply|move|replace)$/i;
 function onlyLooks(name) {
   if (!/^mcp[_:]/i.test(name)) return !CHANGES.test(name);
   const words = name.split(/__|[.:/]/).pop().replace(/([a-z])([A-Z])/g, '$1_$2').split(/[-_]/);
   const [look, alter] = [words.findIndex((w) => LOOK.test(w)), words.findIndex((w) => ALTER.test(w))];
-  return look >= 0 && (alter < 0 || look < alter) && !words.some((w, i) => /^(?:or|and)$/i.test(w) && ALTER.test(words[i + 1] || '')); // get_or_create 는 바꾸는 도구다
+  return look >= 0 && (alter < 0 || look < alter) && !words.some((w, i) => /^replace$/i.test(w) || (/^(?:or|and)$/i.test(w) && ALTER.test(words[i + 1] || ''))); // get_or_create 는 바꾸는 도구다
 }
 const TOOL_ACT = { search: 'search', read: 'read', run: 'run', edit: 'write' };
 const PLAIN = { think: 'think', write: 'write', wait: 'wait', lead: 'hold', limit: 'paused', error: 'error', done: 'done', off: 'off' };

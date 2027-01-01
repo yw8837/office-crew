@@ -15,7 +15,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screens/demo.gif" alt="Office Crew でチームが働く様子：エージェントがステップを行き来し、一人は承認を待ち、結果が戻ってくる" width="900"><br>
+  <img src="docs/screens/demo.gif" alt="Office Crew でチームが働く様子：調査、会議、制作、承認、確認が順に絵で見え、終わるとスタンプが押される" width="900"><br>
   <sub>実際のアプリの画面です。答えは AI を呼ばず、あらかじめ書いたものです。</sub>
 </p>
 

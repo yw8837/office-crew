@@ -15,7 +15,7 @@ English · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日�
 </div>
 
 <p align="center">
-  <img src="docs/screens/demo.gif" alt="A team at work in Office Crew: agents move between stages, one waits for approval, and the result comes back" width="900"><br>
+  <img src="docs/screens/demo.gif" alt="A team at work in Office Crew: the picture shows research, a meeting, building, an approval and the check, then a Done stamp" width="900"><br>
   <sub>Recorded in the real app with scripted answers instead of AI calls.</sub>
 </p>
 

@@ -552,6 +552,20 @@ test('일시정지한 채 이어 가기를 끄면 끝난 목표를 붙잡지 않
   assert.deepEqual([a, b].map((x) => [S(x).autoChain.stop.why, S(x).mission.status, S(x).autoChain.goals.length]), [['off', 'done', 1], ['off', 'done', 1]]);
 });
 
+test('다음 목표를 찾는 중에 일시정지하고 말을 보낸 뒤 이어 가기를 꺼도, 그 말은 재개를 눌러야 돈다', async () => {
+  await app();
+  const sid = await begin('FINDSLOW');
+  await t.waitFor(() => t.app.orch.ctx.get(sid)?.finding, 60000, '찾는 중');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'pause' });
+  await t.api('POST', `/api/sessions/${sid}/messages`, { text: '이제 다른 일을 해 줘' });
+  await t.api('PATCH', `/api/sessions/${sid}`, { persistent: false });
+  await t.waitFor(() => run(sid).status === 'paused' || goalCards(S(sid)).length > 1, 30000, '일시정지');
+  assert.deepEqual([run(sid).status, goalCards(S(sid)).length], ['paused', 1], '재개 전에는 새 목표 초안을 만들지 않는다');
+  await t.api('POST', `/api/sessions/${sid}/control`, { action: 'resume' });
+  await t.waitFor(() => S(sid).mission?.status === 'draft' && idle(sid), 60000, '새 목표 카드');
+  assert.equal(goalCards(S(sid)).length, 2);
+});
+
 test('쉬는 중에 일시정지한 뒤 보낸 말도 재개를 눌러야 돈다', async () => {
   await app();
   t.app.orch.restUnit = 60000;

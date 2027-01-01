@@ -15,7 +15,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screens/demo.gif" alt="Office Crew 中团队工作的样子：智能体在各阶段之间移动，其中一个在等待批准，结果随后返回" width="900"><br>
+  <img src="docs/screens/demo.gif" alt="Office Crew 中团队工作的样子：画面依次显示调研、会议、制作、批准和检查，完成后盖上印章" width="900"><br>
   <sub>画面来自真实应用，回答是预先写好的，没有调用 AI。</sub>
 </p>
 

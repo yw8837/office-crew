@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2027-01-01
+
+### Fixed
+- With **Keep working** or automatic follow-up goals: if you pressed Pause while the team was looking for the next goal, sent a message that waits its turn (with automatic follow-up goals, one to a single agent with @name) and then turned the follow-up off, the message started without **Resume**. It now waits.
+- In the Crew Workshop, more ways of writing a password in a command are replaced by dots, such as `curl -sSu name:password` and a quoted password with spaces.
+- The workshop no longer hides ordinary parts of a command: build options like `-out:app.exe`, counts like `pass=3`, an SSH port after `sshpass -e`, the credential helper's name in `git config set`, and a commit number after `sudo git show`.
+- A connector tool that finds and replaces (such as `find_and_replace`) is no longer pinned to the "Looked at" board as something that was only read.
+
+### Changed
+- The README's moving picture and approval picture show the Crew Workshop.
+
 ## [1.7.0] - 2026-12-31
 
 ### Added
@@ -405,7 +416,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/yw8837/office-crew/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/yw8837/office-crew/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/yw8837/office-crew/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/yw8837/office-crew/compare/v1.5.0...v1.6.0

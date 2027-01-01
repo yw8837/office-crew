@@ -2157,9 +2157,10 @@ export class Orchestrator {
       // 스스로 이어 가기(결정 0045): 켜져 있고 못 채운 것(다음 일 제안 재료)이 없으면 진행자가 읽기 전용으로 한 번 다음 목표 후보를 낸다(같은 정리 자리, 이 목표의 호출로 센다).
       // 끊겼다가 이어서 하면 이미 찾았을 때(m.autoFind) 다시 부르지 않는다. 반영하지 못한 기준 바꿈(critEdit. 순서만 바꾼 건 빼고)이 있으면 어차피 이어 가지 않으니 부르지 않는다
       const ch = this.#chainLive(s, m);
-      // 정리·찾기 중에 누른 일시정지: 이어 가는 중이면 다음 목표를 찾기 전과 시작하기 전에 멈춰서 재개를 기다린다(이어 가지 않으면 여기서 끝나니 멈출 것이 없다)
+      // 정리·찾기 중에 누른 일시정지: 이어 가는 중이면 다음 목표를 찾기 전과 시작하기 전에 멈춰서 재개를 기다린다(이어 가지 않으면 여기서 끝나니 멈출 것이 없다.
+      // 다만 그 사이 이어 가기를 껐어도 줄 서 있는 말이 있으면 재개 없이 그 말이 돌지 않게 멈춘다)
       const pauseHere = async () => {
-        if (!ctx.pauseRequested || ctx.stopped || ch?.status !== 'on') return;
+        if (!ctx.pauseRequested || ctx.stopped || !(ch?.status === 'on' || (ch?.status === 'off' && ctx.queue.length))) return;
         const d = await this.#hold(ctx, 'paused', { reason: 'pause', stageIndex: at });
         if (d.action === 'stop') ctx.stopped = true;
       };

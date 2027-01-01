@@ -15,7 +15,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screens/demo.gif" alt="오피스 크루에서 팀이 일하는 모습: 에이전트가 단계를 오가고, 한 명은 승인을 기다리고, 결과가 돌아온다" width="900"><br>
+  <img src="docs/screens/demo.gif" alt="오피스 크루에서 팀이 일하는 모습: 조사, 회의, 만들기, 승인, 확인이 차례로 그림에 보이고 끝나면 도장이 찍힌다" width="900"><br>
   <sub>실제 앱 화면이고, 답은 AI를 부르지 않고 미리 적어 둔 글입니다.</sub>
 </p>
 

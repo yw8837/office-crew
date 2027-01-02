@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.3] - 2027-01-02
+
+### Changed
+- Agents on Claude start with less text: three Claude Code tools that have no use in a run started by the app (waking itself up later, listing running subagents and other sessions, showing review findings in Claude Code's own screen) are left out. On one PC the first request went from 103,005 to 93,935 characters. Subagents still work.
+- Agents on Codex no longer get the tools for asking a question on the terminal, where nobody can answer. Office Crew's own questions work as before.
+- **Trim the CLI's own skill list** (Settings, off by default) now shortens more on Claude when you have many skills: the whole list is capped, plugin skills too, and the skills you use least lose their descriptions first. With few skills, the ones not attached to the agent also keep only their names, as before. The first request went from 93,935 to 70,684 characters on a PC with 148 skills. On Codex the same setting takes it from 110,874 to 96,286 characters with 359 skills. With this setting on, skills that need Claude Code's Workflow tool don't run in the app.
+- The short text-only runs the app starts in light mode (the lean ones, if you turned them on) and a room's single run also leave out subagents.
+
+### Fixed
+- **Light mode** for Codex agents still carried Codex's multi-agent tools. They are now off. Together with the question tools above, the first request went from 57,377 to 42,068 characters.
+
+This needs Claude Code 2.1.358 or Codex 0.172.0 or later; older versions run as before. The sizes were measured with a stand-in server and no AI, so they are characters, not tokens. Whether answers change with the trimmed skill list wasn't measured.
+
 ## [1.7.2] - 2027-01-02
 
 ### Changed
@@ -424,7 +437,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.2...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.3...HEAD
+[1.7.3]: https://github.com/yw8837/office-crew/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/yw8837/office-crew/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/yw8837/office-crew/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/yw8837/office-crew/compare/v1.6.1...v1.7.0

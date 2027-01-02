@@ -78,7 +78,7 @@ test('맡기기 → 읽기를 기다림 → 하는 중 → 답. 안 보이는 �
   assert.equal(reply(id).blocks.find((b) => b.kind === 'tool').name, '피클의 답을 받았어');
   assert.equal(m.usage.input + m.usage.output, 0);
   assert.equal(n.asks().length, 1);
-  assert.equal(t.app.mailbox.desk.view().open.length, 0);
+  await t.waitFor(() => t.app.mailbox.desk.view().open.length === 0, 5000, '끝난 부탁은 열린 목록에서 빠진다'); // 답이 끝난 직후에 비운다
   assert.ok(!sess(id).messages.some((x) => x.memorized));
 });
 

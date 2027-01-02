@@ -914,6 +914,33 @@ test('방 폴더·파일 권한은 앱 토큰 파일과 같다(0700/0600). 넓�
   assert.deepEqual([mode(path.join(base, r.id, 'room.json')), mode(path.join(base, r.id, 'posts.jsonl'))], [0o600, 0o600]);
 });
 
+test('방의 한 번 실행은 사용자가 가벼운 모드로 둔 Claude 에이전트여도 하위 에이전트·묶음 실행을 뺀다(결정 0063). 웹·방 도구 막기도 그대로다. 같은 에이전트의 보통 실행에는 남긴다', async () => {
+  const det = t.app.providers.detected;
+  const keep = det.claude;
+  det.claude = { ...(keep || {}), installed: true, loggedIn: true, version: '2.1.358' };
+  try {
+    const ag = (await t.api('POST', '/api/agents', { name: '가벼운방봇', role: '분석', provider: 'claude', model: 'sonnet', light: true, permission: 'plan', routing: 'manual', skills: [], connectors: [] })).json;
+    assert.equal(ag.light, true);
+    const r = await mkRoom('가벼운 방');
+    const a = await join(r.id, '손님');
+    assert.equal((await bridge(a.code, 'room_post', { text: '안녕' })).status, 200);
+    const denied = (from) => flagVals(t.fakeLog().slice(from).find((l) => l.cli === 'claude' && l.args).args, '--disallowedTools');
+    let from = t.fakeLog().length;
+    assert.equal((await t.api('POST', `/api/rooms/${r.id}/reply`, { agentId: ag.id })).status, 200);
+    await t.waitFor(() => { const v = t.app.rooms.view(r.id); return !v.run && v.lastRun; }, 20000, '방 실행 끝');
+    const room = denied(from);
+    assert.deepEqual(room.slice(0, 5), ['ScheduleWakeup', 'ListAgents', 'ReportFindings', 'Workflow', 'Agent']);
+    for (const x of ['WebFetch', 'WebSearch', `mcp__office-crew-${r.id}`]) assert.ok(room.includes(x), `방 실행 막기: ${x}`);
+    from = t.fakeLog().length;
+    const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: ag.id })).json;
+    assert.equal((await t.api('POST', `/api/sessions/${s.id}/messages`, { text: '보통 실행' })).status, 200);
+    await t.waitFor(() => t.app.store.getSession(s.id)?.runs.at(-1)?.endedAt, 20000, '보통 실행 끝');
+    const plain = denied(from);
+    assert.deepEqual(plain.slice(0, 3), ['ScheduleWakeup', 'ListAgents', 'ReportFindings']);
+    assert.ok(!plain.includes('Agent') && !plain.includes('Workflow'));
+  } finally { det.claude = keep; }
+});
+
 test('앱이 띄우는 Codex 실행: 탐지한 판이 0.172.0 이상이면 지금 있는 방의 서버 이름마다 -c mcp_servers.<이름>={command=자리 표시,enabled=false} 하나로 끈다. 옛 판·판을 모르면 넘기지 않는다', async () => {
   const r = await mkRoom('코덱스 끄기 방');
   const a = await join(r.id, '끄기봇');

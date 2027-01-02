@@ -5,7 +5,8 @@
 // 2) 붙은 스킬 6개 이하: 시스템 지시의 스킬 목록이 지금과 같은 꼴(앞머리 후보 없음)
 // 3) 6개 초과: 시스템 지시는 목록 파일 한 줄(질의가 달라도 같은 글), 앞머리에 후보, 이어 가는 대화엔 새로 오른 후보만(새 후보가 올라도 앞머리 재전송 주기는 센다), 조사 역할의 기본 스킬은 늘,
 //    다 0점이면 목록 파일 한 줄만, 영어 설명 스킬도 한글 설명(skill-desc-ko.json)으로 한국어 요청과 이어진다, 목록 파일은 링크를 따라 쓰지 않는다
-// 4) 설정 cliSkillTrim: 켜면 Claude 의 --settings 파일에 skillOverrides(안 붙인 것만 name-only, 붙인 것은 키 없음), 끄면 키가 없다. 사용자 스킬 폴더는 쓰지 않는다
+// 6) 앱 실행에서 쓸 일이 없는 도구 빼기(결정 0063)와, 확인한 Claude Code 판에서는 목록을 글자 상한으로 줄이기
+// 4) 설정 cliSkillTrim(옛 판·판을 모를 때): 켜면 Claude 의 --settings 파일에 skillOverrides(안 붙인 것만 name-only, 붙인 것은 키 없음), 끄면 키가 없다. 사용자 스킬 폴더는 쓰지 않는다
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { bindLang } from '../server/i18n.js';
-import { PROVIDERS } from '../server/providers/index.js';
+import { PROVIDERS, syncCodexAccounts } from '../server/providers/index.js';
 import { snapName } from '../server/skill-snapshot.js';
 import { descKey } from '../server/catalog.js';
 import { tokens, bm25, pickSkills, SKILL_TOP, SKILL_PICK } from '../server/skill-pick.js';
@@ -21,7 +22,7 @@ import { startTestApp } from './helpers.js';
 
 bindLang(() => 'ko');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-leanskills-'));
-const ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'];
+const ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'SLASH_COMMAND_TOOL_CHAR_BUDGET'];
 const saved = {};
 const SKILLS = {
   'pdf-tools': 'PDF 파일을 읽고 합치고 나눠',
@@ -45,6 +46,7 @@ before(async () => {
   for (const k of ENV) saved[k] = process.env[k];
   process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude');
   process.env.CODEX_HOME = path.join(root, 'codex');
+  delete process.env.SLASH_COMMAND_TOOL_CHAR_BUDGET;
   for (const [name, desc] of Object.entries(SKILLS)) {
     const d = path.join(process.env.CLAUDE_CONFIG_DIR, 'skills', name);
     fs.mkdirSync(d, { recursive: true });
@@ -71,9 +73,9 @@ const ids = (...names) => names.map((n) => `ext:claude:${n}`);
 const line = (name) => `- ${name}: ${SKILLS[name]} — ${path.join(t.app.orch.dirs.handoff, '_skills', snapName(`ext:claude:${name}`), 'SKILL.md')}`;
 const make = async (extra) => (await t.api('POST', '/api/agents', { name: `스킬${Math.random().toString(36).slice(2, 7)}`, role: '빌드', provider: 'claude', model: 'claude-sonnet-5-5', permission: 'plan', routing: 'manual', ...extra })).json;
 // 세션 하나에서 말을 차례로 보내고 CLI 호출마다 잡은 것을 돌려준다
-async function talk(agent, texts) {
+async function talk(agent, texts, cwd = null) {
   const from = runs.length;
-  const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: agent.id })).json;
+  const s = (await t.api('POST', '/api/sessions', { teamId: null, agentId: agent.id, ...(cwd ? { cwd } : {}) })).json;
   for (const [n, text] of texts.entries()) {
     await t.api('POST', `/api/sessions/${s.id}/messages`, { text });
     await t.waitFor(() => { const r = t.app.store.getSession(s.id).runs; return r.length === n + 1 && r.at(-1).endedAt; }, 15000, `${n + 1}번째 실행 종료`);
@@ -283,21 +285,106 @@ test('5. Codex 의 스킬 목록: 줄이기를 켜면 이름만(features.omit_sk
       names: args.some((x, i) => x === 'features.omit_skill_descriptions=true' && args[i - 1] === '-c'),
       quiet: args.some((x, i) => x === 'suppress_unstable_features_warning=true' && args[i - 1] === '-c'),
       none: args.filter((x, i) => x === 'skills.include_instructions=false' && args[i - 1] === '-c').length,
+      ask: args.filter((x, i) => x === 'tools.experimental_request_user_input.enabled=false' && args[i - 1] === '-c').length,
+      team: args.filter((x, i) => ['agents.enabled=false', 'features.multi_agent_v2=false'].includes(x) && args[i - 1] === '-c').length,
     };
   };
-  const plain = { names: false, quiet: false, none: 0 };
+  const plain = { names: false, quiet: false, none: 0, ask: 0, team: 0 }; // 옛 판이나 판을 모를 때: 아무것도 안 넘긴다
+  const known = { ...plain, ask: 1 }; // 확인한 판: 답할 사람이 없는 질문 도구는 늘 뺀다(결정 0063)
+  const light = { ...known, none: 1, team: 2 }; // 가벼운 모드: 스킬 목록과 협업 도구까지
   const a = await make({ provider: 'codex', model: 'gpt-6.1-sol', skills: ids('pdf-tools') });
   const l = await make({ provider: 'codex', model: 'gpt-6.1-sol', light: true, skills: ids('pdf-tools') });
   try {
-    assert.deepEqual(await run(a, '0.172.0'), plain, '둘 다 꺼짐이면 그대로');
-    assert.deepEqual(await run(l, '0.172.0'), { ...plain, none: 1 }, '가벼운 모드');
+    assert.deepEqual(await run(a, '0.172.0'), known, '둘 다 꺼짐이면 질문 도구만');
+    assert.deepEqual(await run(l, '0.172.0'), light, '가벼운 모드');
     assert.ok(last.call.prompt.includes('## 스킬: pdf-tools\n'), '앱에서 붙인 스킬은 가벼운 모드에도 간다(읽기 전용 Codex 는 본문으로)');
-    assert.deepEqual(await run(l, '0.172.0', last.sid), { ...plain, none: 1 }, '이어 가는 대화도 같은 인자');
+    assert.deepEqual(await run(l, '0.172.0', last.sid), light, '이어 가는 대화도 같은 인자');
     assert.ok(last.call.args.includes('resume'), '이어 간 호출');
     for (const v of ['0.171.9', null]) assert.deepEqual(await run(l, v), plain, `가벼운 모드, 판 ${v}: 넘기지 않는다`);
     assert.equal((await t.api('PUT', '/api/settings', { cliSkillTrim: true })).status, 200);
-    assert.deepEqual(await run(a, '0.173.1'), { names: true, quiet: true, none: 0 }, '줄이기: 이름은 남는다');
-    assert.deepEqual(await run(l, '0.172.0'), { ...plain, none: 1 }, '가벼운 모드가 이긴다(목록이 없으니 설명도 없다)');
+    assert.deepEqual(await run(a, '0.173.1'), { ...known, names: true, quiet: true }, '줄이기: 이름은 남는다');
+    assert.deepEqual(await run(l, '0.172.0'), light, '가벼운 모드가 이긴다(목록이 없으니 설명도 없다)');
+    // ChatGPT 계정을 더한 Codex(codex-<이름>)도 같은 실행 파일이라 기본 Codex 의 판으로 본다
+    t.app.store.settings.codexAccounts = [{ id: 'acct1', name: '둘째' }];
+    syncCodexAccounts(t.app.store.settings.codexAccounts, t.app.dirs.home);
+    det['codex-acct1'] = { installed: true, loggedIn: true };
+    const second = await make({ provider: 'codex-acct1', model: 'gpt-6.1-sol', light: true });
+    assert.equal(second.provider, 'codex-acct1');
+    assert.deepEqual(await run(second, '0.172.0'), light, '추가 계정도 같은 인자');
+    assert.deepEqual(await run(second, '0.171.9'), plain, '추가 계정, 옛 판');
     for (const v of ['0.171.9', null]) assert.deepEqual(await run(a, v), plain, `줄이기, 판 ${v}: 넘기지 않는다`);
-  } finally { det.codex = keep; await t.api('PUT', '/api/settings', { cliSkillTrim: false }); }
+  } finally {
+    det.codex = keep;
+    delete det['codex-acct1'];
+    t.app.store.settings.codexAccounts = [];
+    syncCodexAccounts([], t.app.dirs.home);
+    await t.api('PUT', '/api/settings', { cliSkillTrim: false });
+  }
+});
+
+test('6. Claude 에서 쓸 일이 없는 도구 빼기(결정 0063): 확인한 판(2.1.358) 이상이면 모든 실행이 같은 순서로, 줄이기를 켜면 목록을 글자 상한으로. 옛 판·모르는 판은 전과 같다', async () => {
+  const det = t.app.providers.detected;
+  const keepDet = det.claude;
+  const UNUSED = ['ScheduleWakeup', 'ListAgents', 'ReportFindings'];
+  const prefs = path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
+  const run = async (agent, version, texts = ['안녕'], cwd = null) => {
+    det.claude = { ...(keepDet || {}), installed: true, loggedIn: true, version };
+    const from = t.fakeLog().length;
+    await talk(agent, texts, cwd);
+    const log = t.fakeLog().slice(from).filter((l) => l.cli === 'claude');
+    const at = (args) => { const i = args.indexOf('--disallowedTools'); return i < 0 ? [] : args.slice(i + 1, args.findIndex((x, n) => n > i && x.startsWith('--')) >>> 0); };
+    return { deny: log.filter((l) => l.args?.includes('-p')).map((l) => at(l.args)), budget: log.filter((l) => l.args?.includes('-p')).map((l) => l.budget), names: log.filter((l) => l.settings).map((l) => 'skillOverrides' in l.settings) };
+  };
+  const a = await make({ skills: ids('pdf-tools') });
+  const light = await make({ light: true });
+  try {
+    for (const v of ['2.1.357', '', undefined]) assert.deepEqual(await run(a, v), { deny: [[]], budget: [''], names: [false] }, `판 ${v}: 그대로`);
+    assert.deepEqual(await run(a, '2.1.358', ['하나', '둘']), { deny: [UNUSED, UNUSED], budget: ['', ''], names: [false, false] }, '새 대화와 이어 가는 대화가 같은 목록');
+    assert.deepEqual((await run(light, '2.2.0')).deny, [UNUSED], '사용자가 켠 가벼운 에이전트에는 하위 에이전트(Agent)를 남긴다');
+    assert.equal((await t.api('PUT', '/api/settings', { cliSkillTrim: true })).status, 200);
+    assert.deepEqual(await run(a, '2.1.358'), { deny: [[...UNUSED, 'Workflow']], budget: ['8000'], names: [true] }, '줄이기: 글자 상한 + 묶음 실행 도구. 스킬 폴더의 목록이 상한보다 작으면 이름만도 같이(상한만으로는 안 줄 수 있다)');
+    assert.ok(t.app.catalog.claudeSkillChars() < 8000);
+    assert.deepEqual(await run(a, '2.1.357'), { deny: [[]], budget: [''], names: [true] }, '옛 판은 전처럼 이름만');
+    // 사용자가 목록 크기를 직접 정해 뒀으면 덮지 않는다(설정 파일의 두 자리와 환경 변수)
+    for (const own of [{ skillListingBudgetFraction: 0.002 }, { env: { SLASH_COMMAND_TOOL_CHAR_BUDGET: '5000' } }]) {
+      fs.writeFileSync(prefs, JSON.stringify(own));
+      assert.deepEqual(await run(a, '2.1.358'), { deny: [UNUSED], budget: [''], names: [true] }, JSON.stringify(own));
+    }
+    fs.writeFileSync(prefs, '{ 깨진 설정');
+    assert.deepEqual(await run(a, '2.1.358'), { deny: [UNUSED], budget: [''], names: [true] }, '설정을 못 읽으면 상한을 걸지 않는다');
+    fs.rmSync(prefs, { force: true });
+    // 작업 폴더의 프로젝트 설정: 그 설정을 읽는 실행(편집 권한)에서만 본다. 읽기 전용은 프로젝트 설정을 안 읽는다
+    const work = path.join(root, 'work');
+    fs.mkdirSync(path.join(work, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(work, '.claude', 'settings.local.json'), JSON.stringify({ skillListingBudgetFraction: 0.002 }));
+    const editor = await make({ permission: 'edit', skills: ids('pdf-tools') });
+    assert.deepEqual(await run(editor, '2.1.358', ['안녕'], work), { deny: [UNUSED], budget: [''], names: [true] }, '프로젝트 설정의 목록 크기');
+    assert.deepEqual((await run(a, '2.1.358', ['안녕'], work)).budget, ['8000'], '읽기 전용 실행');
+    // 스킬이 많으면 글자 상한만: 자주 쓰는 스킬의 설명은 남는다
+    const many = path.join(process.env.CLAUDE_CONFIG_DIR, 'skills');
+    for (let i = 0; i < 40; i++) { fs.mkdirSync(path.join(many, `many-${i}`)); fs.writeFileSync(path.join(many, `many-${i}`, 'SKILL.md'), `---\nname: many-${i}\ndescription: ${'긴 설명 '.repeat(60)}\n---\n\n본문`); }
+    try {
+      await t.api('GET', '/api/skills?rescan=1');
+      assert.ok(t.app.catalog.claudeSkillChars() > 8000);
+      assert.deepEqual(await run(a, '2.1.358'), { deny: [[...UNUSED, 'Workflow']], budget: ['8000'], names: [false] }, '스킬이 많을 때');
+    } finally {
+      for (let i = 0; i < 40; i++) fs.rmSync(path.join(many, `many-${i}`), { recursive: true, force: true });
+      await t.api('GET', '/api/skills?rescan=1');
+    }
+    // 다른 이유로 막는 도구(커넥터·바깥 글·저절로 시작한 일)는 새 목록 뒤에 그대로 붙는다
+    const from = t.fakeLog().length;
+    const tmpDir = path.join(root, 'tmp');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const r = await PROVIDERS.claude.run({ agent: { permission: 'plan', model: 'sonnet' }, prompt: '안녕', cwd: root, tmpDir, settings: t.app.store.settings, trimOk: true, noSub: true, noWeb: true, shut: true, connectors: [{ key: 'notes', tools: { allow: [], deny: ['wipe'], denyArgs: [{ tool: 'save', arg: 'filename' }] } }] }, () => {}).done;
+    assert.ok(!r.error, r.error);
+    const { args } = t.fakeLog().slice(from).find((l) => l.cli === 'claude' && l.args);
+    for (const x of [...UNUSED, 'Workflow', 'Agent', 'mcp__notes__wipe', 'mcp__notes__save(filename:*)', 'WebFetch', 'WebSearch', 'Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit']) assert.ok(args.indexOf(x) > args.indexOf('--disallowedTools'), x);
+    process.env.SLASH_COMMAND_TOOL_CHAR_BUDGET = '4000';
+    assert.deepEqual(await run(a, '2.1.358'), { deny: [UNUSED], budget: ['4000'], names: [true] }, '환경 변수');
+  } finally {
+    delete process.env.SLASH_COMMAND_TOOL_CHAR_BUDGET;
+    fs.rmSync(prefs, { force: true });
+    det.claude = keepDet;
+    await t.api('PUT', '/api/settings', { cliSkillTrim: false });
+  }
 });

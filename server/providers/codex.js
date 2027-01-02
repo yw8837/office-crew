@@ -26,9 +26,13 @@ export const BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use
 export const ROOM_OFF_FROM = '0.172.0';
 // 스킬 목록(결정 0054·0026 개정 2027-01-02): Codex 는 사용자 스킬 폴더의 이름·설명·경로를 새 대화마다 싣는다. LIGHT_OFF 의 기능을 다 꺼도 남는다.
 // 0.172.0 의 `codex debug prompt-input`(AI 호출 없이 보낼 글만 보여 준다)으로 둘 다 확인했다: include_instructions=false 는 목록을 통째로 빼고, omit_skill_descriptions 는 이름·경로만 남긴다.
-// 뒤엣것은 Codex 가 "개발 중"으로 표시한 기능이라 켜면 나오는 안내를 끄고, --enable 대신 -c 로 준다(나중 판에서 이름이 없어지면 --enable 은 오류로 끝나고 -c 는 무시된다, 0.172.0 에서 없는 이름으로 확인). 옛 판은 확인 못 해서 이 판 이상일 때만 넘긴다(opts.skillList, 오케스트레이터가 판을 본다)
-export const SKILL_LIST_FROM = '0.172.0';
+// 뒤엣것은 Codex 가 "개발 중"으로 표시한 기능이라 켜면 나오는 안내를 끄고, --enable 대신 -c 로 준다(나중 판에서 이름이 없어지면 --enable 은 오류로 끝나고 -c 는 무시된다, 0.172.0 에서 없는 이름으로 확인). 옛 판은 확인 못 해서 이 판 이상일 때만 넘긴다(opts.trimOk, 오케스트레이터가 판을 본다)
+export const TRIM_FROM = '0.172.0';
 const SKILLS_NONE = ['-c', 'skills.include_instructions=false'];
+// 답할 사람이 없는 질문 도구(결정 0063, exec 에는 답할 화면이 없고 앱에는 질문 블록이 따로 있다)와, 가벼운 모드에 남아 있던 협업 도구.
+// 0.172.0 소스: 모델 목록이 정한 협업 판이 기능 값(--disable multi_agent)보다 먼저이고 agents.enabled=false 는 그보다 먼저다. 사용자가 켠 multi_agent_v2 는 다시 그보다 먼저라 같이 끈다. 가짜 API 서버로 떠서 확인: 가벼운 모드 57,377 → 42,068자, 보통 113,847 → 110,874자
+const NO_ASK = ['-c', 'tools.experimental_request_user_input.enabled=false'];
+const NO_TEAM = ['-c', 'agents.enabled=false', '-c', 'features.multi_agent_v2=false'];
 const SKILLS_NAMES = ['-c', 'features.omit_skill_descriptions=true', '-c', 'suppress_unstable_features_warning=true'];
 export const ROOM_OFF_COMMAND = 'office-crew-room-off';
 
@@ -242,7 +246,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     // 내장 브라우저 커넥터(builtin 'browser': Playwright 두 방식·Aside, 결정 0034)가 붙으면 겹치는 자체 브라우저·컴퓨터 사용 기능도 끈다. 사용자 커넥터만이면 안 끈다. 가벼운 모드와 겹치면 한 번씩만
     const off = new Set([...(agent.light ? LIGHT_OFF : []), ...(connectors.some((c) => c?.builtin === 'browser') ? BROWSER_OFF : [])]);
     for (const f of off) args.push('--disable', f);
-    if (opts.skillList) args.push(...(agent.light ? SKILLS_NONE : opts.skillNames ? SKILLS_NAMES : []));
+    if (opts.trimOk === true) args.push(...NO_ASK, ...(agent.light ? [...NO_TEAM, ...SKILLS_NONE] : opts.skillNames ? SKILLS_NAMES : []));
     for (const c of connectors) {
       const key = `mcp_servers.${c.key}`;
       if (c.type === 'http') args.push('-c', `${key}.url=${tomlStr(c.url)}`);

@@ -16,7 +16,7 @@ const app = async () => {
   t = await startTestApp();
   const reg = t.app.providers;
   // 팀 초안은 로그인된 AI 로만 쓴다(결정 0024). 이어받기 시험용 모델 목록도 고정한다
-  reg.detected = { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+  reg.detected = { claude: { installed: true, loggedIn: true, version: '2.1.358' }, codex: { installed: true, loggedIn: true } };
   reg.modelCache = {
     claude: { at: Date.now(), version: '', list: [{ id: 'sonnet', label: 'Sonnet', tier: 'balanced' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', tier: 'balanced' }] },
     codex: { at: Date.now(), version: '', list: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', tier: 'balanced', efforts: ['low', 'medium', 'high'] }] },
@@ -55,6 +55,7 @@ const calls = (from) => {
   return out;
 };
 const safe = (c) => c.args.filter((a) => a === SAFE).length;
+const denies = (c) => { const i = c.args.indexOf('--disallowedTools'); return i < 0 ? [] : c.args.slice(i + 1); };
 const offs = (c) => c.args.filter((a, i) => c.args[i - 1] === '--disable');
 // 가벼운 모드로 돌리는 차례의 머리말
 const LIGHT_HEADS = [/^\[두 갈래 — 안 [A-Z] 한 장 요약\]$/m, /^\[진행자에게 온 질문 — 카드 k\d+\]$/m, /^\[작은 회의 — (?:의견|결론)\]$/m];
@@ -170,6 +171,7 @@ test('3. 팀 초안을 쓰는 에이전트가 원래 가벼운 모드면 그대�
   try { r1 = await teamDraft(w); } finally { await lean(false); }
   const d1 = r1.cs.filter((c) => c.cli === 'claude');
   assert.ok(d1.length >= 1);
+  assert.ok(d1.every((c) => !denies(c).includes('Agent') && denies(c).includes('ListAgents')), '사용자가 켠 가벼운 에이전트에는 하위 에이전트를 남긴다');
   assert.ok(d1.every((c) => safe(c) === 1), d1.map((c) => c.args.join(' ')).join('\n'));
   assert.equal(r1.msg.route?.light, undefined, '앱이 켠 게 아니다');
   const r2 = await teamDraft(w);
@@ -198,10 +200,12 @@ test('4. 진행자 답·작은 회의(일 카드): 절약이면 그 차례만 --
   assert.equal(heads(LIGHT_HEADS[2]).length, 3, '작은 회의 의견 둘 + 결론 하나');
   for (const c of light) {
     assert.equal(safe(c), 1, c.text.slice(0, 80));
+    assert.ok(['Workflow', 'Agent'].every((x) => denies(c).includes(x)), '앱이 켠 가벼운 실행은 하위 에이전트도 뺀다(결정 0063)');
     assert.ok(!c.args.includes('--resume'), '새 대화');
   }
   // 나머지(목표 잡기·계획·일 카드·이어 쓰기·기준 판정)에는 없다. 그런 차례가 실제로 돌았는지도 본다
   const rest = cs.filter((c) => !isLight(c));
+  assert.ok(rest.filter((c) => c.cli === 'claude').every((c) => !denies(c).includes('Agent')), '보통 차례에는 하위 에이전트가 있다');
   assert.ok(rest.every((c) => safe(c) === 0), rest.filter((c) => safe(c)).map((c) => (c.text || '').slice(0, 60)).join('\n'));
   for (const re of [/^\[목표 잡기\]/m, /^\[일 계획\]$/m, /^\[일 카드 k\d+\]$/m, /^\[진행자의 답 — 카드 k\d+/m, /\[기준 판정 — 1번째 검수\]/]) assert.ok(heads(re).length >= 1, `${re} 차례가 돌았다`);
   // 실행 기록 내보내기(결정 0030): 그 답의 배정 기록에 light

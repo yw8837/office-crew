@@ -20,7 +20,8 @@ import { unsafeWorkdir } from './config.js';
 import { Cooldown, isQuotaError, isTransientError, isLoginError, nearLimit, avoidUntil, resetTime, resetFromText, limitResetAt, availableCatalog, pickFallback, continuationPrompt, handoffFacts } from './failover.js';
 import { nextMidnight, lowerEffort } from './budget.js';
 import { settleClaude, settleCodex, tokenSum, versionAtLeast } from './usage.js';
-import { ROOM_OFF_FROM, SKILL_LIST_FROM } from './providers/codex.js';
+import { ROOM_OFF_FROM, TRIM_FROM as CODEX_TRIM_FROM } from './providers/codex.js';
+import { TRIM_FROM as CLAUDE_TRIM_FROM, SKILL_LIST_CHARS } from './providers/claude.js';
 import { isAgyEntry } from './providers/acp.js';
 import { localProfile } from './providers/openai.js';
 import { tr } from './i18n.js';
@@ -6523,6 +6524,7 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
         // 이어받는 AI 도 여기서 다시 정한다(가벼운 모드를 모르는 AI 면 끈다)
         // 방의 한 번 실행(결정 0035)은 절약 설정과 상관없이 가벼운 모드(roomLight). 배정 기록의 light 에 어느 쪽인지('lean'·'room')
         const light = leanLight({ settings, once, agent: ag, prov: pv, connectors }) ? 'lean' : roomLight({ once, agent: ag, prov: pv }) ? 'room' : false;
+        const trimBase = baseProvider(ag.provider), trimFrom = { claude: CLAUDE_TRIM_FROM, codex: CODEX_TRIM_FROM }[trimBase];
         const base = {
           agent: light ? { ...ag, light: true } : ag, cwd, settings, connectors, tmpDir: this.dirs.tmp, addDirs, extraDirs,
           system: sys.text, images: pv.caps.images && !teamRun ? atts.filter((a) => a.mime?.startsWith('image/')).map((a) => a.path) : [], // 팀 초안에는 그림을 넘기지 않는다(그림 속 글도 남이 쓴 것, 결정 0024)
@@ -6543,11 +6545,13 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           // Claude 는 그 서버의 도구를 빼고, Codex 는 그 서버를 끈다(roomOff: 탐지한 Codex 판이 소스로 확인한 판 이상일 때만. 판을 모르면 끄지 않는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
           roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
-          // Codex 의 스킬 목록: 가벼운 모드면 빼고, 줄이기(cliSkillTrim)를 켰으면 이름만(provider). 확인한 판 이상일 때만
-          skillList: versionAtLeast(this.providers?.detected?.codex?.version, SKILL_LIST_FROM) === true, skillNames: settings.cliSkillTrim === true,
+          // 새 대화의 첫 글 줄이기(결정 0054·0063): CLI 가 싣는 것 가운데 앱 실행에서 쓸 일이 없는 도구와 스킬 목록. 무엇을 빼는지는 provider 가 정하고, 확인한 판 이상일 때만.
+          // noSub: 앱이 켠 가벼운 실행(글로만 답하는 한 번 실행)과 방의 한 번 실행(바깥 글을 읽는다)이라 하위 에이전트도 뺀다. 사용자가 켠 가벼운 에이전트의 다른 일에는 남긴다
+          trimOk: !!trimFrom && versionAtLeast(this.providers?.detected?.[trimBase]?.version, trimFrom) === true,
+          noSub: !!light || roomRun, skillNames: settings.cliSkillTrim === true,
           // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim·기본 꺼짐): Claude 가 스스로 싣는 사용자 스킬 가운데 이 에이전트에 안 붙인 것은 이름만. 실행마다 만드는 설정 파일에만 넣는다.
           // 앱이 훑은 스킬 폴더(이 앱의 CLAUDE_CONFIG_DIR 기준)와 실행하는 CLI 의 설정 폴더가 같은 기본 Claude 에만 넣는다(설정 폴더가 다른 추가 계정이 생기면 넣지 않는다)
-          ...(settings.cliSkillTrim === true && ag.provider === 'claude' ? { skillOverrides: this.catalog.claudeSkillOverrides(ag.skills || []) } : {}),
+          ...(settings.cliSkillTrim === true && ag.provider === 'claude' ? { skillOverrides: this.catalog.claudeSkillOverrides(ag.skills || []), fewSkills: this.catalog.claudeSkillChars() <= SKILL_LIST_CHARS } : {}),
         };
         const chatKey = chat ? createHash('sha256').update(JSON.stringify([agentId, ag.provider, ag.model || '', ag.effort || '', ag.permission, light, sys.text, sys.headKeys, sys.notesHash, connectors.map((c) => c.key), chat.about])).digest('hex') : '';
         const start = (p, rid) => {

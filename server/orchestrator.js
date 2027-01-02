@@ -20,7 +20,7 @@ import { unsafeWorkdir } from './config.js';
 import { Cooldown, isQuotaError, isTransientError, isLoginError, nearLimit, avoidUntil, resetTime, resetFromText, limitResetAt, availableCatalog, pickFallback, continuationPrompt, handoffFacts } from './failover.js';
 import { nextMidnight, lowerEffort } from './budget.js';
 import { settleClaude, settleCodex, tokenSum, versionAtLeast } from './usage.js';
-import { ROOM_OFF_FROM } from './providers/codex.js';
+import { ROOM_OFF_FROM, SKILL_LIST_FROM } from './providers/codex.js';
 import { isAgyEntry } from './providers/acp.js';
 import { localProfile } from './providers/openai.js';
 import { tr } from './i18n.js';
@@ -6543,6 +6543,8 @@ ${decidedPrompt(m.decided)}` : about, id: c.id, owner: name(ownerId), card: c, q
           // Claude 는 그 서버의 도구를 빼고, Codex 는 그 서버를 끈다(roomOff: 탐지한 Codex 판이 소스로 확인한 판 이상일 때만. 판을 모르면 끄지 않는다)
           roomServers: roomServerKeys(this.dirs.home && path.join(this.dirs.home, 'rooms')),
           roomOff: versionAtLeast(this.providers?.detected?.codex?.version, ROOM_OFF_FROM) === true,
+          // Codex 의 스킬 목록: 가벼운 모드면 빼고, 줄이기(cliSkillTrim)를 켰으면 이름만(provider). 확인한 판 이상일 때만
+          skillList: versionAtLeast(this.providers?.detected?.codex?.version, SKILL_LIST_FROM) === true, skillNames: settings.cliSkillTrim === true,
           // CLI 스킬 목록 줄이기(결정 0054, 설정 cliSkillTrim·기본 꺼짐): Claude 가 스스로 싣는 사용자 스킬 가운데 이 에이전트에 안 붙인 것은 이름만. 실행마다 만드는 설정 파일에만 넣는다.
           // 앱이 훑은 스킬 폴더(이 앱의 CLAUDE_CONFIG_DIR 기준)와 실행하는 CLI 의 설정 폴더가 같은 기본 Claude 에만 넣는다(설정 폴더가 다른 추가 계정이 생기면 넣지 않는다)
           ...(settings.cliSkillTrim === true && ag.provider === 'claude' ? { skillOverrides: this.catalog.claudeSkillOverrides(ag.skills || []) } : {}),

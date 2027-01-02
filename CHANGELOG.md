@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-02
+
+### Changed
+- **Light mode** for Codex agents now also leaves out the list of your own Codex skills, which it used to keep. On a PC with 256 skills, the text Codex opens a new conversation with went from 76,270 to 37,665 characters. Skills attached to the agent in Office Crew still work.
+- **Trim the CLI's own skill list** (Settings, off by default) now works for Codex too: skill names stay, descriptions are left out. On the same PC the opening text went from 79,015 to 56,299 characters.
+
+Both need Codex 0.172.0 or later and were measured with Codex's own command that shows the text without calling an AI. Whether answers change with the trimmed list wasn't measured.
+
 ## [1.7.1] - 2027-01-01
 
 ### Fixed
@@ -416,7 +424,8 @@ First public release.
 ### Licensing
 - Dual license: AGPL-3.0-only, or a commercial license (see `COMMERCIAL-LICENSE.md`).
 
-[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/yw8837/office-crew/compare/v1.7.2...HEAD
+[1.7.2]: https://github.com/yw8837/office-crew/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/yw8837/office-crew/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/yw8837/office-crew/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/yw8837/office-crew/compare/v1.6.0...v1.6.1

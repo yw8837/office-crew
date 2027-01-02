@@ -24,6 +24,12 @@ export const LIGHT_OFF = ['plugins', 'apps', 'browser_use', 'browser_use_externa
 export const BROWSER_OFF = ['browser_use', 'browser_use_external', 'computer_use', 'in_app_browser'];
 // 방 서버 끄기(결정 0035, run 의 설명): 소스로 확인한 Codex 판(이보다 옛 판·판을 모르면 넘기지 않는다)과, 끈 항목에 넣는 자리 표시 명령(띄우지 않으니 없는 이름이어도 된다)
 export const ROOM_OFF_FROM = '0.172.0';
+// 스킬 목록(결정 0054·0026 개정 2027-01-02): Codex 는 사용자 스킬 폴더의 이름·설명·경로를 새 대화마다 싣는다. LIGHT_OFF 의 기능을 다 꺼도 남는다.
+// 0.172.0 의 `codex debug prompt-input`(AI 호출 없이 보낼 글만 보여 준다)으로 둘 다 확인했다: include_instructions=false 는 목록을 통째로 빼고, omit_skill_descriptions 는 이름·경로만 남긴다.
+// 뒤엣것은 Codex 가 "개발 중"으로 표시한 기능이라 켜면 나오는 안내를 끄고, --enable 대신 -c 로 준다(나중 판에서 이름이 없어지면 --enable 은 오류로 끝나고 -c 는 무시된다, 0.172.0 에서 없는 이름으로 확인). 옛 판은 확인 못 해서 이 판 이상일 때만 넘긴다(opts.skillList, 오케스트레이터가 판을 본다)
+export const SKILL_LIST_FROM = '0.172.0';
+const SKILLS_NONE = ['-c', 'skills.include_instructions=false'];
+const SKILLS_NAMES = ['-c', 'features.omit_skill_descriptions=true', '-c', 'suppress_unstable_features_warning=true'];
 export const ROOM_OFF_COMMAND = 'office-crew-room-off';
 
 function sandbox(p) {
@@ -236,6 +242,7 @@ export function makeCodex({ id = 'codex', name = '', home = null } = {}) {
     // 내장 브라우저 커넥터(builtin 'browser': Playwright 두 방식·Aside, 결정 0034)가 붙으면 겹치는 자체 브라우저·컴퓨터 사용 기능도 끈다. 사용자 커넥터만이면 안 끈다. 가벼운 모드와 겹치면 한 번씩만
     const off = new Set([...(agent.light ? LIGHT_OFF : []), ...(connectors.some((c) => c?.builtin === 'browser') ? BROWSER_OFF : [])]);
     for (const f of off) args.push('--disable', f);
+    if (opts.skillList) args.push(...(agent.light ? SKILLS_NONE : opts.skillNames ? SKILLS_NAMES : []));
     for (const c of connectors) {
       const key = `mcp_servers.${c.key}`;
       if (c.type === 'http') args.push('-c', `${key}.url=${tomlStr(c.url)}`);

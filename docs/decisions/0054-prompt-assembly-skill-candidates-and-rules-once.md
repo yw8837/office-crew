@@ -4,6 +4,22 @@
 - Date: 2026-12-17
 - Related: [0023](0023-prompt-assembly-for-cache-and-fresh-meeting-turns.md) (replaced; its updates of 2026-12-11, 12-14 and 12-15 stay the history), [0026](0026-usage-breakdown-limit-cap-and-lean-profile.md) (lean profile, measured Claude Code overhead), [0044](0044-agents-study-and-learn-from-work.md) (learned block), [0031](0031-two-options-and-asking-the-lead.md) (ask-the-lead block), `server/orchestrator.js` (`#system`, `#skillIndex`, `#runAgent`, `#prompt`, `ruleSent`), `server/skill-pick.js`, `server/catalog.js` (`claudeSkillOverrides`), `server/providers/claude.js` (`crewSettings`), `server/learn.js` (`learnedRuleBody`, `learnedKeyLine`), `server/index.js` (`cliSkillTrim`, `skillPins`), `public/js/views/settings.js`, `public/js/views/manage.js`, `test/lean-skills.test.js`, `test/card-block.test.js` (6 to 8), `test/prompt-size.test.js`, `test/measure/prompt-compare.js`
 
+## Update (2027-01-02): Codex gets the same setting, and its light mode leaves the list out
+
+Decision 2 said "Codex has no checked equivalent". Codex 0.172.0 has `codex debug prompt-input`, which prints the text Codex would send without calling an AI. On one Windows PC with 256 skills in the user's Codex folders, GPT-6.1 Sol, an empty folder, characters of the opening messages (tool definitions aren't in that output):
+
+| Arguments | All opening messages | Skill list |
+|---|---|---|
+| none | 79,015 | 38,049 |
+| the `LIGHT_OFF` features off (light mode until now) | 76,270 | 38,605 (239 skills; the plugins' 17 are gone) |
+| `features.omit_skill_descriptions=true` | 56,299 (-29%) | 15,333, the same 256 names with their paths |
+| `LIGHT_OFF` and `skills.include_instructions=false` | 37,665 (-52%) | none |
+
+- With `cliSkillTrim` on, a Codex run gets `-c features.omit_skill_descriptions=true`. (`--enable` with a name Codex doesn't know ends with an error, `-c` is ignored; tried on 0.172.0 with a made-up name. So a later Codex that drops this feature still runs.) Codex keeps the names and paths of all the user's skills, so it can still open one. Attached skills aren't an exception as on Claude: the app lists those itself, with descriptions. Codex marks the feature "under development" and warns about that, so the run also gets `suppress_unstable_features_warning=true`.
+- An agent in light mode (`agent.light`), a lean light run and a room run get `skills.include_instructions=false` instead. Claude's `--safe-mode` already leaves skills out; Codex's light mode didn't, which is why it saved almost nothing.
+- Only for a detected Codex of 0.172.0 or later (`SKILL_LIST_FROM`), and only in the arguments of that run. Older versions weren't checked.
+- The setting stays off by default. Not checked: how many tokens a real run saves, and whether answers get worse when Codex sees only the names (no real AI call was made for this update).
+
 ## Context
 
 0023 had three revisions, so by the rule in `README.md` its changes go into a new record. Two pressures: an agent with many attached skills sends every skill line in each new conversation, and the much larger list is the one the CLI itself loads from the user's skill folder (on one test PC, 89 Claude skills with about 19,900 characters of names and descriptions). And 0023 (2026-12-14, item 2) left out unchanged blocks from a continued card conversation but still sent the same rule texts every call.

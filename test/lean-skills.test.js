@@ -264,3 +264,40 @@ test('4. CLI 스킬 목록 줄이기: 켜면 --settings 파일에 skillOverrides
   assert.equal(t.app.store.settings.cliSkillTrim, false);
   assert.deepEqual(snap(), before0, '사용자 Claude 설정 폴더는 읽기만');
 });
+
+test('5. Codex 의 스킬 목록: 줄이기를 켜면 이름만(features.omit_skill_descriptions), 가벼운 모드면 목록을 통째로 뺀다. 확인한 판(0.172.0) 이상일 때만', async () => {
+  const det = t.app.providers.detected;
+  const keep = det.codex;
+  let last = null;
+  const run = async (agent, version, sid = null) => {
+    det.codex = { ...(keep || {}), installed: true, loggedIn: true, version };
+    const s = sid ? { id: sid } : (await t.api('POST', '/api/sessions', { agentId: agent.id })).json;
+    const from = t.fakeLog().length;
+    const n = t.app.store.getSession(s.id)?.runs?.length || 0;
+    assert.equal((await t.api('POST', `/api/sessions/${s.id}/messages`, { text: '안녕' })).status, 200);
+    await t.waitFor(() => { const r = t.app.store.getSession(s.id)?.runs || []; return r.length > n && r.at(-1).endedAt; }, 20000, 'Codex 실행 끝');
+    const call = t.fakeLog().slice(from).find((l) => l.cli === 'codex' && l.args);
+    const { args } = call;
+    last = { sid: s.id, call };
+    return {
+      names: args.some((x, i) => x === 'features.omit_skill_descriptions=true' && args[i - 1] === '-c'),
+      quiet: args.some((x, i) => x === 'suppress_unstable_features_warning=true' && args[i - 1] === '-c'),
+      none: args.filter((x, i) => x === 'skills.include_instructions=false' && args[i - 1] === '-c').length,
+    };
+  };
+  const plain = { names: false, quiet: false, none: 0 };
+  const a = await make({ provider: 'codex', model: 'gpt-6.1-sol', skills: ids('pdf-tools') });
+  const l = await make({ provider: 'codex', model: 'gpt-6.1-sol', light: true, skills: ids('pdf-tools') });
+  try {
+    assert.deepEqual(await run(a, '0.172.0'), plain, '둘 다 꺼짐이면 그대로');
+    assert.deepEqual(await run(l, '0.172.0'), { ...plain, none: 1 }, '가벼운 모드');
+    assert.ok(last.call.prompt.includes('## 스킬: pdf-tools\n'), '앱에서 붙인 스킬은 가벼운 모드에도 간다(읽기 전용 Codex 는 본문으로)');
+    assert.deepEqual(await run(l, '0.172.0', last.sid), { ...plain, none: 1 }, '이어 가는 대화도 같은 인자');
+    assert.ok(last.call.args.includes('resume'), '이어 간 호출');
+    for (const v of ['0.171.9', null]) assert.deepEqual(await run(l, v), plain, `가벼운 모드, 판 ${v}: 넘기지 않는다`);
+    assert.equal((await t.api('PUT', '/api/settings', { cliSkillTrim: true })).status, 200);
+    assert.deepEqual(await run(a, '0.173.1'), { names: true, quiet: true, none: 0 }, '줄이기: 이름은 남는다');
+    assert.deepEqual(await run(l, '0.172.0'), { ...plain, none: 1 }, '가벼운 모드가 이긴다(목록이 없으니 설명도 없다)');
+    for (const v of ['0.171.9', null]) assert.deepEqual(await run(a, v), plain, `줄이기, 판 ${v}: 넘기지 않는다`);
+  } finally { det.codex = keep; await t.api('PUT', '/api/settings', { cliSkillTrim: false }); }
+});

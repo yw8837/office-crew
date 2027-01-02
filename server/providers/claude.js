@@ -103,6 +103,24 @@ function crewSettings(appHome, skillOverrides = null, noHooks = false) {
   return JSON.stringify({ permissions: { deny: paths.map((p) => `Read(${p})`) }, ...(skillOverrides && Object.keys(skillOverrides).length ? { skillOverrides } : {}), ...(noHooks ? { disableAllHooks: true } : {}) });
 }
 
+// 앱이 띄우는 실행에서 쓸 일이 없는 Claude Code 도구(결정 0063): 스스로 다시 깨우기(/loop 용), 띄운 하위 에이전트와 다른 세션의 목록(말 걸기용), 코드 리뷰 결과 표시. 하위 에이전트(Agent)와 묶음 실행(Workflow)은 남긴다.
+// 2.1.358 을 이 PC 안의 가짜 API 서버로 떠서 확인했다: 셋을 거부하면 첫 글이 103,005 → 93,935자이고 하위 에이전트(Explore)는 그대로 돈다. 더 옛 판은 확인 못 해서 이 판 이상일 때만(opts.trimOk, 오케스트레이터가 판을 본다)
+export const TRIM_FROM = '2.1.358';
+export const UNUSED_TOOLS = ['ScheduleWakeup', 'ListAgents', 'ReportFindings'];
+// 스킬 목록 줄이기(설정 cliSkillTrim)를 켰을 때의 목록 상한(글자). Claude Code 문서: 이름은 늘 남고 덜 부른 스킬의 설명부터 빠진다. 플러그인 스킬도 같이 줄어든다
+export const SKILL_LIST_CHARS = 8000;
+// 사용자가 목록 크기를 직접 정해 뒀으면(환경 변수, 이 실행이 읽는 사용자·프로젝트 설정) 그 값을 덮지 않는다. 있는 설정을 못 읽으면 정해 둔 것으로 본다
+function ownSkillBudget(cwd, permission) {
+  if (process.env.SLASH_COMMAND_TOOL_CHAR_BUDGET) return true;
+  const files = hookFiles(claudeDir(), cwd, permission); // 이 실행이 읽는 설정 파일(훅을 볼 때와 같은 목록)
+  if (!files) return true;
+  return files.some((f) => {
+    const s = readJson(f);
+    if (!s) return fs.existsSync(f);
+    return s.skillListingBudgetFraction !== undefined || s.env?.SLASH_COMMAND_TOOL_CHAR_BUDGET !== undefined;
+  });
+}
+
 function resultText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n');
@@ -189,8 +207,11 @@ export default {
     // 읽기 전용 에이전트는 작업 폴더의 설정을 읽지 않는다. claude -p 는 폴더 신뢰를 묻지 않아서,
     // 받아 온 저장소를 읽기만 시켜도 그 저장소 설정의 훅이 돌 수 있다
     if (agent.permission === 'plan') args.push('--setting-sources', 'user');
+    // 스킬 목록 줄이기를 켰고(skillOverrides 가 온다) 확인한 판이면 글자 상한으로 줄인다. 아니면 전처럼 안 붙인 스킬은 이름만.
+    // 스킬 폴더의 목록이 원래 상한보다 작으면(fewSkills) 상한만으로는 안 줄어서 이름만도 같이 쓴다
+    const capSkills = !!opts.skillOverrides && opts.trimOk === true && !ownSkillBudget(cwd, agent.permission);
     const settingsFile = path.join(tmpDir, `settings-${crypto.randomUUID()}.json`);
-    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir), opts.skillOverrides, opts.settings?.cliHooks !== 'all' && hooksOff(hookFiles(claudeDir(), cwd, agent.permission), claudeDir())));
+    fs.writeFileSync(settingsFile, crewSettings(path.dirname(tmpDir), capSkills && !opts.fewSkills ? null : opts.skillOverrides, opts.settings?.cliHooks !== 'all' && hooksOff(hookFiles(claudeDir(), cwd, agent.permission), claudeDir())));
     args.push('--settings', settingsFile); // JSON 을 명령줄에 직접 넣지 않으려고 파일로 넘긴다
     let sysFile = null;
     if (system) {
@@ -206,7 +227,9 @@ export default {
     if (opts.strictMode || opts.outerTools === false) args.push('--strict-mcp-config');
     // 앱이 붙인 내장 커넥터(결정 0029): 고른 도구만 도구 이름마다 묻지 않고 쓰게 하고(앱은 권한 질문을 받지 못한다), 위험 도구는 Claude 의 도구 목록에서 빼고,
     // 파일을 쓰는 인자(filename)를 준 호출은 거부한다(인자 규칙은 설정 파일에선 건너뛰어서 --disallowedTools 로만 준다). 전부 허용(건너뛰기)에서는 허용 목록이 아무것도 줄이지 않아 차단 목록만 남는다
-    const deny = [];
+    // 쓸 일이 없는 도구(결정 0063). 에이전트마다 목록이 다르면 도구 설명 캐시를 나눠 쓰지 못해서 늘 같은 순서로 맨 앞에 둔다.
+    // 앱이 켠 가벼운 실행(noSub: 표식 안의 글만 읽고 글로 답한다)은 하위 에이전트와 묶음 실행도 뺀다. 사용자가 켠 가벼운 에이전트에는 남긴다
+    const deny = opts.trimOk === true ? [...UNUSED_TOOLS, ...(opts.noSub || capSkills ? ['Workflow'] : []), ...(opts.noSub ? ['Agent'] : [])] : [];
     for (const c of opts.connectors || []) {
       if (!c.tools) continue;
       if (c.tools.allow?.length) args.push('--allowedTools', ...c.tools.allow.map((n) => `mcp__${c.key}__${n}`));
@@ -237,7 +260,7 @@ export default {
 
     const h = makeHandle();
     const auth = authEnv(opts.settings, 'claude');
-    const child = spawnCli('claude', args, { cwd, env: { ...auth.env, OFFICE_CREW_AGENT: '1' }, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
+    const child = spawnCli('claude', args, { cwd, env: { ...auth.env, OFFICE_CREW_AGENT: '1', ...(capSkills ? { SLASH_COMMAND_TOOL_CHAR_BUDGET: String(SKILL_LIST_CHARS) } : {}) }, unset: [...auth.unset, ...browserEnvUnset(opts.connectors)] });
     const feeder = new TurnFeeder(child, encode);
     const tools = new Map();
     let text = '', sessionId = resumeId || null, errorMsg = null, stderr = '', stopped = false, started = false, compacted = false;

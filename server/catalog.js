@@ -163,6 +163,11 @@ export class Catalog {
     return out;
   }
 
+  // 그 스킬 폴더의 목록이 CLI 에 실리는 크기(이름과 설명의 글자 수 어림). 플러그인 스킬은 세지 않는다
+  claudeSkillChars() {
+    return (this.extSkills || this.scanExternalSkills()).filter((s) => s.source === 'claude').reduce((n, s) => n + [...`- ${s.name}: ${s.description || ''}\n`].length, 0);
+  }
+
   // 한글 설명(descKo)도 skills() 와 같은 기준으로 붙인다: 붙은 스킬이 많을 때 후보 점수(결정 0054)가 한국어 요청과 영어 설명을 잇게
   skillContent(id) {
     const withKo = (s) => { const k = !hasHangul(s.description) && this.#koMap()[descKey(s.description)]; return k ? { ...s, descKo: k } : s; };
